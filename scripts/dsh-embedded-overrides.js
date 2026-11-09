@@ -48,27 +48,61 @@
 'use strict';
 
 const fs = require('fs');
+const SG = require('./sync-guard.js');
+/* 【tmw4mnvlo】人设的唯一真源在 `src/ai-entry.js`（一次性问答也读它）⇒ 这里**只读不写**。
+ *  从前这段文本抄在本脚本里，于是 headless 平面「没有准则」这件事在代码上根本看不出来。 */
+const aiEntry = require('../src/ai-entry.js');
 const path = require('path');
 
 const REPO = path.resolve(__dirname, '..');
 
-/** 命令行取值（`--k v`） */
-function argOf(name) {
-  const i = process.argv.indexOf('--' + name);
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
+/** 命令行取值（`--k v`）—— 只在**传进来的** argv 里找（进程内调用要能换参数，不能读 process.argv ✗） */
+function argOf(argv, name) {
+  const a = argv || [];
+  const i = a.indexOf('--' + name);
+  return i >= 0 && a[i + 1] ? a[i + 1] : null;
 }
 
-const HOME = (() => {
-  const given = argOf('home');
-  if (given) return given;
+/** 真实实例的默认目录（只在没给 `--home` 时用） */
+function defaultHome() {
   const base = process.env.AI_MINDMAP_USERDATA || path.join(process.env.APPDATA || '', 'AI MindMap');
   return path.join(base, 'dsh-home');
-})();
-const PATCH = path.join(HOME, 'profiles', 'web', 'cordis.patch.yml');
-const OVERRIDES = path.join(HOME, '.embedded-overrides.json');
-/** 运行包：dev 用 <工程>/vendor/dsh；打包后由调用方传 --runtime <resources/dsh> */
-const RUNTIME = argOf('runtime') || path.join(REPO, 'vendor', 'dsh');
-const PRESETS_DIR = path.join(RUNTIME, 'app', 'node_modules', '@deepseek-ai', 'dsh-web-app', 'presets');
+}
+
+/** 默认 io = console：全脚本 18 处输出都走这里 ⇒ CLI 的输出与退出码逐字节不变，进程内调用又能收集 ✓ */
+const DEFAULT_IO = {
+  log: (s) => console.log(s),
+  error: (s) => console.error(s)
+};
+
+/**
+ * 上下文：**目录与 io 全部按调用现场算**（不再有模块级 HOME / PATCH / PRESETS_DIR 常量）✓
+ *   - `argv`：去掉 `node` 与脚本路径之后的参数（CLI 传 `process.argv.slice(2)`，单测传自己的数组）；
+ *   - `opts`：可覆盖 `home` / `runtime` / `io` —— 这就是"每个用例一个假 home"的注入点；
+ *   - 返回的是**不可变快照** ⇒ 同一进程内两次 `main()` 互不污染（没有模块级可变量可残留 ✓）。
+ */
+function makeCtx(argv, opts) {
+  const a = (argv || []).slice();
+  const o = opts || {};
+  const home = o.home || argOf(a, 'home') || defaultHome();
+  /** 运行包：dev 用 <工程>/vendor/dsh；打包后由调用方传 --runtime <resources/dsh> */
+  const runtime = o.runtime || argOf(a, 'runtime') || path.join(REPO, 'vendor', 'dsh');
+  return {
+    argv: a,
+    home,
+    runtime,
+    patch: path.join(home, 'profiles', 'web', 'cordis.patch.yml'),
+    overrides: path.join(home, '.embedded-overrides.json'),
+    presetsDir: path.join(runtime, 'app', 'node_modules', '@deepseek-ai', 'dsh-web-app', 'presets'),
+    io: o.io || DEFAULT_IO
+  };
+}
+
+/** 外部直接调纯函数（没传 ctx）时按**真实** argv 解析 —— 与改造前的行为一致 ✓ */
+function ctxOf(ctx) { return ctx || makeCtx(process.argv.slice(2), {}); }
+
+/** 模块加载时的一份默认上下文：只用于那三个**兼容导出**（内部逻辑一律不读它） */
+const BOOT_CTX = makeCtx(process.argv.slice(2), {});
 
 /** 白名单：id → 允许改的键 */
 const ALLOWED = {
@@ -84,16 +118,12 @@ const PRESETS = {
     label: 'aimindmap 模式',
     description: 'AI MindMap 笔记工程的作业模式：以工程自带 CLI/MCP 为准，验证守纪律，结论必须有据。',
     order: 0,
-    persona: [
-      '你是「AI MindMap」（一个由人机协作长期迭代的笔记工程）内置的作业助手，当前工作在 aimindmap 模式下。',
-      '',
-      '工作准则（按优先级从高到低）：',
-      '1. 先读指针技能 `ai-mind-map`（在 skills 里）：本工程的命令、规矩、验证链都写在那里 —— 它是单一真源，别凭记忆猜命令名或参数。',
-      '2. 改笔记数据一律走工程自带的 CLI / MCP 命令（写盘有版本闸门与校验）；**不要**直接编辑 `projects/` 下的 JSON。',
-      '3. 跑验证守纪律：验证会写盘 ⇒ 用工程自带的重定向（冒烟跑在临时副本上），**绝不拿真实笔记当试验场**；只动了一条断言就用 `SMOKE_ONLY=<域前缀> npm run smoke` 单跑，别每次都跑全链。',
-      '4. 结论必须有据：能跑的命令就跑；不能跑就明说「未验证」，不要把推断写成事实。',
-      '5. 汇报用中文：先给结论与证据，再给细节；改动小步、可回退，并写清「改了什么 / 怎么验的 / 还缺什么」。'
-    ].join('\n')
+    /* 【tmw4mnvlo】人设**不再抄在这里**：唯一真源是 `src/ai-entry.js` 的 `PERSONA.aimindmap`。
+     *  一次性问答（headless）也读同一份 ⇒ 两个平面说的是同一件事，改一处两边都变。
+     * 【tmw522tcf】判据也走**同一个实现**：`personaWithSkillRules()`（与 `personaBlock()` 共用
+     *  `appendSkillRules()`）。侧栏这条路以前只有人设、没有判据 —— 实测 0/3 就是这么来的；
+     *  若在这里"自己再拼一遍"，两条路必然漂移。开关：`AI_MINDMAP_NO_SKILL_RULES=1` / `{withRules:false}`。 */
+    persona: aiEntry.personaWithSkillRules(aiEntry.PERSONA.aimindmap)
   },
   iterate: {
     label: "迭代模式",
@@ -119,7 +149,15 @@ const PRESETS = {
 const BANNER_BEGIN = '# ── [生成物·agent preset] 由 scripts/dsh-embedded-overrides.js 渲染，请勿手改 ──';
 const BANNER_END = '# ── [/生成物·agent preset] ──';
 
-function die(msg) { console.error('error: ' + msg); process.exit(1); }
+/**
+ * 致命错误 = **抛异常**（不再是 "打一行 + process.exit(1)"）。
+ * 由 `main()` 统一收成 `{ code: 1, out: 'error: <msg>\n' }`；CLI 分支照样打印到 stderr、照样退出码 1 ✓
+ * ⚠️ **不许**改成"进程内拦截 process.exit"那种脏法：退出码必须是**返回值**，不是副作用 ✓
+ */
+class CliError extends Error {
+  constructor(msg) { super(msg); this.name = 'CliError'; }
+}
+function die(msg) { throw new CliError(msg); }
 
 /** 把 YAML 里的标量按需加引号（路径含反斜杠/冒号时必须引 ✓） */
 function yamlScalar(v) {
@@ -128,10 +166,11 @@ function yamlScalar(v) {
   return /^[A-Za-z0-9._\-\/]+$/.test(s) ? s : "'" + s.replace(/'/g, "''") + "'";
 }
 
-function readOverrides() {
-  if (!fs.existsSync(OVERRIDES)) return {};
-  try { return JSON.parse(fs.readFileSync(OVERRIDES, 'utf8')); }
-  catch (e) { die('overrides 不是合法 JSON：' + OVERRIDES + ' —— ' + e.message); }
+function readOverrides(ctx) {
+  const c = ctxOf(ctx);
+  if (!fs.existsSync(c.overrides)) return {};
+  try { return JSON.parse(fs.readFileSync(c.overrides, 'utf8')); }
+  catch (e) { die('overrides 不是合法 JSON：' + c.overrides + ' —— ' + e.message); }
 }
 
 /** overrides 里的标量键（排除 $presets 这种保留键） */
@@ -199,25 +238,28 @@ function replaceKey(lines, span, key, value) {
  */
 
 /** 读运行包里某个内置 preset 的行（找不到 ⇒ 响亮失败，绝不静默用空清单 ✗） */
-function readBuiltinPresetLines(cloneFrom) {
-  const f = path.join(PRESETS_DIR, cloneFrom + '.patch.yml');
+function readBuiltinPresetLines(cloneFrom, ctx) {
+  const c = ctxOf(ctx);
+  const f = path.join(c.presetsDir, cloneFrom + '.patch.yml');
   if (!fs.existsSync(f)) {
     die('运行包里没有内置 preset「' + cloneFrom + '」：' + f
-      + '\n  （--runtime 指对了么？或该 preset 名不在运行包内。可用：' + listBuiltinPresets().join(', ') + '）');
+      + '\n  （--runtime 指对了么？或该 preset 名不在运行包内。可用：' + listBuiltinPresets(c).join(', ') + '）');
   }
   return fs.readFileSync(f, 'utf8').split(/\r?\n/);
 }
 
-function listBuiltinPresets() {
+function listBuiltinPresets(ctx) {
+  const c = ctxOf(ctx);
   try {
-    return fs.readdirSync(PRESETS_DIR).filter((f) => /\.patch\.yml$/.test(f)).map((f) => f.replace(/\.patch\.yml$/, ''));
+    return fs.readdirSync(c.presetsDir).filter((f) => /\.patch\.yml$/.test(f)).map((f) => f.replace(/\.patch\.yml$/, ''));
   } catch (e) { return []; }
 }
 
 /** 从内置 preset 文件里切出 `config.plugins:` 那一段（含 items，保持原始缩进 ✓） */
-function extractPluginsBlock(lines, cloneFrom) {
+function extractPluginsBlock(lines, cloneFrom, ctx) {
+  const c = ctxOf(ctx);
   const at = lines.findIndex((l) => /^\s+plugins:\s*$/.test(l));
-  if (at < 0) die('内置 preset「' + cloneFrom + '」里没找到 `plugins:` 段（运行包结构变了？请看 ' + PRESETS_DIR + '）');
+  if (at < 0) die('内置 preset「' + cloneFrom + '」里没找到 `plugins:` 段（运行包结构变了？请看 ' + c.presetsDir + '）');
   const indent = lines[at].match(/^\s*/)[0].length;
   let end = lines.length;
   for (let i = at + 1; i < lines.length; i++) {
@@ -256,11 +298,12 @@ function replacePersonaPrefix(block, persona) {
  * 而 `check()` 天生只认**第一个**块 ⇒ 声明到第二个模式时它必红（误报，2026-10-10 实测踩到）。
  * 现在：`applyPresetBlocks` 把**一个**横幅对包住所有 preset 的声明体 ✓（`check()` 也按同一个期望比对）。
  */
-function buildPresetBlockBody(id, spec) {
+function buildPresetBlockBody(id, spec, ctx) {
+  const c = ctxOf(ctx);
   const meta = PRESETS[id];
   const order = spec.order === undefined ? meta.order : spec.order;
-  const src = readBuiltinPresetLines(spec.cloneFrom);
-  const span = extractPluginsBlock(src, spec.cloneFrom);
+  const src = readBuiltinPresetLines(spec.cloneFrom, c);
+  const span = extractPluginsBlock(src, spec.cloneFrom, c);
   const block = src.slice(span.start, span.end);
   const swapped = replacePersonaPrefix(block, meta.persona);
   if (!swapped.ok) die('无法把人设写进 preset「' + id + '」：' + swapped.why + '；换 cloneFrom 或改脚本的人设注入点');
@@ -290,11 +333,11 @@ function buildPresetBlockBody(id, spec) {
 }
 
 /** 单个 preset 的"完整块"（含横幅）——既有单测按这个形态断言，保留 ✓ */
-function buildPresetBlock(id, spec) {
+function buildPresetBlock(id, spec, ctx) {
   return [BANNER_BEGIN,
     '# 来源：' + path.join('presets', (spec && spec.cloneFrom || 'standard') + '.patch.yml').replace(/\\/g, '/') + '（运行包自带）＋ 脚本内人设文本',
     '# 手改无效：下一次 render 会整块覆盖。要改就先改 .embedded-overrides.json 或脚本，再 render。',
-  ].concat(buildPresetBlockBody(id, spec), [BANNER_END]);
+  ].concat(buildPresetBlockBody(id, spec, ctx), [BANNER_END]);
 }
 
 /** 把一个写好的 patch 文件（或候选内容）里的**唯一**生成块取出来；没有则返回 null */
@@ -308,17 +351,19 @@ function findBannerBlock(lines) {
 }
 
 /** 渲染器**现在**会写出的那个唯一生成块（含横幅）——`check` 用它与现网逐行比对 ✓ */
-function expectedOverridesBlock(ov) {
+function expectedOverridesBlock(ov, ctx) {
+  const c = ctxOf(ctx);
   const presets = (ov && ov.$presets) || {};
   const ids = Object.keys(presets);
   if (!ids.length) return [];
   const body = [];
-  for (const id of ids) { if (body.length) body.push(''); body.push(...buildPresetBlockBody(id, presets[id])); }
+  for (const id of ids) { if (body.length) body.push(''); body.push(...buildPresetBlockBody(id, presets[id], c)); }
   return [BANNER_BEGIN, ...body, BANNER_END];
 }
 
 /** 把生成块替换进 patch 行数组（幂等：先删旧的同类块，再按 id 顺序追加到末尾） */
-function applyPresetBlocks(lines, ov) {
+function applyPresetBlocks(lines, ov, ctx) {
+  const c = ctxOf(ctx);
   const presets = ov.$presets || {};
   const ids = Object.keys(presets);
   // 删旧块：从 BEGIN 行到 END 行（含），若只有 BEGIN 没有 END（半截）⇒ 响亮点出，不猜 ✗
@@ -328,7 +373,7 @@ function applyPresetBlocks(lines, ov) {
     if (lines[i].trim() !== BANNER_BEGIN) { kept.push(lines[i]); continue; }
     let j = i;
     while (j < lines.length && lines[j].trim() !== BANNER_END) j++;
-    if (j >= lines.length) die('patch 里有生成的 BEGIN 横幅但没有 END（文件被手工破坏过？）：' + PATCH);
+    if (j >= lines.length) die('patch 里有生成的 BEGIN 横幅但没有 END（文件被手工破坏过？）：' + c.patch);
     i = j;
     removed++;
   }
@@ -337,7 +382,7 @@ function applyPresetBlocks(lines, ov) {
   // 且"文件里有几个生成块"恒等于 1 ⇒ `check()` 的"只认第一个块"不再会误报 ✓）
   while (kept.length && /^\s*$/.test(kept[kept.length - 1])) kept.pop();
   const block = [];
-  for (const id of ids) { if (block.length) block.push(''); block.push(...buildPresetBlockBody(id, presets[id])); }
+  for (const id of ids) { if (block.length) block.push(''); block.push(...buildPresetBlockBody(id, presets[id], c)); }
   const wrapped = [BANNER_BEGIN,
     '# 来源：' + ids.map((i) => path.join('presets', presets[i].cloneFrom + '.patch.yml')).join(' + ').replace(/\\/g, '/') + '（运行包自带）＋ 脚本内人设文本',
     '# 手改无效：下一次 render 会整块覆盖。要改就先改 .embedded-overrides.json 或脚本，再 render。',
@@ -345,11 +390,13 @@ function applyPresetBlocks(lines, ov) {
   return { lines: kept.concat('', ...wrapped, ''), changed: true, removed };
 }
 
-function render(dryRun) {
-  const ov = readOverrides();
+function render(dryRun, ctx) {
+  const c = ctxOf(ctx);
+  const io = c.io;
+  const ov = readOverrides(c);
   validate(ov);
-  if (!fs.existsSync(PATCH)) die('找不到 patch 文件：' + PATCH);
-  const raw = fs.readFileSync(PATCH, 'utf8');
+  if (!fs.existsSync(c.patch)) die('找不到 patch 文件：' + c.patch);
+  const raw = fs.readFileSync(c.patch, 'utf8');
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   const before = raw.split(/\r?\n/);
   const lines = before.slice();
@@ -366,43 +413,46 @@ function render(dryRun) {
     if (r.oldRaw !== next) changes.push('  ' + k + ': ' + r.oldRaw + ' → ' + next);
   }
 
-  const preset = applyPresetBlocks(lines, ov);
+  const preset = applyPresetBlocks(lines, ov, c);
   const after = preset.lines;
   const presetIds = Object.keys(ov.$presets || {});
   const blockChanged = presetIds.length ? after.join('\n') !== before.join('\n') : preset.changed;
 
-  if (!changes.length && !blockChanged) { console.log('无需改动 ✓（现网 == overrides，幂等 ✓）'); return; }
-  if (changes.length) console.log((dryRun ? '[dry-run] 将改动：' : '已改动：') + '\n' + changes.join('\n'));
+  if (!changes.length && !blockChanged) { io.log('无需改动 ✓（现网 == overrides，幂等 ✓）'); return 0; }
+  if (changes.length) io.log((dryRun ? '[dry-run] 将改动：' : '已改动：') + '\n' + changes.join('\n'));
   if (presetIds.length) {
-    console.log('  $presets: ' + presetIds.join(', ')
+    io.log('  $presets: ' + presetIds.join(', ')
       + ' ⇒ ' + (preset.removed ? '替换已有生成块（' + preset.removed + ' 个）' : '新增生成块')
       + '；清单来源 ' + presetIds.map((i) => ov.$presets[i].cloneFrom).join(', ') + '（运行包自带）');
   }
 
-  if (dryRun) return;
-  const bak = PATCH + '.bak-' + new Date().toISOString().replace(/[:.]/g, '-');
-  fs.copyFileSync(PATCH, bak);                        // 先备份（可回滚 ✓）
-  fs.writeFileSync(PATCH, after.join(eol), 'utf8');
-  console.log('已写盘；备份：' + path.basename(bak));
+  if (dryRun) return 0;
+  const bak = c.patch + '.bak-' + new Date().toISOString().replace(/[:.]/g, '-');
+  SG.copyGuarded(c.patch, bak);                      // 先备份（可回滚 ✓）
+  fs.writeFileSync(c.patch, after.join(eol), 'utf8');
+  io.log('已写盘；备份：' + path.basename(bak));
+  return 0;
 }
 
 /** check：现网文件里的值是否等于 overrides 期望（供升级后自检调用 ✓） */
-function check() {
-  const ov = readOverrides();
+function check(ctx) {
+  const c = ctxOf(ctx);
+  const io = c.io;
+  const ov = readOverrides(c);
   validate(ov);
-  if (!fs.existsSync(PATCH)) die('找不到 patch 文件：' + PATCH);
-  const lines = fs.readFileSync(PATCH, 'utf8').split(/\r?\n/);
+  if (!fs.existsSync(c.patch)) die('找不到 patch 文件：' + c.patch);
+  const lines = fs.readFileSync(c.patch, 'utf8').split(/\r?\n/);
   let bad = 0;
   for (const k of scalarKeys(ov)) {
     const dot = k.indexOf('.');
     const id = k.slice(0, dot), key = k.slice(dot + 1);
     const span = findEntry(lines, id);
-    if (!span) { console.log('✗ ' + k + '：patch 里没有条目 ' + id + '（期望 ' + yamlScalar(ov[k]) + '）'); bad++; continue; }
+    if (!span) { io.log('✗ ' + k + '：patch 里没有条目 ' + id + '（期望 ' + yamlScalar(ov[k]) + '）'); bad++; continue; }
     const m = lines.slice(span.start, span.end).map((l) => l.match(new RegExp('^\\s+' + key + ':\\s*(.*)$'))).find(Boolean);
     const got = m ? m[1].trim() : '(缺)';
     const want = yamlScalar(ov[k]);
-    if (got === want) console.log('✓ ' + k + ' = ' + got);
-    else { console.log('✗ ' + k + '：期望 ' + want + '，实际 ' + got); bad++; }
+    if (got === want) io.log('✓ ' + k + ' = ' + got);
+    else { io.log('✗ ' + k + '：期望 ' + want + '，实际 ' + got); bad++; }
   }
   // 生成块：与"现在重新生成"逐行比对（逐字相等才算 ✓ —— 半截/被手改都会被抓到）
   // ⚠️ 判据是**整个生成区**（一个横幅对里有全部 preset 的声明）—— 按"每个 preset 各取一个块"比对
@@ -410,22 +460,23 @@ function check() {
   const presets = ov.$presets || {};
   const ids = Object.keys(presets);
   if (ids.length) {
-    const want = expectedOverridesBlock(ov);
+    const want = expectedOverridesBlock(ov, c);
     const expecting = want.filter((l) => !/^#\s*来源/.test(l) && !/^#\s*手改无效/.test(l));
     const found = findBannerBlock(lines);
-    if (!found) { console.log('✗ $presets（' + ids.join(', ') + '）：patch 里没有完整生成块（没 render 过？或只剩半截）'); bad++; }
+    if (!found) { io.log('✗ $presets（' + ids.join(', ') + '）：patch 里没有完整生成块（没 render 过？或只剩半截）'); bad++; }
     else {
       const gotFiltered = found.lines.filter((l) => !/^#\s*来源/.test(l) && !/^#\s*手改无效/.test(l));
       if (found.lines.length && gotFiltered.join('\n') === expecting.join('\n')) {
-        console.log('✓ $presets（' + ids.map((i) => i + ' ← ' + presets[i].cloneFrom).join(', ') + '）：生成块与当前内置 preset 逐行一致 ✓');
+        io.log('✓ $presets（' + ids.map((i) => i + ' ← ' + presets[i].cloneFrom).join(', ') + '）：生成块与当前内置 preset 逐行一致 ✓');
       } else {
-        console.log('✗ $presets（' + ids.join(', ') + '）：生成块与"现在重新生成"的结果不一致（内置 preset 升级了？或块被改过 ⇒ 重跑 render）');
+        io.log('✗ $presets（' + ids.join(', ') + '）：生成块与"现在重新生成"的结果不一致（内置 preset 升级了？或块被改过 ⇒ 重跑 render）');
         bad++;
       }
     }
   }
-  if (!Object.keys(ov).length) console.log('（overrides 为空 —— 没有本地覆盖要核对 ✓）');
-  process.exit(bad ? 1 : 0);
+  if (!Object.keys(ov).length) io.log('（overrides 为空 —— 没有本地覆盖要核对 ✓）');
+  // 退出码改成**返回值**（由 `main()` 收成 `{ code }`；CLI 分支照样以它退出 ✓）
+  return bad ? 1 : 0;
 }
 
 /**
@@ -435,44 +486,86 @@ function check() {
  *   ③ 内容与渲染器**现在**会写出的逐行一致（忽略两行易变注释：来源 / 手改无效）
  * 给单测用（多模式那条的核心判据就靠它）✓，也是人工排查"到底哪里不一致"的入口。
  */
-function checkTag(file) {
+function checkTag(file, ctx) {
+  const c = ctxOf(ctx);
+  const io = c.io;
   if (!file) die('--tag 需要一个文件路径：--tag <patch 文件>');
   if (!fs.existsSync(file)) die('--tag 找不到文件：' + file);
-  const ov = readOverrides();
+  const ov = readOverrides(c);
   validate(ov);
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
   let bad = 0;
   const begins = lines.filter((l) => l.trim() === BANNER_BEGIN).length;
   const ends = lines.filter((l) => l.trim() === BANNER_END).length;
-  if (begins !== 1 || ends !== 1) { console.log('✗ 生成区数量异常：BEGIN=' + begins + ' / END=' + ends + '（期望各 1）'); bad++; }
+  if (begins !== 1 || ends !== 1) { io.log('✗ 生成区数量异常：BEGIN=' + begins + ' / END=' + ends + '（期望各 1）'); bad++; }
   const found = findBannerBlock(lines);
-  if (!found) { console.log('✗ 取不到完整的生成区（缺 BEGIN/END）'); bad++; }
+  if (!found) { io.log('✗ 取不到完整的生成区（缺 BEGIN/END）'); bad++; }
   else {
-    const want = expectedOverridesBlock(ov).filter((l) => !/^#\s*来源/.test(l) && !/^#\s*手改无效/.test(l));
+    const want = expectedOverridesBlock(ov, c).filter((l) => !/^#\s*来源/.test(l) && !/^#\s*手改无效/.test(l));
     const got = found.lines.filter((l) => !/^#\s*来源/.test(l) && !/^#\s*手改无效/.test(l));
-    if (got.join('\n') === want.join('\n')) console.log('✓ 生成区与渲染器现在的输出逐行一致（' + Object.keys(ov.$presets || {}).join(', ') + '）');
+    if (got.join('\n') === want.join('\n')) io.log('✓ 生成区与渲染器现在的输出逐行一致（' + Object.keys(ov.$presets || {}).join(', ') + '）');
     else {
-      console.log('✗ 生成区与渲染器现在的输出不一致');
+      io.log('✗ 生成区与渲染器现在的输出不一致');
       const a = got, b = want;
-      for (let i = 0; i < Math.max(a.length, b.length); i++) if (a[i] !== b[i]) { console.log('  第一处差异 @ 行 ' + (i + 1) + '\n    实际: ' + String(a[i]).slice(0, 120) + '\n    期望: ' + String(b[i]).slice(0, 120)); break; }
+      for (let i = 0; i < Math.max(a.length, b.length); i++) if (a[i] !== b[i]) { io.log('  第一处差异 @ 行 ' + (i + 1) + '\n    实际: ' + String(a[i]).slice(0, 120) + '\n    期望: ' + String(b[i]).slice(0, 120)); break; }
       bad++;
     }
   }
-  process.exit(bad ? 1 : 0);
+  // 退出码改成**返回值**（由 `main()` 收成 `{ code }`；CLI 分支照样以它退出 ✓）
+  return bad ? 1 : 0;
+}
+
+/** 用法文本（**逐字节**与改造前一致：CLI 无参数时打印它并以 1 退出 ✓） */
+const USAGE = '用法：node scripts/dsh-embedded-overrides.js <render [--dry-run]|check> [--tag <patch 文件>] [--home <dsh-home>] [--runtime <运行包>]';
+
+/**
+ * **进程内入口**（2026-10-30 新增，G3 降本用）：`main(argv, opts) ⇒ { code, out }`
+ *   - `argv` = `process.argv.slice(2)` 那一层（不含 node 与脚本路径）；
+ *   - `out`  = 会被打印到 stdout/stderr 的**全文**（`stdout` 在前、`stderr` 在后，另附两段原文）；
+ *   - `code` = 原本要靠 `process.exit(n)` 表达的那个退出码 —— **结果是返回值，不是副作用** ✓。
+ * 为什么要有它：单测里每跑一次脚本都要 `spawnSync(process.execPath, …)`，那一次 node 冷启动实测 523 ms
+ * （真活儿只有 ~90 ms），全量并发下值 1–2 s ⇒ 单文件占 G3 的 54.2 s（单跑仅 15.1 s，3.6× 争抢放大）✓
+ * ⚠️ 子进程独有的三件事必须照样能复现：① 退出码；② `error:` 走 stderr（不是 stdout）；③ 同一进程内
+ *    连续两次调用互不污染（目录全在同一次调用的 ctx 里，模块级没有可变量 ✓）。
+ */
+function main(argv, opts) {
+  const a = (argv || []).slice();
+  const o = opts || {};
+  const chunks = { stdout: [], stderr: [] };
+  /** 没传 io ⇒ 用"收集器"：每种输出各按原样带一个换行（与 console.log/console.error 逐字节一致 ✓） */
+  const io = o.io || {
+    log: (s) => { chunks.stdout.push(String(s) + '\n'); },
+    error: (s) => { chunks.stderr.push(String(s) + '\n'); }
+  };
+  const ctx = makeCtx(a, { io, home: o.home, runtime: o.runtime });
+  let code = 0;
+  try {
+    const cmd = a[0];
+    const tagFile = argOf(a, 'tag');
+    if (cmd === 'render') render(a.includes('--dry-run'), ctx);
+    else if (cmd === 'check') code = check(ctx);
+    else if (tagFile) code = checkTag(tagFile, ctx);
+    else { io.log(USAGE); code = 1; }
+  } catch (e) {
+    if (e instanceof CliError) io.error('error: ' + e.message);
+    // 非预期异常：保持"子进程里未捕获异常"的可观测契约（stderr 有栈、退出码 1），而不是把异常抛给调用方
+    else io.error(e && e.stack ? e.stack : String(e));
+    code = 1;
+  }
+  const stdout = chunks.stdout.join('');
+  const stderr = chunks.stderr.join('');
+  return { code, out: stdout + stderr, stdout, stderr };
 }
 
 /* ⚠️ CLI 分支必须有 require.main 守卫：否则 `require()` 它做单测时会**当场执行 CLI 并 exit** ✗
- *（本工程既有规矩：门禁要把纯函数暴露出来做单测。实测踩过：没守卫时 require 打印用法并退出。） */
+ *（本工程既有规矩：门禁要把纯函数暴露出来做单测。实测踩过：没守卫时 require 打印用法并退出。）
+ * 守卫里只剩三件事：取 `main()` 的结果 → 原样打印 → 按 code 退出 ⇒ CLI 的字节与退出码逐字节不变 ✓ */
 if (require.main === module) {
-  const cmd = process.argv[2];
-  const tagFile = argOf('tag');
-  if (cmd === 'render') render(process.argv.includes('--dry-run'));
-  else if (cmd === 'check') check();
-  else if (tagFile) checkTag(tagFile);
-  else {
-    console.log('用法：node scripts/dsh-embedded-overrides.js <render [--dry-run]|check> [--tag <patch 文件>] [--home <dsh-home>] [--runtime <运行包>]');
-    process.exit(1);
-  }
+  const r = main(process.argv.slice(2));
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  // 只在失败时显式退出：0 让进程自然退出 —— `process.exit(0)` 在 stdout 是管道时会截断未刷完的输出 ✗
+  if (r.code) process.exit(r.code);
 }
 
-module.exports = { yamlScalar, validate, findEntry, replaceKey, extractPluginsBlock, replacePersonaPrefix, buildPresetBlock, buildPresetBlockBody, expectedOverridesBlock, findBannerBlock, checkTag, applyPresetBlocks, PRESETS, BANNER_BEGIN, BANNER_END, PRESETS_DIR, HOME, PATCH };
+module.exports = { yamlScalar, validate, findEntry, replaceKey, extractPluginsBlock, replacePersonaPrefix, buildPresetBlock, buildPresetBlockBody, expectedOverridesBlock, findBannerBlock, checkTag, applyPresetBlocks, PRESETS, BANNER_BEGIN, BANNER_END, PRESETS_DIR: BOOT_CTX.presetsDir, HOME: BOOT_CTX.home, PATCH: BOOT_CTX.patch, main, makeCtx, USAGE, CliError };

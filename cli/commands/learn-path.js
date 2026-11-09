@@ -109,10 +109,25 @@ function mdInline(s) {
 /** 把一步渲染成节点 `detail`（人读 + 一行机器可读的 `lp-why:`）
  *  ⚠️ 本函数里**一律用真 HTML 标签**（`<strong>` / `<code>`），不写 `**` 也不写反引号 ——
  *  否则星号会原样显示在界面上（S2 判红）；动态文本（`why.text` 等）走 `mdInline()`。 */
-function detailOfStep(step) {
+function detailOfStep(step, where) {
   const w = step.why || {};
   const ev = w.evidence || {};
+  const pos = where || {};
   const li = [];
+  /* 【可入库的文档头（2026-11-06 / PRD 阶段四）】—— 这一段是**给检索用的**：
+   *  ① 位置：第几步 / 共几步 —— 人读与 AI 都先要知道"它在链路里的哪儿"；
+   *  ② 涉及的**节点 id 原文**：本步节点 + 它依赖的前置节点。id 是字面检索唯一稳定的锚
+   *     （标题会改、id 不会），所以这里把 `project/nodeId` 明文写出来，而不是只埋在 whyToken 里。
+   * 刻意不做成块/卡片：块是渲染层的事，文档要能被 `search --full` 按字面命中，detail 最直接。 */
+  if (pos.seq || pos.total) {
+    li.push('<li><strong>链路位置</strong>：第 ' + String(pos.seq || '?') + ' 步（共 '
+      + String(pos.total || '?') + ' 步）｜本书第 ' + String(step.spineIndex + 1) + ' 个单元</li>');
+  }
+  li.push('<li><strong>涉及节点</strong>：<code>' + esc(step.project + '/' + step.nodeId) + '</code>'
+    + (w.prev ? '｜上一步：<code>' + esc(String(w.prev)) + '</code>' : '｜链路第一步')
+    + ((ev.prereqs && ev.prereqs.length)
+      ? '｜依赖的前置：' + ev.prereqs.map(function (p) { return '<code>' + esc(p.from.replace('\u0000', '/')) + '</code>'; }).join('、')
+      : '') + '</li>');
   li.push('<li><strong>排在这的依据</strong>：' + mdInline(w.text || '') + '</li>');
   li.push('<li><strong>依据类型</strong>：' + mdInline(w.kind || '') + '（置信档 ' + mdInline(w.confidence || '') + '）</li>');
   li.push('<li><strong>来自</strong>：' + mdInline(step.project) + ' › ' + mdInline(step.chapter || '（顶层主题）')
@@ -162,17 +177,23 @@ function countWhy(steps) {
 }
 
 /**
- * `learn-path <项目…> [--out <新项目名>] [--order 项目,…] [--limit n] [--title 标题] [--force] [--json] [--dry-run]`
+ * `learn-path <项目…> [--out <新项目名>] [--order 项目,…] [--shape book|affinity] [--limit n] [--title 标题] [--force] [--json] [--dry-run]`
  *
  * `--order` 明说"哪本书先"：它只影响**同分时的优先**（T4 兜底序），**不覆盖**书内章序与显式前置
  * —— 那两条是权威档（设计 §3.7）。名单里的项目不在输入里 ⇒ **响亮拒绝**（不静默忽略）。
+ *
+ * `--shape`（2026-11-06 新增，F-005「一本书接一本」）：
+ *   · `affinity`（缺省，历史口径）：先比"与上一步的术语共现"，再比书序/书内序。真数据实测：
+ *     七本书顶层都叫「全书概览与使用说明」⇒ 共现把七本吸成一串 ⇒ 560 步打成 30 段。
+ *   · `book`：**先书序、再书内骨架**，共现退成读数。产物天然"一段 = 一本书"。
+ *   两种形状都不动 precedence 边（书内骨架 + 显式前置）⇒ 换成 book 不会造环、不会丢边。
  */
 function learnPath(ctx) {
   const books = ctx.args._.filter(function (x) { return typeof x === 'string' && x.trim(); }).map(String);
   if (!books.length) {
     ctx.error('用法: node cli/mm-cli.js learn-path <项目…> [--out <新项目名>] [--order 项目,…] '
-      + '[--limit n] [--title 标题] [--force] [--json] [--dry-run]\n'
-      + '例：node cli/mm-cli.js learn-path book-linux-net book-linux-proc-mem --out 学习链路-2书');
+      + '[--shape book|affinity] [--limit n] [--title 标题] [--force] [--json] [--dry-run]\n'
+      + '例：node cli/mm-cli.js learn-path book-linux-net book-linux-proc-mem --out 学习链路-2书 --shape book');
   }
   const dup = books.filter(function (b, i) { return books.indexOf(b) !== i; });
   if (dup.length) ctx.error('项目重复给了：' + dup.join('、') + '（每个项目只能出现一次）');
@@ -190,6 +211,112 @@ function learnPath(ctx) {
     }
     const dupOrder = order.filter(function (n, i) { return order.indexOf(n) !== i; });
     if (dupOrder.length) ctx.error('--order 里同一个项目给了两次：' + dupOrder.join('、'));
+  }
+
+  // ---- `--shape` ---------------------------------------------------------------------
+  /* 形状只影响"同一步挑谁"（见文件头）：未知取值**响亮拒绝**，不静默退回缺省 —— 静默退回
+   * 等于让人以为拿到了"一本书接一本"，实际还是被打散的那版。 */
+  let shape = 'affinity';
+  if (ctx.args.shape !== undefined) {
+    if (ctx.args.shape === true) ctx.error('--shape 需要一个取值：book 或 affinity');
+    shape = String(ctx.args.shape).trim();
+    if (shape !== 'book' && shape !== 'affinity') {
+      ctx.error('--shape 只认 book 或 affinity（给的是 ' + JSON.stringify(shape) + '）'
+        + '：book = 一本书接一本（先书序、再书内骨架）；affinity = 历史口径（先术语共现）');
+    }
+  }
+
+  // ---- `--propose-seams`（**只提议、不落盘**，2026-11-06 / PRD 阶段二）----------------
+  /* 这条分支**必须先于** `--out` 的闸门：提议不需要产物名，也不该被"产物已存在"挡住。
+   * 契约（写在输出里的 `written:false`）：**一个字节都不写** —— 人点中哪条，由人去写
+   * `links[].caption = '前置：…'`（T2 通道），本命令不替人决定。 */
+  if (ctx.args.proposeSeams) {
+    const files = books.map(function (b) { return projectFileOf(ctx, b); });
+    const missingProp = files.filter(function (f) { return !fs.existsSync(f); });
+    if (missingProp.length) {
+      ctx.error('建议跨书接缝需要读到每本书：这些项目不存在 —— ' + missingProp.join('、'));
+    }
+    const props = books.map(function (name) {
+      return { name: name, data: ctx.store.read(name).data };
+    });
+    /* 给每条候选贴**稳定 id**（c01 / i01 / p01…）：人点的时候说 id，不用贴一长串节点路径。 */
+    const idPrefix = { concept: 'c', 'spec-to-impl': 'i', prereq: 'p' };
+    const withIds = (arr, kind) => (arr || []).map((x, i) => Object.assign({}, x, {
+      id: (idPrefix[kind] || 'x') + String(i + 1).padStart(2, '0')
+    }));
+    const perConcept = ctx.args.perConcept === undefined ? undefined : ctx.intOption('perConcept', { min: 1 });
+    const maxTerms = ctx.args.maxTerms === undefined ? undefined : ctx.intOption('maxTerms', { min: 1 });
+    const proposals = lp.proposeSeams(props, { perConcept: perConcept, maxTerms: maxTerms, order: order });
+    if (!proposals.ok) ctx.error(proposals.message);
+    proposals.seams.concept = withIds(proposals.seams.concept, 'concept');
+    proposals.seams.specToImpl = withIds(proposals.seams.specToImpl, 'spec-to-impl');
+    proposals.seams.prereq = withIds(proposals.seams.prereq, 'prereq');
+    /* ---- `--seams c01,i03`：**只预演**人勾中的那几条要写什么（不写盘；落盘由人执行打印出来的命令）---- */
+    if (ctx.args.seams !== undefined) {
+      if (ctx.args.seams === true) ctx.error('--seams 需要一列候选 id（如 --seams c01,c07,i02）');
+      const want = String(ctx.args.seams).split(',').map((z) => z.trim()).filter(Boolean);
+      const all = [].concat(proposals.seams.concept, proposals.seams.specToImpl, proposals.seams.prereq);
+      const byId = Object.create(null);
+      all.forEach((x) => { byId[x.id] = x; });
+      const unknown = want.filter((z) => !byId[z]);
+      if (unknown.length) {
+        ctx.error('这些候选 id 不存在：' + unknown.join('、')
+          + '（可用 id：' + all.slice(0, 8).map((x) => x.id).join('、') + ' …）');
+      }
+      const picked = want.map((z) => byId[z]);
+      const cmds = picked.map((x) => 'node cli/mm-cli.js link ' + x.to.project + ' ' + x.to.id
+        + ' --to ' + x.from.project + ' --id ' + x.from.id
+        + ' --caption ' + JSON.stringify('前置：' + x.from.topic));
+      if (ctx.args.json) {
+        ctx.outJson({ ok: true, command: 'learn-path', mode: 'seams-plan', written: false,
+          picked: picked.map((x) => ({ id: x.id, kind: x.kind, from: x.from, to: x.to })), commands: cmds });
+        return;
+      }
+      ctx.out('人勾中的 ' + picked.length + ' 条（**只预演，不写盘**）；要落盘就把下面这些命令跑一遍：');
+      cmds.forEach((c, i) => ctx.out('  ' + (i + 1) + '. ' + c));
+      return;
+    }
+
+    if (ctx.args.json) {
+      ctx.outJson({
+        ok: true,
+        command: 'learn-path',
+        mode: proposals.mode,
+        written: proposals.written,              // ← 契约：恒 false
+        books: proposals.books,
+        units: proposals.units,
+        counts: proposals.counts,
+        truncated: proposals.truncated,
+        seams: proposals.seams,
+        note: proposals.note
+      });
+      return;
+    }
+    /* 文本档：先给人看"三类各多少条"，再各给几条样例 —— 人读的是候选，不是全部。 */
+    const c = proposals.counts;
+    ctx.out('跨书接缝**候选**（只提议，不落盘）：' + proposals.units.books + ' 本书 / '
+      + proposals.units.total + ' 个单元');
+    ctx.out('  · 同概念（无向，只是相关工作）: ' + c.concept + ' 条');
+    ctx.out('  · 规范→实现（有向，规范在前）: ' + c.specToImpl + ' 条');
+    ctx.out('  · 前置（有向、权威，只读已有声明）: ' + c.prereq + ' 条'
+      + '（跨书 ' + c.crossBookPrereq + ' 条；书内另有 ' + c.insideBookPrereq + ' 条，由排序消费）');
+    const SHOW = 5;
+    function showList(label, arr) {
+      if (!arr.length) { ctx.out('  ' + label + '：无'); return; }
+      ctx.out('  ' + label + '（前 ' + Math.min(SHOW, arr.length) + ' 条）：');
+      arr.slice(0, SHOW).forEach(function (s) {
+        ctx.out('    · ' + s.from.project + '/' + s.from.id + '  →  ' + s.to.project + '/' + s.to.id
+          + '  ｜ 证据=' + s.evidence.type
+          + (s.evidence.term ? '「' + s.evidence.term + '」df=' + s.evidence.df : '')
+          + (s.directed ? '' : '（无向）'));
+      });
+    }
+    showList('同概念', proposals.seams.concept);
+    showList('规范→实现', proposals.seams.specToImpl);
+    showList('前置', proposals.seams.prereq);
+    ctx.out('要把某条变成真接缝：把目标节点的 links 写成 {project,id,caption:"前置：…"}，'
+      + '再重跑本命令 —— 跨书边数会等于人点中的条数。全量用 --json。');
+    return;
   }
 
   // ---- `--out` / 产物项目名的闸门（**在写盘之前**）------------------------------------
@@ -227,7 +354,7 @@ function learnPath(ctx) {
 
   // ---- 判定与排序（**全部**在 src/learn-path.js）--------------------------------------
   const limit = ctx.args.limit === undefined ? undefined : ctx.intOption('limit', { min: 1 });
-  const report = lp.planPath(projects, { order: order, limit: limit });
+  const report = lp.planPath(projects, { order: order, limit: limit, shape: shape });
   if (!report.ok) ctx.error(report.message);
 
   // ---- 落盘数据（**一次 ctx.write** ⇒ 一次原子写；dry-run 由中央短路）-------------------
@@ -237,12 +364,13 @@ function learnPath(ctx) {
       id: id,
       topic: stepTopicOf(report, s, i),      // 显示名的**唯一**拼装处（含两处去重/脱壳，见函数头）
       expanded: false,                       // 新节点默认折叠（`add` 的同一条口径）
-      detail: detailOfStep(s),
+      detail: detailOfStep(s, { seq: i + 1, total: report.steps.length }),
       links: [{ project: s.project, id: s.nodeId, caption: captionOfStep(s) }]
     };
   });
   const rootDetail = detailOfRoot(report, {
     commandLine: 'learn-path ' + books.join(' ') + (ctx.args.order ? ' --order ' + order.join(',') : '')
+      + (shape === 'affinity' ? '' : ' --shape ' + shape)
       + ' --out ' + out + (limit === undefined ? '' : ' --limit ' + limit)
   });
   const data = {
@@ -288,6 +416,7 @@ function learnPath(ctx) {
       out: out,
       outFile: outFile,
       overwritten: outExists && !!ctx.args.force,
+      shape: shape,                       // 形状档（book = 一本书接一本；affinity = 历史口径）
       books: report.books,
       units: report.units,
       graph: {

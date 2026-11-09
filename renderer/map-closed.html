@@ -16,24 +16,25 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>导图页已关闭 · AI MindMap</title>
+<link rel="stylesheet" href="tokens.css">
 <style>
   html, body { height: 100%; }
   body {
     margin: 0; display: flex; align-items: center; justify-content: center;
     font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
-    background: #f5f6f8; color: #4e5969;
+    background: var(--ground); color: var(--ink-2);
   }
   #box { text-align: center; max-width: 520px; padding: 24px; }
-  h1 { font-size: 18px; font-weight: 600; margin: 0 0 8px; color: #1d2129; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 8px; color: var(--ink); }
   p  { font-size: 13px; line-height: 1.9; margin: 6px 0; }
-  kbd { font-family: Consolas, monospace; background: #eef0f3; border: 1px solid #d5d9e0;
+  kbd { font-family: Consolas, monospace; background: var(--sunken); border: 1px solid var(--border);
         border-radius: 4px; padding: 1px 5px; font-size: 12px; }
   button { margin-top: 14px; padding: 8px 22px; font-size: 13px; cursor: pointer;
-           border: 1px solid #d5d9e0; border-radius: 6px; background: #fff; color: #1664ff; }
-  button:hover:not(:disabled) { border-color: #1664ff; background: #f2f7ff; }
-  button:disabled { color: #86909c; cursor: default; }
-  #err { display: none; margin-top: 12px; color: #d93026; font-size: 12px; }
-  #note { margin-top: 18px; font-size: 12px; color: #86909c; }
+           border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--accent); }
+  button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-bg); }
+  button:disabled { color: var(--ink-3); cursor: default; }
+  #err { display: none; margin-top: 12px; color: var(--danger-ink); font-size: 12px; }
+  #note { margin-top: 18px; font-size: 12px; color: var(--ink-3); }
 </style>
 </head>
 <body>

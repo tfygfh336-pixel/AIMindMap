@@ -18,7 +18,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 import { makeTmp, cleanupAll } from './_tmp-cleanup.js';
@@ -39,6 +38,18 @@ function builtinPluginIds(cloneFrom) {
   const doc = yaml.load(neutralizeJsTag(fs.readFileSync(f, 'utf8')));
   const row = doc.flatMap((d) => (d && d.insert) || []).find((r) => r && String(r.id || '').startsWith('preset-'));
   return row.config.plugins.map((p) => p.id);
+}
+
+/** 内置 preset 里 `persona` 插件**除 prefix 之外**的配置（换运行包会变：0.1.7 有 suffix，0.2.1 没有）。
+ *  期望值一律从这里**现读**，不写死 —— 写死就是在测试里存第二份运行包事实（下次升级必红）。 */
+function builtinPersonaExtras(cloneFrom) {
+  const f = path.join(RUNTIME, 'app', 'node_modules', '@deepseek-ai', 'dsh-web-app', 'presets', cloneFrom + '.patch.yml');
+  const doc = yaml.load(neutralizeJsTag(fs.readFileSync(f, 'utf8')));
+  const row = doc.flatMap((d) => (d && d.insert) || []).find((r) => r && String(r.id || '').startsWith('preset-'));
+  const persona = row.config.plugins.filter((p) => p.id === 'persona')[0];
+  const out = Object.assign({}, persona.config);
+  delete out.prefix;
+  return out;
 }
 
 let home = null;
@@ -73,18 +84,22 @@ const writeOverrides = (obj) => fs.writeFileSync(path.join(home, '.embedded-over
 const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 const readPatch = () => fs.readFileSync(patch, 'utf8');
 
-/** 跑脚本；返回 { status, out } —— **不抛异常**（非 0 退出本身是被断言的观测值 ✓） */
+/** 跑脚本；返回 { status, out } —— **不抛异常**（非 0 退出本身是被断言的观测值 ✓）
+ *  2026-10-30 进程内化：原来是 `spawnSync(process.execPath, [SCRIPT, ...args, '--home', home])`，
+ *  每个用例一次 node 冷启动（实测 523 ms/次，真活儿仅 ~90 ms；全量并行下值 1–2 s）。
+ *  现在走脚本的**进程内入口** `ov.main(argv)` ⇒ 与从前同一个 `{ status, out }` 契约，
+ *  断言仍然只认「退出码 + 报文文本」（没有换成"返回值形状" ✓）；
+ *  `out` 口径也不变：stdout 在前、stderr 在后，两段各自原样带换行 ✓ */
 function run(...args) {
-  const r = spawnSync(process.execPath, [SCRIPT, ...args, '--home', home], { encoding: 'utf8' });
-  if (r.error) throw new Error('spawn 本身失败（脚本没跑起来）：' + r.error.message);
-  return { status: r.status, out: (r.stdout || '') + (r.stderr || '') };
+  const r = ov.main([...args, '--home', home]);
+  if (typeof r.code !== 'number') throw new Error('main() 没返回退出码（进程内化改造坏了）：' + JSON.stringify(r));
+  return { status: r.code, out: r.out };
 }
 
-/* ⚠️ 本文件里的用例会 **spawn 一个 node 子进程**（渲染器要读运行包里的 preset 文件），
- * 实测单个用例 1.9–5.1 s —— 从前这越过 vitest 的 5000 ms 默认就偶发超时 ✗
- * （实测抓到过一次 `5087 ms` 的失败：**结论对、根因是超时**，不是逻辑错 ✓ 之前两次"抓不到名字的偶发"同因）。
- * 本文件**不再自写一份超时**：全工程的超时口径只有一处 —— `vitest.config.mjs`
- * （它按"套件里最贵的用例"定；本文件最慢用例负载下实测 3342 ms，与同一次全量运行里的读数同源）。
+/* ⚠️ 本文件里的用例**不再 spawn 子进程**（2026-10-30 进程内化）：从前每次 `spawnSync(node, [SCRIPT…])`
+ * 都是一次 node 冷启动，全量并行时值 1–2 s ⇒ 该文件占 G3 的 54.2 s，而单跑只要 15.1 s（3.6× 争抢放大）。
+ * 现在统一走 `run()` → 脚本的 `main(argv)`；判据仍是"退出码 + 报文文本" ✓
+ * 本文件**仍然不自写超时**：全工程的超时口径只有一处 —— `vitest.config.mjs`（按"套件里最贵的用例"定）。
  * 性能由链上的 `npm run verify` 预算管（那才是该管速度的地方），单测只管"对不对" ✓ */
 
 beforeEach(() => {
@@ -239,13 +254,20 @@ describe('preset 生成：清单必须与运行包自带的逐行对齐（不手
     expect(row.config.plugins.length).toBeGreaterThan(15);   // "能干活"的 agent 不会只有几条
   });
 
-  it('人设进了 persona.prefix（不是空壳），且保留宿主的 {{cwd}} 占位符', () => {
+  /* 【2026-11-05 升级 0.2.1-rc.5】原来这条断言是 `persona.config.suffix` 里含 `{{cwd}}`
+   * —— 那是 **0.1.7-rc.2 的事**：上游在 0.2.x 把 persona 的 `suffix: Your working directory is {{cwd}}.`
+   * 删掉了（diff 见 `docs/DSH-EMBEDDED.md` 的升级条目）。
+   * ⚠️ 硬编码成"期望没有 suffix"同样是第二份真值（下次上游加回来又红一次）⇒ 现在**从运行包现读**
+   * 内置 persona 的配置，期望值 = 「内置那份逐键（除 prefix）+ 我们的 prefix」。
+   * 于是这条判据守的东西**不随运行包版本漂**：它守的是"我们只改 prefix，别的键一个都不动"。 */
+  it('人设进了 persona.prefix（不是空壳），且**只改 prefix**：内置 preset 在 persona 上的其它键（旧版有 suffix）原样保留', () => {
     const doc = yaml.load(neutralizeJsTag(ov.buildPresetBlock('aimindmap', { cloneFrom: 'standard' }).join('\n')));
     const persona = doc[0].insert[0].config.plugins.find((p) => p.id === 'persona');
     expect(persona.name).toBe('@deepseek-ai/dsh-persona');
     expect(persona.config.prefix).toBe(ov.PRESETS.aimindmap.persona);
     expect(persona.config.prefix.length).toBeGreaterThan(80);
-    expect(persona.config.suffix).toContain('{{cwd}}');
+    const want = Object.assign({}, builtinPersonaExtras('standard'), { prefix: ov.PRESETS.aimindmap.persona });
+    expect(persona.config).toEqual(want);
   });
 
   it('幂等：applyPresetBlocks 连应用两次只留一个块，且在文件末尾', () => {
@@ -366,5 +388,18 @@ describe('require 守卫：脚本可被单测加载而不执行 CLI', () => {
     expect(typeof ov.applyPresetBlocks).toBe('function');
     expect(Object.keys(ov.PRESETS)).toContain('aimindmap');
     expect(ov.BANNER_BEGIN).toContain('生成物');
+    /* ── 以上四条是原判据（一字未改）；以下是 2026-10-30 进程内化时**加强**的两条 ──
+     * ① 脚本有**进程内入口** `main(argv) ⇒ { code, out }`（退出码是返回值，不是 process.exit 的副作用）；
+     * ② 真调一次：结果全在返回值里，**一个字节都不许落到真正的 stdout**（"打印"只属于 CLI 分支）✓ */
+    expect(typeof ov.main).toBe('function');
+    const saved = [];
+    const realWrite = process.stdout.write;
+    process.stdout.write = function patched(chunk) { saved.push(String(chunk)); return true; };
+    let r;
+    try { r = ov.main([]); }               // 无参数 ⇒ 用法 + 退出码 1（与 CLI 分支同一语义）
+    finally { process.stdout.write = realWrite; }
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('用法：node scripts/dsh-embedded-overrides.js');
+    expect(saved).toEqual([]);             // 不写真正的 stdout ⇒ 进程内调用与 CLI 分支彻底分开
   });
 });

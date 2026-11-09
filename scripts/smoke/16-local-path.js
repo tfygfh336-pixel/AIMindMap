@@ -22,6 +22,10 @@
  *      `click ⇒ 主进程收到 +428ms`，同一次唤醒后第二次为 0ms），而文件监听还会在我们上报之后
  *      36ms 用一句灰色提示把状态栏盖掉 ⇒ 那种判据**既能假红也能假绿**。
  *      现在一律**按写入取**（见下面 `REC_ARM` / `clickAndWait` 那段），判"留在屏幕上的最后一句"。
+ *   ⑪ ★**出口账也不是"一次写完"的**：`main.js` 先 push 一条空 `exec`，再把 plan 四样补上，
+ *      **最后**才写 `exec`（`:3557 / :3596-3604 / :3625`）。本域「在资源管理器里打开」与
+ *      「①打开 与左键同一条实现」两条曾"页面 sleep 260/300ms 后回来取最后一条" ⇒ 满载下读到
+ *      `exec:''` 的中间态。现在一律 `waitLedger()` 按条件等（有上限、超时照旧判红）。
  *
  * ⚠️ headless 下**绝不真的开窗/弹系统对话框**（主进程带 isSmoke 守卫）—— 否则每跑一次
  *    verify 都会在跑验证的机器上弹出文件管理器。而"到底执行了哪个动作"由
@@ -86,6 +90,29 @@ function revealSpy(ctx) {
   return { calls: calls };
 }
 function resetImpl(ctx) { if (ctx.openImpl) ctx.openImpl.reset(); }
+
+/* ================= 「出口账落定」的**唯一**等待方式（本域剩余两处"读早了"的修法） =================
+ * 为什么不能"页面 sleep 一下、回来就取账"（本域四条断言曾这么写，两条已修、另两条在 2026-10-31 跟上）：
+ *   · 一次点击要走 `页面 → IPC → 主进程 execOpenPlan → 回渲染层`，实测不可见探针窗的首次 IPC
+ *     **+428ms**（见文件头 ⑩ 段）；页面 `setTimeout(300)` 就 return ⇒ 主进程那边可能**还没开始**；
+ *   · 更要紧的是**账里那条记录不是一次写完的**：`main.js:3557` 先 push 一条（`exec:''`），
+ *     `:3596-3604` 补 plan 四样，`:3625` 才 `openLed.exec = r.exec` —— `exec` 是**最后一个**写的字段。
+ *     ⇒ 读到"账里多了一条"而 `exec === ''` 是**中间态**，判据当场假红（与域 16 第五条"打开方式"同一坑）。
+ * ⇒ 只按**条件**等：等到第 n 条存在**且**它的 `exec` 非空（有上限，超时照旧**判红**、不静默）。
+ * ⚠️ 只读 `ctx.openFileLog()`，不新开 IPC、不改产品代码。 */
+async function waitLedger(ctx, n, timeoutMs) {
+  const cap = timeoutMs || 6000;
+  const t0 = Date.now();
+  let led = [];
+  for (;;) {
+    led = ctx.openFileLog() || [];
+    if (led.length >= n && String(led[n - 1].exec || '') !== '') {
+      return { ok: true, ms: Date.now() - t0, led: led };
+    }
+    if (Date.now() - t0 > cap) return { ok: false, ms: Date.now() - t0, led: led };
+    await sleep(50);
+  }
+}
 
 /* ================= 「状态栏写入」录音机（本域判失败上报的**唯一**取数方式） =================
  * 为什么不能用"点完 sleep 300ms 读一次 `#status-text`"（本域曾这么写，两条断言因此假红）：
@@ -712,7 +739,8 @@ const assertions = [
             if (items[i].textContent === '在文件资源管理器中打开') { hit = items[i]; break; }
           }
           if (hit) hit.click();
-          await new Promise(function (res) { setTimeout(res, 260); });
+          /* ⚠️ 这里**不许**再 sleep 等"主进程大概办完了"：账的落定由主进程侧 \`waitLedger()\` 按
+           * 条件等（\`exec\` 是最后写的字段）。页面这一跳只负责**发出点击**。 */
           n.data.localPath = window.__lpBackup;
           app.closeAllFloatDetail();
           return { ok: true, clicked: !!hit };
@@ -722,17 +750,19 @@ const assertions = [
       try {
         ctx.openFileLogClear();
         const f = await clickRevealWith(projFile);
-        const ledF = ctx.openFileLog();
-        const fileLed = ledF[ledF.length - 1] || {};
-        const fileOk = f.clicked === true && reveal.calls.length === 1 && reveal.calls[0] === projFile
+        /* 按**条件**等这一跳落定（不按固定 sleep 等，见 `waitLedger` 的头注释）。
+         * 判据一个字没改，改的只是"什么时候取账"。 */
+        const wf = await waitLedger(ctx, 1);
+        const fileLed = wf.led[0] || {};
+        const fileOk = wf.ok === true && f.clicked === true && reveal.calls.length === 1 && reveal.calls[0] === projFile
           && openSpy.calls.length === 0
           && fileLed.showItemInFolder === true && fileLed.openPath === false
           && fileLed.via === 'reveal' && fileLed.isDir === false;
 
         const d = await clickRevealWith(dir);
-        const ledD = ctx.openFileLog();
-        const dirLed = ledD[ledD.length - 1] || {};
-        const dirOk = d.clicked === true && openSpy.calls.length === 1 && openSpy.calls[0] === dir
+        const wd = await waitLedger(ctx, 2);
+        const dirLed = wd.led[1] || {};
+        const dirOk = wd.ok === true && d.clicked === true && openSpy.calls.length === 1 && openSpy.calls[0] === dir
           && reveal.calls.length === 1                       // 目录**不许**再加一次"定位"
           && dirLed.openPath === true && dirLed.showItemInFolder === false
           && dirLed.via === 'openPath' && dirLed.isDir === true;
@@ -745,6 +775,8 @@ const assertions = [
             + ' ｜ 目录：openPath 调用 ' + openSpy.calls.length + ' 次（参数='
             + JSON.stringify(String(openSpy.calls[0] || '').slice(-24)) + '）· 账 via=' + JSON.stringify(dirLed.via)
             + '（openPath=' + dirLed.openPath + ' showItemInFolder=' + dirLed.showItemInFolder + '）⇒ ' + dirOk
+            + ' · 按条件等账 文件=' + (wf.ok ? '落定(' + wf.ms + 'ms)' : '超时未落定 ✗')
+            + ' 目录=' + (wd.ok ? '落定(' + wd.ms + 'ms)' : '超时未落定 ✗')
             + '｜"文件也去 openPath"就是拿"打开文件"冒充"定位它" ✗'
         };
       } finally { resetImpl(ctx); }
@@ -768,11 +800,12 @@ const assertions = [
           app.closeAllFloatDetail(); app.showDetail(n);
           var el = document.querySelector('.fd-localpath-link');
           if (el) el.click();
-          await new Promise(function (res) { setTimeout(res, 300); });
+          /* 账的落定交给主进程侧 waitLedger()（不在这里 sleep 猜时长 —— 见该函数头注释） */
           n.data.localPath = window.__lpBackup;
           app.closeAllFloatDetail();
         })()`);
-        const a = (ctx.openFileLog() || []).slice(-1)[0] || {};
+        const wa = await waitLedger(ctx, 1);
+        const a = wa.led[0] || {};
         // 乙：右键 → 「打开」
         ctx.openFileLogClear();
         await ctx.exec(`(async () => {
@@ -791,19 +824,22 @@ const assertions = [
           var hit = null;
           for (var i = 0; i < items.length; i++) if (items[i].textContent === '打开') { hit = items[i]; break; }
           if (hit) hit.click();
-          await new Promise(function (res) { setTimeout(res, 300); });
+          /* 同上：不 sleep，等账由主进程侧按条件等 */
           n.data.localPath = window.__lpBackup;
           app.closeAllFloatDetail();
         })()`);
-        const b = (ctx.openFileLog() || []).slice(-1)[0] || {};
+        const wb = await waitLedger(ctx, 1);
+        const b = wb.led[0] || {};
         const keys = ['abs', 'kind', 'openMode', 'via', 'openPath', 'showItemInFolder', 'isDir', 'exec'];
         const same = keys.every((k) => a[k] === b[k]);
         return {
-          ok: spy.calls.length === 2 && spy.calls[0] === spy.calls[1] && same
+          ok: wa.ok === true && wb.ok === true && spy.calls.length === 2 && spy.calls[0] === spy.calls[1] && same
             && a.via === 'openPath' && b.via === 'openPath',
           text: '左键: ' + JSON.stringify({ mode: a.openMode, via: a.via, exec: a.exec })
             + ' ｜ 右键①: ' + JSON.stringify({ mode: b.openMode, via: b.via, exec: b.exec })
             + ' · 同一路径被同一执行器接了 ' + spy.calls.length + ' 次 · 逐字段相同=' + same
+            + ' · 按条件等账 左键=' + (wa.ok ? '落定(' + wa.ms + 'ms)' : '超时未落定 ✗')
+            + ' 右键=' + (wb.ok ? '落定(' + wb.ms + 'ms)' : '超时未落定 ✗')
             + (same ? '' : '｜⚠️ 两处不是同一条实现（同一件事有两份 ✗）')
         };
       } finally { resetImpl(ctx); }

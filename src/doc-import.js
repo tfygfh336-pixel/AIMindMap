@@ -570,7 +570,9 @@ function docToOutline(filePath, opts) {
    *   没有扩展名/扩展名说谎的文件仍走下面的"读进来嗅探"那条老路（`detectFormat` 认 `%PDF-`）。 */
   if (!o.buf && String(path.extname(String(filePath || ''))).toLowerCase() === '.pdf') {
     const rp = pdfOutlineViaHelper(filePath);
-    return finishOutline('pdf', normalizeOutline(rp.md), rp.pages, { source: rp.pdfSource, notes: rp.notes });
+    /* `pdfParsed` 带出去：让导入侧能复用同一份 helper 结果算覆盖率（不重读一遍 PDF） */
+    return finishOutline('pdf', normalizeOutline(rp.md), rp.pages,
+      { source: rp.pdfSource, notes: rp.notes, pdfParsed: rp.pdfParsed });
   }
   // 体量闸门（见 ⓪′）：在**读之前**判大小 ⇒ 几百 MB 的文件不会被整份读进内存。
   // 被喂了 `opts.buf` 时同样判（调用方可能已经读完了，但那也不能让它继续往下走）。
@@ -695,8 +697,46 @@ function pdfOutlineViaHelper(filePath) {
       + (out || errText || '（子进程没有任何输出）').slice(0, 200));
   }
   if (!parsed.ok) throw new Error(parsed.error || '读 PDF 失败（未说明原因）');
-  return { md: parsed.md, pages: parsed.pages, pdfSource: parsed.source === 'text' ? 'text' : 'outline', notes: parsed.notes || [] };
+  /* `pdfParsed` 是**只加字段**：把 helper 的整份结果带出去，让调用方（导入预览 / 覆盖率体检）能复用
+   * 同一份数字判"切得够不够"，不必重新读一遍 PDF。既有键一个都没动。 */
+  return { md: parsed.md, pages: parsed.pages, pdfSource: parsed.source === 'text' ? 'text' : 'outline',
+    notes: parsed.notes || [], pdfParsed: parsed };
 }
+
+/** **原样**读一次 PDF 解析结果（`pdf-info` 要 `stats` / `toc` / `notes`，上面那个包装把它们丢了）。
+ *
+ *  为什么做成一进一出两个函数、而不是让 `pdf-info` 自己再 spawn 一遍：
+ *    `spawnSync` 那段里藏着两处**功能修复**（`ELECTRON_RUN_AS_NODE`、超时/超限的**辨别**）——
+ *    第二份实现必然只抄到其中一半，然后表现为"打包后 pdf-info 一直不返回，而 import-project 正常"。
+ *    所以：**只留一个 spawn 点**，上面那个包装与本函数共用它。
+ *  @returns {object} helper 的完整 JSON（`ok` 已判过；失败一律抛错，不返回半份） */
+function pdfParseViaHelper(filePath) {
+  const helper = path.join(__dirname, '..', 'scripts', 'pdf-outline-helper.mjs');
+  const r = childProcess.spawnSync(process.execPath, [helper, filePath],
+    { encoding: 'utf8', maxBuffer: MAX_OUTLINE_BUF_MB * 1024 * 1024, timeout: PDF_HELPER_TIMEOUT_MS,
+      env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1' }) });
+  const out = String(r.stdout || '').trim();
+  const errText = String((r.error && r.error.message) || '') + ' ' + String(r.stderr || '').trim();
+  if ((r.error && r.error.code === 'ETIMEDOUT') || /ETIMEDOUT/.test(errText)) {
+    throw new Error('读 PDF 的子进程**超时**了：' + Math.round(PDF_HELPER_TIMEOUT_MS / 1000) + ' 秒内没有返回结果，已被强制结束。'
+      + '这不是"这份 PDF 坏了"的判据（它只是没跑完），所以别急着重试或换文件。出路（三选一）：'
+      + '① 先用其它工具把这份 PDF 拆成几册再逐册读；② 只要书签：用别的 PDF 工具导出书签为 .md/.txt；'
+      + '③ 只想读其中几页：把需要的那几页另存为一个新 PDF 再读。');
+  }
+  let parsed = null;
+  try { parsed = JSON.parse(out.split('\n').pop()); } catch (e) { parsed = null; }
+  if (!parsed) {
+    if ((r.error && r.error.code === 'ENOBUFS') || /maxBuffer/i.test(errText)) {
+      throw new Error('这份 PDF 的提纲文本超过了读取上限（子进程输出上限 ' + MAX_OUTLINE_BUF_MB + ' MB），所以**没有拿到结果**'
+        + '（这不是"PDF 坏了"）。出路：先拆成几册，或只导出书签。');
+    }
+    const how = r.signal ? ('被信号 ' + r.signal + ' 结束') : ('exit=' + r.status);
+    throw new Error('读 PDF 的子进程没有给出结果（' + how + '）：' + (out || errText || '（子进程没有任何输出）').slice(0, 200));
+  }
+  if (!parsed.ok) throw new Error(parsed.error || '读 PDF 失败（未说明原因）');
+  return parsed;
+}
+
 /* ================= ⓪‴ 整库导入（`import-dir`）：目录 → 一棵容器树 =================
  * 目标：把**文件夹结构**镜像成一个项目 —— **每一级子目录 = 一个容器节点**，每个文件 = 该容器下的一个子树。
  * 三条取舍（都写在这里，改的人不必去翻提交信息）：
@@ -1372,12 +1412,15 @@ function buildDirImportTree(scan, opts) {
        * **文件节点自己的 detail**（HTML 用 `convert.markdownToHtml` 转 —— 与 `markdownToTree` 内部**同一个**转换，
        * 不另写解析 ✓）。真的什么都没有（0 字节/纯空白）才计成"空文件"跳过。 */
       if (!fileNode.children.length) {
-        const html = convert.markdownToHtml(md);
-        if (!html) {
+        /* 【F-025】`sub.preamble` 是**整份正文**（无标题时）的同一份转换结果，但前导区的资源引用
+         * 已在校树时被摘出到 `sub.preambleRefs`（否则 detail 里会留一条 `src` 指向**源目录相对路径**
+         * 的 `<img>`，而项目里没有那个文件 ⇒ 裂图）。有 `preamble` 就用它，没有才退回老口径。 */
+        const html = sub.preamble || convert.markdownToHtml(md);
+        if (!html && !(sub.preambleRefs || []).length) {
           built.skipped.push({ rel: f.rel, reason: 'empty-file', label: SKIP_SHORT['empty-file'], message: null });
           return;
         }
-        fileNode.detail = html;
+        if (html) fileNode.detail = html;
       } else if (sub.preamble) {
         /* 【W14】有标题时，**第一个标题之前**的正文同样不许丢：落到**文件节点自己的 detail** ——
          * 与上面"无标题"那条**同一个落点规则**（都是"这个文件在这棵树里的代表节点"）✓
@@ -1385,6 +1428,17 @@ function buildDirImportTree(scan, opts) {
         fileNode.detail = sub.preamble;
         built.preambles += 1;
       }
+      /* 【F-025】前导区里认出来的资源引用 → 挂到**这个文件节点**上。
+       * 为什么挂它：文件节点**已经在 `built.refTargets` 里**（下面那行 push）⇒ 现有的
+       * `resolveDirImportRefs` 会照常**复制 / 改名 / 计入报告**，一条都不用新写 ✓
+       * 为什么只在整库这条路上挂：单文件两条命令的落点是"父/根节点"，那里的接管点在命令层
+       * （`cli/commands/project.js`），不在本文件。
+       * ⚠️ 与"标题之后的引用"不重叠：那些由 `markdownToTree` 直接挂到所属标题节点，
+       *    `preambleRefs` 只含第一个标题**之前**的，所以同一张图不会被复制两份。 */
+      (sub.preambleRefs || []).forEach((r) => {
+        if (r.kind === 'image') (fileNode.images = fileNode.images || []).push({ file: r.file, caption: r.caption });
+        else (fileNode.files = fileNode.files || []).push({ file: r.file, caption: r.caption });
+      });
       built.nodes += 1 + (sub.addedCount || 0);
       built.files++;
       built.entries.push({
@@ -3097,6 +3151,8 @@ return {
   MAX_OUTLINE_BUF_MB,
   // 子进程时间预算（⓪″b）：第三个维度，导出同上（判据要能核对"调用点用的就是这一份"）
   PDF_HELPER_TIMEOUT_MS,
+  // 【tmw4la2zp】PDF 解析的**原样**结果（`pdf-info` 要 stats/toc/notes）—— spawn 点仍然只有一处
+  pdfParseViaHelper,
   normalizeOutline, outlineSha256, sourceRef, makeOrigin, originMatches, describeOrigin,
   // ⓪⁵ 绑定工作区文件夹（R4）：盯哪些文件 / 比 / 建计划 / 套 / 快照（**转换一律走上一条链**，本段不解析格式）
   BINDING_STATE_VERSION, BINDING_STATE_FILE, BINDING_EXT_DEFAULT, BINDING_IGNORE_DEFAULTS,

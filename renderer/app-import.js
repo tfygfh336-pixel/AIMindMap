@@ -107,6 +107,22 @@
     });
   }
 
+  /** 【F-002】拖进来的是**目录** ⇒ 接进既有那条"选 → 预览 → 确认 → 落盘"的流（唯一实现 `importIntoMap`）。
+   *   · **有真实路径** ⇒ 跳过选择器，直接算预览：主进程在**演练副本**上跑 `import-dir --dry-run`
+   *     ⇒ 报告出来了、**用户的盘一个字节都没动**；人点「确认导入」才真落盘（`importConfirm`）。
+   *   · **拿不到真实路径**（冒烟桩喂的假 `File`、或 `pathForFile` 不可用）⇒ 退回 `sayDirectory`：
+   *     如实说清"这是目录"并指向菜单入口 —— **不假装已经导了**。
+   *  ⚠️ 在 `drop` 监听里**同步发起**（判据 `dirItem` 必须同步取，见 `itemIsDirectory` 的注释）；
+   *     这句 `hint` 也是同步的 ⇒ 事件返回时状态栏已经有话说。 */
+  function startDirImport(dirPath, name) {
+    const p = String(dirPath || '');
+    if (!p) { sayDirectory(''); return; }
+    hint('拖进来的是**目录**「' + (name || impNameOf(p)) + '」⇒ 正在算导入预览（此刻盘上一个字节都没动）');
+    if (!MM.importIntoMap) { sayDirectory(p); return; }
+    Promise.resolve(MM.importIntoMap({ kind: 'dir', dir: p, from: 'drop' }))
+      .catch((err) => hint('算导入预览失败：' + ((err && err.message) || err), 'err'));
+  }
+
   async function handleFiles(files, opts) {
     const list = Array.prototype.slice.call(files || []);
     if (!list.length) return;
@@ -122,10 +138,12 @@
     if (opts && opts.dirItem) {
       const di = (typeof opts.dirIndex === 'number' && opts.dirIndex >= 0) ? opts.dirIndex : 0;
       const df = list[di] || f;
-      sayDirectory((api && api.pathForFile) ? String(api.pathForFile(df) || '') : '');
+      const dp = (api && api.pathForFile) ? String(api.pathForFile(df) || '') : '';
+      /* 【F-002】拖目录 = **进同一条导入流**（不再是"只说一句话"）。拿不到路径才退回原来说法。 */
+      startDirImport(dp, df.name || name);
       return;
     }
-    if ((await pathKindOf(api, p0)) === 'dir') { sayDirectory(p0); return; }
+    if ((await pathKindOf(api, p0)) === 'dir') { startDirImport(p0, name); return; }
 
     /* ② 以下原样不动 */
     const ext = extOf(name);
@@ -500,8 +518,14 @@
       ? ('　（导到：' + project + ' → 节点「' + par.topic + '」下）')
       : '　（整库镜像成一个新项目）';
     let pick = null;
-    try { pick = await api.importPick(kind, { where: where }); }
-    catch (err) { pick = { ok: false, error: (err && err.message) || String(err) }; }
+    /* 【F-002】拖进来的目录：路径**已经拿到了**（`plan.dir`）⇒ 跳过选择器，直接进同一条预览流。
+     * 其余四步（算预览 / 确认 / 落盘 / 播报）一个字节都不另写 —— 与菜单、命令面板那四条入口同源。 */
+    if (kind === 'dir' && plan && String(plan.dir || '')) {
+      pick = { ok: true, paths: [String(plan.dir)], stub: false };
+    } else {
+      try { pick = await api.importPick(kind, { where: where }); }
+      catch (err) { pick = { ok: false, error: (err && err.message) || String(err) }; }
+    }
     if (!pick || !pick.ok) {
       if (pick && pick.canceled) { hint('已取消：没有选' + (kind === 'dir' ? '目录' : '文件')); return { ok: false, canceled: true }; }
       const e = (pick && pick.error) || '选择失败';

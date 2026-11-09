@@ -550,6 +550,11 @@
 
     const polylines = new Map();
     const curves = new Map();          // edgeId → { p0, c1, c2, p3, samples }（曲线边的控制点：判据可复算）
+    /** `route:'straight'` 的边 id。它们**不许被 lane/repair/正交性保险改动**：
+     *  语义就是"两点一条线段"（`C-F3-04`）。旧实现让它们进了正交性保险，斜段被就地拆成 L 形，
+     *  而 `result.edges[].route` 仍写 `straight` ⇒ 数据/画法/标记三处不一致
+     *  （`docs/DIAGRAM-MODES.md` §2.3 的「端到端不一致」块）。修法选①：布线档里 straight 就保持直线。 */
+    const straights = new Set();
     let costSum = { length: 0, bends: 0, crossings: 0, hugs: 0 };
 
     edges.forEach((e) => {
@@ -573,6 +578,7 @@
       if (e.route === 'straight') {
         const pts = [[from.x, from.y], [to.x, to.y]];
         polylines.set(e.id, pts);
+        straights.add(e.id);
         result.edges[e.id] = { route: 'straight', fromPort: from.side, toPort: to.side, points: pts };
         return;
       }
@@ -765,6 +771,8 @@
           if (segs[i].edgeId === segs[j].edgeId) continue;
           // 曲线段**不许被平移**：平移一个采样点会把 `C` 命令的几何改坏（控制点才是曲线的真身）
           if (curves.has(segs[i].edgeId) || curves.has(segs[j].edgeId)) continue;
+          // 直连边（`route:'straight'`）也不许被平移：它的语义就是"两点一条线段"
+          if (straights.has(segs[i].edgeId) || straights.has(segs[j].edgeId)) continue;
           const a = segs[i].seg;
           const b = segs[j].seg;
           const ha = isHorizontal(a);
@@ -832,6 +840,7 @@
     let skewFixed = 0;
     edges.forEach((e) => {
       if (curves.has(e.id)) return;                  // 曲线的采样段**本来就是斜的**（拆它就不是曲线了）
+      if (straights.has(e.id)) return;               // 直连边本来就是一条斜线/线段（拆它就违背 `straight` 语义）
       const pts = polylines.get(e.id);
       if (!pts || pts.length < 2) return;
       const out = [pts[0]];

@@ -49,7 +49,7 @@
    *  这里再导出一次只是为了让本模块**零依赖**（不 require control.js ⇒ 也就不会被那条
    *  "CLI 闭包里不许有异步 API" 的扫描牵连到别的文件）。两处一致性由 `tests/control-point.test.js`
    *  的 A3/F4 组机械核对（值必须逐字相同）。 */
-  const POINT_MODES = Object.freeze(['note', 'related']);
+  const POINT_MODES = Object.freeze(['note', 'related', 'highlight']);
 
   /**
    * 把一条 `point` 命令规划成"在渲染层跑的那段 JS"（纯函数、无 IO ⇒ 可单测，`vm` 里能真跑）。
@@ -66,7 +66,14 @@
     const project = String(c.project == null ? '' : c.project);
     const node = String(c.node == null ? '' : c.node);
     if (!project) return { ok: false, reason: '这条 cmd 必须带 project（视图动作只作用于界面当前打开的那个项目）' };
-    if (!node) return { ok: false, reason: '这条 cmd 必须带 node（要指给你看的那篇笔记的节点 id）' };
+    /* 【F-018】highlight 收的是**一组 id**（不是单个 node）：它要的是"就这几个节点"。
+     * 其余两档仍是单节点动作 ⇒ 各自的必填项分开判，别用一个 node 字段硬套两件事。 */
+    const ids = Array.isArray(c.ids) ? c.ids.map((x) => String(x)).filter((x) => x) : [];
+    if (mode === 'highlight') {
+      if (!ids.length) return { ok: false, reason: 'highlight 必须带 ids（要高亮的那组节点 id，逗号分隔）' };
+    } else if (!node) {
+      return { ok: false, reason: '这条 cmd 必须带 node（要指给你看的那篇笔记的节点 id）' };
+    }
     // 三个取值全部在这里**串行化一次**（下面那段 JS 里只出现这三个已转义的常量）
     const P = JSON.stringify(project);
     const N = JSON.stringify(node);
@@ -82,6 +89,12 @@
       '    if (!cur) return { ok: false, reason: "界面还没有打开任何项目" };',
       '    if (cur !== ' + P + ') return { ok: false, reason: "界面当前打开的是「" + cur + "」，不是「" + ' + P
         + ' + "」——这条命令不改项目（切项目会丢界面上的未保存编辑）：请在界面上切到它，或人手动点" };',
+      '    if (' + M + ' === "highlight") {',
+      '      if (!MM.highlightNodeIds) return { ok: false, reason: "这个界面版本没有 highlightNodeIds（F-018 未落地：renderer/highlight.js 没加载）" };',
+      '      var hr = MM.highlightNodeIds(' + JSON.stringify(ids) + ');',
+      '      return { ok: true, mode: "highlight", project: cur, ids: ' + JSON.stringify(ids) + ',',
+      '        highlighted: hr.hit || 0, dimmed: hr.dim || 0, total: hr.total || 0, unknown: hr.unknown || [] };',
+      '    }',
       '    var jm = st.jm;',
       '    var ad = MM.adapter;',
       '    var target = (ad && ad.getNode) ? ad.getNode(jm, ' + N + ') : null;',
@@ -110,7 +123,7 @@
       '  }',
       '})()'
     ].join('\n');
-    return { ok: true, mode: mode, project: project, node: node, js: js };
+    return { ok: true, mode: mode, project: project, node: node, ids: ids, js: js };
   }
 
   return { POINT_MODES, planPointAction };

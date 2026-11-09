@@ -696,3 +696,198 @@ describe('LP · 显示名（书名单层脱壳 / 章节点不重复，各带反�
     expect(outData.data.children.some((k) => /<strong>[^<]+<\/strong>/.test(k.detail))).toBe(true);
   });
 });
+
+/* ==========================================================================
+ * H. 形状（`--shape book`）= F-005「一本书接一本」
+ * ------------------------------------------------------------
+ * 为什么单列：缺省口径（`affinity`）先比"与上一步的术语共现"，而七本书顶层全是
+ * 「全书概览与使用说明」这类模板句 ⇒ 共现把它们吸成一串，560 步被打散成 30 段（真数据实测）。
+ * `book` 档把"先书序、再书内骨架"摆在共现**之前**，产物天然"一段 = 一本书"。
+ * 这里钉三条：① 段 = 书且段内 chapter-order；② 缺省形状一个字节都不变；③ 瞎写的取值响亮拒绝。
+ * ======================================================================== */
+describe('LP · 形状 shape=book（一本书接一本）', () => {
+  /** 把 steps 压成"书名连续段"读数（段 = 同一个 project 的连续步） */
+  function segmentsOf(steps) {
+    const segs = [];
+    (steps || []).forEach((s) => {
+      const last = segs[segs.length - 1];
+      if (last && last.project === s.project) last.n += 1;
+      else segs.push({ project: s.project, n: 1 });
+    });
+    return segs;
+  }
+
+  it('纯逻辑：7 步聚成 2 段（各自一本书），段首 mechanical、段内 chapter-order', () => {
+    const r = lp.planPath(fixtureBooks(), { shape: 'book' });
+    expect(r.ok).toBe(true);
+    expect(r.shape).toBe('book');
+    expect(segmentsOf(r.steps)).toEqual([{ project: 'lp-a', n: 4 }, { project: 'lp-b', n: 3 }]);
+    expect(r.steps[0].why.kind).toBe('mechanical');                      // 第一本书的第一步：无更强依据
+    expect(r.steps.slice(1, 4).every((s) => s.why.kind === 'chapter-order')).toBe(true);
+    expect(r.steps[4].why.kind).toBe('mechanical');                      // 换书的第一句：如实标机械序
+    expect(r.steps.slice(5).every((s) => s.why.kind === 'chapter-order')).toBe(true);
+  });
+
+  it('缺省形状**不变**：不传 shape 与显式 affinity 指纹相同；book 必须不同（判别力）', () => {
+    const def = lp.planPath(fixtureBooks(), {});
+    const aff = lp.planPath(fixtureBooks(), { shape: 'affinity' });
+    const book = lp.planPath(fixtureBooks(), { shape: 'book' });
+    expect(def.shape).toBe('affinity');                                   // 缺省仍是历史口径
+    expect(aff.determinism.canonical).toBe(def.determinism.canonical);
+    expect(book.determinism.canonical).not.toBe(def.determinism.canonical);
+  });
+
+  it('端到端：--shape book 落盘（段 = 书）、--order 真的把书序摆前、瞎写取值 exit 1 并点名', () => {
+    writeProject('lp-a', fixtureBooks()[0].data);
+    writeProject('lp-b', fixtureBooks()[1].data);
+
+    const ok = run(['learn-path', 'lp-a', 'lp-b', '--out', 'lp-out-book', '--shape', 'book', '--json']);
+    expect(ok.code).toBe(0);
+    const j = J(ok);
+    expect(j).toBeTruthy();
+    expect(j.shape).toBe('book');
+    expect(segmentsOf(j.steps)).toEqual([{ project: 'lp-a', n: 4 }, { project: 'lp-b', n: 3 }]);
+
+    // --order 在 book 档里是"书的先后"，不是 tie-break 了（实测：段序跟着翻）
+    const flipped = run(['learn-path', 'lp-a', 'lp-b', '--out', 'lp-out-book2', '--shape', 'book',
+      '--order', 'lp-b,lp-a', '--json']);
+    expect(flipped.code).toBe(0);
+    expect(segmentsOf(J(flipped).steps)).toEqual([{ project: 'lp-b', n: 3 }, { project: 'lp-a', n: 4 }]);
+
+    // 未知取值：响亮拒绝，并把合法取值写在报错里（静默退回缺省 = 让人以为拿到了 book 形状）
+    const bad = run(['learn-path', 'lp-a', 'lp-b', '--out', 'lp-out-book3', '--shape', 'zzz', '--json']);
+    expect(bad.code).toBe(1);
+    expect(bad.out).toContain('zzz');
+    expect(bad.out).toContain('book');
+    expect(bad.out).toContain('affinity');
+  });
+});
+
+/* ==========================================================================
+ * I. 跨书接缝**提议**（`--propose-seams`）= F-006 / PRD 阶段二
+ * ------------------------------------------------------------
+ * 口径：**机器只提议、人来点**。这里钉四条：
+ *   ① 只读：`written === false`，且磁盘上一个项目都没多出来（e2e 快照目录前后比对）；
+ *   ② 三类证据各按其方向性输出：concept 无向、spec-to-impl 有向（协议族→实现族）、prereq 只读已有声明；
+ *   ③ 书族判定是唯一一处（`familyOfProject`）；
+ *   ④ 确定性：同输入两跑 JSON 逐字节相同（排序全序，无随机/时钟）。
+ * ======================================================================== */
+describe('LP · 跨书接缝提议 propose-seams', () => {
+  it('只读：written=false，三类候选形状正确，两跑逐字节相同', () => {
+    const r = lp.proposeSeams(fixtureBooks(), {});
+    expect(r.ok).toBe(true);
+    expect(r.mode).toBe('propose-seams');
+    expect(r.written).toBe(false);
+    expect(r.counts.concept).toBeGreaterThan(0);
+    const c = r.seams.concept[0];
+    expect(c.kind).toBe('concept');
+    expect(c.directed).toBe(false);                       // 同概念只能"相关"，不能宣布先后
+    expect(c.from.project).not.toBe(c.to.project);       // 必须跨书
+    expect(c.evidence.type).toBe('shared-term');
+    expect(typeof c.evidence.term).toBe('string');
+    expect(r.seams.prereq).toEqual([]);                   // 夹具里没有「前置：」声明
+
+    const again = lp.proposeSeams(fixtureBooks(), {});
+    expect(JSON.stringify(again)).toBe(JSON.stringify(r));
+  });
+
+  it('书族判定（唯一一处）：book-linux-* = impl，协议三本 = protocol，其余为空', () => {
+    expect(lp.familyOfProject('book-linux-net')).toBe('impl');
+    expect(lp.familyOfProject('book-linux-kernel-net')).toBe('impl');
+    expect(lp.familyOfProject('book-80211-guide')).toBe('protocol');
+    expect(lp.familyOfProject('book-wifi7')).toBe('protocol');
+    expect(lp.familyOfProject('book-net-topdown')).toBe('protocol');
+    expect(lp.familyOfProject('comnet')).toBe('');
+  });
+
+  it('规范→实现是**有向**的：协议族节点在前、实现族节点在后', () => {
+    const proto = project('book-80211-x', [
+      node('p1', '第一章 过滤框架与 MAC', '<p>讲 <code>netfilter</code> 与 MAC 帧</p>')
+    ], '协议书');
+    const impl = project('book-linux-y', [
+      node('i1', '第2章 过滤框架实现', '<p>内核里的 <code>netfilter</code> 处理路径</p>')
+    ], '实现书');
+    /* 语料至少 3 个单元：共享词的 df 才会 < 单元数（df == N 的权重为 0，被当模板噪声剔除）。 */
+    proto.data.children.push(node('p2', '第一章·附录 成帧', '<p>只讲 <code>frame</code> 结构</p>'));
+    const r = lp.proposeSeams([{ name: 'book-80211-x', data: proto }, { name: 'book-linux-y', data: impl }], {});
+    expect(r.ok).toBe(true);
+    const one = r.seams.specToImpl[0];
+    expect(one).toBeTruthy();
+    expect(one.directed).toBe(true);
+    expect(one.from.project).toBe('book-80211-x');        // 规范在前
+    expect(one.to.project).toBe('book-linux-y');          // 实现在后
+    expect(one.evidence.type).toBe('shared-term+family');
+  });
+
+  it('端到端：`--propose-seams --json` 能跑、**一个项目都不写**（目录快照前后一致）', () => {
+    writeProject('lp-a', fixtureBooks()[0].data);
+    writeProject('lp-b', fixtureBooks()[1].data);
+    const before = fs.readdirSync(PROJDIR).sort();
+    const r = run(['learn-path', 'lp-a', 'lp-b', '--propose-seams', '--json']);
+    expect(r.code).toBe(0);
+    const j = J(r);
+    expect(j).toBeTruthy();
+    expect(j.mode).toBe('propose-seams');
+    expect(j.written).toBe(false);
+    expect(j.counts.concept).toBeGreaterThan(0);
+    expect(fs.readdirSync(PROJDIR).sort()).toEqual(before);   // **没多出任何项目/目录**
+  });
+});
+
+/* ==========================================================================
+ * J. 链路文档字段（可入库）—— 卡 tmw4sxia1
+ * ------------------------------------------------------------
+ * 判据：每步 detail 里必须有 ① 链路位置（第 N 步 / 共 N 步）② 涉及节点 id 原文
+ * （project/nodeId，字面检索的锚）③ 排在这的依据 ④ 机器可读 lp-why 行。
+ * 为什么不用 items 承载文档：items 会成为节点真源（detail 必须逐字节等于 renderDetail(items)），
+ * 那会改掉现有 560 步的落盘形状；而 detail 本来就能被 `search --full` 的字面轴搜到（已真跑）。
+ * ======================================================================== */
+describe('LP · 链路文档字段（可入库）', () => {
+  it('端到端：每步 detail 都带 链路位置 / 涉及节点 id / 依据 / lp-why 行', () => {
+    writeProject('lp-a', fixtureBooks()[0].data);
+    writeProject('lp-b', fixtureBooks()[1].data);
+    const r = run(['learn-path', 'lp-a', 'lp-b', '--out', 'lp-out-doc', '--json']);
+    expect(r.code).toBe(0);
+    const out = JSON.parse(fs.readFileSync(path.join(PROJDIR, 'lp-out-doc', 'lp-out-doc.json'), 'utf8'));
+    const kids = out.data.children;
+    expect(kids.length).toBe(7);
+    kids.forEach((k, i) => {
+      const d = String(k.detail || '');
+      expect(d).toContain('链路位置');
+      expect(d).toContain('第 ' + (i + 1) + ' 步（共 ' + kids.length + ' 步）');
+      expect(d).toContain('涉及节点');
+      expect(d).toContain('lp-why:v1');
+      expect(d).toMatch(/<code>[a-z0-9-]+\/[A-Za-z0-9_-]+<\/code>/);   // project/nodeId 明文
+    });
+  });
+});
+
+/* ==========================================================================
+ * K. 人定接缝的**勾选预演**（`--seams c01,i02`）—— 卡 tmw503qph #2
+ * ------------------------------------------------------------
+ * 口径：候选有稳定 id；人勾中的那几条只**预演**成可执行的 `link-nodes` 命令，**不写盘**；
+ * 落盘 = 人把那些命令跑一遍（T2 通道「前置：」）。这样"人点才写"是结构性的，不是自觉。
+ * ======================================================================== */
+describe('LP · 接缝勾选预演（--seams）', () => {
+  it('勾中 2 条 ⇒ 打印 2 条 link 命令（含「前置：」caption），且不写任何项目', () => {
+    writeProject('lp-a', fixtureBooks()[0].data);
+    writeProject('lp-b', fixtureBooks()[1].data);
+    const before = fs.readdirSync(PROJDIR).sort();
+    const r = run(['learn-path', 'lp-a', 'lp-b', '--propose-seams', '--seams', 'c01,c02']);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('只预演，不写盘');
+    expect(r.out).toContain(' link ');
+    expect(r.out).toContain('前置：');
+    expect((r.out.match(/mm-cli\.js link /g) || []).length).toBe(2);
+    expect(fs.readdirSync(PROJDIR).sort()).toEqual(before);      // 一个项目都没多
+  });
+
+  it('候选 id 不存在 ⇒ 响亮拒绝并点名（不静默忽略勾错的 id）', () => {
+    writeProject('lp-a', fixtureBooks()[0].data);
+    writeProject('lp-b', fixtureBooks()[1].data);
+    const r = run(['learn-path', 'lp-a', 'lp-b', '--propose-seams', '--seams', 'c01,zz9']);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('zz9');
+    expect(r.out).toContain('不存在');
+  });
+});

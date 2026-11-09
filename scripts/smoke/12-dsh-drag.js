@@ -10,11 +10,21 @@
  * 真实拖拽手感（跟手/松手即停）由 dsh-e2e 的人机确认项覆盖，机制层由
  * 「beginDrag→宽度变化→endDrag→宽度冻结」的 IPC 序列断言（仅非冒烟可测，
  * 冒烟里 beginDrag 会被 main.js 的 IPC 挂载但 sidebar 未 init——验证不抛错即可）。
+ *
+ * 【2026-11-12 夹具化】本域原来**自己不 openProject**，却直接 `jm.get_node('overview')` /
+ * `get_node('wlan-01')` / `get_node('wlan-sta')` —— 那些都是**真实项目 comnet 的节点 id**，
+ * 等于吃"前一个域打开的是哪个项目"。现在改成**自带夹具** `zz-smoke-12-dsh`：
+ *   · 写进冒烟沙箱（`AI_MINDMAP_PROJECTS_DIR`；缺失或指向真 `projects/` 就抛）；
+ *   · 断言引用的 id **逐字不变**（`overview` / `wlan-01` / `wlan-sta`）⇒ 断言文案与判据一条没改；
+ *   · 第 1 条断言写夹具 + 打开，其余只 `ensureOpen`；末条出口删夹具并核 `gone`（不新增断言）。
  * ============================================================ */
 'use strict';
 
 // 真帧像素判据（"仍可见"那半）：像素统计的唯一实现 + 阈值单源
 const frameStats = require('../vision/frame-stats.js');
+const fs = require('fs');
+const path = require('path');
+const { writeFileAtomic } = require('../../src/data-store.js');   // 夹具写盘走唯一出口（S2 的规矩，测试也不例外）
 const WAIT = require('./_wait.js');   // 等真帧/等条件：理由见该文件头部第 5 条
 const VTH = frameStats.THRESHOLDS;
 
@@ -28,10 +38,89 @@ async function execJson(ctx, js) {
 const INJECT = process.env.MM_SMOKE_INJECT || '';
 const MY_KEY = (k) => INJECT.split(',').indexOf('12-' + k) >= 0;
 
+/* ================= 夹具（沙箱项目；收尾删干净） =================
+ * 断言里用到的 id 全是**真实项目 comnet 的节点**（`overview` / `wlan-01` / `wlan-sta`）⇒ 夹具必须
+ * 迁就它们（改 id 就等于改断言）。四条结构前提：
+ *   ① `root` 有顶层主题（"收起到树根"那条要数主题）；
+ *   ② `overview` **≥2 个子节点、且每个子节点自己还有子节点**（"框选章级节点收起"要真有可收起的东西）；
+ *   ③ `wlan-01` **≥2 个子节点**（"父+子混选 ⇒ 收起父"那条的前置是 `children.length >= 2`）；
+ *   ④ `wlan-sta` 在**另一个顶层主题**下（"跨主题框选必须被过滤"那条要它跨主题）。
+ * 展开态：只展开根 —— 那些断言自己在页面里 `jm.expand_all()`（它们要量 DOM），不靠夹具预置。 */
+const FIXTURE = 'zz-smoke-12-dsh';
+function fixtureData() {
+  return {
+    meta: { name: FIXTURE, author: '', version: '0.0.0', formatVersion: 2 },
+    format: 'node_tree',
+    data: {
+      id: 'root', topic: '根（冒烟夹具 · 侧栏拖拽）', expanded: true,
+      children: [
+        {
+          id: 'overview', topic: '总览（冒烟夹具）', children: [
+            { id: 'ch1', topic: '章一', children: [{ id: 'ch1-a', topic: '章一·节', children: [] }] },
+            { id: 'ch2', topic: '章二', children: [{ id: 'ch2-a', topic: '章二·节', children: [] }] }
+          ]
+        },
+        {
+          id: 'wlan-01', topic: '无线网络概述与 802.11 演进（冒烟夹具）', children: [
+            { id: 'wlan-k1', topic: '子题一', children: [] },
+            { id: 'wlan-k2', topic: '子题二', children: [] },
+            { id: 'wlan-k3', topic: '子题三', children: [] }
+          ]
+        },
+        {
+          id: 'wlan-02', topic: '802.11 网络架构（冒烟夹具）', children: [
+            { id: 'wlan-sta', topic: 'STA 工作站', children: [] }
+          ]
+        }
+      ]
+    }
+  };
+}
+
+/** 冒烟沙箱根：只认 `main.js` 在 `--smoke` 下注入的环境变量；缺失或指向真 `projects/` ⇒ 抛 */
+function sandboxRoot() {
+  const raw = process.env.AI_MINDMAP_PROJECTS_DIR;
+  if (!raw) throw new Error('没有 AI_MINDMAP_PROJECTS_DIR（不在 --smoke 沙箱路径里？）⇒ 拒绝落夹具');
+  const root = path.resolve(raw);
+  const real = path.resolve(__dirname, '..', '..', 'projects');
+  if (root === real) {
+    throw new Error('AI_MINDMAP_PROJECTS_DIR 指向真实项目根（' + root + '）⇒ 拒绝写夹具项目');
+  }
+  return root;
+}
+
+/** 写夹具（幂等：先删后写）。写盘走唯一出口 `writeFileAtomic` */
+function writeFixture() {
+  const dir = path.join(sandboxRoot(), FIXTURE);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  writeFileAtomic(path.join(dir, FIXTURE + '.json'), JSON.stringify(fixtureData(), null, 2) + '\n');
+  return path.join(dir, FIXTURE + '.json');
+}
+
+/** 删夹具并核 gone（不抛：环境缺失时返回 false，由断言把话说出来） */
+function removeFixture() {
+  try {
+    fs.rmSync(path.join(sandboxRoot(), FIXTURE), { recursive: true, force: true });
+    return !fs.existsSync(path.join(sandboxRoot(), FIXTURE));
+  } catch (e) { return false; }
+}
+
+/** 当前打开的不是夹具才打开它（不重写夹具 —— 重写会抹掉前面留下的展开/选区状态） */
+async function ensureOpen(ctx) {
+  const cur = await ctx.exec('(function () { var s = window.MMApp.getState(); return (s && s.project && s.project.name) || ""; })()');
+  if (String(cur).trim() === FIXTURE) return;
+  await ctx.exec('window.MMApp.openProject(' + JSON.stringify(FIXTURE) + ')');
+  await new Promise(function (r) { setTimeout(r, 300); });
+}
+
 const assertions = [
   {
     name: '拖宽分隔条：IPC 序列 beginDrag→endDrag 在未 init（冒烟）下安全无副作用',
     run: async (ctx) => {
+      writeFixture();                                  // 幂等：先删后写，落进冒烟沙箱（指向真 projects/ 就抛）
+      await ctx.exec('window.MMApp.openProject(' + JSON.stringify(FIXTURE) + ')');
+      await new Promise(function (r) { setTimeout(r, 300); });
       const r = await ctx.exec(`(async () => {
         try {
           window.desktop.dsh.beginDrag();
@@ -45,6 +134,7 @@ const assertions = [
   {
     name: '拖宽分隔条：layout 事件宽度与 CSS 变量一致（跟随链路完整）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const r = await ctx.exec(`(async () => {
         // 模拟主进程 layout 广播（拖动中主进程会以新宽度高频广播）
         window.desktop && window.desktop.emitTest
@@ -86,6 +176,7 @@ const assertions = [
     name: '拖宽不遮挡工具栏：窄主区下 toolbar 自动换行（flex-wrap），保存按钮仍可见可点'
       + '（elementFromPoint 命中自身 + 真帧像素 + 真输入点击）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       if (!ctx.input) return { ok: false, text: '没有真输入底座（ctx.input 缺失）⇒ 取不到真帧/真输入 = 红' };
       // ① 铺场：模拟侧栏拖到最宽（主界面被压到最窄）：让位 CSS 全量生效
       const geo = await execJson(ctx, `(function () {
@@ -184,6 +275,7 @@ const assertions = [
   {
     name: '折叠按钮：collapse IPC 通道健壮（冒烟未 init 下不抛不崩）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 折叠按钮在主进程侧（show 时才创建），冒烟无真按钮；
       // 这里验证 hide() 链路的渲染层接收端：layout(visible=false) → body class 移除
       const r = await ctx.exec(`(async () => {
@@ -204,6 +296,7 @@ const assertions = [
   {
     name: '收起到树根：收起后 root 不折叠、主题的子节点被藏，展开恢复',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const r = await ctx.exec(`(async () => {
         var app = window.MMApp;
         var jm = app.getState().jm;
@@ -228,6 +321,7 @@ const assertions = [
   {
     name: '框选节点：收起/展开作用于被框选节点，虚线框跟随重排并自适应大小',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const r = await ctx.exec(`(async () => {
         var app = window.MMApp;
         var jm = app.getState().jm;
@@ -269,6 +363,7 @@ const assertions = [
   {
     name: '框选节点：父节点+其子节点混选 → 收起父节点（子节点折进父），非空转',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 用户实测 bug 的精确复现：框选 [wlan-01 主题节点 + 它的 3 个子节点]
       // → 收起应作用于 wlan-01（子节点折进它），而不是选中最大组=3个叶子（无可收起）。
       const r = await ctx.exec(`(async () => {
@@ -311,6 +406,7 @@ const assertions = [
   {
     name: '框选筛选：主题+其子+跨主题杂选 → 生效集只留最浅同父组，虚线框不含跨主题节点',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 用户实测 bug：框选 [wlan-01 + 其3子 + 跨主题的 wlan-sta]，收起正确只作用于
       // wlan-01，但虚线框仍包着 wlan-sta。修复后：筛选在框选落选时完成，虚线框、
       // 菜单、操作三者同口径 —— wlan-sta 必须被过滤出选区。
@@ -368,6 +464,7 @@ const assertions = [
     //    与"用户看不看得见"无关 ⇒ 正解是**改名消歧**（把话说到不会歧义），而不是硬套像素判据 ✓。
     name: '虚线框范围 = 实际会被折叠的范围（选中节点 ∪ 其展开中的子节点）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const r = await ctx.exec(`(async () => {
         var app = window.MMApp;
         var jm = app.getState().jm;
@@ -411,6 +508,7 @@ const assertions = [
   {
     name: '框选预览不遮字：预览样式只加外圈（outline/光晕），不改节点背景与文字色',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const r = await ctx.exec(`(async () => {
         // 样式层验证：mm-rubber-hit 不得覆写 background-color/color
         // （主题节点蓝底白字，覆写背景会让白字落白底不可见——用户实测）
@@ -438,6 +536,7 @@ const assertions = [
   {
     name: '框选命中口径：中心点或过半面积（蹭边不选）——业界 rubber band 折中',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const r = await ctx.exec(`(async () => {
         // 用纯几何验证判定函数（挂 MM 供断言）
         var f = window.MM.nodeSelectedBy;
@@ -460,6 +559,7 @@ const assertions = [
   {
     name: '侧栏折叠圆钮：toggle IPC 通道存在且未 init（冒烟）下安全',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const r = await ctx.exec(`(async () => {
         try {
           window.desktop.dsh.toggle();
@@ -473,15 +573,26 @@ const assertions = [
   {
     name: '仅侧边栏模式：dsh-only IPC 存在（冒烟未 init 下安全）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const r = await ctx.exec(`(async () => {
         try {
           var v = await window.desktop.dsh.isDshOnly();
           return { ok: typeof v === 'boolean', isDshOnly: v };
         } catch (e) { return { ok: false, err: (e && e.message) || String(e) }; }
       })()`);
-      return { ok: !!r.ok, text: r.err ? ('抛错: ' + r.err) : ('isDshOnly=' + r.isDshOnly + '（冒烟恒 false）') };
+/* 收尾：删掉本域夹具并核 gone（放在最后一条断言的出口 ⇒ 不新增断言）。
+ * 收尾失败并入 ok：夹具留在沙箱里会让下一域读到"不该存在"的项目，那是跨域污染。 */
+      const fixtureGone = removeFixture();
+      return { ok: (!!r.ok) && fixtureGone,
+ text: r.err ? ('抛错: ' + r.err) : ('isDshOnly=' + r.isDshOnly + '（冒烟恒 false）') };
     }
   }
 ];
+
+/* 夹具元信息（与 01/03/10 同形）：一份数据 / 一处写盘 / 一处删除；不参与断言。 */
+assertions.fixture = {
+  name: FIXTURE, ids: ['root', 'overview', 'wlan-01', 'wlan-02', 'wlan-sta'],
+  data: fixtureData, write: writeFixture, remove: removeFixture, sandboxRoot: sandboxRoot
+};
 
 module.exports = assertions;

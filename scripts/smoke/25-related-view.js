@@ -11,29 +11,277 @@
  *      —— 与"从入口原位打开"是两种位置来源，这里判的是**离点击点足够近**
  *   4) 退出（Esc）⇒ 高亮/虚化类被清干净、线层清空（**不留残影**：下次展示前是干净状态）
  *
- * 数据：关联笔记没有界面创建入口（设计如此），故先用 ctx.runCli 在**冒烟沙箱副本**里造一篇，
- * 再用界面验证。ctx.runCli 已被 AI_MINDMAP_PROJECTS_DIR 指向沙箱 —— 不碰真实数据 ✓
+ * 数据：【2026-11-22 起**自带夹具**】关联笔记与链接都由夹具提前放进**冒烟沙箱副本**
+ * （`zz-smoke-35-rel`，见下面「夹具」那一段），不再吃"前一个域留下的项目"。
+ * `ctx.runCli` 与主进程的 PROJECTS_DIR 都已被 AI_MINDMAP_PROJECTS_DIR 指向沙箱 —— 不碰真实数据 ✓
  * ============================================================ */
 'use strict';
 
-const PROJ = 'comnet';
-// ⚠️ 不能用写死的节点名，也不该自己造节点：
-//   · 写死（曾用 tcp-handshake / tcp-reliable）会在**全量运行**里红 —— 前面的域会删节点
-//     （实测报错 `节点不存在: comnet/tcp-reliable`），而单跑却绿 ⇒ 典型顺序依赖 ✗；
-//   · 自己用 CLI 造节点则**进不了界面内存**（界面在种子之前就加载完了）⇒ 详情框还停在旧节点，
-//     按钮带着旧 id，于是"高亮集"对不上（实测踩到 ✗）。
-// ⇒ 正确做法：**运行时从界面自己的树里挑两个真实存在的节点**，再用 CLI 给它们建一篇关联笔记
-//   （关联数据在界面里是"详情渲染时从磁盘重拉"的 ✓ 与节点不同）。
-let PICK = [];   // [nodeA, nodeB]，由第 1 条断言运行时挑好
-/** 入口前置的读数（本域要"界面里开着的就是 comnet"才成立 ⇒ 见第 1 条断言里的自建前置） */
-let ENTRY = '';
+/* ⚠️ **域号订正（2026-11-22）**：本文件是 `scripts/smoke/25-related-view.js`（域 **25**）。
+ *   上游任务单写作"域 35 / `scripts/smoke/35-*.js`"，实测**连跑变红的那三条断言属于本文件**：
+ *   `35-rel-edit.js` 的 6 条全是「关联信息**编辑条**」，它自己建链接、自己建关联笔记，
+ *   **不依赖**预先存在的 `links` / `assoc` ⇒ 把夹具做在 35 上，这三条红一条都不会变。
+ *   取证与逐条读数：`.review/20261122-域35/RUNLOG.md` §0（判据脚本 `verify-25.js` 同目录）。 */
+
+const fs = require('fs');
+const path = require('path');
+/** 写盘**唯一出口**（门禁 S2：受管文本只有一个写出口）—— 夹具也不自己写第二份原子写 */
+const { writeFileAtomic } = require('../../src/data-store.js');
+
+/* ================= 夹具（沙箱项目；收尾删干净） =================
+ * 【2026-11-22 夹具化】本域原来**一次都不 openProject** ⇒ 它跑在"前一个域留下的那个项目"上
+ * （`SMOKE_ONLY=25` 时那正好是预热域 `01-core.js` 交还的 `comnet`），而且只用 CLI 现造**半件**数据
+ * （一篇按"运行时挑到的两个节点"建的关联笔记）。三条断言因此**依赖前序域交还的项目内容**：
+ *   · ①「高亮集 == `relatedMembers()` ∪ 当前节点」—— 要有**至少一个真实关联成员**，否则 `want`
+ *     与 `got` 只剩当前节点、`hasB` 恒假（冒烟实测报 `高亮集=md-root（应为 md-root,md-root）含第二个节点=false`）；
+ *   · ②「关系线随导图变换」—— 要有**关系边**才画得出线（前序交还的那棵树里那些节点**没有链接**
+ *     ⇒ `关系层里没有线`）；
+ *   · ③「点线 ⇒ 打开那篇关联笔记」—— 命中层的热区必须带 `data-assoc`，即那条边得挂在**一篇关联笔记**上
+ *     （⇒ `命中层里没有可点的线（热区 0 条 / 带 assoc 0 条）`）。
+ * ⇒ 改法：**自带夹具** `zz-smoke-35-rel`（自建、自开、自收），形状只满足这三条判据的前提：
+ *   · 两个**互相有关系**的节点（都可见）：`topic-a`（第 1 层主题）与 `topic-a-1`（它的子节点）
+ *     —— 而 DFS 前序遍历里**前两个非根节点正好就是它们**（断言 ① 的 pick 就是按这个顺序取的）；
+ *   · 一条真实的 `links`：`topic-a` → `topic-a-1`（同项目内的有向边，带 caption）；
+ *   · 一篇真实的 `assoc`：成员 = 这两个节点，且**只有一篇**
+ *     （⚠️ 恰好一篇是硬前提：`onLineClick` 只取 `assocIds[0]`，而 `data-assoc` 是 `join(',')`
+ *      ⇒ 两篇以上时断言 ③ 的 `st.assocId === c.assoc` 必假）；
+ *   · 另有一支**无关联**的 `topic-b / topic-b-1`：断言 ① 的「虚化」那半（`dims.length > 0`）需要它。
+ * 三条纪律（照 `10-assoc.js` / `31-sel-outline.js` / `33-*.js` / `34-*.js` 已落地的写法）：
+ *   ① 夹具写进冒烟沙箱（`AI_MINDMAP_PROJECTS_DIR`，`main.js` 在 `--smoke` 下注入）；
+ *      **缺失或指向真 `projects/` ⇒ 抛**（宁可红，也不许把测试数据写进真实数据）；
+ *   ② 每条断言开头 `ensureOpen(ctx)`（夹具化之后不再依赖"前一个域打开的是哪个项目"）；
+ *   ③ **末条断言的出口**：先 `handBack` 交还一个盘上真实存在的项目，**再** `removeFixture()`，
+ *      并把 `gone` 并入 `ok`（顺序反了会让"切项目时的自动保存"把夹具再写回盘上 ⇒ `gone` 假绿）；
+ *   ④ 文件尾 `assertions.fixture = {…}`（与 `01-core.js` / `10-assoc.js` / `31-*.js` 同形，
+ *      供 `.review/20261122-域35/verify-25.js` 直接 require 来验，避免自检里再抄一份夹具）。
+ * ⚠️ **节点名依旧不写死、节点也不自造**（原文那两条教训仍然成立）：挑节点仍从**界面当前的树**里取，
+ *   夹具只保证"取到的那两个一定有关系"、"另有一支一定没关系"。 */
+const FIXTURE = 'zz-smoke-35-rel';
+
+/** 夹具里那篇关联笔记的标题（与夹具化之前 `seed()` 用的**同一个**标题 ⇒ 报文与读数口径不变） */
 const TITLE = '冒烟探针·功能2：握手与可靠传输';
 
-/** 造一篇关联笔记（沙箱副本内）。失败时**如实报错**（早期版本返回布尔把原因吞了，
- *  全量运行里红了却看不出为什么 —— 静默失败是本工程最忌讳的类别 ✗） */
+/** 夹具树（`zz-` 前缀 = 冒烟夹具的约定；**5 个节点** ≪ `renderer/viewport-cull.js` 的 `MIN_NODES`
+ *  ⇒ 视口裁剪一律不介入，"可见"由构造保证）。 */
+function fixtureData() {
+  return {
+    meta: { name: FIXTURE, author: '', version: '0.0.0', formatVersion: 2 },
+    format: 'node_tree',
+    data: {
+      id: 'root', topic: '根（冒烟夹具 · 关联节点）', expanded: true,
+      children: [
+        {
+          id: 'topic-a', topic: '主题甲（冒烟夹具 · 第 1 层）', expanded: true,
+          // ↓ 那条"关系线"的来源：同项目内的有向边（`links` 落在**节点**上，不在 `data` 里）
+          links: [{ project: FIXTURE, id: 'topic-a-1', caption: '冒烟夹具：甲与甲·子一互为关联' }],
+          children: [{ id: 'topic-a-1', topic: '甲·子一（冒烟夹具）', expanded: true }]
+        },
+        {
+          id: 'topic-b', topic: '主题乙（冒烟夹具 · 无关联）', expanded: true,
+          children: [{ id: 'topic-b-1', topic: '乙·子一（冒烟夹具）', expanded: true }]
+        }
+      ]
+    },
+    // ↓ 那篇关联笔记：断言 ③ 打开的就是它（`data-assoc` = 它的 id，`assocId` 必须逐字相等）
+    assoc: [{
+      id: 'a-smoke35rel',
+      title: TITLE,
+      members: [{ project: FIXTURE, id: 'topic-a' }, { project: FIXTURE, id: 'topic-a-1' }],
+      note: '<p><strong>先建连</strong>，再在其上做可靠传输。</p>'
+    }]
+  };
+}
+
+/** 夹具里的全部 id（`ensureOpen` 的形态闸门按它逐个核"真的渲染出来了"） */
+const FIXTURE_IDS = ['root', 'topic-a', 'topic-a-1', 'topic-b', 'topic-b-1'];
+
+let PICK = [];   // [nodeA, nodeB]，由第 1 条断言运行时挑好
+/** 入口前置的读数（`ensureOpen` 写它；只进报文，不参与任何判据） */
+let ENTRY = '';
+
+/** 冒烟沙箱根：**只认** `main.js` 在 `--smoke` 下注入的 `AI_MINDMAP_PROJECTS_DIR`。
+ *  缺失 / 空 / 指向真 `projects/` ⇒ 抛（宁可红，也不许悄悄写进真实数据）。 */
+function sandboxRoot() {
+  const raw = process.env.AI_MINDMAP_PROJECTS_DIR;
+  if (!raw || !String(raw).trim()) {
+    throw new Error('没有 AI_MINDMAP_PROJECTS_DIR（不在 --smoke 沙箱路径里？）⇒ 拒绝落夹具项目');
+  }
+  const root = path.resolve(String(raw));
+  const real = path.resolve(__dirname, '..', '..', 'projects');
+  if (root === real) throw new Error('AI_MINDMAP_PROJECTS_DIR 指向真实项目根（' + root + '）⇒ 拒绝写夹具项目');
+  return root;
+}
+
+/** 写夹具（幂等：先删后写 ⇒ 每次都是同一份字节）。写盘走唯一出口 `writeFileAtomic`。 */
+function writeFixture() {
+  const dir = path.join(sandboxRoot(), FIXTURE);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  writeFileAtomic(path.join(dir, FIXTURE + '.json'), JSON.stringify(fixtureData(), null, 2) + '\n');
+  return path.join(dir, FIXTURE + '.json');
+}
+
+/** 删夹具并核 `gone`（收尾用；不抛 —— 环境缺失时返回 false，由断言把话说出来） */
+function removeFixture() {
+  try {
+    fs.rmSync(path.join(sandboxRoot(), FIXTURE), { recursive: true, force: true });
+    return !fs.existsSync(path.join(sandboxRoot(), FIXTURE));
+  } catch (e) { return false; }
+}
+
+/** 进来时开着哪个项目（只在**出口交还**时用；本条判据一个字节都不读它）。 */
+let ENTRY_PROJECT = '';
+
+/** 当前打开的项目名（**一处实现**：`ensureOpen` 与 `handBack` 都读它，别各写一份表达式） */
+const CUR_PROJECT_JS = '(function () { var s = window.MMApp.getState(); return (s && s.project && s.project.name) || ""; })()';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 形态闸门：**当前打开的就是夹具那一棵树，且 5 个节点真的都渲染出来了**。
+ *  为什么要 `expandAll`：打开项目**只展开根**（`app-core.js` 的 `collapseBelowRoot`）⇒ 第 1 层主题的
+ *  子树一开始是**收起**的，而这三条判据的前提是"两个关联节点都**可见**"（收起的节点几何是 0×0，
+ *  `app-related.js` 的 `rectOf` 会把它们当"没渲染"⇒ 线不画、高亮也落不上）。"用户也只能点到看得见的
+ *  节点"⇒ 夹具的职责就是把它们摆到画面上（与 `34-user-paths.js` / `37-*.js` 的 `prep()` 同一做法）。
+ *  判据三项：① 项目名对；② `jm.mind.nodes` 里 5 个 id 都在；③ 每个 id 的 `jmnode` 元素都在、且
+ *  `getBoundingClientRect` 真有尺寸（元素在但 0×0 = 折叠在里面的，等于不可见 ⇒ 不算）。 */
+const FIXTURE_SHAPE_JS = `(function () {
+  var app = window.MMApp, MM = window.MM;
+  var s = app && app.getState ? app.getState() : null;
+  var jm = s && s.jm;
+  var ids = ${JSON.stringify(FIXTURE_IDS)};
+  var name = (s && s.project && s.project.name) || '';
+  if (!jm) return JSON.stringify({ ok: false, project: name, text: '没有 jm（项目还没打开）' });
+  if (MM.expandAll) MM.expandAll();
+  if (MM.centerOnRoot) MM.centerOnRoot();
+  var missing = [], noEl = [], zero = [];
+  ids.forEach(function (id) {
+    var n = jm.get_node ? jm.get_node(id) : ((jm.mind && jm.mind.nodes) ? jm.mind.nodes[id] : null);
+    if (!n) { missing.push(id); return; }
+    var el = document.querySelector('jmnode[nodeid="' + id + '"]');
+    if (!el) { noEl.push(id); return; }
+    var r = el.getBoundingClientRect();
+    if (!(r.width > 4 && r.height > 4)) zero.push(id + '=' + Math.round(r.width) + 'x' + Math.round(r.height));
+  });
+  var ok = name === ${JSON.stringify(FIXTURE)} && !missing.length && !noEl.length && !zero.length;
+  return JSON.stringify({ ok: ok, project: name, missing: missing, noEl: noEl, zero: zero,
+    text: '项目=' + name + ' 缺节点=' + JSON.stringify(missing) + ' 没元素=' + JSON.stringify(noEl)
+      + ' 元素0尺寸=' + JSON.stringify(zero) });
+})()`;
+
+/** 确认"当前打开的就是夹具、而且夹具要验的画面真的在屏幕上"；不是就打开它。
+ *  · **沙箱里还没有这份夹具 ⇒ 先写**（有就不重写 —— 重写会抹掉前面断言留下的状态）；
+ *  · 顺便记下"离开的是哪个项目"⇒ 出口交还它（见 `handBack`）；
+ *  · 打不开 / 形态不对 ⇒ **响亮抛**（`main.js` 会记成 `THREW: …`）：不许让断言以"找不到线/高亮集不对"
+ *    那种错形状红掉 —— 那会把"夹具没摆好"误读成"产品没这个能力"。 */
+async function ensureOpen(ctx) {
+  const root = sandboxRoot();   // 缺环境变量 / 指向真 projects/ ⇒ 这里抛（写夹具之前就把闸门立住）
+  if (!fs.existsSync(path.join(root, FIXTURE, FIXTURE + '.json'))) writeFixture();
+  const cur = String((await ctx.exec(CUR_PROJECT_JS)) || '').trim();
+  if (cur !== FIXTURE) {
+    if (!ENTRY_PROJECT) ENTRY_PROJECT = cur;
+    /* 切项目要过一道 `confirmDiscardIfDirty`（`renderer/app-actions.js` 的 `openProject`）：
+     * 上一域若在界面上留下未保存改动，无头跑里**没人回答那个模态** ⇒ 整轮挂住。
+     * 这里只为**打开夹具**这一拍装桩、装完立刻复位（`03`/`10`/`33`/`34` 各域同一做法）。 */
+    await ctx.exec(
+      '(function () {'
+      + ' window.__origConfirm25 = window.confirm;'
+      + ' window.confirm = function () { return true; };'          // 沙箱里"放弃改动"是安全的
+      + ' if (window.MMApp && window.MMApp.setConfirmStub) window.MMApp.setConfirmStub(null);'
+      + ' return 1; })()'
+    );
+    let opened = false;
+    try {
+      opened = (await ctx.exec('window.MMApp.openProject(' + JSON.stringify(FIXTURE) + ')')) === true;
+    } finally {
+      await ctx.exec(
+        '(function () {'
+        + ' window.confirm = window.__origConfirm25; delete window.__origConfirm25;'
+        + ' if (window.MMApp && window.MMApp.setConfirmStub) window.MMApp.setConfirmStub(null);'
+        + ' return 1; })()'
+      );
+    }
+    for (let i = 0; i < 40; i++) {
+      if (String((await ctx.exec(CUR_PROJECT_JS)) || '').trim() === FIXTURE) break;
+      await sleep(100);
+    }
+    if (String((await ctx.exec(CUR_PROJECT_JS)) || '').trim() !== FIXTURE) {
+      throw new Error('夹具项目打不开：openProject(' + FIXTURE + ') 返回 ' + opened
+        + '，4s 后当前项目仍不是它 ⇒ 采不到要验的画面，判红（不静默跳过）');
+    }
+    ENTRY = opened ? 'fixture-opened' : 'fixture-already';
+  } else if (!ENTRY) {
+    ENTRY = 'fixture-already';
+  }
+  /* 形态：展开到"全都看得见"之后再核一次（`expandAll` 之后要等一拍重排 ⇒ 轮询到成立为止） */
+  let last = null;
+  for (let i = 0; i < 30; i++) {
+    last = await execJson(ctx, FIXTURE_SHAPE_JS);
+    if (last && last.ok) {
+      await sleep(120);   // 重排落地（线/高亮都是 rAF 里画的）后才把画面交给断言
+      return { opened: cur !== FIXTURE, current: FIXTURE, text: last.text };
+    }
+    await sleep(100);
+  }
+  throw new Error('夹具画面摆不出来（' + FIXTURE + '）：' + ((last && last.text) || '读数拿不到')
+    + ' ⇒ 三条判据的前提不成立，判红（不静默跳过；先查夹具结构 / 打开后是否被折叠或裁剪）');
+}
+
+/** 沙箱里有没有这个项目（交还目标必须**盘上真实存在**，否则 `openProject` 只会静默失败） */
+function inSandbox(name) {
+  try {
+    if (!name) return false;
+    return fs.existsSync(path.join(sandboxRoot(), name, name + '.json'));
+  } catch (e) { return false; }
+}
+
+/** 出口：把界面**交还**给一个盘上真实存在的项目（优先进来时那个，其次 `comnet`）。
+ * 为什么需要（不是洁癖，是**跨域污染**）：本域自己开了一个项目、又把它**删掉**了 ⇒ 若就这么收尾，
+ *   下游域看到的是一个盘上已不存在的项目（它们也会读 `getState().project.name` 再真调
+ *   `app.related(<name>, id)` 之类的 IPC ⇒ 拿不到数据而被自己的判据判红）。那是**我们**造成的。
+ * 两处细节（照 `31-sel-outline.js` / `33-*.js` / `34-*.js` 的先例）：
+ *   ① 脏状态下切项目会走守卫 `confirmDiscardIfDirty`（同步确认框）⇒ 无头跑里没人回答会**卡死**
+ *      ⇒ 先 `MMApp.setConfirmStub(()=>true)`（自动化唯一的打桩口），用完**复位**；
+ *      （夹具展开过全树 ⇒ 内存里 `expanded` 变了 = 有未保存改动 ⇒ 这一跳一定会走到守卫。）
+ *   ② 目标项目盘上不存在 ⇒ 不切、如实打印。
+ * 判"交还成功"读的是**界面真换过去了**（轮询当前项目名），不是 `openProject` 的返回值自证 ✓ */
+async function handBack(ctx) {
+  const target = [ENTRY_PROJECT, 'comnet'].filter(inSandbox)[0] || '';
+  if (!target) return { ok: false, text: '未交还（沙箱里既没有进来时那个项目，也没有 comnet）' };
+  try {
+    await ctx.exec('(function () { if (window.MMApp && window.MMApp.setConfirmStub) window.MMApp.setConfirmStub(function () { return true; }); return 1; })()');
+    const ret = (await ctx.exec('window.MMApp.openProject(' + JSON.stringify(target) + ')')) === true;
+    for (let i = 0; i < 60; i++) {
+      if (String((await ctx.exec(CUR_PROJECT_JS)) || '').trim() === target) {
+        return { ok: true, text: target + '（已交还）' };
+      }
+      await sleep(100);
+    }
+    return { ok: false, text: target + '（**交还失败**：openProject 返回 ' + ret + '，6s 后当前项目仍不是它）' };
+  } catch (e) {
+    return { ok: false, text: target + '（**交还抛错**：' + ((e && e.message) || e) + '）' };
+  } finally {
+    try {
+      await ctx.exec('(function () { if (window.MMApp && window.MMApp.setConfirmStub) window.MMApp.setConfirmStub(null); return 1; })()');
+    } catch (e) { /* 复位失败不掩盖上面那条结论 */ }
+  }
+}
+
+/** 夹具自带那篇关联笔记 ⇒ **不再运行时造**（运行时再造一篇会让它变成"第二篇"，
+ *  而 `onLineClick` 只取 `assocIds[0]`、`data-assoc` 却是 `join(',')` ⇒ 断言 ③ 的
+ *  `st.assocId === c.assoc` 必假 ✗）。这里只**核一遍**它在盘上、且成员正好是这两个节点：
+ *  夹具坏了要**响亮**说出来（静默跑下去会以判据红的面目出现，误导排查方向）。
+ *  ⚠️ 返回形状与夹具化之前那个 `seed()` **完全一致**（`{ok, text}`）⇒ 断言体里调用它的那两行
+ *     一个字节都不用改（判据不动，见 `.review/20261122-域35/RUNLOG.md` §5）。 */
 function seed(ctx, a, b) {
   try {
-    ctx.runCli(['assoc-add', PROJ, '--members', a + ',' + b, '--title', TITLE, '--note-md', '**先建连**，再在其上做可靠传输。']);
+    const raw = JSON.parse(ctx.runCli(['assoc-list', FIXTURE, '--json', '--raw']));
+    const mine = (raw.raw || []).filter((x) => x && x.title === TITLE
+      && (x.members || []).some((m) => m && m.id === a)
+      && (x.members || []).some((m) => m && m.id === b));
+    if (mine.length !== 1) {
+      return { ok: false, text: '夹具里的关联笔记不是恰好 1 篇（实测 ' + mine.length
+        + ' 篇，成员 ' + a + ',' + b + '）⇒ 夹具坏了或没写进沙箱（见本文件头的「夹具」说明）' };
+    }
     return { ok: true, text: '' };
   } catch (e) {
     return { ok: false, text: 'seed 失败：' + String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 300) };
@@ -57,38 +305,26 @@ async function execJson(ctx, js) {
   try { return JSON.parse(raw); } catch (e) { return { ok: false, text: String(raw).slice(0, 200) }; }
 }
 
-module.exports = [
+const assertions = [
   {
     name: '关联节点：详情按钮「展示关联节点」⇒ 高亮关联节点 + 虚化其余 + 缩放到刚好框住（屏幕几何判定）',
+    /* 入口前置（**自建前置**，不是放宽判据）：本域要"界面里开着的就是**带关联的那棵树**" ——
+     * 断言 ① 的 pick 是从**界面当前的树**里取的，而关系边（`links`）与关联笔记（`assoc`）来自
+     * **盘上那份项目** ⇒ 两个前提对不上时判据必然红（实测：过滤运行里树里只剩 2 个节点、
+     * ⑦c 读到"线=0 高亮=0"，而单跑本域是全绿 ⇒ 定性是**顺序/状态依赖**）。
+     * 【2026-11-22 夹具化】处置 = 自己那一份夹具项目（`zz-smoke-35-rel`，见文件头「夹具」）：
+     * `run` 第一句的 `ensureOpen` 负责**写 / 开 / 核形态**（打不开或形态不对就响亮抛，
+     * 不以判据红的面目出现），下面这三条判据一个字节都不动 ✓。
+     * 随后**先把别的域留下的浮动详情框收干净**：后面点的是
+     * `document.querySelector('.rel-show-btn')`（文档里**第一个**圆钮），而隐藏旧框的圆钮也住在
+     * 同一个卫星浮层里 ⇒ 不收干净就可能点到别人家的钮（`34-*.js` 记过同款坑；本条的 `waitFor`
+     * 已只认"可见那个框"的圆钮，这里把"浮层里只剩我们那一个"也补齐）。 */
     run: async (ctx) => {
-      /* 入口前置（**自建前置**，不是放宽判据）：本域假定"界面里开着的那棵树就是 comnet" ——
-       * 关联笔记是用 CLI 建在 comnet 上的，而节点是从**界面当前的树**里挑的（见文件头 ⚠️）。
-       * 全量运行里到这一步开着的确实是 comnet（`01-*` 预热打开的），但**过滤运行**
-       * （`SMOKE_ONLY` / `verify --changed` / `verify --for <改动面>`）里上一条断言可能留下别的项目
-       * ⇒ 实测：`verify --for renderer` 在域 20 之后进本域时树里只有 2 个节点、⑦c 读到"线=0 高亮=0"，
-       * 而**单跑本域**是 889 个节点全绿 ⇒ 定性是**顺序/状态依赖**，处置就是这一条前置 ✓。
-       * 已经在 comnet 上 ⇒ 直接返回 `already`，**全量链的行为一个字节都不动** ✓。
-       * 切项目会撞"界面脏"那道确认框，而 headless 里没人应答会**挂死**（域 43 记过同款坑 ✗）
-       * ⇒ 按产品自己的打桩口 `MM.setConfirmStub` 回答"放弃改动"，用完复位。 */
-      ENTRY = await ctx.exec(`(async function () {
-        try {
-          var st = window.MMApp.getState();
-          if (st && st.project && st.project.name === ${JSON.stringify(PROJ)}) return 'already';
-          var MM = window.MM;
-          if (MM && MM.setConfirmStub) MM.setConfirmStub(function () { return true; });
-          var r = await Promise.race([
-            Promise.resolve(window.MMApp.openProject(${JSON.stringify(PROJ)})).then(function () { return 'opened'; },
-              function (e) { return 'rejected:' + ((e && e.message) || e); }),
-            new Promise(function (res) { setTimeout(function () { res('timeout'); }, 12000); })
-          ]);
-          if (MM && MM.setConfirmStub) MM.setConfirmStub(null);
-          return r;
-        } catch (e) { return 'err:' + ((e && e.message) || e); }
+      await ensureOpen(ctx);
+      await ctx.exec(`(function () {
+        if (window.MMApp && window.MMApp.closeAllFloatDetail) window.MMApp.closeAllFloatDetail();
+        return 1;
       })()`);
-      await new Promise((r) => setTimeout(r, 350));
-      if (ENTRY !== 'already' && ENTRY !== 'opened') {
-        return { ok: false, text: '入口前置失败（取不到 comnet 这棵树 ⇒ 本域后面的判据都不成立）：' + ENTRY };
-      }
       // ① 运行时挑两个**真实存在**的节点（理由见文件头：写死会顺序依赖、自造进不了界面内存）
       const pick = await execJson(ctx, `(function () {
         var jm = window.MMApp.getState().jm, out = [];
@@ -198,6 +434,7 @@ module.exports = [
   {
     name: '关联节点：关系线随导图变换（缩放/平移后，线的端点**落在两端节点矩形边界上**，到矩形 ≤ 6px 且在框内）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再吃"前一个域打开的是哪个项目"
       // 先把视图改到一个"随便但不规则"的变换：线若没挂进 fdViewEls()，端点必然错位 ox*(1-s)
       await ctx.exec(`window.MM.setViewTransform({ s: 0.8, x: 60, y: 40 }); 1`);
       await ctx.exec(`window.MM.redrawRelatedLines(); 1`);
@@ -256,6 +493,7 @@ module.exports = [
   {
     name: '关联节点：点线 ⇒ 按**鼠标点击位置**打开那篇关联笔记（大锁钉住，不跟导图跑）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再吃"前一个域打开的是哪个项目"
       // 前置①：**把上一条断言留下的详情框收掉**。详情框浮在关系线之上，会挡掉真鼠标事件
       //   （真人同样点不穿它）—— 本断言判的是"点线 ⇒ 按点击位置开笔记"，
       //   不该被一个与线无关的框搅进来（实测：编辑条让视口上移后，采到的点正好压在框上，
@@ -359,6 +597,7 @@ module.exports = [
   {
     name: '关联节点：Esc 退出 ⇒ 高亮/虚化/线全清（不留残影），视图与框复位（不给后续断言留脏状态）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再吃"前一个域打开的是哪个项目"
       await ctx.exec(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1`);
       const res = await execJson(ctx, `(function () {
         var hits = document.querySelectorAll('jmnode.mm-rel-hit').length;
@@ -381,6 +620,7 @@ module.exports = [
   {
     name: '⑦c 性能：连续重绘**不重复刷类**（拖动时的卡顿主因），且高亮不丢',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再吃"前一个域打开的是哪个项目"
       await ctx.exec(`window.MM.showRelated(${JSON.stringify(PICK[0])}); 1`);
       const waited = await waitFor(ctx, `(function () {
         var svg = document.querySelector('#mm-rel-layer');
@@ -418,7 +658,28 @@ module.exports = [
         if (window.MMApp && window.MMApp.closeAllFloatDetail) window.MMApp.closeAllFloatDetail();
         return 1;
       })()`);
-      return { ok: !!res.ok, text: '线=' + JSON.parse(waited).text + ' ｜ ' + res.text };
+      /* 出口（本条 = 本域**最后一条**断言，不新增断言 ⇒ 断言总数仍是 5 条）：
+       *   ① 先把界面**交还**一个盘上真实存在的项目（否则下游域拿到"盘上已删的项目"⇒ 跨域污染，
+       *      见 `handBack` 的注释与 `31-sel-outline.js` / `34-*.js` 的先例）；
+       *   ② **再**删夹具并核 `gone`。顺序不能反：先删再切项目，切项目那一跳的自动保存有可能把夹具
+       *      再写回盘上 ⇒ `gone` 变成假绿。`gone` 并入 `ok` —— 夹具留在沙箱里会让下一域读到
+       *      "不该存在"的项目（域 31/33/34 都踩着这一条）。 */
+      const back = await handBack(ctx);
+      const gone = removeFixture();
+      return { ok: !!res.ok && gone, text: '线=' + JSON.parse(waited).text + ' ｜ ' + res.text
+        + ' ｜ 交还项目=' + back.text + ' ｜ 夹具已删=' + gone };
     }
   }
 ];
+
+/* 夹具元信息（与 `01-core.js` / `10-assoc.js` / `31-*.js` / `34-*.js` 同形）：一份数据 / 一处写盘 /
+ * 一处删除；供 `.review/20261122-域35/verify-25.js` 直接 require 来验，避免自检里再抄一份夹具。
+ * ⚠️ 只**加属性**、不加元素 ⇒ `.length`（本域的断言条数 = 5）一个数都不动。 */
+assertions.fixture = {
+  name: FIXTURE, title: TITLE, ids: FIXTURE_IDS.slice(),
+  data: fixtureData, write: writeFixture, remove: removeFixture,
+  sandboxRoot: sandboxRoot, ensureOpen: ensureOpen, handBack: handBack,
+  entryProject: () => ENTRY_PROJECT, seed: seed
+};
+
+module.exports = assertions;

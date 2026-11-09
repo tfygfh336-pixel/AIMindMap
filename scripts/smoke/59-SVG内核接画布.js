@@ -42,8 +42,10 @@
  *     序列化产物里没有 `graph` 键、顶层键集与 `meta` 键集逐项相同。**每轮都判**（不是只在末尾判）。
  *
  *  己 **判据 7：缩放/平移后几何一致**（容差 < 1px）：
- *     真鼠标点页脚的「放大」⇒ 用**节点自己的宽度比**现算缩放因子 s（不读产品的 zoom 读数），
- *     判两节点屏幕间距的缩放后值 === s × 缩放前值；
+ *     【2026-11-05】页脚两颗「缩小/放大」按钮已删 ⇒ 驱动换成**真 Ctrl+滚轮**（图形档唯一的缩放入口）；
+ *     判据三条一字未改 —— 用**节点自己的宽度比**现算缩放因子 s（不读产品的 zoom 读数），
+ *     判两节点屏幕间距的缩放后值 === s × 缩放前值，且 s > 1.01；
+ *     并新增一条：`#cap-bar` 里**不再有** `zoom-in`/`zoom-out`（删干净了才算过）；
  *     真鼠标在空白处拖动 ⇒ 每个节点都按同一位移平移（两两间距逐项不变）。
  *
  *  庚 **判据 8：提示口径与事实一致**：三个图形剖面的提示里 **不出现**「尚未接界面」，
@@ -259,7 +261,8 @@ async function clickEl(ctx, sel, why) {
  *  ⚠️ 展开会让 `isDirty()` 变 true（`expanded` 是要落盘的数据）⇒ **判据 5 那一档不许调它**
  *  （那一档要的就是"打开就干净、切剖面也不脏"）。 */
 async function expandAll(ctx) {
-  await clickEl(ctx, '#btn-expand', '工具栏「展开」');
+  /* 【tmw90mtv8】工具栏的「展开/收起」已按老板要求删除 ⇒ 改调同一个实现 （不再是点按钮）。 */
+  await ctx.exec('(function(){ if (window.MM && MM.expandAll) MM.expandAll(); return 1; })()');
 }
 
 /* ================= 画布读数（**只读 DOM 与 SVG 属性**，不读产品的内部状态） ================= */
@@ -753,8 +756,9 @@ const assertions = [
   },
 
   {
-    name: '己 判据 7：缩放/平移后**几何一致**（容差 < 1px）—— 真鼠标点「放大」后用**节点自己的宽度比**'
-      + '现算缩放因子 s，判两节点屏幕间距 === s × 缩放前间距；再在空白处真拖动 ⇒ 每个节点按同一位移平移',
+    name: '己 判据 7：缩放/平移后**几何一致**（容差 < 1px）—— 真 **Ctrl+滚轮**放大（页脚两颗缩放按钮已删，'
+      + '判据不放松）后用**节点自己的宽度比**现算缩放因子 s，判两节点屏幕间距 === s × 缩放前间距；'
+      + '再在空白处真拖动 ⇒ 每个节点按同一位移平移',
     run: async (ctx) => {
       if (!ctx.input) return { ok: false, text: '没有 ctx.input（不是 --smoke 路径）' };
       const doc = docMatrix();
@@ -766,9 +770,28 @@ const assertions = [
       if (!before || !before[A] || !before[B] || !before[A].w) {
         return { ok: false, text: '量不到两个节点的屏幕矩形（A=' + JSON.stringify(before) + '）⇒ 判据会空转' };
       }
-      await clickEl(ctx, '#cap-bar [data-cap-ctl="zoom-in"]', '页脚的「放大」按钮');
+      /* 【2026-11-05】页脚那两颗 `zoom-in` / `zoom-out` 按钮已按老板要求删除 ⇒ 这条判据换**驱动**：
+       * 用「Ctrl+滚轮」这条手势（图形档唯一的缩放入口，`app-core.js` 图形宿主上的 wheel 监听），
+       * **判据本身一字未改**：s 仍由节点自己的宽度比现算、s>1.01、两节点屏幕间距 === s×原间距、容差 ≤1px。
+       * ⚠️ 图形档**只认** Ctrl/⌘+滚轮（不按修饰键的滚轮刻意不动、留给页面）⇒ 这里必须带 ctrl。 */
+      const noZoomBtn = await ctx.exec('(function () {'
+        + ' var bar = document.getElementById("cap-bar"); if (!bar) return { bar: false };'
+        + ' return { bar: true, n: bar.querySelectorAll(\'[data-cap-ctl="zoom-in"],[data-cap-ctl="zoom-out"]\').length };'
+        + '})()');
+      if (!noZoomBtn || !noZoomBtn.bar) return { ok: false, text: '找不到 #cap-bar（页脚控件面）⇒ 判据会空转' };
+      if (noZoomBtn.n !== 0) {
+        return { ok: false, text: '页脚仍有 ' + noZoomBtn.n + ' 颗 zoom-in/zoom-out 按钮（2026-11-05 应已删除）' };
+      }
+      const hostPt = await ctx.exec('(function () {'
+        + ' var h = document.getElementById("diagram-host"); if (!h) return null;'
+        + ' var b = h.getBoundingClientRect();'
+        + ' return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) };'
+        + '})()');
+      if (!hostPt) return { ok: false, text: '量不到 #diagram-host（图形档画布宿主）⇒ 判据会空转' };
+      await ctx.input.wheel(hostPt, -120, 0, 'ctrl');
+      await tick(ctx, 80);
       const after = await ctx.exec(nodeRects([A, B]));
-      if (!after || !after[A] || !after[B] || !after[A].w) return { ok: false, text: '放大后量不到矩形' };
+      if (!after || !after[A] || !after[B] || !after[A].w) return { ok: false, text: 'Ctrl+滚轮放大后量不到矩形' };
       const s = after[A].w / before[A].w;               // ← 缩放因子**现算**（不读产品的 zoom 读数）
       const d0x = before[B].cx - before[A].cx, d0y = before[B].cy - before[A].cy;
       const d1x = after[B].cx - after[A].cx, d1y = after[B].cy - after[A].cy;

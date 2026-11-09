@@ -1,0 +1,96 @@
+{
+  "note": "四件套：positive（正例读数）· negative（注入必红的读数）· selftest（去掉注入自己变红）· level+why（档位与理由）",
+  "entries": {
+    "V-001": {
+      "level": "fail",
+      "why": "note 只有「已修复」= op=done 替人签字，必须拦",
+      "positive": "PASS 0 张只写了空话",
+      "negative": "注入一张只写「已修复」的卡 ⇒ FAIL 1 张",
+      "selftest": "去掉 perturbId 分支 ⇒ --perturb 报单向后人工复验为红（V-042 静态判据同时红）"
+    },
+    "V-003": {
+      "level": "fail",
+      "why": "只贴截图不留日志 = 凑证",
+      "positive": "PASS 真帧目录 3 个截图都配了非空日志",
+      "negative": "注入 __perturb_png_only__ ⇒ FAIL「只有截图没有日志」",
+      "selftest": "删掉 perturbId 行 ⇒ V-042 判红（无输入引用）"
+    },
+    "V-005": {
+      "level": "fail",
+      "why": "计数读数无时刻，并发写会漂",
+      "positive": "PASS 册内剩余 128 − 修掉 0 = 剩余 128；无新增",
+      "negative": "注入一条无时刻计数读数 ⇒ FAIL 新增 1 条（__perturb__）",
+      "selftest": "删掉注入行 ⇒ 新增抓不到，--perturb 报单向"
+    },
+    "V-007": {
+      "level": "fail",
+      "why": "两棵树不同步 = 改了一边另一边没改",
+      "positive": "PASS 两份 SKILL.md sha 一致（596c6130f90e 时）",
+      "negative": "注入 sha 末位不同 ⇒ FAIL「副本 sha 不一致」",
+      "selftest": "删掉注入行 ⇒ 单向（V-042 判红）"
+    },
+    "V-008": {
+      "level": "fail",
+      "why": "模型读数不标「待复跑」= 把一次性读数当结论",
+      "positive": "PASS 册内剩余 34 − 修掉 11 = 剩余 23",
+      "negative": "注入一条「模型读数：3/3 命中」⇒ FAIL 新增 1 条",
+      "selftest": "删掉注入行 ⇒ 单向"
+    },
+    "V-010": {
+      "level": "fail",
+      "why": "note 为空/「直接标记完成」= 假绿入口（20.5% 从这里漏）",
+      "positive": "PASS 0 张（清账后）",
+      "negative": "注入 note=「直接标记完成」⇒ FAIL 1 张",
+      "selftest": "删掉注入行 ⇒ 单向"
+    },
+    "V-016": {
+      "level": "fail",
+      "why": "标题数字与实际编号漂了没人管",
+      "positive": "PASS 唯一编号 41 条（最大 V-041）｜标题 V-0041｜缺号 0",
+      "negative": "注入标题改成 V-9xx ⇒ FAIL；删册外号 V-036 ⇒ FAIL「册外缺号 1」",
+      "selftest": "删掉注入行 ⇒ 注入抓不到（实测过：改回 ok=false 那次直接报单向）"
+    },
+    "V-042": {
+      "level": "fail",
+      "why": "注入必须改真实输入，否则\"注入→红\"是假的",
+      "positive": "PASS 全部引用真实输入（语义注入白名单 V-012/V-040）",
+      "negative": "把 V-029 改回 ok=false ⇒ FAIL「假注入：V-029」；往白名单塞 V-999 ⇒ FAIL",
+      "selftest": "把真注入换成裸 ok=false ⇒ 判据立刻红（这就是它的判别力）"
+    },
+    "V-045": {
+      "level": "fail",
+      "why": "向量索引最容易「看着像过了」：没有语义/字面对照读数，就无法判断加索引值不值；没有体积与可回滚，就是拿仓库换速度",
+      "positive": "PASS recall5 语义 0.78 vs 字面 0.61（差 +0.17）｜p95 180ms｜winners 3 条（各带 query/语义结果/字面结果）｜体积 42MB｜删索引重建逐字节相同",
+      "negative": "recall5.semantic 改成 0.62（差 +0.01 < 0.05）⇒ FAIL；删掉 winners 两条 ⇒ FAIL；rebuildRestore=false ⇒ FAIL",
+      "selftest": "去掉 winners 长度检查 ⇒ 注入的「无例子」数据会 PASS（说明该断言是判别力来源），复跑必红"
+    },
+    "V-046": {
+      "level": "fail",
+      "why": "接缝卡的通病是「结论对、证据空」：不引两本书章名的接缝无法复核；没有反例就分不清「能接」与「到处都能接」",
+      "positive": "PASS 50 条候选｜每条两章名各 ≥4 字｜不应接 3 条｜采纳/驳回 18/32",
+      "negative": "chapter 写成「第 3 章」（无章名）⇒ FAIL；50 条全标 accepted（驳回 0）⇒ FAIL；比例只写「64%」没分母 ⇒ FAIL",
+      "selftest": "删掉「反例 ≥1」断言 ⇒ 全采纳的数据会 PASS，复跑必红"
+    },
+    "V-047": {
+      "level": "fail",
+      "why": "跨会话一致最容易造假：dry-run 没真跑结构却在报告里写「结构一致」。三态要求：没跑就得写「未验」，不许默认通过",
+      "positive": "PASS dry-run：refIds.equal=true｜meta.model/temperature 两次相同｜structure.state=unverified（未验）",
+      "negative": "structure.state 写成 verified ⇒ FAIL（没跑就宣称一致）；temperature 0 与 0.7 判相同 ⇒ FAIL；只比 id 集合不看父子 ⇒ FAIL",
+      "selftest": "把 state 断言改成「只要不是 error 就算过」⇒ 注入 verified 的数据会 PASS，复跑必红"
+    },
+    "V-043": {
+      "level": "fail",
+      "why": "新判据不登记四件套，事后没人能证明它真会红（判据本身就是今晚最贵的资产）",
+      "positive": "PASS 本表每一行新号都能在 criteria-register.json 找到 level/why/positive/negative/selftest 四项非空",
+      "negative": "往本表加一条新 V 行、登记册里没有它 ⇒ FAIL；登记册里缺 negative ⇒ FAIL",
+      "selftest": "删掉登记册里 V-045 的 negative 字段 ⇒ V-043 立刻红（证明它真在查）"
+    },
+    "V-044": {
+      "level": "fail",
+      "why": "封闭册没有总表就会各长各的；没有上限的册不是册，是垃圾桶",
+      "positive": "PASS 总表：void-book 8/8 ｜ semantic-whitelist 2/2 …；未登记册 0",
+      "negative": "新造一个 *_DEBT 册不登记 ⇒ FAIL；某册条数 > 上限 ⇒ FAIL；册不写上上限 ⇒ FAIL",
+      "selftest": "把 books-registry.json 里某册的 cap 改成小于现条数 ⇒ V-044 立刻红"
+    }
+  }
+}

@@ -75,7 +75,20 @@
   const LAYER_FIELDS = Object.freeze(['id', 'label', 'labelSide', 'rect', 'fill', 'watermark']);
   const WATERMARK_FIELDS = Object.freeze(['text', 'rotate', 'opacity']);
   const CONTAINER_FIELDS = Object.freeze(['id', 'label', 'rect', 'layout', 'children', 'padding', 'gap']);
-  const EDGE_FIELDS = Object.freeze(['id', 'from', 'to', 'route', 'style', 'color', 'arrow', 'label']);
+  const EDGE_FIELDS = Object.freeze(['id', 'from', 'to', 'route', 'style', 'color', 'arrow', 'label', 'dir', 'kind']);
+/** 【自由画布 · A】边的方向语义（`both` = 双向用**一条**记录表达；成环 = 两条 forward 或一条 both） */
+const EDGE_DIRS = Object.freeze(['forward', 'both', 'none']);
+/** 【边带含义 · 2026-11-06】边的**语义类型**（老板：「不只支持/反驳，也可以写普通有什么关联」）。
+ *  闭集；**缺省不写键** = 没有语义类型（老数据逐字节不变）。
+ *  ⚠️ 与「学习路径」的 `kind` 同名但**作用域不交**：那是 `src/learn-path.js` 的分析产物字段，
+ *     从不落进 `graph.edges`；本表只放行 `graph.edges[].kind` 这一档。
+ *  取值与中文名的**唯一源**是 `src/edges.js`（`KINDS` / `KIND_LABELS`）；本文件这份是**契约侧副本**
+ *     （本模块是 UMD 纯逻辑、不 require 别的 src 模块，拿不到那份导出）⇒ 用
+ *     `tests/edges-kind.test.js` 的"三处清单逐字相同"判据把两份钉住（漂了立刻红，不靠人记）。
+ *  注意本文件的 `EDGE_STYLES` 是 `solid/dashed/dotted`（图形内核那一档），
+ *    与 `src/edges.js` 的 `STYLES`（`dashed/dotted`，自由画布那一档）**本来就不是同一张表**，别合并。
+ */
+const EDGE_KINDS = Object.freeze(['support', 'refute', 'relate', 'custom']);
   const ENDPOINT_FIELDS = Object.freeze(['node', 'port']);
   const ARROW_FIELDS = Object.freeze(['start', 'end']);
   const ANNOTATION_FIELDS = Object.freeze(['id', 'text', 'at', 'style']);
@@ -261,6 +274,20 @@
     }
     if (e.color !== undefined && !isNonEmptyStr(e.color)) err(at + '.color 必须是非空字符串（语义色 token 或色值）');
     if (e.label !== undefined && typeof e.label !== 'string') err(at + '.label 必须是字符串');
+    /* 【自由画布 · A】`dir`：自由画布的用户边用（forward = 箭头在 to；both = 双向一条记录；none = 无箭头）。
+     * **只加这一个字段**：`kind` 属学习路径所有，我们的边**一律不带**，也**不进**白名单（免得给两种边混用开口子）。
+     * 端点存在性仍由 `validateGraphRefs` 统一判（`edges[].from.node`），这里**不重复实现**。 */
+    if (e.dir !== undefined && EDGE_DIRS.indexOf(e.dir) < 0) {
+      err(at + '.dir 必须是 ' + allowedText(EDGE_DIRS) + '（收到 ' + JSON.stringify(e.dir) + '）');
+    }
+    /* 【边带含义 · 2026-11-06】`kind` = 边的**语义类型**（支持 / 反驳 / 关联 / 自定义说明）。
+     * 缺省不写键（老数据不变）；写了就必须在闭集里 —— 否则界面上画不出、也说不清它是什么意思。
+     * ⚠️ 上一条注释（"kind 属学习路径所有"）说的是**分析产物**里的 kind（`spine`/`explicit`），
+     *    它从不落进 `graph.edges`；本白名单放行的是**自由画布边**自己的语义类型，两者作用域不交。 */
+    if (e.kind !== undefined && EDGE_KINDS.indexOf(e.kind) < 0) {
+      err(at + '.kind 必须是 ' + allowedText(EDGE_KINDS) + '（收到 ' + JSON.stringify(e.kind)
+        + '；缺省 = 没有语义类型，老数据不受影响）');
+    }
     if (e.arrow !== undefined) {
       if (!isPlainObject(e.arrow)) { err(at + '.arrow 必须是 {start, end} 对象'); return; }
       unknownKeys(e.arrow, ARROW_FIELDS).forEach((k) => {
@@ -447,6 +474,7 @@
     SHAPES, PORTS, EDGE_ROUTES, ROUTE_IMPLEMENTED, EDGE_STYLES, DASH_TOKEN, DIRECTIONS, PROFILES,
     GRAPH_VERSION, LABEL_SIDES, CONTAINER_LAYOUTS, ID_RE, LIMITS,
     GRAPH_FIELDS, GAP_FIELDS, LAYER_FIELDS, WATERMARK_FIELDS, CONTAINER_FIELDS, EDGE_FIELDS,
+    EDGE_DIRS, EDGE_KINDS,
     ENDPOINT_FIELDS, ARROW_FIELDS, ANNOTATION_FIELDS,
     validateGraph, validateGraphRefs, validateRect, unknownKeys
   };

@@ -86,6 +86,10 @@
         // 本机文件夹路径（可选）：从文件夹结构建的树，每个结构节点挂一条。
         // 与 tags/links 同一档：skeleton（最窄那档）才省掉它 —— AI 靠它知道"这个节点对应哪个真目录"。
         localPath: withLinks && n.localPath ? n.localPath : undefined,
+        /* 节点形状 / 内嵌块（可选）：与 tags/links 同一档（skeleton 最窄那档才省掉）。
+         * 缺省不产生键（形状缺省 = rect 且不写键；没有块就没有 embed）⇒ 老项目的视图逐字节不变。 */
+        shape: withLinks && n.shape !== undefined ? n.shape : undefined,
+        embed: withLinks && n.embed && typeof n.embed === 'object' && !Array.isArray(n.embed) ? n.embed : undefined,
         // AI 问答记录（可选）：与 tags/links 同一档（skeleton 才省掉）。**brief 不省** ——
         // 它是"这段结论是哪次 AI 交流得来的"，属于导航信息而不是长文本（answer 可能长，
         // 所以真嫌大就上 skeleton，别用 brief 半省）。
@@ -139,6 +143,15 @@
     if (node.files && node.files.length) out.files = node.files;
     if (node.links && node.links.length) out.links = node.links;
     if (node.localPath) out.localPath = node.localPath;   // 本机文件夹路径（界面点击即打开该目录）
+    /* 节点形状 / 内嵌块（可选，契约 `docs/DATA-FORMAT.md` §2.1 的最后两行）：与 tags/links 同一档的
+     * "节点实况"。**有才带**（`shape` 缺省不写键、`embed` 无块不写键 ⇒ 没有形状/块的节点，
+     * 视图与从前**逐字节相同**）。
+     * 为什么读视图必须给这两个键：`shape-set` / `embed-set` 写完之后，AI 只能靠 `get` 读回来核对；
+     * 改一块之前也要先看清现状（读不到就只能盲写 —— 本工程反复治的"写了不知道写成了什么"）。
+     * ⚠️ 这里只做**透传**：形状归一与块校验各有一处实现（契约 `src/schema.js`；渲染层
+     * `renderer/render-receipt.js` 的 `SHAPES` / `renderer/embed-block.js` 的 `embedOf`）。 */
+    if (node.shape !== undefined) out.shape = node.shape;
+    if (node.embed && typeof node.embed === 'object' && !Array.isArray(node.embed)) out.embed = node.embed;
     // AI 问答记录（可选，§2.7）：**总是带出**，不挂在 `opts.detail` 下 ——
     // `get --json` 是"这个节点的实况"，而"这段详情是哪次 AI 交流写的"属于实况的一部分；
     // 挂到 detail 下会让 `get --json`（不带 --detail）看不出它，而 MCP 的 get_node 正带 --detail，

@@ -33,8 +33,8 @@
 | 级别 | 含义 | 命令 |
 |------|------|------|
 | **稳定** | 名称、参数、JSON 字段结构不会在非大版本中变更 | 数据读写类：`read`/`list`/`get`/`search`/`add`/`edit`/`move`/`remove`/`validate`/`validate-all`/`projects`/`stats`/`assets`/`files`/`init` |
-| **演进中** | 可用，但字段可能增补（不影响既有字段） | 树与资源：`backlinks`/`related`/`source-chain`（**经验来源链 `SC`**，台账 `W17`：**只沿** `links[].caption` 以「出自：」开头的边多跳溯源，`--reverse` 反查"谁把我当出处"；**成环响亮拒绝并逐条点名环上的边**、撞上限**响亮报错**、**零写盘**（不记热度 ⇒ `--json` 两跑逐字节相同）；`--json` 的 `chains`/`otherPrefixes`/`nearMiss` 字段可能增补）/`orphans`/`mentions`/`contents`（**概念目录 `CC`**：把树聚合成**按书内出现顺序**排的概念清单，同名合并、每条带落点 id；`--apply` 才写，生成/就地更新「概念索引」分支且**幂等**；「概念」的判据 = 标题去章节号前缀 + 承载体（纯分组容器不算）+ `count` = 落点数 + 正文提及数，而"提及"与 `mentions` **同一个** `findMentions`；`--json` 的 `items[]` 字段可能增补）/`clone`/`add-root`/`expand-depth`/`theme-layout`/`link`/`unlink`/`links`/`links-prune`/`add-image`/`remove-image`/`add-file`/`remove-file`<br>导入导出：`import-md`/`import-project`/`import-dir`/`bind-sync`（绑定工作区文件夹：`--bind`/`--pause`/`--resume`/`--unbind`/`--list`/`--watch-dirs` 与"同步一次"，R4）/`merge-project`（把若干个**已有项目**整棵并进一个已有项目；每个源成为一个分组节点 `merge-<源项目名>`，除源根外的 id 逐字带走、`origin` 原样带走；跨项目边默认 `--links keep` 不改、`repoint` 才逐条核验改指）/`learn-path`（**学习链路 `LP`**：若干本已入库的书 ⇒ **一条有序链路**，落成**一个新项目**；步骤顺序 = `children` 顺序、每步 `links[]` 指回原书节点、`detail` 里写"为什么排在这"；**输入只读**，生成前后对输入逐字节对拍，任一字节不同即响亮失败；**零 AI 调用**，AI 只留接口位；`--json` 的 `steps[]`/`gaps`/`ai`/`determinism` 字段可能增补）/`export-md`/`export-json`/`export-html`/`import-json`/`import-grade`（**导入分档 `IG`** · 台账 `W15`：只读、**零写盘**；每份带 `origin` 的导入判 `clean` / `rewritten` / `grown` / `src-gone` / `unreadable` / `unknown-tool` 并给**可复算**的 precision / recall（**零模型**，对照组就是它自己）；**默认排除探针项目**并把排除个数打印出来、`--only` / `--project` 锁扫描面、`--json` 带 `scope` 且**两跑逐字节相同**；`grown` 档**不出分** —— 导入后又长了节点时"本次导入的产物"没有边界）<br>视频摘要：`video-summary`（【20261048】**三条路 + 两档 + 自动检测**。⚠️ 位置参数是**文件系统路径**不是项目名 —— 这是本工程**唯一一个不写 `projects/` 的命令**：不建节点、不落盘，产物只在输出里。`--method auto|subtitle|ffmpeg|hybrid`：`auto` 才自动挑，**显式指定而不可用 ⇒ 非 0 退出并说清"现在可用的是哪条"，绝不静默回退**；`--level coarse|detailed`：coarse 的契约**禁止解码/抽帧/起进程/读字幕正文**（`#EXTINF` 求和得时长，不需要 ffmpeg），detailed 需要内容源、**没有就明确失败而不是拿文件名硬凑**，且要点是**抽取式**（`extractive:true`，本工程没有生成式摘要）。本批 ASR 与视觉模型**未接** ⇒ 只有"有字幕"这一条能出真内容；`--json` 两跑逐字节相同）<br>事务（操作清单一次生效）：`apply`<br>批量执行（**一次进程跑多条命令**）：`batch`（`W25`：payload 给一串 argv，逐条执行、逐条回执；**逐条独立生效、失败不回滚** —— 与 `apply` 的事务语义**相反**，要"全成或全不动"仍用 `apply`；`dryRun` / `continueOnError` 写在 payload 里，命令行上**不收** `--dry-run` / `--idem`；子调用走与单独执行**同一个入口**（`invokeSync`）⇒ 未知选项 / 别名 / 幂等守门照旧生效）<br>条目层写原语（契约 `docs/ITEM-MODEL.md` §3）：`item-add`/`item-edit`/`item-remove`/`item-move`/`item-order`/`render-detail`、`migrate`（`migrate items` 子命令：v2→v3 条目层迁移）<br>条目层复校与体检：`recheck`/`health`<br>关联笔记：`assoc-list`/`assoc-add`/`assoc-edit`/`assoc-remove`/`assoc-prune`<br>AI 问答：`ask`/`ask-apply`<br>时间线：`timeline`（**`TL`** · 台账 `W2`：**只读**，答"哪些笔记最近被改过"，按时间新→旧；不给项目名走全库。时间**只有一处来源** = 变更日志（`src/changes.js` 的 `lastTouchedByNode`；节点上没有 `updatedAt` 这类字段），三档结局可分辨：`changes` 精确 / `before-window` 只给上界（早于日志窗口起点）/ `unknown`（本项目没有日志），`origin.at` 只作 `importedAt` 信息列、不参与排序与判定。**不读墙钟**：相对 `--since 7d` 必须配 `--now <ISO>`（缺它当场报错）⇒ `--json` 两跑逐字节相同；**零写盘**（不进 `WRITE_COMMANDS`、不记热度）。排序是全序 = `at` 降序 → 项目名升序 → nodeId 升序 ⇒ 同时间戳也有唯一答案；`--json` 的 `rows[]`/`summary` 字段可能增补）<br>界面协作：`ui-state`/`sidebar-only`/`dsh-sidebar`/`dsh-status`/`dsh-prefill`/`dsh-caps`/`draft-map`（**草稿图 `DM`**：把一棵树（`{topic, detail?, children?}`）送进一个**临时**小窗（置顶、按内容定窗口大小、**不落 `projects/`**、关窗即弃），人在窗口里决定「并入主导图（选落点）」或「丢弃」；并入 = `apply` 一次原子写 + 回读，同指纹**幂等**拒绝。⚠️ 它**只新增窗口**，对主图零写入 —— 与 `sidebar-only` 那族"驱动已有界面"的方向相反；`--json` 的 `result` 字段可能增补）/`point`（**指给你看 `AP`**，台账 `W21`：让**正在运行的界面**做一件**只读视图动作** —— `--mode note`（默认）= 打开那篇笔记（选中 + 展开祖先链 + 详情框），`--mode related` = 打开它的关联视图（高亮 + 虚化 + 缩放到框住）。三个硬口径：**只作用于界面当前打开的那个项目**（不符就拒绝并点名两个项目名 —— 本命令不切项目，切项目会丢未保存编辑）· **无回执即报错**（与 `sidebar-only` 同族）· **零写盘**（不读 `projects/**`、不调 mutate/write；界面侧调的是两个不写盘的既有渲染层函数）⇒ 它**不在** `WRITE_COMMANDS`/`DRY_RUN_COMMANDS` 里。`--mode highlight`（高亮 AI 点名的一组节点）**未做**：高亮的 hit/dim 在 `renderer/app-related.js` 与 `renderer/app-tag-view.js` 各有一份，要加得先在 `renderer/` 抽成单源；`--json` 的 `result` 字段可能增补）<br>历史：`changes`/`changelog`<br>访问热度：`visit`/`heat`<br>跨项目检索：`search-all`（一次扫全库，每条命中带 `project`；`--scope` 收窄范围）<br>标签清单：`tags`（**只读**：有哪些标签 / 各多少个节点 / 分布在哪几个项目 —— 不给项目名 = 全库，点名项目 = 只扫这些。`--vocab` 追加三条**契约判据**：闭集核对（是否都在 `docs/TAGS.md` §4）/ 落点下限（§2 第 6 条 · §8 判据①：≥5，§4 写明「门面特性」的行 ≥3）/ "词表空转"（§4 有但 0 落点）。⚠️ `--vocab` **必须点名项目**：那份词表的标题是「7 本书共用」，而"哪几个项目适用"盘上没有机器可读的声明（`comnet` 有自己的标签，不受它约束）⇒ 全库只给清单、不给合规判断；`--json` 的字段可能增补）<br>名册查询：`features`（**`I-1`** · `W18` §四：把 `docs/FEATURES.md` §3 的**名册**变成命令 —— 代号 / 中文名 / 承载命令**三向互查**，答「这个功能现在什么状态」与「这个代号指什么」；`--grep` 在**三处联合搜**且 0 命中会**响亮列出搜过的三处**（exit 0，与 `changelog --grep` 同口径），`--code` 精确取一行（取不到 exit 1）；另给**两个差集**：名册按"命令调用形态"提到而 `registry` 里没有的命令 / `registry` 有而名册一行都没提的命令；**零写盘**（不记热度、不在 `WRITE_COMMANDS`）⇒ `--json` 两跑逐字节相同；`--json` 的 `hits[]`/`diff` 字段可能增补） |
-| **内部** | 工程维护用，不保证兼容 | `docs-gen`/`release` |
+| **演进中** | 可用，但字段可能增补（不影响既有字段） | 树与资源：`backlinks`/`related`/`source-chain`（**经验来源链 `SC`**，台账 `W17`：**只沿** `links[].caption` 以「出自：」开头的边多跳溯源，`--reverse` 反查"谁把我当出处"；**成环响亮拒绝并逐条点名环上的边**、撞上限**响亮报错**、**零写盘**（不记热度 ⇒ `--json` 两跑逐字节相同）；`--json` 的 `chains`/`otherPrefixes`/`nearMiss` 字段可能增补）/`orphans`/`mentions`/`contents`（**概念目录 `CC`**：把树聚合成**按书内出现顺序**排的概念清单，同名合并、每条带落点 id；`--apply` 才写，生成/就地更新「概念索引」分支且**幂等**；「概念」的判据 = 标题去章节号前缀 + 承载体（纯分组容器不算）+ `count` = 落点数 + 正文提及数，而"提及"与 `mentions` **同一个** `findMentions`；`--json` 的 `items[]` 字段可能增补）/`locate`（**检索的闭环**：打印父链 `项目 › … › 自己`、是否叶子、一行摘要；`--open` 走界面控制通道把它打开；**只读**、`--json` 两跑逐字节相同）/`clone`/`add-root`/`expand-depth`/`theme-layout`/`link`/`unlink`/`links`/`links-prune`/`add-image`/`remove-image`/`add-file`/`remove-file`<br>导入导出：`import-md`/`import-project`/`import-dir`/`bind-sync`（绑定工作区文件夹：`--bind`/`--pause`/`--resume`/`--unbind`/`--list`/`--watch-dirs` 与"同步一次"，R4）/`merge-project`（把若干个**已有项目**整棵并进一个已有项目；每个源成为一个分组节点 `merge-<源项目名>`，除源根外的 id 逐字带走、`origin` 原样带走；跨项目边默认 `--links keep` 不改、`repoint` 才逐条核验改指）/`learn-path`（**学习链路 `LP`**：若干本已入库的书 ⇒ **一条有序链路**，落成**一个新项目**；步骤顺序 = `children` 顺序、每步 `links[]` 指回原书节点、`detail` 里写"为什么排在这"；**输入只读**，生成前后对输入逐字节对拍，任一字节不同即响亮失败；**零 AI 调用**，AI 只留接口位；`--json` 的 `steps[]`/`gaps`/`ai`/`determinism` 字段可能增补）/`book-seams`（**书间接缝**：7 本书之间的接缝 ⇒ 不加参数打印**可勾选清单**（编号 / 从哪本→到哪本 / 引用两边章名的理由 / 源节点→目标节点 / 建议标签 / 现状），`--apply --pick 8` **只写勾中的那几对**、写前备份到 `.review/book-seams-backup/<项目>/<时间戳>.json`，`--undo --pick 8` 按「from 节点 + 目标节点」删回；**不认 `--idem`**（一个键没有单一落点 ⇒ 被 core 的归属守门拒掉，fail-closed）、**不提供 `--dry-run`**（`--list` 打印的那一条就是会写下去的那一条）；`--json` 的 `wrote`/`skipped`/`backups` 字段可能增补）/`export-md`/`export-json`/`export-html`/`import-json`/`import-grade`（**导入分档 `IG`** · 台账 `W15`：只读、**零写盘**；每份带 `origin` 的导入判 `clean` / `rewritten` / `grown` / `src-gone` / `unreadable` / `unknown-tool` 并给**可复算**的 precision / recall（**零模型**，对照组就是它自己）；**默认排除探针项目**并把排除个数打印出来、`--only` / `--project` 锁扫描面、`--json` 带 `scope` 且**两跑逐字节相同**；`grown` 档**不出分** —— 导入后又长了节点时"本次导入的产物"没有边界）<br>视频摘要：`video-summary`（【20261048】**三条路 + 两档 + 自动检测**。⚠️ 位置参数是**文件系统路径**不是项目名 —— 这是本工程**唯一一个不写 `projects/` 的命令**：不建节点、不落盘，产物只在输出里。`--method auto |subtitle|ffmpeg|hybrid`：`auto` 才自动挑，**显式指定而不可用 ⇒ 非 0 退出并说清"现在可用的是哪条"，绝不静默回退**；`--level coarse|detailed`：coarse 的契约**禁止解码/抽帧/起进程/读字幕正文**（`#EXTINF` 求和得时长，不需要 ffmpeg），detailed 需要内容源、**没有就明确失败而不是拿文件名硬凑**，且要点是**抽取式**（`extractive:true`，本工程没有生成式摘要）。本批 ASR 与视觉模型**未接** ⇒ 只有"有字幕"这一条能出真内容；`--json` 两跑逐字节相同）<br>事务（操作清单一次生效）：`apply`<br>批量执行（**一次进程跑多条命令**）：`batch`（`W25`：payload 给一串 argv，逐条执行、逐条回执；**逐条独立生效、失败不回滚** —— 与 `apply` 的事务语义**相反**，要"全成或全不动"仍用 `apply`；`dryRun` / `continueOnError` 写在 payload 里，命令行上**不收** `--dry-run` / `--idem`；子调用走与单独执行**同一个入口**（`invokeSync`）⇒ 未知选项 / 别名 / 幂等守门照旧生效）<br>条目层写原语（契约 `docs/ITEM-MODEL.md` §3）：`item-add`/`item-edit`/`item-remove`/`item-move`/`item-order`/`render-detail`、`migrate`（`migrate items` 子命令：v2→v3 条目层迁移）<br>条目层复校与体检：`recheck`/`health`<br>关联笔记：`assoc-list`/`assoc-add`/`assoc-edit`/`assoc-remove`/`assoc-prune`<br>AI 问答：`ask`/`ask-apply`<br>时间线：`timeline`（**`TL`** · 台账 `W2`：**只读**，答"哪些笔记最近被改过"，按时间新→旧；不给项目名走全库。时间**只有一处来源** = 变更日志（`src/changes.js` 的 `lastTouchedByNode`；节点上没有 `updatedAt` 这类字段），三档结局可分辨：`changes` 精确 / `before-window` 只给上界（早于日志窗口起点）/ `unknown`（本项目没有日志），`origin.at` 只作 `importedAt` 信息列、不参与排序与判定。**不读墙钟**：相对 `--since 7d` 必须配 `--now <ISO>`（缺它当场报错）⇒ `--json` 两跑逐字节相同；**零写盘**（不进 `WRITE_COMMANDS`、不记热度）。排序是全序 = `at` 降序 → 项目名升序 → nodeId 升序 ⇒ 同时间戳也有唯一答案；`--json` 的 `rows[]`/`summary` 字段可能增补）<br>界面协作：`ui-state`/`sidebar-only`/`dsh-sidebar`/`dsh-status`/`dsh-prefill`/`dsh-caps`/`draft-map`（**草稿图 `DM`**：把一棵树（`{topic, detail?, children?}`）送进一个**临时**小窗（置顶、按内容定窗口大小、**不落 `projects/`**、关窗即弃），人在窗口里决定「并入主导图（选落点）」或「丢弃」；并入 = `apply` 一次原子写 + 回读，同指纹**幂等**拒绝。⚠️ 它**只新增窗口**，对主图零写入 —— 与 `sidebar-only` 那族"驱动已有界面"的方向相反；`--json` 的 `result` 字段可能增补）/`point`（**指给你看 `AP`**，台账 `W21`：让**正在运行的界面**做一件**只读视图动作** —— `--mode note`（默认）= 打开那篇笔记（选中 + 展开祖先链 + 详情框），`--mode related` = 打开它的关联视图（高亮 + 虚化 + 缩放到框住）。三个硬口径：**只作用于界面当前打开的那个项目**（不符就拒绝并点名两个项目名 —— 本命令不切项目，切项目会丢未保存编辑）· **无回执即报错**（与 `sidebar-only` 同族）· **零写盘**（不读 `projects/**`、不调 mutate/write；界面侧调的是两个不写盘的既有渲染层函数）⇒ 它**不在** `WRITE_COMMANDS`/`DRY_RUN_COMMANDS` 里。`--mode highlight`（高亮 AI 点名的一组节点）**未做**：高亮的 hit/dim 在 `renderer/app-related.js` 与 `renderer/app-tag-view.js` 各有一份，要加得先在 `renderer/` 抽成单源；`--json` 的 `result` 字段可能增补）<br>历史：`changes`/`changelog`<br>访问热度：`visit`/`heat`<br>跨项目检索：`search-all`（一次扫全库，每条命中带 `project`；`--scope` 收窄范围）<br>标签清单：`tags`（**只读**：有哪些标签 / 各多少个节点 / 分布在哪几个项目 —— 不给项目名 = 全库，点名项目 = 只扫这些。`--vocab` 追加三条**契约判据**：闭集核对（是否都在 `docs/TAGS.md` §4）/ 落点下限（§2 第 6 条 · §8 判据①：≥5，§4 写明「门面特性」的行 ≥3）/ "词表空转"（§4 有但 0 落点）。⚠️ `--vocab` **必须点名项目**：那份词表的标题是「7 本书共用」，而"哪几个项目适用"盘上没有机器可读的声明（`comnet` 有自己的标签，不受它约束）⇒ 全库只给清单、不给合规判断；`--json` 的字段可能增补）<br>名册查询：`features`（**`I-1`** · `W18` §四：把 `docs/FEATURES.md` §3 的**名册**变成命令 —— 代号 / 中文名 / 承载命令**三向互查**，答「这个功能现在什么状态」与「这个代号指什么」；`--grep` 在**三处联合搜**且 0 命中会**响亮列出搜过的三处**（exit 0，与 `changelog --grep` 同口径），`--code` 精确取一行（取不到 exit 1）；另给**两个差集**：名册按"命令调用形态"提到而 `registry` 里没有的命令 / `registry` 有而名册一行都没提的命令；**零写盘**（不记热度、不在 `WRITE_COMMANDS`）⇒ `--json` 两跑逐字节相同；`--json` 的 `hits[]`/`diff` 字段可能增补） · 图与边与别名：`graph-stage` `graph-merge`（**AI 生成图暂存**：`graph-stage` 只写 `.staging/<项目>/<批次>.json`、**projects/ 一个字节不动**；`graph-merge --pick a,b` 只并勾中的；并入时记 `<批次>.merged.json`，`--revert` 按清单撤销 —— 判据 `tests/graph-stage.test.js`）`edge-add` `edge-rm` `edge-set` `edge-list` `shape-set` `embed-set` `node-offset` `tag-suggest` `tag-page` `tag-cross`（标签两条：跨库统计 项目数/节点数/lastAt；`--hash` 正文 #中文标签 提议，带依据行号；只读） `alias`（**别名表维护闭环**：`alias list` 看词/指向/依据/使用次数，`alias add <别名> <指向词>` 校验空值/重复/指向不存在并给原因，`alias rm` 只删用户加的、内置条目拒删，`alias suggest <词>` 按历史用法给候选；只读面与写面分开）`alias-list` `pdf-info` `link-why` · 时间窗检索与别名清单：`recent` `alias-list` |
+| **内部** | 工程维护用，不保证兼容 | `docs-gen`/`release`/`book-seams-undo`（`book-seams --undo` 的内部占位，不单独暴露） |
 
 > **`clone` 的条目级边口径（v3，2026-10）**：仍列「**演进中**」—— 名称、既有参数与既有 JSON 面未变，
 > 只**新增**了开关 `--repoint-items` 与 `--json` 的 `itemEdges` 字段。口径三态：副本上的条目 **id 重新签发**
@@ -217,7 +217,7 @@
 >
 > ① **默认关**：不给 `--recall` 时输出**逐字节相同**（它不点名就不生成候选；`--explain` 里 `ranked: 0`）；
 > ② **它是词法片段，不是向量**：这一路**没有模型**、不读任何词表 ⇒ `--json` 两跑逐字节相同由构造保证
->    （不需要"缓存 + 缓存键"那一档）。`semantic` 那一行仍是 `installed:false`（**向量**那一半没做）；
+>    （不需要"缓存 + 缓存键"那一档）。⚠️ 这条只描述 `expand` 自己；`semantic` 已在 2026-11-05 落地**词法向量**
 > ③ **名次只来自它自己**：`expand` 接回来的候选**不进** `graph` / `trust` / `time` 三路 ——
 >    否则一条只靠 2 字片段进来的候选会靠"已核 / 时间新"凑分压过真命中（实测：T1 前 10 率 10/10 → 8/10）。
 >    ⚠️ `near` **不在**这条规则里（`W4b` 的既有口径，黄金集钉着它，本件一个字没动）；
@@ -229,6 +229,15 @@
 > 判据：`tests/search-recall.test.js` 的 M 组（没有头名也能接回 / 门槛是参数 / 名次只来自这一路 /
 > 12 键 / 默认档不受影响 / 一处实现）+ `scripts/cli-integration.js` 的 `W3-do` 段（真 CLI + 真项目根）；
 > 读数与逐条偏差见 `.review/20261020-W3-semantic-do/20-验收.md`。
+
+> **语义路由落地（W3，2026-11-05）**：`semantic` 从 `installed:false` 翻成**已装**，引擎是**词法向量**
+> （`src/vector-index.js`：中文 char-bigram 倒排 + BM25，零依赖、零 I/O；**不是模型** —— `--explain` 的
+> `engine` 如实报 `lexical`）。它同时具备两件事：**候选生成**（`--recall semantic`，门槛 = 路由表 `topN`）
+> 与**排序信号**（`orderings.semantic`，只给它自己接回的候选定名次）。取值表 **10 → 11**（+ `semantic`，
+> **键仍 12**）。新增预设 `--mode semantic`（`semantic > text`，**唯一**允许的档；其余三档 `semantic` 权重
+> 仍为 0 ⇒ 不给开关时逐字节不变）。判据：`tests/search-semantic.test.js`（默认档不变 / 候选生成 / 12 键 /
+> 不许盖过字面 / engine 与 topN 如实报）· `tests/vector-index.test.js`（分词 / 排序 / 确定性）。
+> 读数：W3 那 18 条换说法 **0/18 → 16/18**（单项目前 10 11/18）。真语义（预训练嵌入）仍是 `T-041` 的条件项。
 
 ### 1.3 MCP 工具（面向支持 MCP 的 agent）
 
@@ -275,10 +284,23 @@
    "模型引用的每个资源都真的复制到了输出目录"（否则分享出去的站点会图挂）。
    造测试图时注意：**目标节点必须真的存在且真的建成了链接**，否则 `link` 会静默失败、
    断言假通过/假失败 —— 必要时先加一条"前置条件断言"。
-4. 重生成文档：`node cli/mm-cli.js docs-gen`。
+4. 重生成文档：`node cli/mm-cli.js docs-gen`（`docs/CLI.md` 是它的产物，**手改必红**）。
 5. 若需暴露给 MCP：在 `scripts/mcp-server.js` 的 `TOOLS` 加定义、在 `callTool` 加 `case`
    （**只允许拼参数转发 CLI，不得复制业务逻辑**）。
 6. 同步 `CHANGELOG.md` 的 `[Unreleased]` 与 `README.md`（规则 R2，见 `docs/RULES.md`）。
+7. **走一遍下面这张登记点表** —— 它列的每一行都是**手写清单**（没有推导关系），漏一个的后果各不相同：
+
+| 登记点 | 唯一一处 | 漏了会怎样（各自的症状） |
+|---|---|---|
+| 稳定性等级（本文件 §1.2 的三级表） | 人体判"会被外部依赖 / 工程自用" | **G8 ⑮ 判红**：注册表里有、表里没有 ⇒ 这条命令"谁都不知道能不能依赖"（`import-project` 就长期漏在这里） |
+| 会改盘的写命令 | `cli/core.js` 的 `WRITE_COMMANDS` | 带 `--idem` 时被**当成只读命令拒绝**（横切幂等对它不生效，而你会以为它幂等） |
+| 认 `--dry-run` 的命令 | `cli/core.js` 的 `DRY_RUN_COMMANDS` | 要么被响亮拒绝，要么"说是预览其实没预览" —— 这一档由 `planWrite` 一处判定，别各读 `ctx.args` |
+| 明确**不**支持 `--dry-run` 的写命令 | `cli/core.js` 的 `DRY_RUN_UNSUPPORTED`（附一句"为什么 + 出路"） | 用户拿不到"为什么不行"，只会反复试 |
+| MCP 面 | `scripts/mcp-server.js` 的 `TOOLS`，**或** `scripts/collateral-check.js` 的 `MCP_GAP_DEBT`（带一句"为什么不做 MCP"） | `collateral-check.js` 的 `mcp-gap` 判**两个方向**：MCP 派发到的命令必须存在；注册表里每条命令要么有工具、要么在册 —— 两处都没动就红。缺口册有**上界、只减不增** |
+| 冒烟域（若改渲染/交互） | `scripts/smoke/NN-*.js`，入口 `scripts/smoke-assertions.js` | 界面行为没有断言（§3 另有一份写法约定） |
+
+> **`cli/core.js` 那三张表都是手写清单**（它们的注释里逐字写着"新增写命令必须同批加自己的命令名"）。
+> 它们是**动作现场**，不是第二份契约：本表只告诉你去哪、漏了会怎样，**不复制那三张表的成员**。
 
 **红线**：不要在命令里手写 `fs.writeFileSync` —— 一律用 `ctx.store.write()` /
 `ctx.store.writeFileAtomic()`，否则绕过校验闸门或产生非原子写。
@@ -311,14 +333,29 @@
 
 ## 4. 如何新增数据字段
 
-1. 改 `src/schema.js` 的校验（新增**可选**字段不必递增 `formatVersion`）。
-2. 改 `docs/DATA-FORMAT.md`（契约文档，必须与实际一致）。
+1. 改 `src/schema.js` 的校验（新增**可选**字段不必递增 `formatVersion`；**必填/改语义**要递增，见 §1.1）。
+2. 改 `docs/DATA-FORMAT.md`（契约文档，必须与实际一致）。**必须是表行**：契约覆盖判据只认"表格第一列"，
+   散文里提到不算（判据与在册缺口见 `docs/DATA-FORMAT.md` §7）。
 3. 若字段需要被 AI 读到：确认 `cli/commands/project.js` 的 `buildReadView` / `get` 输出它。
    **若新字段不在节点树里**（如 `assoc` 这类项目级集合）：它不会被 `serializeTree`、
    `export-md` 自动带上，必须逐条确认出口 —— 渲染层序列化（`state` 持有 + 写回）、
    `export-json`/`import-json`（`src/bundle.js` 的 `buildBundle` 与命令层复原）、
-   主进程 `project:save` 的兜底，否则会在某条路径上**静默丢数据**。
+   主进程 `project:save` 的兜底（`src/data-store.js` 的 `prepareSavePayload`：**载荷没带才从磁盘取回**），
+   否则会在某条路径上**静默丢数据**。
 4. 加测试：`tests/schema.test.js`（校验规则）+ 必要时 CLI 集成断言。
+5. **把字段写进"它属于哪一层"的封闭表**（这一层决定它能不能被校验、能不能被判据抓到）：
+
+| 字段属于哪一层 | 必须同批改的**封闭表**（唯一一处） | 判据 |
+|---|---|---|
+| 节点级 | `src/schema.js` 的 `NODE_FIELDS`（`NODE_FIELD_NAMES` 由它派生，别另写一份） | `validateNode` 逐字段判；节点复制（`cli/commands/edit.js` 的 `cloneNode`）与界面整树写回（`renderer/app-core.js` 的 `walk()`）按这张表逐条写回 |
+| 项目级顶层 | `src/schema.js` 的 `PROJECT_TOP_LEVEL_FIELDS` | 未知顶层键只会**警告**（`warnings[]`）；不登记就意味着"没人校验 + 没有任何写盘路径保留它" |
+| `graph` 内部 | `src/diagram/schema.js` 的 `GRAPH_FIELDS` / `LAYER_FIELDS` / `CONTAINER_FIELDS` / `EDGE_FIELDS` / `ARROW_FIELDS` / `ENDPOINT_FIELDS` / `ANNOTATION_FIELDS` / `GAP_FIELDS` | `graph` 内部未知键**判红**（不是警告）；新键不进这些表 ⇒ 合法数据被拒 |
+| 列表项的字段（如 `images[]` / `items[]`） | `docs/DATA-FORMAT.md` §2.1 的行 / `docs/ITEM-MODEL.md` §1 的封闭表 | 条目形状是**封闭**的：非 `_` 起头又不在表里的键**判红** |
+
+6. **补门禁侧的清单**（这一步最容易漏，因为它在 `scripts/**`）：`scripts/docs-registry-check.js` 的
+   `SCHEMA_FIELDS` 里加一条（第二列 = `src/schema.js` 是否真的校验它，第三列 = 该字段的**表行**在哪份文档）。
+   没有它 ⇒ 契约覆盖判据**扫不到**这个字段，删表行/改名都不会红。判据：加完之后
+   `node scripts/docs-registry-check.js` 仍是 0，且**故意删掉那行表行必红**（注入自证）。
 
 **注意**：字段加进 JSON 不等于**对 AI 可见**。AI 只读 `read` / `get` 的输出，
 新增字段若没进这两个视图，等于白加。

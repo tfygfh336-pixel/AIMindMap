@@ -82,7 +82,38 @@ function compareRows(a, b) {
  * @param {object} touched `src/changes.js` 的 `lastTouchedByNode` 返回值
  * @param {boolean} hasLog 这个项目**有没有**变更日志（没有 ⇒ 整项目进 `unknown`）
  */
-function rowsOfProject(project, root, touched, hasLog) {
+/**
+ * 【F-025】**创建时间**：逐 rev 求"这个节点**第一次**出现在日志里的时刻"（纯函数：不读盘、不读时钟）。
+ * 与 `changes.lastTouchedByNode`（最后一次）是**同一份日志、同一个键解析**（都走 `changes.nodeIdOfKey`），
+ * 区别只在"取第一条还是最后一条"。
+ * @param {Array} entries `changes.parseLog().entries`（按 rev 升序）
+ * @returns {{byNode:Map<string,{at,ms,rev}>, windowFrom:string|null, entries:number, unresolvedKeys:number}}
+ *   `byNode` 只放**第一次**出现的那条；`windowFrom` = 日志里最早的 `at`（"更早的都没记"的上界）。
+ */
+function firstSeenByNode(entries) {
+  const byNode = new Map();
+  let windowFrom = null;
+  let unresolvedKeys = 0;
+  (Array.isArray(entries) ? entries : []).forEach((e) => {
+    if (!e || typeof e !== 'object') return;
+    const at = typeof e.at === 'string' ? e.at : '';
+    const ms = Date.parse(at);
+    if (at && Number.isFinite(ms) && (!windowFrom || at < windowFrom)) windowFrom = at;
+    const keys = Array.isArray(e.changed) ? e.changed : [];
+    const seen = new Set();
+    keys.forEach((key) => {
+      const id = changes.nodeIdOfKey(key);
+      if (!id) return;              // 不是 `node:<id>` 形态的键（children/items/item/…）不参与
+      if (seen.has(id)) return;     // 同一条日志里重复出现只算一次（首次 = 这条 rev）
+      seen.add(id);
+      if (byNode.has(id)) return;   // **只认第一次**：后面的 rev 是"改过"，不覆盖
+      if (!at || !Number.isFinite(ms)) { unresolvedKeys++; return; }
+      byNode.set(id, { at: at, ms: ms, rev: e.rev });
+    });
+  });
+  return { byNode: byNode, windowFrom: windowFrom, entries: (Array.isArray(entries) ? entries : []).length, unresolvedKeys: unresolvedKeys };
+}
+function rowsOfProject(project, root, touched, hasLog, mode) {
   const rows = [];
   (function walk(node, path) {
     if (!node || typeof node !== 'object') return;
@@ -93,8 +124,33 @@ function rowsOfProject(project, root, touched, hasLog) {
     let ms = null;
     let rev = null;
     let before = null;
-    if (hit) {
+    /* 【F-025】created 档的**优先级**：**导入早于日志首现** ⇒ 创建时刻就是"导入那一刻"。
+     * 为什么必须先判这一条（实测踩到，见 tests/timeline-created 的反向用例）：导入后再被编辑一次，
+     * 日志里就会出现 `node:<id>` ⇒ 若直接走 `hit`，这个节点的创建时刻会被**降级成 `changes`**（报成编辑时刻），
+     * 而它真实的创建时刻仍是导入那一次。⇒ 只要 `origin.at` 存在且**早于**日志首现，就用 import 档。 */
+    const originAtStr = (node.origin && typeof node.origin.at === 'string') ? node.origin.at : '';
+    const originMs = Date.parse(originAtStr);
+    const importedBeforeHit = !!(originAtStr && Number.isFinite(originMs) && (!hit || originMs < hit.ms));
+    if (mode === 'created' && importedBeforeHit) {
+      atSource = 'import'; at = originAtStr; ms = originMs;
+    } else if (hit) {
       at = hit.at; ms = hit.ms; rev = hit.rev;
+    } else if (mode === 'created') {
+      /* 【F-025】② 导入时就存在的节点：导入那次写盘**不写** `node:<id>` 键 ⇒ 求不出"第一次出现"。
+       *  但 `origin.at` 就是**导入那一刻**（不是原稿的写作时间）⇒ 单独一档 `import`：
+       *  可分辨、不冒充 `changes`、也不落进 `unknown`。**不动写盘形状**（改动只在只读侧）。 */
+      const oAt = (node.origin && typeof node.origin.at === 'string') ? node.origin.at : '';
+      const oMs = Date.parse(oAt);
+      if (oAt && Number.isFinite(oMs)) {
+        atSource = 'import';
+        at = oAt; ms = oMs;
+      } else {
+        /* 日志里**从没出现**、也没有导入来源 ⇒ 我们不知道它是什么时候建的。
+         * ⚠️ **不许**说成"没有新增"（对"创建"这件事我们连上界都只能给日志起点）。
+         * `before` 仍然如实带出去（= 日志最早的 at），供调用方展示"更早的没记"。 */
+        atSource = 'unknown';
+        before = (hasLog && touched.windowFrom) ? touched.windowFrom : null;
+      }
     } else if (hasLog && touched.windowFrom) {
       atSource = 'before-window';
       before = touched.windowFrom;
@@ -138,6 +194,10 @@ module.exports = {
       ctx.error('项目不存在: ' + ctx.projectName);
     }
 
+    /* 【F-025】`--created`：把"节点时间"的来源从**最后一次**换成**第一次**（同一份日志、同一个键解析）。
+     *  不给这个开关 ⇒ 行为与从前**逐字节相同**（默认档零影响）。 */
+    const createdMode = ctx.args.created === true;
+
     const rows = [];
     const skipped = [];
     const scanned = [];
@@ -162,7 +222,7 @@ module.exports = {
       let hasLog = true;
       try { text = fs.readFileSync(ctx.store.changeLogFile(name), 'utf8'); } catch (e) { hasLog = false; }
       const parsed = changes.parseLog(text);
-      const touched = changes.lastTouchedByNode(parsed.entries);
+      const touched = createdMode ? firstSeenByNode(parsed.entries) : changes.lastTouchedByNode(parsed.entries);
       scanned.push(name);
       badLines += parsed.badLines.length;
       entries += touched.entries;
@@ -170,7 +230,7 @@ module.exports = {
       unresolvedKeys += touched.unresolvedKeys;
       if (touched.windowFrom && (!windowFrom || touched.windowFrom < windowFrom)) windowFrom = touched.windowFrom;
       if (touched.windowTo && (!windowTo || touched.windowTo > windowTo)) windowTo = touched.windowTo;
-      rows.push.apply(rows, rowsOfProject(name, data && data.data, touched, hasLog));
+      rows.push.apply(rows, rowsOfProject(name, data && data.data, touched, hasLog, createdMode ? 'created' : 'touched'));
     });
 
     /* ---------- 排序 + 过滤 + 截断（三步都不含时钟）---------- */
@@ -191,7 +251,9 @@ module.exports = {
     const summary = {
       projects: scanned.length,
       nodes: rows.length,
-      withTime: countOf('changes'),
+      /* 有精确时间 = 两个来源：日志里的"首次出现"、导入节点的 `origin.at`（都可比较、可判界） */
+      withTime: countOf('changes') + countOf('import'),
+      imported: countOf('import'),
       beforeWindow: countOf('before-window'),
       unknown: countOf('unknown'),
       qualified: qualified.length,
@@ -213,9 +275,12 @@ module.exports = {
     if (ctx.args.json) {
       ctx.outJson({
         scope: ctx.projectName || null,
+        /* 【F-025】只增字段：这个开关下 `at` 的含义变了 ⇒ 机器侧必须能一眼分辨 */
+        mode: createdMode ? 'created' : 'touched',
         now: nowIso,
         since: sinceOut,
         order: ['at desc', 'project asc', 'nodeId asc'],
+        basis: createdMode ? 'created(第一次出现)' : 'touched(最后一次出现)',
         rows: shown.map((r) => ({
           project: r.project,
           nodeId: r.nodeId,
@@ -243,9 +308,12 @@ module.exports = {
     }
 
     /* ---------- 文本档 ---------- */
-    ctx.out('时间线' + (ctx.projectName ? '（项目 ' + ctx.projectName + '）' : '（全库 ' + scanned.length + ' 个项目）')
+    ctx.out((createdMode ? '**创建时间线**（每个节点**第一次**出现的那次写盘，不是最后改过）' : '时间线')
+      + (ctx.projectName ? '（项目 ' + ctx.projectName + '）' : '（全库 ' + scanned.length + ' 个项目）')
       + ' · 节点 ' + summary.nodes + ' 条：有精确时间 ' + summary.withTime
-      + ' · 只有上界 ' + summary.beforeWindow + ' · 时间未知 ' + summary.unknown);
+      + (createdMode
+        ? ' · 日志里没有创建记录 ' + (rows.length - summary.withTime) + ' 条（**时间未知**，不是"没有新增"）'
+        : ' · 只有上界 ' + summary.beforeWindow + ' · 时间未知 ' + summary.unknown));
     if (since !== null) {
       ctx.out('界：' + new Date(since).toISOString() + '（--since ' + ctx.args.since
         + (sf.relative ? ' = ' + sf.relative.ms + ' ms 前' : '')
@@ -268,6 +336,9 @@ module.exports = {
       if (r.atSource === 'changes') {
         ctx.out(fmtTime(r.at) + '  [' + r.project + '] ' + r.nodeId + '  ' + r.topic
           + '（rev ' + r.rev + '）');
+      } else if (r.atSource === 'import') {
+        /* 【F-025】② 一眼看懂：**导入那一刻**进来的，不是那次写盘创建/改动的。 */
+        ctx.out(fmtTime(r.at) + '  [' + r.project + '] ' + r.nodeId + '  ' + r.topic + '（**导入时**进来的，不是写盘创建）');
       } else if (r.atSource === 'before-window') {
         ctx.out('（早于 ' + fmtTime(r.before) + '）  [' + r.project + '] ' + r.nodeId + '  ' + r.topic);
       } else {

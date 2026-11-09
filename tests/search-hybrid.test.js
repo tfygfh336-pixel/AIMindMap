@@ -180,8 +180,9 @@ describe('A. 默认档：不给 --mode / --weights 时输出与从前逐字节�
     expect(Object.keys(json), 'explain 只在要的时候出现').not.toContain('explain');
     // 命中形状（契约 §3.4）：**只增不改** —— 本件一个新键都不许加，12 键里也不许改名。
     // ⚠️ 不用"逐键全等"：可选键（如 `src`）**没有值时不出现**，那是既有口径（`hitOf` 只在有值时才挂）。
+    /* 【tmw4w5ds6】同名消歧：新增 `path`（项目 › 祖先 › 自己）—— 既有 12 键一个不改，总数 13 */
     const CONTRACT = ['id', 'topic', 'nodeId', 'nodeTopic', 'itemId', 'type', 'itemized', 'matchIn',
-      'snippet', 'src', 'verified', 'score'];
+      'snippet', 'src', 'verified', 'score', 'path'];
     json.hits.forEach((h) => {
       Object.keys(h).forEach((k) => {
         expect(CONTRACT, '命中上一个契约外的键都不许有：' + k).toContain(k);
@@ -236,10 +237,11 @@ describe('B. 判据①：`--explain` 可见每路贡献', () => {
       expect(typeof r.weight, r.id + ' 要报权重').toBe('number');
       expect(typeof r.ranked, r.id + ' 要报"这一路给了多少条名次"').toBe('number');
     });
-    // 未安装那一档必须**点名**（不许静默少一路）
+    // 语义这一档必须**点名**（不许静默少一路）：它已装（词法向量引擎），但没点名 ⇒ 必须说明为什么
     const sem = ex.routes.filter((r) => r.id === 'semantic')[0];
-    expect(sem.installed).toBe(false);
-    expect(sem.note, '未安装要说明为什么').toContain('W3');
+    expect(sem.installed).toBe(true);
+    expect(sem.engine, '引擎必须如实报（词法 ≠ 模型）').toBe('lexical');
+    expect(sem.note, '没点名要说得出来').toContain('--recall');
     // 逐条：每条的 parts 逐路都在，且名次是 1 起的整数或 null
     expect(ex.hits.length).toBe(json.hits.length);
     ex.hits.forEach((h, i) => {
@@ -489,10 +491,32 @@ describe('F. 融合 / 权重 / 路由表只有一处实现（结构断言）', (
     return out.sort();
   }
 
+  /** 预设权重表 = `const MODES = Object.freeze({` 且块里同时出现 balanced 与 semantic 的那一处。
+   * 不再用字面 needle：renderer/theme.js 也有 `const MODES = Object.freeze(['auto','light','dark'])`，
+   * 纯命名撞车会把判据判红（假红，pm 诊断 2026-11-06）。判据要认「这张表是什么」。 */
+  function modeTableFiles() {
+    const out = [];
+    ['src', 'cli', 'renderer', 'scripts'].forEach((dir) => {
+      const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => {
+        const abs = path.join(d, e.name);
+        if (e.isDirectory()) { if (e.name !== "vendor" && e.name !== "node_modules") walk(abs); return; }
+        if (!/\.(js|mjs)$/.test(e.name)) return;
+        const src = fs.readFileSync(abs, "utf8");
+        const at = src.indexOf("const MODES = Object.freeze({");
+        if (at < 0) return;
+        const block = src.slice(at, at + 4000);
+        if (block.indexOf("balanced") >= 0 && block.indexOf("semantic") >= 0) {
+          out.push(path.relative(ROOT, abs).split(path.sep).join("/"));
+        }
+      });
+      walk(path.join(ROOT, dir));
+    });
+    return out.sort();
+  }
   it('F1 RRF 融合与权重表只有 `src/palette-rank.js` 一处', () => {
     expect(hitsOf('function fuse('), '融合的定义处只能是它').toEqual(['src/palette-rank.js']);
     expect(hitsOf('const RRF_K ='), '平滑常数 k 只能定义一处').toEqual(['src/palette-rank.js']);
-    expect(hitsOf('const MODES = Object.freeze('), '预设权重表只能定义一处').toEqual(['src/palette-rank.js']);
+    expect(modeTableFiles(), '预设权重表（含 balanced/semantic 的那张 MODES）只能定义一处').toEqual(['src/palette-rank.js']);
     expect(hitsOf('const ROUTES = Object.freeze('), '路由表只能定义一处').toEqual(['src/palette-rank.js']);
   });
 

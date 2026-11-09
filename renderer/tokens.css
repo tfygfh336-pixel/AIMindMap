@@ -95,3 +95,95 @@
   --hit-min: 32px;           /* 密集行（工具栏 / 对话框 / 菜单）：§9.4 median 34 的下沿 */
   --hit-gesture: 44px;       /* 孤立手势（重展开圆钮 / 关联圆钮）：§12 触控口径 */
 }
+
+/* ============================================================
+ * 块与图形的深色档（【tmw4vagkz】）
+ * ------------------------------------------------------------
+ * 为什么把色值集中在这里：`renderer/` 里 chart / layered / embed-ui / mermaid 的
+ * 颜色**全部**走 token（`var(--accent)` / `var(--ink)` …）；深色只需要在同一作用域里
+ * 覆盖同名 token —— 子树的 SVG 属性里 `fill="var(--ink)"` 会继承到覆盖后的值。
+ * 作用域：`.mm-embed-block[data-mm-theme="dark"]`（单块跟随）与 `[data-theme="dark"]`（整窗跟随）。
+ * ⚠️ 这是**唯一**允许写具体色值的地方（token 登记处）；块相关文件里 grep 色值应为 0。
+ * ============================================================ */
+:root {
+  --embed-overlay: rgba(15, 18, 24, 0.72);   /* 全屏浮层遮罩（始终是深色，与主题无关） */
+  --embed-overlay-ink: #ffffff;
+  --embed-overlay-btn: rgba(255, 255, 255, 0.12);
+  --embed-overlay-btn-hover: rgba(255, 255, 255, 0.22);
+  --embed-overlay-border: rgba(255, 255, 255, 0.28);
+}
+
+.mm-embed-block[data-mm-theme="dark"],
+[data-theme="dark"] {
+  --surface: #1b1f24;
+  --ground: #14171b;
+  --panel: #1f242a;
+  --sunken: #242a31;
+  --hover: #1c2a40;
+  --border: #333a42;
+  --rule: #2a3037;
+  --control: #4a525c;
+  --ink: #e6e8eb;
+  --ink-2: #b9c0c9;
+  --ink-3: #98a1ab;
+  --accent: #4d8dff;
+  --accent-bg: #1b2a45;
+  --accent-border: #2d4a75;
+  --accent-ink: #8ab4ff;
+  --danger-ink: #ff7b72;
+  --danger-bg: #3a1f20;
+  --positive-ink: #7ee08a;
+  --warn-ink: #ffcf6e;
+  --axis-tag: #5fd0bd;
+  --axis-link: #ffb066;
+  --heat-ai: #ff9d4d;
+}
+
+/* ---- 阴影/半透明档（把主窗表里散落的 rgba 收进来；值 = 原有视觉，逐字同值） ---- */
+:root {
+  --ink-a06: rgba(20, 40, 90, 0.06);
+  --ink-a08: rgba(43, 93, 214, 0.08);
+  --ink-a12: rgba(0, 0, 0, 0.12);
+  --ink-a14: rgba(31, 35, 41, 0.14);
+  --ink-a16: rgba(0, 0, 0, 0.16);
+  --ink-a18: rgba(0, 0, 0, 0.18);
+  --ink-a22: rgba(0, 0, 0, 0.22);
+  --ink-a28: rgba(0, 0, 0, 0.28);
+  --ink-a35: rgba(0, 0, 0, 0.35);
+  --ink-a45: rgba(15, 23, 42, 0.45);
+  --ink-a50: rgba(0, 0, 0, 0.5);
+  --ink-a88: rgba(10, 14, 20, 0.88);
+  --ink-a92: rgba(31, 35, 41, 0.92);
+  --accent-a06: rgba(22, 100, 255, 0.06);
+  --accent-a10: rgba(22, 100, 255, 0.10);
+  --accent-a18: rgba(22, 100, 255, 0.18);
+  --accent-a28: rgba(22, 100, 255, 0.28);
+  --accent2-a12: rgba(43, 93, 214, 0.12);
+  --accent2-a18: rgba(43, 93, 214, 0.18);
+  --tag-a18: rgba(18, 160, 140, 0.18);
+}
+
+/* ---- 图表系列色板（8 色，浅色档）----
+ * 唯一登记处：chart.js 只用 var(--chart-N)，不在各处写裸色值。
+ * 深色档在文件顶部 [data-theme="dark"] 段里给了同名 8 色（见下）。 */
+:root {
+  --chart-1: #1664ff;   /* 蓝：第一系列固定用它 */
+  --chart-2: #12a08c;   /* 青 */
+  --chart-3: #e08b2b;   /* 琥珀 */
+  --chart-4: #7c4dff;   /* 紫 */
+  --chart-5: #d93026;   /* 红 */
+  --chart-6: #237804;   /* 绿 */
+  --chart-7: #c2410c;   /* 橙 */
+  --chart-8: #4e5969;   /* 石板灰 */
+}
+
+[data-theme="dark"] {
+  --chart-1: #4d8dff;
+  --chart-2: #5fd0bd;
+  --chart-3: #ffb066;
+  --chart-4: #b39dff;
+  --chart-5: #ff7b72;
+  --chart-6: #7ee08a;
+  --chart-7: #ff9d4d;
+  --chart-8: #b9c0c9;
+}

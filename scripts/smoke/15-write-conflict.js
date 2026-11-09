@@ -74,7 +74,7 @@ const assertions = [
       await ctx.exec(settle);
       const dirty = await ctx.exec(`(async () => {
         var app = window.MMApp;
-        app.addNode('overview');
+        app.addNode(app.getState().jm.mind.root.id);   // 挂根：不再依赖"当前项目有 overview 节点"
         var d = app.isDirty();
         var saved = await app.save();
         return { d: d, saved: saved, clean: !app.isDirty() };
@@ -98,10 +98,12 @@ const assertions = [
       await ctx.exec(settle);
       const projFile = await ctx.exec('window.MMApp.getState().project.file');
 
-      // 2) 界面里做一个未保存的改动：往 overview 下加子节点（改的是 children:overview）
-      await ctx.exec(`(function () { window.MMApp.addNode('overview'); return window.MMApp.isDirty(); })()`);
+      // 2) 界面里做一个未保存的改动：往 **md-root** 下加子节点（改的是 children:md-root ——
+      //    **故意与第 3 步的外部写入不同对象**，这样才测得到"自动合并"而不是"同对象冲突"）。
+      //    2026-11-05：原写法用 overview 当界面改动的父，而 comnet 已没有该节点（前提腐烂）⇒ 换真实节点。
+      await ctx.exec(`(function () { var jm = window.MMApp.getState().jm; if (!jm.get_node('md-root')) return 'no-md-root'; window.MMApp.addNode('md-root'); return window.MMApp.isDirty(); })()`);
       const before = readProj(projFile);
-      const overviewBefore = childCount(before, 'overview');
+      const otherBefore = childCount(before, 'md-root');
 
       // 3) 模拟**外部写入者**（另一个进程自己跑 CLI，主进程毫不知情）：往**根**下加节点。
       //    为什么不用 `ctx.runCli` 造这一步：它走 main.js 自己的 `runCli`，会被
@@ -116,16 +118,17 @@ const assertions = [
 
       // 5) 实质判据：外部写的节点**和**界面的改动，两者都必须落盘
       const after = readProj(projFile);
-      const overviewAfter = childCount(after, 'overview');
+      const rootAfter = childCount(after, 'root');
       const probeThere = cli(ctx, ['get', 'comnet', PROBE_ID, '--json']).ok === true;
-      const mineThere = overviewAfter === overviewBefore + 1;
+      const otherAfter = childCount(after, 'md-root');
+      const mineThere = otherAfter === otherBefore + 1;   // 我加在 md-root 下的节点也落盘（两边都在）
       // 收尾（同第 1 条）：`addNode` 开的「编辑节点」模态关掉，别让它跨域存活
       const closed = await mm.closeDialogs(ctx);
 
       return {
         ok: saved === true && probeThere === true && mineThere === true,
         text: 'save()=' + saved + ' · 外部节点仍在=' + probeThere + ' · 界面改动也落盘=' + mineThere
-          + '（overview 子节点 ' + overviewBefore + '→' + overviewAfter + '）'
+          + '（md-root 子节点 ' + otherBefore + '→' + otherAfter + '）'
           + ' ｜ 收尾关掉的模态=' + closed.n
           + (saved === false ? '｜⚠️ 仍被一律拒绝：用户的改动全丢了' : '')
       };
@@ -139,22 +142,24 @@ const assertions = [
       await ctx.exec(settle);
       const projFile = await ctx.exec('window.MMApp.getState().project.file');
 
-      // 界面：① 往 overview 下加子节点（与外部**同对象**）② 往 root 下加子节点（**另一个对象**，不该受牵连）
+      // 界面：① 往 **root** 下加子节点（与外部**同对象**）② 往 **md-root** 下加子节点（**另一个对象**，不该受牵连）
+      // 2026-11-05：原写法用 overview 当撞车的父，而 comnet 已没有这个节点（夹具化后前提腐烂）
+      // ⇒ 改用项目根（一定存在）当撞车对象，另找一个**确实存在**的深层节点当不相交对象。判据一个字没改。
       await ctx.exec(`(function () {
-        window.MMApp.addNode('overview');   // 会与外部撞车
-        window.MMApp.addNode('root');       // 与外部不相交
-        return window.MMApp.isDirty();
+        var app = window.MMApp, jm = app.getState().jm;
+        if (!jm.get_node('md-root')) return 'no-md-root';
+        app.addNode(jm.mind.root.id);      // 会与外部撞车（同一个父 = root）
+        app.addNode('md-root');            // 与外部不相交
+        return app.isDirty();
       })()`);
       const before = readProj(projFile);
-      const overviewBefore = childCount(before, 'overview');
       const rootBefore = childCount(before, 'root');
+      const otherBefore = childCount(before, 'md-root');
 
-      // 外部：往 overview 下加探针（同一个父 ⇒ children:overview 相交）
+      // 外部：往 **root** 下加探针（同一个父 ⇒ children:root 相交）
       const proj = readProj(projFile);
-      let overview = null;
-      (function walk(n) { if (!n || overview) return; if (n.id === 'overview') { overview = n; return; } (n.children || []).forEach(walk); })(proj.data);
-      if (!overview) return { ok: false, text: '前置失败：comnet 里没有 overview 节点，本断言无法构造同对象冲突' };
-      overview.children = (overview.children || []).concat([makeProbe(proj, PROBE_ID2, PROBE_TOPIC + '（同对象）')]);
+      if (!proj.data || proj.data.id !== 'root') return { ok: false, text: '前置失败：项目根不是 root' };
+      proj.data.children = (proj.data.children || []).concat([makeProbe(proj, PROBE_ID2, PROBE_TOPIC + '（同对象）')]);
       const written = JSON.stringify(proj, null, 2);
       fs.writeFileSync(projFile, written, 'utf8');
 
@@ -165,10 +170,10 @@ const assertions = [
       // ② 用「磁盘上的版本」重试 ⇒ 应当成功：冲突对象取盘上那份，**我别的改动照常落盘**
       const resolved = await ctx.exec('(async () => await window.MMApp.resolveConflict("theirs"))()');
       const after = readProj(projFile);
-      const overviewAfter = childCount(after, 'overview');
       const rootAfter = childCount(after, 'root');
-      const theirsWon = overviewAfter === overviewBefore + 1;   // 只有外部那个探针（我的被丢弃）
-      const mineKept = rootAfter === rootBefore + 1;            // 我加在 root 下的节点保住了
+      const otherAfter = childCount(after, 'md-root');
+      const theirsWon = rootAfter === rootBefore + 1;    // 只有外部那个探针（我加在 root 下的被丢弃）
+      const mineKept = otherAfter === otherBefore + 1;   // 我加在 md-root 下的节点保住了
       const probeThere = cli(ctx, ['get', 'comnet', PROBE_ID2, '--json']).ok === true;
       // 收尾（同第 1 条）：本断言用了两次 `addNode`（各开一个模态）
       const closed2 = await mm.closeDialogs(ctx);
@@ -178,8 +183,8 @@ const assertions = [
           && mineKept === true && probeThere === true,
         text: '首次 save()=' + saved + '（应 false）· 盘上逐字节未变=' + untouched
           + ' ｜ resolveConflict("theirs")=' + resolved + '（应 true）· 冲突对象取盘上=' + theirsWon
-          + '（overview ' + overviewBefore + '→' + overviewAfter + '）· 我的其他改动保住=' + mineKept
-          + '（root ' + rootBefore + '→' + rootAfter + '）· 收尾关掉的模态=' + closed2.n
+          + '（root ' + rootBefore + '→' + rootAfter + '）· 我的其他改动保住=' + mineKept
+          + '（md-root ' + otherBefore + '→' + otherAfter + '）· 收尾关掉的模态=' + closed2.n
           + (saved === true ? '｜⚠️ 同一对象被自动决定了 —— 那是"最后写者赢"，会静默丢数据' : '')
       };
     }
@@ -194,7 +199,7 @@ const assertions = [
       await ctx.exec(settle);
       const saved = await ctx.exec(`(async () => {
         var app = window.MMApp;
-        app.addNode('overview');
+        app.addNode(app.getState().jm.mind.root.id);   // 挂根：不再依赖"当前项目有 overview 节点"
         return await app.save();
       })()`);
       const log = JSON.parse(cli(ctx, ['changes', 'comnet', '--json']).out);
@@ -225,7 +230,7 @@ const assertions = [
       await ctx.exec(settle);
       const again = await ctx.exec(`(async () => {
         var app = window.MMApp;
-        app.addNode('overview');
+        app.addNode(app.getState().jm.mind.root.id);   // 挂根：不再依赖"当前项目有 overview 节点"
         var saved = await app.save();
         app.undo();                 // 清掉探针改动，不留状态给后续分域
         return { saved: saved };
@@ -259,28 +264,28 @@ const assertions = [
       await ctx.exec(settle);
       const projFile = await ctx.exec('window.MMApp.getState().project.file');
       const before = readProj(projFile);
-      const overviewBefore = childCount(before, 'overview');
       const rootBefore = childCount(before, 'root');
+      const otherBefore = childCount(before, 'md-root');
 
-      // 界面：① 往 overview 下加（会与外部**同对象**撞车）② 往 root 下加（不相交，之后必须保住）
+      // 界面：① 往 **root** 下加（会与外部**同对象**撞车）② 往 **md-root** 下加（不相交，之后必须保住）
+      // 2026-11-05：原写法用 overview 当撞车对象，comnet 已无该节点（前提腐烂）⇒ 换成一定存在的 root / md-root。
       const mine = await ctx.exec(`(function () {
         var app = window.MMApp;
         var ids0 = Object.keys(app.getState().jm.mind.nodes);
-        app.addNode('overview');
+        app.addNode(app.getState().jm.mind.root.id);   // 撞车的那一个：与外部同父（root）
         var ids1 = Object.keys(app.getState().jm.mind.nodes);
-        app.addNode('root');
+        app.addNode('md-root');                        // 不相交的那一个
+
         var ids2 = Object.keys(app.getState().jm.mind.nodes);
         return { addedFirst: ids1.filter(function (i) { return ids0.indexOf(i) < 0; }),
                  addedSecond: ids2.filter(function (i) { return ids1.indexOf(i) < 0; }) };
       })()`);
       const sealed = await mm.closeDialogs(ctx);   // addNode 会顺手开「编辑节点」模态：别让它盖住面板
 
-      // 外部写入者（另一个进程，主进程毫不知情）：往 overview 下加探针 ⇒ children:overview 相交
+      // 外部写入者（另一个进程，主进程毫不知情）：往 **root** 下加探针 ⇒ children:root 相交
       const proj = readProj(projFile);
-      let overview = null;
-      (function walk(n) { if (!n || overview) return; if (n.id === 'overview') { overview = n; return; } (n.children || []).forEach(walk); })(proj.data);
-      if (!overview) return { ok: false, text: '前置失败：comnet 里没有 overview 节点，本断言无法构造同对象冲突' };
-      overview.children = (overview.children || []).concat([makeProbe(proj, PROBE_ID2, PROBE_TOPIC + '（面板内容）')]);
+      if (!proj.data || proj.data.id !== 'root') return { ok: false, text: '前置失败：项目根不是 root' };
+      proj.data.children = (proj.data.children || []).concat([makeProbe(proj, PROBE_ID2, PROBE_TOPIC + '（面板内容）')]);
       const written = JSON.stringify(proj, null, 2);
       fs.writeFileSync(projFile, written, 'utf8');
 
@@ -310,7 +315,7 @@ const assertions = [
       await WAIT.frames(ctx, { delayMs: 400 });
       const shot = await ctx.input.shot('15-conc-conflict-panel.png');
 
-      const row = (panel.rows || []).filter((r) => r.key === 'children:overview')[0] || null;
+      const row = (panel.rows || []).filter((r) => r.key === 'children:root')[0] || null;
       // 取某一侧文本：**安全取值**（缺失/形状不对 ⇒ 空串 ⇒ 判红时给的是"内容没进来"，而不是一个 TypeError）
       const sideText = (r, i) => (r && Array.isArray(r.sides) && typeof r.sides[i] === 'string') ? r.sides[i] : '';
       const theirSideShown = sideText(row, 1).indexOf(PROBE_ID2) >= 0;      // 盘上那一条**内容**在
@@ -320,7 +325,7 @@ const assertions = [
        * `children:overview`（我加在 overview 下、外部也加在 overview 下）⇒ 行数必须恰好 1。
        * 我改的 root **不该**出现在这里，它的"保住"由下面点击后的 `mineKept` 证明
        * （面板少列 ≠ 改动丢了）。若哪天面板改成"列出全部改动"，这条会红 ✓ */
-      const CLASH_KEY = 'children:overview';
+      const CLASH_KEY = 'children:root';
       const onlyConflicts = (panel.rows || []).length === 1
         && (panel.rows || [])[0].key === CLASH_KEY;
       const btnTheirs = (panel.btns || []).filter((b) => b.act === 'theirs')[0] || null;
@@ -332,8 +337,8 @@ const assertions = [
         await ctx.input.click(btnTheirs.pt);
         await WAIT.frames(ctx);
         after = readProj(projFile);
-        theirsWon = childCount(after, 'overview') === overviewBefore + 1;   // 只有外部那个探针（我的被丢弃）
-        mineKept = childCount(after, 'root') === rootBefore + 1;            // 我别的改动照常落盘
+        theirsWon = childCount(after, 'root') === rootBefore + 1;      // 只有外部那个探针（我的被丢弃）
+        mineKept = childCount(after, 'md-root') === otherBefore + 1;   // 我别的改动照常落盘
         probeThere = cli(ctx, ['get', 'comnet', PROBE_ID2, '--json']).ok === true;
       }
       const stillOpen = await ctx.exec('(function () { return window.MMApp.concPanelOpen(); })()');

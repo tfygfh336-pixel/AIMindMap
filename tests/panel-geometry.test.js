@@ -240,3 +240,47 @@ describe('panel-geometry ⑥ 结构断言：几何只许有一处计算、一处
     expect(src.indexOf('fs.')).toBe(-1);
   });
 });
+
+/* ============================================================
+ * 【2026-11-07 · tmw5aubfd】控制栏**叠加**（railOverlay）的几何判据
+ * ------------------------------------------------------------
+ * 要求：rail 压页面左缘、**不占列** ⇒ 页面多出 railWidth 的宽度（1424 窗口下 1004 → 1034）。
+ * 判据必须能证明"没白改"，也要证明"没顺手改坏老行为"：
+ *   ① 老行为（默认 false）逐字不变：band=420、page=1004；
+ *   ② 叠加档：band=390、page=1034、occupiedWidth 不含 rail、rail 与 view 同 x 起（真的叠着）；
+ *   ③ 门禁：railOverlay 下 rail 矩形的宽**仍是** 30（按钮还看得见），只是不计入占位。
+ * ============================================================ */
+describe('控制栏叠加（railOverlay）：不占列、画布多出 30px', () => {
+  const base = { winWidth: 1424, winHeight: 835, sidebarVisible: true, sidebarWidth: 420, railWidth: 30 };
+
+  it('默认档（老行为）一字不改：band=420、page=1004', () => {
+    const g = computeGeometry(base);
+    expect(g.sidebarBandWidth).toBe(420);
+    expect(g.pageWidth).toBe(1004);
+  });
+
+  it('叠加档：band=390、page=1034（门槛 1032）', () => {
+    const g = computeGeometry(Object.assign({}, base, { railOverlay: true }));
+    expect(g.sidebarBandWidth).toBe(390);
+    expect(g.pageWidth).toBe(1034);
+  });
+
+  it('叠加档：occupiedWidth 不含 rail（rail 不占位）', () => {
+    const g = computeGeometry(Object.assign({}, base, { railOverlay: true }));
+    expect(g.occupiedWidth).toBe(390);
+    expect(g.occupiedWidth).toBe(g.view.width);
+  });
+
+  it('叠加档：rail 与 view 同 x 起（真的是叠着，不是并排）', () => {
+    const g = computeGeometry(Object.assign({}, base, { railOverlay: true }));
+    expect(g.rail.x).toBe(g.view.x);
+    expect(g.rail.width).toBe(30);          // 按钮仍然画得出来
+    expect(g.view.width).toBe(390);
+  });
+
+  it('叠加档：rail 宽度大于带宽时也不越界', () => {
+    const g = computeGeometry(Object.assign({}, base, { sidebarWidth: 20, railOverlay: true }));
+    expect(g.pageWidth).toBeLessThanOrEqual(base.winWidth);
+    expect(g.rail.x).toBeGreaterThanOrEqual(0);
+  });
+});

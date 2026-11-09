@@ -85,6 +85,68 @@
     return null;
   }
 
+  /* ---------- 【20261001】"行内"引用：`前文 ![图：x](assets/a.png) 后文` ----------
+   * 为什么要有它（本批修的洞）：`parseResource` 要求**整行**就是一条资源行（`^!\[…\]\(…\)$`），
+   * 于是"夹在一行文字中间的图"既不进 `images/files`，也不会被 `collectResourceRefs` 扫到 ⇒
+   * **不复制、不校验、报告里也不算它**；而那一行会被 `convert.markdownToHtml`（`src/convert.js`
+   * 的 `inline`）渲成 `<img src="assets/a.png">` 落进 `node.detail` ⇒ 项目里没有那个文件 ⇒
+   * **裂图**，`validate` 照样通过（实测读数见 `.review/20261001-行内引用/README.md`：
+   * `resourceRefs total=1`、detail 里 `<img src="assets/y.png">`、该路径 `fs.existsSync`=false）。
+   *
+   * 语义取舍（只写在这里，别处不重复）：段落中间的图**仍然是图**，不是正文文本 ⇒
+   * 照常登记成 `images/files`、走 `resolveImportRefs` 的复制/改名/校验/报告那一条流水线；
+   * 同时把它从段落里摘掉（前后文字原样留下），免得同一张图既在 `images[]` 又在 `detail` 里裂一次。
+   *
+   * 判据边界（一律朝"宁可不认，也不改错"）：
+   *   · **行内代码**（反引号）里的 `![…](…)` 是**字面**，不认（与 `convert.inline` 的代码区保护同向）；
+   *   · 这一行里出现字面 `<code>` / `<pre>` ⇒ **整行不认**（本层切不开代码区：宁可留成正文，
+   *     也不改动代码里的字节）；
+   *   · 围栏代码块里的行到不了这里（`markdownToTree` 的围栏分支先把它吃掉了）；
+   *   · **只认** `parseResource` 认得的那两种语法（就是本工程自己写得出的那两种）——
+   *     别的写法（例如带 title 的 `![a](p "t")`）会被当成路径 `p "t"` 解析不到 ⇒ 由下游
+   *     **如实点名/拒绝**，绝不静默改写成别的形状。
+   * @param {string} line 一行正文（调用方已 trim）
+   * @returns {{refs:Array<{kind,file,caption}>, text:string}} `refs` 为空 ⇒ `text` 与入参**逐字节相同**
+   */
+  function splitResourceRefs(line) {
+    const s = String(line == null ? '' : line);
+    if (s.indexOf('](') < 0) return { refs: [], text: s };            // 快速跳过：绝大多数行没有链接语法
+    if (/<\/?(?:code|pre)\b/i.test(s)) return { refs: [], text: s };  // 代码区切不开 ⇒ 整行不认（见上）
+    // 行内代码区（反引号）的区间：落在这里面的候选**原样留着**
+    const spans = [];
+    const cre = /`[^`]+`/g;
+    let cm;
+    while ((cm = cre.exec(s)) !== null) spans.push([cm.index, cm.index + cm[0].length]);
+    const withinCode = (a, b) => spans.some((sp) => a >= sp[0] && b <= sp[1]);
+    const refs = [];
+    let out = '';
+    let last = 0;
+    const re = /\[([^\]\n]*)\]\(([^)\n]+)\)/g;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      const bang = m.index > 0 && s.charAt(m.index - 1) === '!';   // `!` 属于图片语法
+      const start = bang ? m.index - 1 : m.index;
+      if (withinCode(start, re.lastIndex)) continue;
+      const parsed = parseResource(s.slice(start, re.lastIndex));  // ← "什么算资源"**只由这一处判**
+      if (!parsed) continue;                                      // 普通链接 `[文字](url)` 不归资源管
+      out += s.slice(last, start);
+      last = re.lastIndex;
+      refs.push(parsed);
+    }
+    if (!refs.length) return { refs: [], text: s };                // 没认出来 ⇒ 原样返回（逐字节不变）
+    return { refs: refs, text: tidyResourceGap(out + s.slice(last)) };
+  }
+
+  /** 把"摘掉引用之后剩下的那段文字"收一收。只做三件事，**绝不改写文字本身**：
+   *  ① 连续空白压成一个空格（`前文  ![..]  后文` ⇒ `前文 后文`）；
+   *  ② 去首尾空白；
+   *  ③ 剩下的**只是**列表/引用标记（`- ` / `> ` / `1. ` 这类 —— 即"这一行原本只有那张图"）
+   *     ⇒ 返回空串：调用方据此按"整行资源行"处理，与改前的行为**逐字节相同**。 */
+  function tidyResourceGap(s) {
+    const t = String(s).replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/, '').replace(/[ \t]+$/, '');
+    return /^[>\-*+.\d()\s]*$/.test(t) ? '' : t;
+  }
+
   /** 资源行的**写出**（唯一一处语法）：`treeToMarkdown` 与"把引用降级成正文"共用同一个函数，
    *  免得同一段语法在两地各写一遍（改一处忘一处 = 导出/导入不成对）。 */
   function resourceLine(kind, file, caption) {
@@ -330,8 +392,21 @@
     const onMissing = o.onMissing === 'detail' ? 'detail' : 'refuse';
     const baseDir = path.resolve(o.baseDir || process.cwd());
     const projectDir = o.projectDir ? path.resolve(o.projectDir) : null;
-    const refs = collectResourceRefs(roots).map((r) => planResourceRef(r, baseDir, projectDir));
-    const blocked = refs.filter((r) => r.status === 'missing' || r.status === 'bad-ext');
+    /* 【F-025】**前导区是另一条通道，档位恒为 `detail`**（`onMissing` 管不到它）。
+     * 为什么必须分开（这条是实测回归买来的，别合并回去）：前导区是"第一个标题之前"的**正文式**内容 ——
+     * 一份笔记开头那张图没带过来，不该让**整篇**进不去（正文/标题/其它图全都在）。
+     * 从前它连"被认出来"都没有（⇒ 静默留裂图）；第一次修的时候把它并进了正文那条 `refuse` 档，
+     * 结果是 `import-md` 只要前导区有一张图找不到就**整份拒绝** —— 比裂图更糟（实测：`import-md-landing`
+     * 的 10 条既有契约全部变红）。⇒ 现在：**正文引用**（`roots`）走 `onMissing` 那一档，
+     * **前导区引用**（`o.preambleNode`）恒走 `detail` 一档（摘下来 + 按正文保留 + 逐条点名）。
+     * 两档共用同一次解析/复制/改名（本函数唯一实现），只有"坏引用怎么处置"不同。 */
+    const bodyRefs = collectResourceRefs(roots).map((r) => planResourceRef(r, baseDir, projectDir));
+    const preRefs = collectResourceRefs(o.preambleNode || [])
+      .map((r) => planResourceRef(r, baseDir, projectDir))
+      .map((r) => Object.assign(r, { channel: 'preamble' }));
+    const refs = bodyRefs.concat(preRefs);
+    // `blocked` 只收**正文通道**的坏引用 ⇒ 只有它们能触发"整份拒绝"（前导区永不被拦）
+    const blocked = bodyRefs.filter((r) => r.status === 'missing' || r.status === 'bad-ext');
     const res = {
       ok: !(blocked.length && onMissing === 'refuse'),
       applied: false, dryRun: !!o.dryRun, onMissing: onMissing, baseDir: baseDir,
@@ -362,22 +437,43 @@
          * （同一毫秒的两条引用会撞名，从前第二次复制会**静默覆盖**掉第一次那份）。 */
         const dest = uniqueResourcePath(dirFn(), ext);
         fs.mkdirSync(path.dirname(dest), { recursive: true });   // 兜底：目录必须真在（见函数头）
-        fs.copyFileSync(r.srcPath, dest);
+        SG.copyGuarded(r.srcPath, dest);
         r.dest = RESOURCE_DIR[r.kind] + '/' + path.basename(dest);
         r.file = r.dest;
         r.entry.file = r.dest;
         return;
       }
-      /* remote（非本地引用）与 missing + onMissing:'detail'（坏引用但不阻断）**同一处理**：
-       * 从 images/files 里摘掉这一条，把那一行**按正文**并入该节点 detail（内容不丢、不留坏引用）。 */
+      /* 三条落到这里的引用，**同一处置**（摘掉这一条 + 那一行按正文保留，内容不丢、不留坏引用）：
+       *   · `remote`（非本地引用，永远走这一档）；
+       *   · `missing` / `bad-ext` 且本通道是 `detail` 档（整库导入、以及**前导区通道**恒走这一档）。
+       * 正文通道 + `refuse` 档的坏引用**到不了这里** —— 上面 `!res.ok` 就已经整份拒绝了。
+       * ⚠️ 前导区的节点是调用方给的**一次性占位节点**：这里写进它的 `detail` 就是"按正文保留"的那份，
+       *   由调用方并到真正的落点（`preambleNode.detail`）—— 别以为它会被丢掉。
+       *
+       * ⚠️ **`--dry-run` 也要真的改这棵（内存里的）树**（2026-10-31 修）：从前这里有一句
+       *   `if (o.dryRun) { bucket.push(r); return; }` —— 于是预览**不模拟"摘掉"这一步**，而真跑会摘。
+       *   后果实测到了：`import-md --dry-run` 的计划说"将改动 7 个对象（node 2）"，真跑只改 6 个
+       *   （node 1）⇒ 正好撞上 W8 的判据③"预览与真跑同一份判据"（`tests/import-md-landing.test.js`
+       *   的 G1 红：`expected {"node":1,…} to deeply equal {"node":2,…}`）。
+       *   dry-run 的这棵树本来就是**调用方的一次性拷贝**（`ctx.mutate` 的 dry 分支就是"在拷贝上跑
+       *   同一个改动函数"）⇒ 在这里改它与"真跑后的样子"一致，且一个字节都不会落盘。 */
       const list = r.kind === 'image' ? r.node.images : r.node.files;
       const bucket = r.status === 'remote' ? res.remote : res.dropped;
-      if (o.dryRun) { bucket.push(r); return; }
       const at = list ? list.indexOf(r.entry) : -1;
       if (at >= 0) list.splice(at, 1);
       if (list && !list.length) delete r.node[r.kind === 'image' ? 'images' : 'files'];   // 不留空数组
+      /* ⚠️ 两条通道的"按正文保留"**写法不同**（故意的，理由见下，别合并）：
+       *   · 正文通道：沿用既有那一行（`resourceLine` → `markdownToHtml`）—— 那是 W19 定的口径，
+       *     行为不许在本批改变（`tests/import-refs.test.js` 的源码级断言就钉着这一行）。
+       *   · **前导区通道：不往正文里写任何东西**。理由不是"省事"，是一条既有契约：
+       *     `tests/import-md-landing.test.js` 的 B1 钉着"**落盘的前导文本与夹具前导原文逐字相等**"，
+       *     而它的剥壳②明写"图片行**不给正文贡献文本**" ⇒ 前导区这条通道一旦往里塞一句解释
+       *     （哪怕是"这里原本有张图"），B1 立刻红。⇒ 这条通道的可见性全部由**报告**承担：
+       *     它照常进 `dropped` 桶（`printRefReport` 逐条点名：哪个节点 / 原样路径 / 为什么 /
+       *     按序试过哪些路径），`--json` 的 `resourceRefs.dropped` 里也有——**不是静默丢**，
+       *     只是"不在正文里留字"。 */
       const html = convert.markdownToHtml(resourceLine(r.kind, r.raw, r.caption));
-      if (html) r.node.detail = r.node.detail ? r.node.detail + '\n' + html : html;
+      if (html && r.channel !== 'preamble') r.node.detail = r.node.detail ? r.node.detail + '\n' + html : html;
       bucket.push(r);
     });
     res.applied = !o.dryRun;
@@ -453,7 +549,9 @@
 
   /**
    * Markdown 大纲 → 追加到 parent 下的节点树
-   * @returns {{data, addedCount}} data 为新子树（根），addedCount 为新增节点数
+   * @returns {{data, addedCount, preamble, preambleRefs}} data 为新子树（根），addedCount 为新增节点数；
+   *   `preamble` 是第一个标题之前的正文（HTML），`preambleRefs` 是那段正文里**认出来但没挂载**的
+   *   资源引用（【F-025】：口径不变，只交给调用方去落地/报告）
    */
   function markdownToTree(md, parentId, genId) {
     const g = genId || idGen;
@@ -470,6 +568,11 @@
      * 边界：前导区里的 `![图](…)` / `[附件](…)` **不当资源挂载**（那属导入资源的坏引用问题，W19），
      * 一律按正文处理 ⇒ 内容不丢，也不会凭空往 images/files 里塞一条指向不存在文件的引用。 */
     const preSegs = [];
+    /** 【F-025】前导区里**认出来但没挂载**的资源引用（按出现顺序）：`[{kind, file, caption}]`。
+     *  口径不变（**不进 `images/files`**、`preamble` 一个字节不改），只是把它们**交出去** ——
+     *  "复制 + 计入报告"必须由调用方做，因为解析要的基准目录/项目目录在这一层根本没有
+     *  （见下面 `if (!cur)` 分支里那段注释）。不交出来，调用方连"有这条引用"都不知道。 */
+    const preRefs = [];
 
     function flushSeg() {
       if (seg && seg.lines.length) {
@@ -560,26 +663,62 @@
       if (!t) { flushSeg(); continue; }
       if (!cur) {
         // 【W14】第一个标题之前的正文 —— **不丢**：收进前导段（见上面 preSegs 的说明）
+        /* 【F-025】前导区里的资源引用：**认定 + 交出 + 从正文里摘掉**（三条口径都写在这里）：
+         *   ① 认定：用同一处判据 `splitResourceRefs`（整行 / 行内都认），不另写语法；
+         *   ② 交出：`preambleRefs` 逐条交给调用方 —— 复制要有"基准目录 + 项目目录"，
+         *      本层两者都没有（真在这里拼一套路径就是第二份实现 ✗）；
+         *   ③ 摘掉：留在正文里必然渲成 `<img src="源目录相对路径">` 而项目里没有那个文件 ⇒ 裂图。
+         *      "摘掉是不是静默删？"不是：这条引用**已经交出去了** —— 接管它的那一跳负责复制它；
+         *      真落不了地（源文件不存在）时，接管方按既有口径**逐条点名**并降级成正文
+         *      （`resolveImportRefs` 的 dropped + 报告），所以它不会被无声抹掉。
+         *      ⚠️ 这一条与 W14 的"前导正文一个字都不丢"不冲突：丢的只是**资源语法**，
+         *      它换成了 `images/files` 里的一条；文字一个字节没动。 */
+        const preTook = splitResourceRefs(t);
+        preTook.refs.forEach((r) => preRefs.push({ kind: r.kind, file: r.file, caption: r.caption }));
+        /* 认出来的那条**从正文里摘掉**（【F-025】落地这一跳的必然结果）：留在正文里就会渲成
+         * `<img src="源目录相对路径">`，而项目里没有那个文件 ⇒ **裂图**；何况这条引用已经交给
+         * 调用方去复制，留在正文里等于同一件事表达两遍（其中一遍永远是坏的）。
+         * 剩下的文字**原样保留**；整行只有那条引用 ⇒ 这一行不留 —— 即"图片行不给正文贡献文本"，
+         * 与 `tests/import-md-landing.test.js` 的剥壳②同一条口径。 */
+        const body = preTook.refs.length ? preTook.text : t;
+        if (!body) continue;
         if (!seg || seg.kind !== 'text') { flushSeg(); seg = { kind: 'text', lines: [] }; }
-        seg.lines.push(t);
+        seg.lines.push(body);
         continue;
       }
-      const res = parseResource(t);
-      if (res) {
+      /* 【20261001】资源引用：**整行**（改前唯一认的形态）与**行内**（本批补的）走**同一处判据**
+       * `splitResourceRefs` —— 改前这里是 `const res = parseResource(t)`，整行资源行照旧落成
+       * images/files 一条、行为逐字节相同；差别只在"夹在文字中间"的那条现在也被认出来。 */
+      const took = splitResourceRefs(t);
+      if (took.refs.length && !took.text) {
+        // 整行只有那张图（= 改前的"整行资源行"）：顺序与改前**逐字相同**（先断段、再登记）
         flushSeg();
-        if (res.kind === 'image') (cur.images = cur.images || []).push({ file: res.file, caption: res.caption });
-        else (cur.files = cur.files || []).push({ file: res.file, caption: res.caption });
+        took.refs.forEach((res) => {
+          if (res.kind === 'image') (cur.images = cur.images || []).push({ file: res.file, caption: res.caption });
+          else (cur.files = cur.files || []).push({ file: res.file, caption: res.caption });
+        });
         continue;
       }
-      const kind = /^>/.test(t) ? 'quote' : 'text';
+      if (took.refs.length) {
+        // 行内：先登记资源，段落**不打断**（剩下的文字接着往 seg 里收）
+        took.refs.forEach((res) => {
+          if (res.kind === 'image') (cur.images = cur.images || []).push({ file: res.file, caption: res.caption });
+          else (cur.files = cur.files || []).push({ file: res.file, caption: res.caption });
+        });
+      }
+      const body = took.refs.length ? took.text : t;
+      const kind = /^>/.test(body) ? 'quote' : 'text';
       if (!seg || seg.kind !== kind) { flushSeg(); seg = { kind, lines: [] }; }
-      seg.lines.push(kind === 'quote' ? t.replace(/^>\s?/, '') : t);
+      seg.lines.push(kind === 'quote' ? body.replace(/^>\s?/, '') : body);
     }
     flushSeg();
     /* 【W14】前导正文 = 第一个标题之前的正文（整篇都没有标题时 = 全篇）。
      * 用**同一个** convert 转换（不另写解析）⇒ 与 detail 的其它来源同源。 */
     const preamble = preSegs.length ? convert.markdownToHtml(preSegs.join('\n\n')) : '';
-    return { data: stack[0], addedCount, preamble: preamble };
+    /* 【F-025】`preambleRefs` = 前导区里认出来的资源引用（`[{kind,file,caption}]`，按出现顺序）。
+     * **只加字段**：`preamble` 与 `images/files` 的语义一个字节都没变 ⇒ 不消费它的调用方行为不变
+     * （`tests/markdown.test.js` 的 W14 那组断言原样成立）。 */
+    return { data: stack[0], addedCount, preamble: preamble, preambleRefs: preRefs };
   }
 
   /* ================= export-md 的「读向」标注（**唯一一处**语法；导入侧没有对应解析器） =================
@@ -806,6 +945,10 @@
     outlineLines, outlineHeadingLines, countOutlineHeadings,
     // 【W19】导入资源的引用解析与落地（两条 import 命令 + 将来的 import-dir / W12 都调这里）
     resolveImportRefs, collectResourceRefs, resourceLine,
+    /* 【20261001】行内引用的**判据本体**（纯函数：一行 → `{refs,text}`）。导出是为了两件事：
+     * ① 单测能直接钉"哪一行算不算引用"（不必先造盘）；
+     * ② 判别力证明能把它换成"永远不认"的实现（本次注入证明就这么做）。 */
+    splitResourceRefs,
     RESOURCE_DIR, IMAGE_EXT_RE, IMAGE_EXT_TEXT, KIND_LABEL,
     /* 【批10】资源新名字的**唯一实现**（导出面只加这三项，命名/摇名逻辑一个字没动）：
      * 导出是为了让 `cli/commands/assets.js` 的 copyAsset / copyAttachment **调用同一处**

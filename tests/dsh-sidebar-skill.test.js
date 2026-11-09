@@ -24,10 +24,27 @@ describe('buildSidebarSkillContent（侧栏 AI 指针 skill）', () => {
     expect(built.content).toContain(path.join(root, 'cli', 'mm-cli.js'));
   });
 
+  it('两个词别弄反：小窗=独立弹窗(draft-map)，阉割版=会话内渲染(mm-visual)', () => {
+    // 2026-11-06 卡 tmw4ron71：老板口径 —— 小窗是**独立弹窗**、阉割版是**会话里直接渲染**。
+    // 早前"解释 ⇒ 小窗"的映射是命名弄反时的产物（已作废），这条断言防止它再被写回去。
+    expect(built.content).toContain('draft-map');
+    expect(built.content).toContain('mm-visual');
+    expect(built.content).toContain('阉割版');
+    expect(built.content).toContain('dsh-inline-visual');
+  });
+
   it('边界写死：validate-only、禁止 verify、禁改代码（编辑/迭代分流）', () => {
     expect(built.content).toContain('validate <项目>');
     expect(built.content).toContain('不要跑 `npm run verify`');
     expect(built.content).toContain('不要改应用代码');
+  });
+
+  it('新增/大改后必跑 mentions（硬要求：只跑 validate 不算交付）', () => {
+    // 2026-11-05 用户要求：正文提到却没连的节点，是"写完了但没连上"的静默缺陷；
+    // 判据必须写进侧栏 AI 能读到的那份内容里，否则它只会跑 validate 就宣布完成。
+    expect(built.content).toContain('mentions <项目>');
+    expect(built.content).toContain('不算交付');
+    expect(built.content).toContain('该连的没连');
   });
 
   it('写前协调约定在内容里（**可执行**通道：ui-state CLI，不是够不到的 IPC）', () => {

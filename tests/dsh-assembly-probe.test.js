@@ -246,12 +246,14 @@ describe('真实基线 dump 的回归断言（上游若改了装配，这里先�
     expect(freshness.BODY_START_RE.test(body.split('\n')[0]), '正文第一行应是 `# ==` 层标签').toBe(true);
   });
 
-  it('**`!!js` 行是 `expr`（18 行）、字面 true 是 41 行、带 disabled 的共 59 行** —— 三个数对不上就是有人把表达式读成了布尔', () => {
+  /* 三个数是**冻结样本**的读数（换运行包 ⇒ `--write` 重生成夹具后同批改：
+   * 2026-11-05 升级 0.2.1-rc.5：59/41/18 → 50/29/21）。 */
+  it('**`!!js` 行是 `expr`（21 行）、字面 true 是 29 行、带 disabled 的共 50 行** —— 三个数对不上就是有人把表达式读成了布尔', () => {
     const c = composedFixture();
     const withDisabled = c.rows.filter((r) => r.disabledState !== 'absent');
-    expect(withDisabled.length).toBe(59);
-    expect(c.counts.disabled['literal-true']).toBe(41);
-    expect(c.counts.disabled.expr, '现跑合成树里 `disabled: !!js …` 的**行数**（旧实现把这 18 行读成"启用"）').toBe(18);
+    expect(withDisabled.length).toBe(50);
+    expect(c.counts.disabled['literal-true']).toBe(29);
+    expect(c.counts.disabled.expr, '现跑合成树里 `disabled: !!js …` 的**行数**（旧实现把这 21 行读成"启用"）').toBe(21);
     // 结构不变量：所有"非 absent"的行都必须落在三态里，且 expr = 总数 − 字面 true（本树没有字面 false）
     expect(c.counts.disabled['literal-false']).toBe(0);
     expect(c.counts.disabled.expr + c.counts.disabled['literal-true']).toBe(withDisabled.length);
@@ -271,16 +273,16 @@ describe('真实基线 dump 的回归断言（上游若改了装配，这里先�
     expect(c.indexedIds.has('ui-sidebar-browser'), '它在命中面上（补丁打得到这一行）').toBe(true);
   });
 
-  it('**`compaction-basic` 顶层那行是 `literal-true` 死行**，另外 3 行同名在 preset 里（打不到）', () => {
+  it('**`compaction-basic` 顶层那行是 `literal-true` 死行**，另外 4 行同名在 preset 里（打不到）', () => {
     const c = composedFixture();
     const all = rowsById(c, 'compaction-basic');
-    expect(all.length, '同名多行正是"补丁命中错的那一行"的前提').toBe(4);
+    expect(all.length, '同名多行正是"补丁命中错的那一行"的前提').toBe(5);
     const top = all.filter((r) => r.depth === 0);
     expect(top.length, '顶层应恰好一行').toBe(1);
     expect(top[0].disabledState).toBe('literal-true');
     expect(top[0].name).toBe('@deepseek-ai/dsh-compaction-basic');
-    expect(all.filter((r) => r.depth > 0).length).toBe(3);
-    expect(all.filter((r) => r.depth > 0).every((r) => r.disabledState === 'absent'), 'preset 里那 3 行自己没写 disabled')
+    expect(all.filter((r) => r.depth > 0).length).toBe(4);
+    expect(all.filter((r) => r.depth > 0).every((r) => r.disabledState === 'absent'), 'preset 里那 4 行自己没写 disabled')
       .toBe(true);
     // 补丁命中的是**最后索引者**；嵌套行不在索引面上 ⇒ 命中的是顶层那行
     const target = c.indexOrder.filter((r) => r.id === 'compaction-basic').pop();
@@ -297,17 +299,20 @@ describe('真实基线 dump 的回归断言（上游若改了装配，这里先�
     expect(c.indexedIds.has('persona'), '不在命中面上 ⇒ 按 id 打补丁改不到它').toBe(false);
   });
 
-  it('**层级结构：287 行 = 顶层 182 + 嵌套 105**，且这 105 行全是 preset 内联行', () => {
+  /* 下面这几个数是**冻结样本**的读数（夹具本身就是证据，不是可推导的东西）。
+   * 换运行包 ⇒ `node scripts/dsh-fixture-freshness.js --write` 重生成夹具，**同批**改这里
+   * （`--write` 会打印新行数；2026-11-05 升级 0.2.1-rc.5：287/182/105 → 300/191/109）。 */
+  it('**层级结构：300 行 = 顶层 191 + 嵌套 109**，且这 109 行全是 preset 内联行', () => {
     const c = composedFixture();
-    expect(c.counts.rows).toBe(287);
-    expect(c.counts.topLevel).toBe(182);
-    expect(c.counts.nested).toBe(105);
+    expect(c.counts.rows).toBe(300);
+    expect(c.counts.topLevel).toBe(191);
+    expect(c.counts.nested).toBe(109);
     expect(c.counts.topLevel + c.counts.nested).toBe(c.counts.rows);
-    expect(c.presetInline.length).toBe(105);
-    expect(c.unreachable.length).toBe(105);
-    expect(c.indexOrder.length).toBe(182);
+    expect(c.presetInline.length).toBe(109);
+    expect(c.unreachable.length).toBe(109);
+    expect(c.indexOrder.length).toBe(191);
     expect(c.presetGroups.map((g) => g.preset).sort()).toEqual(['preset-cordis', 'preset-minimal', 'preset-ptc', 'preset-standard']);
-    expect(c.presetGroups.reduce((n, g) => n + g.rows.length, 0)).toBe(105);
+    expect(c.presetGroups.reduce((n, g) => n + g.rows.length, 0)).toBe(109);
   });
 
   it('**判定只写一处**：`freshness.readRows` 与 `probe.parseRows` 逐行一致（id / 缩进 / disabled 原文）', () => {

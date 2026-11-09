@@ -18,6 +18,7 @@
  * 本文件不读也不写它（连 mtime 都不比对）✓。
  * ============================================================ */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { SLOW } from './helpers/tristate.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -258,7 +259,7 @@ describe('第 5 项「模式声明」的判别力（2026-10-08 新判据）', ()
     }
   };
 
-  it('声明了、patch 里也有对应的 preset 行 ⇒ PASS', () => {
+  it('声明了、patch 里也有对应的 preset 行 ⇒ PASS', SLOW, () => {
     const tmp = buildInstance();
     withDecl(tmp, { mymode: { cloneFrom: 'standard' } }, ['- id: permission', '  config:', '    defaultPreset: x', '', '  - id: preset-mymode', '    name: "@deepseek-ai/dsh-agent-preset"']);
     const r = runCheck(tmp.home);
@@ -280,5 +281,61 @@ describe('第 5 项「模式声明」的判别力（2026-10-08 新判据）', ()
     const r = runCheck(tmp.home);
     expect(r.by.get(5).state).toBe('FAIL');
     expect(r.by.get(5).detail).toContain('找不到 patch 文件');
+  });
+});
+
+/* ============================================================================
+ * 第 6 项「本地覆盖生效」的判别力（2026-10-31 补：此前本文件**零条** `by.get(6)` 断言 ✗）
+ * ----------------------------------------------------------------------------
+ * 缺口形状（审计组实测，记在 `.review/20261031-交叉复核/README.md` U2）：
+ *   `scripts/dsh-embedded-check.js:206-209` 在"子进程非 0 **且** 没有 `.embedded-overrides.json`"
+ *   时判 **UNKNOWN**，而 `:266` 只把 FAIL 计入退出码 ⇒ **渲染器被改坏**与**没有什么要查**同形，
+ *   整链照样 `exit 0`。所以下面把两侧都钉住：
+ *     ① 有 overrides 且与 patch 不一致 ⇒ 必须 **FAIL** 且整链非 0（这一条正是补的缺口）；
+ *     ② 无 overrides + 渲染器报错 ⇒ 现行判 **UNKNOWN**（**缺口仍在册**，另单处理；本用例只锁现状，
+ *        改判 FAIL 那天这条要跟着改，别把它读成"已经修好了"）。
+ * 注入（判别力，PM 跑）：
+ *   · `scripts/dsh-embedded-check.js` 的 `add(6, …, 'FAIL' …)` 改成 `'PASS'` ⇒ ① 必红；
+ *   · 把 `:202` 那条 `execFileSync(...)` 换成 `execFileSync(process.execPath, ['-e', '0'])`（永远 0）
+ *     ⇒ ① 必红，且本文件其余三个 describe **仍全绿** —— 那就是"这条调用过去没人守"的实证。
+ * ========================================================================= */
+describe('第 6 项「本地覆盖生效」：渲染器被改坏必须判 FAIL（2026-10-31 补）', () => {
+  /** 现网 patch 的标量值（渲染器 `check` 会拿它与 overrides 的期望逐条比） */
+  const patchWith = (tmp, defaultPreset) => {
+    fs.writeFileSync(path.join(tmp.home, 'profiles', 'web', 'cordis.patch.yml'),
+      ['- id: permission', '  config:', '    defaultPreset: ' + defaultPreset, ''].join('\n'), 'utf8');
+  };
+  const overridesWith = (tmp, obj) => {
+    fs.writeFileSync(path.join(tmp.home, '.embedded-overrides.json'), JSON.stringify(obj, null, 2), 'utf8');
+  };
+
+  it('overrides 声明 workspace-write、patch 里是 full-access-review ⇒ 第 6 项 FAIL 且整链非 0', () => {
+    const tmp = buildInstance();
+    patchWith(tmp, 'full-access-review');                                   // 现网：默认档还是全放行
+    overridesWith(tmp, { 'permission.defaultPreset': 'workspace-write' });  // 声明：已经改过
+    const r = runCheck(tmp.home);
+    /* 可观测后果三层，缺一层都不算数：
+     *   ① 第 6 项 **FAIL**（不是 UNKNOWN、不是"没判"）；
+     *   ② 整链**退出码非 0** —— 缺口（UNKNOWN 不计 FAIL）正是靠这条变红的；
+     *   ③ 渲染器**真的跑了**且明细递上来了：它的 stdout 被自检改道到 stderr
+     *      （`scripts/dsh-embedded-check.js:202-203` 的 `['ignore', 2, 2]`），
+     *      所以"期望 / 实际"那两侧必须能在 stderr 里读到 —— 只断言 state 的话，
+     *      "命令根本没跑、但写了 FAIL"这种假绿抓不到 ✗ */
+    expect(r.by.get(6).state).toBe('FAIL');
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('permission.defaultPreset');
+    expect(r.stderr).toContain('期望 workspace-write，实际 full-access-review');
+  });
+
+  it('同一份现网值、但**没有 overrides 文件** ⇒ 现行判 UNKNOWN（缺口在册：另单处理，别读成"已修"）', () => {
+    const tmp = buildInstance();
+    patchWith(tmp, 'full-access-review');
+    fs.rmSync(path.join(tmp.home, '.embedded-overrides.json'), { force: true });
+    /* 没有 overrides 时渲染器自己 `check` 也是 0（"没有本地覆盖要核对"）；要让它非 0，
+     * 得让它**真的报错** ⇒ 删掉 patch 文件（渲染器 die：找不到 patch 文件 ⇒ exit 1）。 */
+    fs.rmSync(path.join(tmp.home, 'profiles', 'web', 'cordis.patch.yml'), { force: true });
+    const r = runCheck(tmp.home);
+    expect(r.by.get(6).state).toBe('UNKNOWN');   // ← 缺口第一半：渲染器报了错，第 6 项却不是 FAIL
+    expect(r.status).toBe(0);                    // ← 缺口第二半：整链照样 exit 0
   });
 });

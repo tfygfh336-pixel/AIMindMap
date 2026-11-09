@@ -114,7 +114,14 @@ node cli/mm-cli.js export-json my-notes backup/my-notes.aimap.json
 node cli/mm-cli.js import-json backup/my-notes.aimap.json --name my-notes-copy
 ```
 
-**写后必须**：`node cli/mm-cli.js validate <项目>`（或最后 `validate-all`）确认结构合法。
+**写后必须（两件事，缺一不算写完）**：
+
+1. `node cli/mm-cli.js validate <项目>`（或最后 `validate-all`）确认结构合法；
+2. **新增或大改节点之后跑 `node cli/mm-cli.js mentions <项目> --json`**（跨项目加 `--cross`）：
+   正文提到却没建 `links` 的，要么当场连上（跨项目用 `link`、多者之间用 `assoc-*`），
+   要么在交付说明里**逐条**写清"为什么不连"。
+   **只跑 `validate` 就交付 = 不算交付** —— 它只判文件结构合法，判不了"该连的没连"。
+   判据 = `mentions` 输出为空，**或**每条命中都有"已连 / 为何不连"的结论。
 
 > **防丢失**（本项目发生过两次 EDR 清目录全损事故）：见 §4.1。
 
@@ -206,6 +213,7 @@ caption **必填**且要写清"图里有什么、重点看什么"。
 | 任何代码/功能/数据格式变更 | CHANGELOG.md [Unreleased] 段 + README.md（模块表/功能表/版本） |
 | **改变「某功能如何被使用」**（数据形状/命令语义/交互模型/字段含义/默认值） | **铁律 R5「改动即连带」**：同一次改动里列出受影响的**使用者可见面**并逐个核对 —— GUI 交互（按钮/右键/菜单/快捷键/对话框/状态栏）、冒烟与集成断言、本文档与 README 的操作示例、详情框与关联笔记的渲染入口；结论（含"无影响"）写入 CHANGELOG。**判据不是"测试是否还绿"**，而是"人按原有习惯操作，得到的还是不是设计意图" —— G5 冒烟抓不住这类损害。详见 `docs/RULES.md` §3 R5 |
 | 新增 CLI 命令 | cli/registry.js 登记 → `node cli/mm-cli.js docs-gen` 重生成 docs/CLI.md → scripts/cli-integration.js 加断言 |
+| **改 / 加图内核（`src/diagram/**`）或剖面** | 唯一权威是 `docs/DIAGRAM-MODES.md`（能力目录 `C-*` + 剖面矩阵）；四步见 `docs/ARCHITECTURE.md` §6 的「改 / 加图内核」那一行。三条最容易踩的：① `src/diagram/**` 是**零 I/O、零时钟、零随机**（同输入两跑逐字节相同）；② **剖面名不许进渲染层**（按能力判）；③ 改布局/布线会**顺带改掉别的判据的靶子** ⇒ 改完先自问"我这条判据还有靶子吗"。验收别拿大图当样本（内核今天是"数十节点、浅层"量级） |
 | **只想改一侧、不想整体重启应用** | 用**两条对称命令**（下节 §4.0 详述）：改主界面用 `sidebar-only on`（**真卸载导图页**、留侧栏；有未保存编辑会被拒）；改内置 DSH 用 `dsh-sidebar off`（留主界面关侧栏，连服务一起停 + 销毁侧栏视图）。**跑完用 `… on`/`off` 恢复**；两条都靠"有回执才算生效" |
 | 新增渲染功能 | 在 `scripts/smoke/NN-*.js` 的**对应分域文件**追加断言（入口 `scripts/smoke-assertions.js` 只做 require + 顺序拼接，不再往入口里加）→ `npm run smoke` 验证 |
 | **只改/只查某一条冒烟断言**（或只想确认某个功能没坏） | **别跑全链**：`SMOKE_ONLY=<文件前缀> npm run smoke`（PowerShell：`$env:SMOKE_ONLY='20,21'; npm run smoke`；等价 `electron . --smoke-only=20,21`）。只跑选中文件 + `01-*` 预热，**不产截图/取景记录/视觉断言**，计数**不是全量真值**；筛错名字会**响亮失败**（`SMOKE SELECTION ERROR`）。规则见 `scripts/smoke-select.js`、`docs/VERIFY.md` §验证链 |

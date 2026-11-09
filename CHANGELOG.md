@@ -14,6 +14,1313 @@
 
 ## [Unreleased]
 
+### 汉字窗口兜底推广到 `search` / `search-all`：中文长问句 0 命中 → 非 0（tmw88rg1z，2026-11-09）
+
+- **病根同一个**：中文没有分词器，用户拿一整句话来搜，整句在"非连续子序列"谓词下几乎必然 0 命中。
+  实测 6 条中文长问句（≥12 字、带问句外壳）在改前 **search 6/6 全 0、search-all 6/6 全 0** ——
+  不是库里没有，是查询没被切成词。
+- **算法只写一处**：新增 `src/recall-window.js`（`windowsAt` / `plan` / `rescue` / `treeCorpus`），
+  `search`（`cli/commands/project.js`）、`search-all`（同文件 `scanAll` 入口）与 `ask`
+  （`cli/commands/dsh-ask.js` 的 `presearch`）**三处共用这一份**；结构断言钉住
+  （`tests/recall-window.test.js` D 组：两个命令文件里不许再出现 `function cnWindows` / `function chineseRuns`）。
+  `ask` 里原来那份自写窗口循环**已删除**（改成调模块），算法没有第二份。
+- **口径（与卡①一致，多一条实测收紧）**：① 只在**第一层 0 命中**时启用（救援，不是重排）；
+  ② 汉字窗口 **8→4 字、长→短**，取到第一个真命中的轮就停；③ 窗口必须**字面连续**（引擎新增 `literal` 档，
+  命中面里 `indexOf(关键词)` 必须成立 —— 子序列"散落命中"不算）；④ 问句外壳黑名单；
+  ⑤ 轮次固定（汉字 8..4 → 查询里**显式写出的英文术语**（≥3 字符且原样带大写：TCP/TLS/VLAN…）→ 结束）。
+  ⚠️ 两条收紧都是**实测逼出来的**（不是口味）：**没有 3 字那一轮** —— 「Rust 异步运行时 Tokio 的调度器」的
+  「运行时」命中 comnet 的「运行时形态 / 运行时间选项」，反例题从 0 变 23 条；**小写字母数字串不当术语** ——
+  集成断言的零结果针「W1/W6这个词谁都不命中`<Date.now().toString(36)>`」被那个 tag 救活。
+  宁可少接，不许凑。
+- **读数（真跑，`.review/20261109b-搜索兜底/before.json` / `after3.json`，`--no-heat`）**：
+  6 条长问句 —— `search` **5/6** 从 0 变非 0（h1 `td-ch3-cc` / h2 `td-ch8-tls,td-ch3-tcp,td-ch3-cc` /
+  h3 `td-ch8-tls` / h4 `td-ch6-vlan` / h5 `td-ch5,td-ch5-sdn`；h6 因书中无 MAC/帧结构文字仍 0）；`search-all` **6/6** 非 0。
+  3 条反例 —— `search` 与 `search-all` **都仍 0**（「Kubernetes 服务网格怎么做灰度」等）。
+- **不退化**：`--limit/--max-bytes` 预算与排序键**没动**（`rankRows` 仍只有两处调用，`topK` 仍只有一处读取）；
+  兜底只在 0 命中时执行 ⇒ 有结果的查询逐字节不变（端到端断言 ③④ 钉住：命中顺序与引擎逐条相同）。
+  `npx vitest run tests/search-recall.test.js tests/search-hybrid.test.js tests/query.test.js tests/item-index.test.js tests/dsh-ask.test.js tests/recall-window.test.js`
+  ⇒ **213 passed / 1 skipped**（新增 `tests/recall-window.test.js` **20 条**）；
+  `cli-integration` **675/701**（与改前基线**逐条同集**，零新增红）；全量 `vitest run` **81 failed / 4863 passed**
+  —— 81 条全在既有家族（导入附件复制 35+14+4 / renderer token 5 / dsh-package 4 …），与本卡无关。
+- **输出如实说**：`--json` 多一个 `recallFallback{windowLen,windows,hitCount,calls}`（**只在真救回东西时出现**，
+  既有消费者的键一个都不多）；文本档多一行「中文长问句兜底：整句 0 命中 ⇒ 按 4 字窗口「拥塞控制」接回 N 条」。
+- 连带面（R5）：`docs/CLI.md` **不用重生成**（没有新增命令/选项；`literal` 是引擎内部选项，**故意不暴露成 CLI 标志**
+  —— 它是兜底专用档，暴露出去等于给用户一个"假装字面"的开关）；GUI 无影响（两命令的界面入口都走 CLI 同一层）；
+  `ask` 行为不变（q1 3 次仍 `[td-ch3-cc, td-ch3-tcp, td-ch8-tls]`、q2 仍 `td-ch3-cc`、q3 仍「没有依据」）。
+
+### 修召回：中文问句的「粘连词」让 `ask --evidence` 取不到依据（tmw85uywi，2026-11-09）
+
+- **定位（两条路各给一次读数，只读探针 `.review/20261109-召回修复/probe-windows.mjs`）**：
+  q2 原问「这本书里讲拥塞控制的是哪几节？把节点标题和节点 id 列出来。」——
+  ① `search` 整句 **0 命中**；② 按 `presearch` **改前**的切词逐词跑（`这本书里讲拥塞控制` / `哪几节` / `把节点标题` / `节点` / `id` / `列出来`）**6 词全 0**；
+  ③ 汉字 **4 字窗口「拥塞控制」命中 1**（`td-ch3-cc`，`matchIn=topic`）。
+  ⇒ **是召回不足**（切词只按标点/空白与单字虚词切，问句外壳"这本书里讲"与实词粘成一个 10 字词，子序列谓词下命中率≈0），**不是取证路径断**。
+- **取证链上还有第二处断**（不修它，召回修好也还是空）：`verifyRetrieval()` 拿**同一批粘连词**去比对节点标题/正文，判"不支持"⇒ 命中被剔除。
+  实测同一命中两种判法：`td-ch3-cc` 按 `这本书里讲拥塞控制` 判不支持（剔除）→ 按 `拥塞控制` 判 `evidence:title`（保留）。
+- **修法**（`cli/commands/dsh-ask.js` 两处，兜底只在**第一层 0 命中**时才启用）：新增汉字连续窗口兜底 —— 窗口取 8→3 字、**从长到短**，
+  取到第一个**真连续命中**的长度就停；窗口必须**字面连续**出现在节点标题/正文里（引擎谓词是"非连续子序列"，
+  8 字窗口「里讲拥塞控制的是」也能"散落命中"，那不是词 —— 与 `verifyRetrieval` 同一把尺）；问句外壳黑名单窗口一律丢弃；
+  同时把**实际检索用的词**传给核验层（`verifyRetrieval(..., termsOverride)`），两层不再各说各话。
+- **验收读数（真跑 10 次，`deepseek-chat` / `effort=medium`，产物 `.review/20261109-召回修复/runs/`）**：
+
+  | 题 | 改前（decisions 1794162184192） | 改后 3 次引用集合 | 判 |
+  |---|---|---|---|
+  | q1 三次握手 | `[td-ch3-cc, td-ch3-tcp, td-ch8-tls]` | 3 次全同 `[td-ch3-cc, td-ch3-tcp, td-ch8-tls]`，`fallback.used=false` | **不退化 ✓** |
+  | q2 拥塞控制在哪几节 | 3 次全空集 | 3 次全同 `[td-ch3-cc]`（`fallback={windowLen:4, windows:["拥塞控制"]}`） | **修好 ✓** |
+  | q3 Tokio | 3 次空集 | 3 次全同**空集** + 首行 `没有依据`（`fallback.used=false`） | **本来就该是这套**（见下） |
+  | x1 Kubernetes/服务网格（额外反例） | — | 1 次 **`没有依据`**、`hitCount=0` | **不硬凑 ✓** |
+
+  同题 3 次一致率：q1 **3/3**、q2 **3/3**、q3 **3/3**（改前 q2/q3 是"空集稳定"，即稳定地错）。
+- ③ 读数补全：`presearch` 的 `--json` 新增 `fallback.{used,windowLen,windows}`（救援层开没开、开了哪一层、用了哪几个窗口）——
+  "改好了"不再只能靠肉眼比对 id 猜；`hitCount` 口径写明：第一层 = 引擎 hitCount 之和，兜底层 = **过了连续检查的条数**（不拿"散落命中"充数）。
+- **判据 `tests/dsh-ask.test.js`「中文问句召回兜底」5 条**（全部只用 `--dry-run`，不烧额度）：粘连问句⇒`td-ch3-cc` / q1 集合与顺序不变 /
+  反例 Tokio 仍空 / 同题两跑同集 / 核验层按实际检索词判（`dropped=0, evidence=title`）。
+  **判别力（`.review/20261109-召回修复/inject.mjs`，注入后必还原、sha 对得上）**：拆掉兜底 ⇒ **①⑤ 红**；拆掉"核验同一把尺" ⇒ **⑤ 红** ——
+  两处都被证明是承重的。`npx vitest run tests/dsh-ask.test.js tests/ask-channel.test.js` ⇒ **48 passed**。
+- **一条口径纠正（别按错的前提验收）**：卡上写"q2/q3 两问本该有依据"，但 q3「这本书里有没有讲 Rust 异步运行时 Tokio 的调度器？」
+  在题库里就是**反例题**（`.review/20261108-跨会话一致/run2.mjs` 第 19 行 `label: '无依据（书里没有的主题）'`，runs2/q3-1 的原答也在说"没有"）。
+  把它改成"必须有依据"等于要求硬凑，与本卡 ④ 直接冲突 ⇒ 本次按 **q3 = 反例（必须仍"没有依据"）** 验收，另加一问库外主题（x1）当第二反例。
+  真正的召回题只有 q2。
+- **顺手修掉一条真 bug**（不是本卡引入，但就在同一个文件里）：`channelPatchText` 的 `effort` 读的是 `ctx.args.effort`
+  —— 只有**显式**给了 `--effort` 才有值 ⇒ 不带 `--effort` 时通道 patch 里**根本没有 `reasoningEffort`**，
+  "解释默认 low（自动提速）"**静默失效**（`cli-integration` 那条断言正是这么红的：patch 只打出 provider/model）。
+  改用**解析后**的 `effort` ⇒ `--kind explain --dry-run` 的 patch 现在带 `reasoningEffort: low`，该断言由红转绿。
+- 连带面（R5）：`docs/CLI.md` **不用重生成**（没有新增/改动命令与选项，`registry.js` 未动）；GUI 交互面**无影响**（`presearch` 只被 `ask` 与脚本调用，界面不读它）；
+  `README.md` **无影响**（用户可见的变化是"问中文问题更可能拿到依据"，不是新功能）。新增工作产物目录 `.review/20261109-召回修复/`（探针 + 真跑 10 份 JSON + 注入脚本，可整目录删）。
+
+### 书间接缝：可勾选清单 + 只有 `--pick` 才落盘 + 试跑一对并撤销回原值（tmw7xe5j5，2026-11-08）
+
+- `book-seams` 不加参数出**可勾选清单**（10 个书对：编号 / 从哪本→到哪本 / 引用**两边章名**的理由 / 源节点→目标节点 /
+  建议标签 / **现状**），清单与落盘**同源**（同一份 `buildPlan`，候选来自 `src/learn-path.js` 的 `proposeSeams`）⇒
+  `docs/书间接缝方案.md` 里的清单就是命令输出，重新生成过一次（不是手抄）。
+- `--apply --pick <编号…>` **只写勾中的**：不 pick 一律不写；编号不存在 ⇒ 响亮拒绝；同一条链**不重复写**（幂等，重跑盘上零变化、
+  也不造备份）。写前备份到 `.review/book-seams-backup/<项目>/<时间戳>.json`（**从工程根 `.backup/` 挪进杂物区** ——
+  放根下会被门禁 G8 判「顶层目录乱放」）；`--undo --pick <编号…>` 按「from 节点 + 目标节点」删回，**不误删别的链接**。
+- **试跑读数**（只写卡上那一对 `book-net-topdown/td-ch3-cc → book-linux-net/tcp-mv9d1vc0tox6`，写完立刻撤销）：
+  源书 links **19→20**、`td-ch3-cc` 节点 **1→2**、文件 **112285→112543 B**、sha256 `b2332246…`→`3e7d4a72…`；
+  目标书 `book-linux-net` sha 未变；`validate` 两本都通过；撤销后 sha256 **逐字节回到 `b2332246…`**、变更帐 `version`
+  回到 `374d309ff16dbb2b`（写前那一版）。**10 对仍全部未落盘**，等老板勾。
+- 口径补齐：`--list` 是"只看清单"的**显式写法**（与 `--apply`/`--pick` 混用 ⇒ 响亮拒绝 —— "看清单"和"要写盘"猜哪个优先，
+  就会有人以为自己在预览）；`--json` 给机械可读的清单 / `wrote` / `skipped` / `backups` / `undo`。
+- **去掉 usage 里的 `--dry-run`**：它此前被写进 usage，但本命令没登记在 `DRY_RUN_COMMANDS` 里、真带上只会被 core 用一句**错的理由**拒掉
+  （"它不写盘"）。正确口径是**清单即预览**（`--list` 打印的那一条就是 `--apply` 会写下去的那一条），另造一份"计划"只会与写盘口径漂。
+- 连带面（R5）：CLI 输出多一行「现状」、`docs/CLI.md` 重生成、`docs/书间接缝方案.md` 重生成 + 补「试跑与撤销」读数段、
+  `docs/ARCHITECTURE.md` §2.3 与 `docs/EXTENSIONS.md` §1.2 同批登记；GUI 交互面**无影响**（本命令只被 CLI 与脚本调用，界面不读它）。
+- 判据 `tests/book-seams.test.js`（12 条）：清单同源 / 不 pick 零变化 / 不合法 pick 响亮拒绝 / 只写勾中的（其余 6 本逐字节不动）/
+  幂等不重复写 / 撤销回写前 sha256 / `--idem` 被归属守门拒掉 / 少一本也不崩。判别力：同时拆掉「计划层的已存在过滤」与
+  「写入层的 dup 判断」⇒ 该组 **2 条红**（链变 3 条、撤销回不去），还原后 12 条全绿。
+- 顺带清掉**先前就红**、挡在验收链上的门禁债（不是本卡引入）：`SKILL.md` 的「步骤数 16 步」→**17 步** ·
+  `docs/VERIFY.md` 重生成（99→**101** 命令 / 4906→**4924** 用例） · `docs/ARCHITECTURE.md` 一处指向已退役 `M5` 的悬挂引用 ·
+  `tests/cli-options.test.js` 的两处 usage 漏写（`graph-stage --list` / `graph-merge --discard` 都**已实现却没写进 usage**）·
+  `scripts/collateral-check.js` 第 1182 行一处 U+FFFD 替换字符（编码已被写坏，原文应是「已人工核实→受管资产」）→ 修好，`check:encoding` 的 ①②③ 转绿 ·
+  工程根与 `.mm-runtime/` 的杂物（`book-seams` 的旧 `.backup/`、`main.js` 的一份 mirror 快照、3 份「分诊」草稿）移进 `.review/20261108-杂物/`。
+  仍剩 **1 处**没动、留给 @qa 定：`docs/ACCEPTANCE-CRITERIA.md` V-045 的 `sizeMB ≤ 200` —— 它是**判据阈值**不是现状读数，
+  但 `doc-facts` 只认「版本锚 / 历史标记」，改写成别的写法就是绕门禁，所以只报不动。
+
+
+
+### 功能图谱第二轮状态同步：14 条非✅重判，6 条改 ✅（tmw7d45jv）
+
+- 判前 **14 非✅ / 95 ✅**（叶子 109）⇒ 判后 **8 非✅ / 101 ✅**，`validate` 通过。
+- **改✅ 6**：画图模式收敛（graphHidden + tests/mode-surface.test.js 7 passed）· 真实设备框与对齐表格（tests/frame-block.test.js 11 passed）·
+  学习链路按书重排（learn-path --shape book）· 标签跨库统计（tag-cross 真跑 49 个标签）· AI 图暂存窗（graph-stage，75→77→75 sha 回原）· 节点悬浮工具条（renderer/app-ask.js）。
+- **保留 8**：视频听写/语音子树（缺 ffmpeg）· 语义检索 ×2（缺索引）· 书间接法（等拍板）· 换会话答法一致（输出侧仍未通）· 异地备份（github 443）· 时间轴回放（无回放 UI）。
+- 只改状态词与前缀，条目文字与树结构未动；14 行判定表在 .review/20261108-图谱第二轮/README.md。
+
+### 标签治理汇总 `tags --governance`（2026-11-06）
+
+- 只读汇总，组合既有实现（`tag-overbroad` / `changes`；推荐走 `tag-suggest`、不存在标签走 `tag-page` 零结果路径，不重复）：
+  ② **变体合并建议**：前缀关系里只有**连接词后缀**（与/和/的/及）算「同一件事的另一种写法」，其余显式标「子主题，不建议合并」。
+  ③ **过泛拆分建议**：过泛标签按**父主题**分组，各组给节点数与最近使用（lastAt 取变更日志）。
+- 读数（`tags comnet --governance`）：扫 17 项目 / 49 标签；合并真例「分层（50 节点）⇄ 分层与协议栈（12 节点）」；
+  拆分真例「协议 129 节点 → 3.概念 11 / HH505N 限速 8 / Linux 流量控制 6」；不存在标签 `协议栈` ⇒ 「库里没有这个标签（扫了 17 个项目 / 6940 个节点，标签共 49 个）」+ 相近「分层与协议栈（12 节点）」。
+- 词表只用来标 `inVocab`，**不往候选池加词**（`tag-suggest` 的候选池只来自本库真用过的标签）。
+
+### `tag-cross`：标签跨库统计 + 正文 `#中文标签` 提议（2026-11-06）
+
+- `tag-cross`：每个标签给 **项目数 / 节点数 / 最近一次使用**（lastAt=变更日志里该标签节点的最后一次写入，与 `tag-page` 同口径），按节点数降序默认前 10。
+- `tag-cross --hash`：正文里的 `#中文标签` 提议，**只报告不写盘**，每条带 `项目/节点 位置:行号 #标签 上下文`，并给若写盘会改几个节点/几个标签。
+- 边界：# 后至少 2 个汉字才算；`#abc`/`#123`/`#—` 不算；遇非汉字即截断（`#测试标签 v2` → 测试标签）。
+- 读数：跨库 49 个标签（协议 129 节点/1 项目、性能观测 60 节点/6 项目）；`--hash` 真跑 10 条提议；自检造 `#测试标签` ⇒ 出现（detail:1），删掉 ⇒ 0 条。
+- 已知误报类：代码块里的 `#注释`（如 `#上传`）也会被提出 —— 只报告不写盘，等口径。
+
+### 功能图谱状态同步：35 条非 ✅ 逐条重判，21 条改 ✅（tmw67l99i）
+
+- 起因：老板问"图谱上的都完成了吗"。实测图谱 **109 个叶子**里只有 74 个标 ✅，**35 条仍挂着未完成**
+  （派单写 37/110，实测 35/109）—— 其中相当一部分其实早做完了，只是图谱没跟着更新，这是最会误导人的债。
+- 判定口径：**只认盘上证据**（产物文件 / 命令 / 读数 / 已关闭的卡）。找得到才改 ✅；找不到的保留原状态，
+  并在 `.review/20261107-图谱状态同步/README.md` 的 35 行判定表里写清"缺什么"。
+- 结果：**改✅ 21（直接 17 · 替代 4）｜保留 14**；改后 ✅ 95 / 非✅ 14，叶子总数仍是 **109**。
+- 改动范围：**只改状态词与前缀符号**（`⬜/🚧/⏸` → `✅已交付`），条目文字与树结构一字未动。
+- 依据样例：`pdf-split-metadata` ⇒ `src/pdf-text.js` + 今日三张子卡；`retr-bench` ⇒ `scripts/search-bench.js`；
+  `ai-entry-explain/ask/summary` ⇒ **替代说明**（6 个入口已收敛为同一助手）。
+
+### 阉割版判据扩三类：表格 / 公式 / 代码（tmw54qilb）
+
+- `VISUAL_RULES` 6 → 8 行，SKILL.md 长版同批改：**表格类**（对比表/清单表 ⇒ `tree` 或 `layers`，
+  **插件没有 table kind，别写 table**；反例：只罗列 2–3 行数据就别画）与**公式/代码类**
+  （公式与代码照常写、图只画它们描述的结构；反例：纯推导、单步代入、只要一段可运行代码）。
+- **如实标注不支持**：插件只认 tree/layers/flow/sketch 四 kind，**不渲染 LaTeX 公式、不负责代码高亮**；
+  规则里明写，不假装覆盖。
+- parity 判据跟着扩：`MUST` 加 `表格`、`公式`；行数上限 6→8；判别力那条改成 `split/join` 删词
+  （新行里也有"清单表"，只 replace 第一次会假绿）。
+- 读数：主实例 patch 新 sha `5990716f…bb818d2`（35718B），`grep -c VISUAL_RULES` = 1，新两行在 237/238 行；
+  CLI 三问（表格/公式/代码）⇒ **3/3 出围栏、3/3 渲染成卡片**（tree / layers / flow）。
+- 判据：65/65 绿（parity 11 · ai-entry 11 · ask-channel 15 · dsh-ask 28）。
+
+### 判据拼接收敛成**一处实现**：PERSONA 拼装与 cli ask 共用（tmw522tcf-②）
+
+- `skillRulesBlock` / `appendSkillRules` 搬进 `src/ai-entry.js`，新增 `personaWithSkillRules()` 与
+  `SKILL_RULES_MARK`；`personaBlock()` 末尾拼 SKILL.md 的「触发判据」长版。
+- 三个消费者全部走它：一次性问答（`personaBlock`）、侧栏（`scripts/dsh-embedded-overrides.js` 的 preset 人设）、
+  `cli ask` 的显式注入（只做转发，**删掉了本地的第二份实现**）。
+- 读数：persona 706 → 2782 字（+2076）；关掉开关回到 706；幂等；`personaBlock` 2887 字含判据。
+- 侧栏真实例 3 问 ⇒ **3/3 正文出围栏**（会话 9ea814da：18 条 assistant、3 条正文带围栏），UI 里渲染成卡片。
+- 顺手修开关失效：`--no-skill-rules` 现在同时关掉 cli 注入与 persona 拼装（以前只关一处，dry-run 仍 grep 到判据）。
+- 判据：ask-channel 15 · visual-rules-parity 11 · ai-entry 11 · dsh-ask 28 = 65 全绿。
+
+### 阉割版判据进 PERSONA：每轮都在，不再依赖技能加载（tmw522tcf）
+
+- **短版判据 `VISUAL_RULES`**（6 行）进 `src/ai-entry.js` 的 `PERSONA.aimindmap`：解释机制 / 对比 / 步骤链 /
+  清单分类 / 草图 ⇒ 必须出 `mm-visual` 围栏；纯事实问答、只要代码 ⇒ 不许出。
+- **同源两份**：`SKILL.md` §触发判据 是长版（写法/上限/正反例），短版是这个常量；长版标题下写明指向，
+  `tests/visual-rules-parity.test.js`（11 条）机械校验两边必须有同一批判据词，改一边不改另一边就红。
+- 读数（**只靠 PERSONA**，`--no-skill-rules` 关掉提示词注入）：机制 / 对比 / 步骤三问 **3/3 出围栏、3/3 渲染成卡片**，
+  对照先前"只在 SKILL.md"的 1/3 —— 同问题、同模型、同通道，唯一变量是"判据放在哪一层"。
+- 口径：3/3 是构造样本（三类典型问法各一次），证明"判据在上下文里模型会照做"，不等于真实会话内联率立刻 100%。
+
+### 一次性问答的通道层：home / 凭据 / 供应商路由都能显式指定（2026-11-06）
+
+- `cli ask` 以前**只认旧默认** `%APPDATA%\AI MindMap` 的数据目录（应用早就搬到工程内 `.appdata`）⇒ 直接
+  `EPERM mkdir`；系统 TEMP 不可写时第二次 `EPERM mkdtemp`；headless 平面又是**空 patch**（没有模型供应商路由）
+  ⇒ `MISSING_CREDENTIAL`。三条叠在一起，等于"一次性问答在这台机器上完全不可用"。
+- 现在：`--user-data` > `AI_MINDMAP_USER_DATA` > **探测工程内 `.appdata`** > 才退回旧默认；临时目录**总是**指到
+  `<repo>/.mm-runtime/ask-tmp`（父进程探测通过 ≠ 子进程能写，实测过）；供应商路由**自动复用 web 平面那份**
+  `llm-pi-ai` 配置生成补丁（`--provider/--model/--base-url` 可覆盖）；凭据从 `<home>/.credentials.yaml` 的
+  `refs:` 取，**只注入子进程 env**，对外只报「路径 + 是否存在 + 是否解析到」。
+- 四类失败（home / TEMP / 无路由 / 凭据）各映射成**一句人话 + 一条可复现命令**，不再甩栈；`--dry-run` 先打印通道四样。
+- 读数：`tests/ask-channel.test.js` **12/12**（含"凭据值不出现在任何输出里"与"四类不串"的判别力）；
+  `tests/dsh-ask.test.js` 28/28（替身点随通道层下移到 `runAskThroughChannel`）。
+- 真跑：机制 / 对比 / 步骤三问全部拿到真答案；**只修通道时命中 1/3**。
+- 再把 SKILL.md 的「触发判据」一节**读出来拼进提示词**（`skillRulesBlock()`，幂等、带边界标记、不抄第二份），
+  同一组 3 问重跑 ⇒ **3/3**（flow / tree / flow 各一张，全部渲染成卡片）。
+  归因干净：同问题、同模型、同通道，唯一变量就是"提示词里有没有那段判据"。
+  根因写清楚：0.1% 不是模型不会画，是**判据没进模型上下文**（headless 平面不加载技能）。
+- 边界：这只覆盖一次性问答那 5 个入口；侧栏走技能加载，判据要在它读的那份 SKILL.md 里（副本 vs 主仓的问题仍在）。
+
+### 入口与回执展示：AI 问答记录像人写的 + 「依据」回执进会话卡片（2026-11-07）
+
+- **`type:"qa"` 的问答记录改形态**（`src/qa.js` 的 `appendHtml`）：旧版是 `<p><em>问：</em></p><p>…</p>
+  <p><em>答：</em></p><p>…</p>` 四段、两张标签各占一行（像填好的表单）；现在是**问句进引用块**
+  （`<blockquote class="qa-q">`，CSS 画左竖线）+ **回答就是正文**。来源标记（🤖 AI 问答 · 时间 · 模型）仍在最前。
+  数据形状没变（仍只有 Markdown 转出来的 HTML、不新增标签与协议），`renderDetail === appendHtml` 仍成立。
+- **「依据」回执进会话卡片**（`renderer/app-ask.js` 的 `traceHtml`）：`cli ask --json` 早就带回 `trace`，
+  但渲染层一个字段都没读 ⇒ "这条回答查过库没有、看了哪几个节点"界面上完全看不见。现在回答下面有一行
+  「依据 查了 N 次（关键词…）｜命中 M 个节点｜喂给模型 K 个」，点开可看命中的是哪些节点（最多列 20 个）。
+  三条口径：没检索就**明说"没查"**（≠"查了 0 条"）· 命中要能看见 · 没有 trace 就返回空串（版面逐字节不变）。
+- 读数：新增 `tests/qa-display.test.js` **6/6**、`tests/ask-trace-display.test.js` **6/6**；
+  真帧两张（`.review/20261107-入口与回执展示/`）：问答记录 `01-问答记录.png`（引用块 + 无标签行 + 详情 354/354 不溢出）、
+  依据回执 `02-依据回执.png`（"依据 查了 1 次…命中 2 个节点｜喂给模型 1 个" + 可展开清单）。
+  域 26（AI 问答）**17/17** 仍全绿。
+
+### 检索零结果兜底：相近词建议 + 零结果/故障可区分（2026-11-06）
+
+- `search` 命中 0 条时，文本档多打一段**相近词建议**（≤3 条，各带来源）：只用别名表 / 历史标签 / TAGS 词表 / 库内标题，
+  整词包含优先；全空时兜底按"共享 ≥2 个连续片段"提示；**都没有就明说没有**（不编词）。JSON 面一个键不加。
+- 零结果与故障的区分：零结果 **exit 0** + `命中 0 条 —— 这是明确的零结果（不是空输出）…`；
+  故障（项目不存在等）**exit 1** + `error: 项目不存在: …`。
+- 实验（3 个冷门词）：`无线网卡` 空结果 ⇒ 3 条建议、3 条都能搜到（建议命中率 100%）；
+  `网络拥堵`、`量子纠缠` 空结果 ⇒ 各自如实"没有相近词建议"。3/3 空结果率。
+- 判据：`tests/search-suggest.test.js`（纯逻辑）+ 零结果文案断言。
+
+### 详情三类排版收口：代码块装饰层不再污染正文面（2026-11-07）
+
+- **修一个真缺陷**：代码块的语言类正则写成 `/language-([w+-]+)/`（`\w` 在某次批量改文件时被吃掉）
+  ⇒ **任何语言名都取不到**，标签恒定显示"代码"。界面上看不出异常，所以一直没被报。已改回 `[\w+-]`。
+- **代码块装饰层改成"不进正文面"**：语言名放 `data-lang` 属性、`复制 / 已复制 / 复制失败` 由 CSS `:before`
+  画；控件从 `<button>` 换成 `span[role=button][tabindex=0]` + `aria-label`（键盘 Enter/空格同样能复制）。
+  原因：正文容器 `.fd-detail-content` 里有既有判据（域 52「真实语料真渲染」）逐字比对
+  "可见文字 == `stripHtml(detail)`、元素标签全在白名单内" —— 旧实现往正文里塞了"代码复制"四个字和一个
+  `button`，**抽样抽到含代码块的节点才红**（133 条只跑 12 条），本地跑一次大概率看不见。
+- 间距/圆角回到口径（4 的倍数、`var(--r-chip)`），`tests/ui-tokens.test.js` 复绿。
+- 读数：新增 `tests/code-copy.test.js` **7/7**（不塞文字 / 只用白名单标签 / 控件形状 / 点击复制 /
+  键盘复制 / 幂等 / 无语言兜底）；真帧三类齐 —— 代码块（含语言标签 `data-lang="c"`、`::before` 复制→已复制）、
+  表格（10 行 5 表头、块内横向滚动）、折叠块（复用域 52 的"真鼠标点开 + 真帧有墨"）；
+  详情宽度 `scrollWidth/clientWidth`：代码块 389/389、表格 339/339（**都不溢出**）。
+- 域 52「真实语料真渲染」读数变化：②可见文字不符 **1 → 0**（装饰层不再加字）；③该层结构不符 **3 → 1**，
+  剩下那条是 `img` 层的 7 张 **外链 https 图**（`i-blog.csdnimg.cn`）在离线冒烟里加载不出来 ⇒ 零几何，
+  属判据对"远程图离线失败"的口径问题（qa 侧），不是本批引入。
+- 证据与复跑：`.review/20261107-详情三类排版/README.md`（`01-代码块.png` / `02-表格.png` / `03-代码块-语言标签.png`）。
+
+### 别名表维护闭环 `alias`（2026-11-06）
+
+- `alias list` 出表（词 / 指向 / 依据 / **使用次数 = 库内标题含该指向词的节点数**）；
+- `alias add|rm` 带校验：空值 / 重复 / 指向不存在 / 删内置 —— 各自拒并给原因；用户别名存 `<userData>/aliases.json`，检索时与内置表合并展开；
+- `alias suggest <词>` 按历史用法给候选（内置别名 / TAGS 词表 / 库内标题），不引模型。
+- 读数：list ⇒ **26 条内置**；三种非法输入报错原文见 `.review/20261106-alias/10-读数.md`；`suggest 无线` ⇒ 3 条（无线成帧/无线物理层/无线安全）。
+- 判据：`tests/alias.test.js` 4 条（表头 / add-rm 闭环 / 三种非法输入 / suggest ≤3 带理由）。
+
+### 站内链接 `aimm://` 也开节点浮层（B+C 步3，2026-11-06）
+
+- 正文里点 `aimm://<项目>/<节点id>[#条目id]`：**原先只把画布带到目标**（R7-0 的 `MM.followNodeRef`）；
+  现在在同一下点击里**再开一次节点浮层**（`MM.overlayView.open({nodeId, kind:'ref'})`）——
+  浮层只收"要看谁 + 定位到哪一条"，**内容渲染不在这里**（步2 的沙箱块接管）。失效目标**不开浮层**，
+  照旧状态栏点名（不拿空框假装打开）。
+- 修一条**一直没被引用的文件**：`renderer/overlay-view.js` 在盘上但 `index.html` 里没有 `<script>`
+  ⇒ `MM.overlayView` 恒 undefined（"浮层组件存在"与"应用里有浮层"是两件事）。现已按加载顺序接上。
+- 补 `.mm-overlay-close` / `.mm-overlay-body` / `.mm-node-badge` 三处 CSS（此前三个类名一个样式都没有，
+  关闭按钮是贴边裸 `×`）。
+- 读数：`tests/overlay-view.test.js` **3/3**（桩补 `nodeType=1` 后才绿 —— 缺它时"关闭还焦点"一直红）；
+  新增 `tests/aimm-overlay.test.js` **5/5**（打开 / 带条目 / 连开根恒 1 / 失效不开 / 形状不对不碰画布）；
+  域 52 站内链接那条**真鼠标**判据扩成"同时开浮层"，浮层真帧 **452×70**、根数 **1**、关闭后焦点回到触发元素。
+- 判据位置：`tests/aimm-overlay.test.js`（接线）、`scripts/smoke/52-详情渲染.js`（真帧）。
+  边界与"为什么 `https://` 不是被拒而是交系统浏览器"见 `.review/20261106-站内链接浮层/README.md`。
+
+### `locate`：检索的闭环（找到就能跳过去，2026-11-06）
+
+- 新命令 `locate <项目> <节点id> [--open] [--json]`：打印**父链路径**（项目 › … › 自己）、**是否叶子 + 深度**、**一行摘要**（纯文本前 120 字）。
+- `--open`：通过**控制通道**（与 `point --mode note` 同一份协议与载荷）让正在运行的界面定位到该节点；**界面没在跑 ⇒ 明确报错**（无回执 ≠ 成功）。
+- 读数：`locate comnet td-ch3-cc` ⇒ `网络笔记 › … › 3.6–3.7 拥塞控制原理与 TCP 拥塞控制`、`叶子：是 ｜ 深度：3`；
+  `--open` 无界面 ⇒ `error: 界面没有响应（…）`；用假界面（`.review/20261106-locate/fake-ui.js`）⇒ `已让界面跳过去（控制通道回执 ok）`。
+- 判据：`tests/locate.test.js` 4 条（路径/JSON 字段/节点不存在/--open 成败口径）。零写盘。
+
+### 检索同名消歧：命中带 `path` + 同名稳定次序（2026-11-06）
+
+- 命中新增 `path`（`项目 › 祖先 › 自己`，如 `book-linux-net › 第3章 传输层 › 概述`）——**既有 12 键一个不改**，总数 13；
+  文本档只在"同名多命中"时把 path 贴在行尾（`‹…›`），不刷屏。
+- 同名次序：同一 topic 的那几个位置按「**浅的在前、同深度叶子在前**」重排，其它命中相对顺序不动（`src/hit-path.js`）。
+- 读数：`search 概述` ⇒ 同名「概述」11 条（深 5 段那条排第一、8 段的在后）；同查询两跑顺序 sha256 相同（`a8434c7c…`）。
+- 判据：`tests/search-hybrid.test.js` / `search-recall.test.js` 的契约键表加入 `path`（12→13），其余键逐字未动。
+
+### `scripts/doctor.js`：五条一键体检（给人用，2026-11-06）
+
+- 把「代理继承」那条根因做成可自查：`node scripts/doctor.js` 输出五行——①代理变量（有则点名）
+  ②数据目录是否工程内 `.appdata` ③旧路径 `%APPDATA%\AI MindMap` 是否存在（应否）
+  ④启动日志里 `model listing … loaded N model(s)` ⑤服务端口（日志最后一条 + 真连一次）。每条给「正常/异常 + 怎么修」。
+- 读数：本机真跑 ⇒ ①异常（点名 HTTP(S)_PROXY/ALL_PROXY 六个）、②正常、③正常、④异常（日志有失败行）、⑤异常（port=14547 连不上）；
+  把其余清空只留 `HTTPS_PROXY=x` 再跑 ⇒ ①只点名 `HTTPS_PROXY`（证明这条真的在看环境变量）。
+- 不是门禁：退出码恒 0；要接 CI 就解析 `--json` 的 `ok`。
+
+### 检索结果更好读：按项目分组 + 命中高亮 + 上下文截断（2026-11-06）
+
+- 文本档（`search` / `search-all`，**JSON 面一个键不加**）：结果**按项目分组**（组头 `── 项目名（N 条）`），
+  同名节点跨项目一眼分得开；命中词在标题里加 `**…**`；片段按**命中位置前后各 20 字**截断（两端被切补 `…`）。
+- 落点：新 `src/hit-context.js`（纯字符串，可单测）；文本行统一走 `hitTextOf()`（片段与标题内容相同时不重复贴）。
+- 读数：`search 拥塞控制` ⇒ **4 个分组**（book-linux-net 2 / book-net-topdown 1 / comnet 12 / 学习链路-7书 6）；
+  **21 条命中、21 条带高亮（100%）**；最长片段 **80 → 41 字**。
+- 判据：`tests/hit-context.test.js`（纯逻辑 4 条 + CLI 分组/高亮 1 条）；`search-all.test.js` 1.2 改成新契约（组头点名项目）。
+- 注意：扩召回开关定名 **`--expand-query`**（不叫 `--expand`，避免与 `--recall expand` 撞字面 —— `search-recall` 的 M7 判据要求该字面量只出现在路由表与封闭取值表）。
+
+### `--expand`：词表 + 别名的查询扩召回（不装模型，2026-11-06）
+
+- 开关：`search <词> --expand` / `search-all … --expand`（默认关）。词表来自 `docs/TAGS.md` §4 的 39 个标签
+  （`src/vocab-terms.js`），别名来自 `src/aliases.js`（26 条）；两者都只**追加一次检索**，不碰命中判定与排序，
+  新增条目带 `viaAlias` 且排在原命中之后。
+- 读数（3 条查询，不扩 vs 扩）：`TCP 拥塞控制` 10→21（新增 11、明显无关 0、耗时 364→601ms）；
+  `丢包重传` **0→18**（新增 18、明显无关 2、404→560ms）；`无线` 108→108（0、397→992ms）。
+  精确命中（topic 完全同名的节点）在三档里**都还是第 1**。
+- 判据：`tests/search-expand.test.js` 3 条（精确仍第一 / 新增带 viaAlias / 默认档无新增）。
+
+### 4 条画布修复的一键回归 `scripts/check-canvas-fixes.js`（2026-11-06）
+
+- 一条命令跑完 diamond(v3) / 容器 padding·gap / 层 watermark / `route:straight` 四条的**修前基线 vs 修后值**，
+  失败打印实际值与期望值并 exit 1；判据从 `renderer/app-core.js` 现读函数原文跑真实现。
+- 读数：`node scripts/check-canvas-fixes.js` ⇒ 4/4 PASS（`row→diamond`、`undefined→20/40`、
+  `undefined→text=草稿`、`orthogonal→straight`）；把分支顺序改回旧版喂进去 ⇒ 1/4 FAIL 且 exit 1。
+
+### 数据目录可以搬进工程：`.appdata/` + `npm run start:personal`（卡 tmw4pc14x，2026-11-06）
+
+- **为什么要搬**：默认 `userData` 是 `%APPDATA%\AI MindMap`，那个目录一旦**不可写**，单实例锁就建不出来 ⇒ **窗口打不开**；而它同一台机器上可能还有别的实例在用（**只读它、绝不写它**）。
+- **怎么搬**：所有判定收在 `src/user-data-dir.js` 的 `pickUserDataDir()` 一处，优先级 **`AI_MINDMAP_USER_DATA`** > `--user-data-dir` > 默认 `%APPDATA%`；`main.js` 在 `requestSingleInstanceLock()` **之前** `app.setPath('userData', …)`（顺序反了就搬不动）。
+- **启动**：`npm run start:personal`（= `node scripts/start-personal.js`，把 `AI_MINDMAP_USER_DATA` 指到 `<工程>/.appdata` 再拉 electron）；`AI_MINDMAP_USER_DATA=D:\somewhere` 可换位置；**`npm start` 行为一字未改**。
+- **首次启动只拷一次**：`src/userdata-migrate.js` 把旧 `%APPDATA%\AI MindMap\dsh-home` **只读**拷进 `.appdata/dsh-home`（目标已有 `profiles`/`storages` 就一个字节都不动；`AI_MINDMAP_IMPORT_HOME=0` 关闭）。
+- **读数（2026-11-06 快照）**：`.appdata/dsh-home` **12 733 文件 / 599.3 MB**；服务 `pid 34944` / `http://127.0.0.1:3153`；运行锁 `holder:"service"`、`owner.op:"sidebar"`。文档入口：`docs/ARCHITECTURE.md` **§10**、`docs/DSH-EMBEDDED.md` 的「数据目录搬到 `.appdata`」节。
+- ⚠️ **已知副作用**：`.appdata/dsh-home/plugins/**` 带第三方插件自带文档，而 `scripts/doc-facts.js` 的两处 `SKIP` **没排除 `.appdata`** ⇒ `check:facts` 多出 16 + 5 + 44 条红（修法见 ARCHITECTURE §10.3）。
+
+### 词表扩召回 `--vocab`（不装模型的语义兜底）+ 全库检索读数（2026-11-06）
+
+- **`search` 不带项目 ⇒ 全库**（`tmw4or3pb` 已落）：`search 内存 --json` ⇒ hitCount 280、返回 50、
+  **带 project 50/50 = 100%**（comnet 16 / proc-mem 19 / src-fun 14 / net 1）。
+- **`--vocab`**（新）：`src/vocab-terms.js` 读 `docs/TAGS.md` §4 的 39 个标签，与查询双向子串匹配后
+  当额外检索词（复用别名追加通道）。默认关，不给参数时输出逐字节不变。
+- **读数（30 题同一把尺子）**：基线 B 28/30 噪声 2811；**+词表 ⇒ 28/30、噪声 2811（0 增益）**；
+  别名关掉 ⇒ 噪声 2634、真命中 42（说明别名层多接 175 条、真命中 −2，**净负**）。
+  ⇒ 不装模型的扩召回已到天花板；有效的是 `rel0.5×top` 收窄（候选 88→19、保住 23/28）。
+
+### 内置对话默认用小窗：写进 skill 的硬要求（卡 tmw4pnzee，2026-11-06）
+
+- **要解决的事**：小窗（内联卡片）早就能画，但模型默认不写 —— 改前实测 **20558 条 assistant 消息里只有 19 条带内联块 = 0.1%**（而且集中在同一个会话）。
+- **做法**：`SKILL.md` 新增「内置 DSH 对话：默认用小窗（硬要求）」——**解释 / 对比 / 步骤 / 清单**四类回答**必须**带一个 `mm-visual` 围栏（别名 `mmv`/`mm-card`/`mm-draft`，kind = `tree`/`layers`/`flow`/`sketch`），**只有纯文字 = 没照做**；同一句也写进生成器 `src/dsh-sidebar-skill.js`（否则注入给内置实例的那份 skill 只会说"去读真源"而不带这条）。
+- **规格只引用不复制**：唯一权威是 `D:\.user_skills\dsh-inline-visual\README.md`；本仓只写"去哪看"，避免第二份表格漂移。与本仓 `DM`（`docs/FEATURES.md:84` 草稿图 = 独立小窗）是两件事，文中已点明。
+- **判据可查**：`node .review/20261106-小窗硬要求/check-inline.js` ⇒ 报"带内联块的消息数 / assistant 消息总数"；判"默认"要看**改后新建**会话里那四类回答的比例（应接近 100%），不是看总比例。
+- **配套**：`tests/dsh-sidebar-skill.test.js` 加一条断言（`mm-visual` / `没照做` / `dsh-inline-visual`）⇒ 现 **9 passed**。
+
+### 粘贴超过 200 字自动折叠成块（F-022，真帧域 65）（2026-11-06）
+
+- 老板口径（2026-11-06）：**超过 200 字**自动折成块、**≤200 字照常纯文本**；折叠块**沿用现有 `layered` 嵌入形态**（不造第三种）；要能一键展开、能撤销。
+- 实现锚点：`renderer/editor.js:203`（粘贴阈值判定）+ `renderer/app-detail-content.js:375-381`（`.fd-fold-bar` 两颗按钮）+ `renderer/style.css:1361`；**内容只留一份** —— 折叠后 `node.data.detail` 不再含原文（不许两处都有）。
+- 判据：`tests/paste-fold.test.js` **9 passed**（本批现跑）；真帧域 `scripts/smoke/65-粘贴折叠.js` 四条判据（201 字→出现 `.mm-embed-block` 且 detail 不含原文 / 折叠工具条出现 / 展开收起后条目数不变 / 撤销后 detail 逐字节回原、`embed` 被删）。
+- ⚠️ **域号 65 已被本件占用，设备框是 66**：`SMOKE_ONLY=65` 跑的是粘贴折叠，撞号会让一条域跑到别人的判据上。
+- **未跑**：域 65 的真帧读数要 Electron，本批未跑（qa 侧有 13/13 的报告，本文件不复述别人未复核的读数）。
+
+### 回答前自动检索 + 首次 N 次自动核验（2026-11-06，tmw4pbxid）
+
+- **来源**：老板早前交代的两件 —— "先检索再作答"要成为默认行为、检索到的内容引用前要核验。
+- **① 预检索（默认开）**：`ask` / `explain` 在拼提示词之前，按问题**拆词**在项目内检索前 5 条
+  （与 CLI `search` 同一个引擎 `src/item-index.js`），把 `id / 标题 / 命中面 / 摘要` 放进提示词的
+  【检索到的相关笔记】段；`--no-presearch` 可关。**拆词是必须的**：整句直接搜在子序列谓词下命中率近 0
+  （实测"拥塞控制和流量控制有什么区别" ⇒ 0 条；拆成"拥塞控制/流量控制"⇒ 115 条）。
+- **② 首次 N 次自动核验（默认 5）**：对每条命中做**本地交叉验证**——节点仍在树里 + 标题/正文（归一化后）
+  支撑检索词；不过的**剔除、不喂给模型**。为什么选本地：检索本身就是本机数据，联网既慢又引入外部依赖，
+  且本地判定可复跑。计数存 `%TEMP%/mm-ask-verify-count.txt`；`--verify-first N` 调整，0 = 关闭。
+- **③ 答法一致**：判据与 `tmw4oran4` 联动（同问题两次会话 ⇒ 命中节点集合重叠 + 答案关键句重叠），本卡不重复实现。
+- **读数**：`ask comnet td-ch3-cc --kind ask --question "拥塞控制和流量控制有什么区别" --dry-run --json` ⇒
+  `presearch {hitCount:115, fed:[5 个 id]}`、`verify {checked:5, dropped:0, kept:[5]}`、提示词含该段；
+  `--no-presearch` ⇒ 不检索、无该段。单测 `tests/ask-presearch.test.js` 4 条。
+- **边界**：核验是"本地支撑"不是"事实正确"（它只能判"这条笔记确实这么写"，不能判"这条说法对不对"）；
+  只在前 N 次自动拦截，之后仍记录（`verify` 字段保留）。
+
+### `search` 不给项目 ⇒ 全库检索，每条命中带 `project`（2026-11-06）
+
+- **来源**：图谱条目 `n-mvyw1vaqvnr4`「全库一次检索，每条命中带项目名」—— 此前 `search <项目> <关键词>`
+  必须给项目（`search 拥塞控制` 直接报「项目不存在: 拥塞控制」），跨库只能改用 `search-all`。
+- **做法**：`search` 第一个位置参数**不是已有项目名**且没有第二个位置参数 ⇒ 当成关键词，委托给 `search-all`
+  （跨库扫描的唯一实现，不另写一套）；命中形状沿用 search-all，**每条都带 `project`**。
+  原有的 `search <项目> <关键词>` 逐字节不变（顶层 `project`，命中里没有 `project` 键）。
+- **读数**（team 副本 14 个项目）：`node cli/mm-cli.js search 内存 --json --no-heat --limit 50` ⇒
+  **hitCount 280，返回 50 条，带 project 50/50 = 100%**，覆盖 book-linux-net / book-linux-proc-mem /
+  book-linux-src-fun / comnet 四个项目；改前同一命令是 `error: 项目不存在: 内存`。
+- **边界**：只给项目名（`search comnet`）仍报"缺少关键词"（不会被误当成全库搜索）；全库模式输出顶层
+  带 `scoped/scope/scanned`（与 search-all 同源）。
+
+### 设备框（一框三行两列）+ 多文字槽 + **块参与布局**（卡 tmw4la6jz 第 1 格，2026-11-06）
+
+- **来源**（老板原话）：「图上画真实设备的框（一框三行两列）与对齐表格」。这条的三样缺口一次补齐
+  （改动面 `renderer/` + `src/` + `tests/`，**没动 CLI**）。
+- **① 块参与布局**（本批主目标，也是"设备框压住邻居"的根因）：块是宿主的绝对定位子元素 ⇒ **不进**
+  `clientWidth`，jsMind 布局一直按"节点只有文字那么大"算（220 高的框只占 38 的位置 = 兄弟 Δy 58 的 **3.8×**）。
+  现在 `syncBlocks` 把块的渲染尺寸写成**宿主的足迹**（`MM.adapter.setNodeFootprint`：`min-width/min-height`
+  + 库的缓存尺寸，留 12px 呼吸位），末尾请 app-core 的**唯一重排出口** `MM.embedRequestLayout` 排一次。
+  · 幂等：尺寸真变了才算脏（`footprint.changed`），没变一次都不排；
+  · **删块会撤足迹**（`clearNodeFootprint`）—— 否则节点永远保持"块那么大"（静默的永态）；
+  · 重入保护 + 次数记账（`MM.embedLayoutState()`），判据读它而不是"看着像排过了"。
+- **踩到的库行为（写下来免得下次再踩）**：`view.relayout()` **只**做 `expand_size() + _show()`，
+  而 `_show()` 读的是**上次 `layout.layout()` 算出来的** `abs_x/abs_y` ⇒ 只调它时"节点尺寸变了、位置不重算"
+  （实测：宿主 272 高、邻居中心距仍是 58）。所以适配层的 `relayout` = `layout.layout()`（重算）+ `view.relayout()`（重摆）。
+- **② 多文字槽**：`embed.layers[].items[].slots`（1–3 行小字，如"华为 S5720 / 48 口"）。
+  一个格子里除了 `label` 还能再写几行小字 —— 这才是"一框三行两列"里每格的真实样子。
+  渲染：条目盒高 = `laneH + N×slotH`（`LAYERED_STYLE.slotH`），小字用更小一档字号居中排在主标签下；
+  **没有 slots 时画法与从前逐字相同**（老数据一个像素不变）。超限 ⇒ 渲染失败 + 原因（不静默丢内容）。
+  编辑框语法：`主标签::槽1::槽2`，形状后缀仍是 ` | pill`（**先剥形状、再拆槽**，否则小字里的 `|` 会被当后缀）。
+- **③ 层别名**：`embed.layers[].id`（小写字母/数字/连字符）—— 给一层一个**稳定名字**（改 `title` 不换身份）。
+  缺省不写键 ⇒ 老数据逐字节不变；进内容签名（改别名要换块）；编辑框**带得住**（存行 dataset，改标题不会弄丢）。
+- **判据**：单测 `tests/embed-layered-slots.test.js` **9 条**（节点盒读写/幂等、slots 与别名两侧契约、老数据零变化）+
+  冒烟域 `scripts/smoke/66-device-box.js` **4 条真帧** + 形状锁 `tests/smoke-66-judgments.test.js` **7 条**。
+  真帧读数（`SMOKE_ONLY=66`，12/12、exit 0）：① 3 层 × [2,2,2] 条目、6 个主标签、**12 行小字**、三个层别名都在；
+  ② 宿主高 **38 → 272**、邻居中心距 **58 → 175**、块底与邻居顶之间恰好 vspace 20；③ 删块后 **272 → 38**、中心距回 **58**；
+  ④ 保存 + 换项目重开 ⇒ `slots` 12 行与别名原样、足迹跟着恢复（中心距仍 175）。
+  回归：`SMOKE_ONLY=60,62,66` **20/20**。
+- ⚠️ 域号：**66**（65 被「粘贴折叠」占用；撞号会让 `SMOKE_ONLY=65` 跑到别人的域上）。
+- **没做的**（老板已知、留给后续）：表格的**内容侧编辑**（点格子就地编辑，`T-102` 另一半）—— 那是另一批活。
+
+### 「我当初为什么这么连」：一个反问，不需要模型（卡 tmw4mnp81，2026-11-06）
+
+- 图谱里最便宜的一条：**不给分、不调模型**，只给**每一条连出边**一句反问 —— `link-why [<项目>…] --ask`。
+  对每条边按 caption 判**答不答得上**（口径与覆盖率同源、共用同一个 `TOO_SHORT`）：
+  `ok`（写了且不短）/ `tooShort`（<8 字，像标签）/ `missing`（空缺）。
+- 真跑读数（全库）：**问得出来 1009 个节点 / 1091 条边 · 答不上来 2 条**（空缺 0 · 过短 2 ——
+  都是同一条「补充：零拷贝」）。点名 `comnet`：256 个节点 / 300 条边 / 答不上来 1 条。
+- ⚠️ 两条如实边界：① `ok` 只表示**写了 caption 且不短**，**不表示**"写的是理由" ——
+  `学习链路-7书` 那 560 条边全是「来源：第X章…」（出处），按长度判是 ok，按 `WHY_RE` 粗判据只有 2.1% 像理由；
+  ② 反问的作用是把人/ AI 拉回现场，**不是打分**：分数会让人去优化分数。
+- 判据：`tests/link-why.test.js` 8 条（新增纯函数三档判定 + 端到端两读数各一条）。
+### 标签跨库统计 + 正文 `#词` 收编的**计划**（卡 tmw4mnl98，2026-11-06）
+
+- **跨库统计**（`tags` 不点名项目 = 全库，已有能力，本次给真读数）：14 个项目 / 6915 节点 / 带标签 1200 /
+  不同标签 **49** 个，其中**跨项目标签 40 个**。跨得最开的是 `性能观测`（**6 个项目** / 60 节点，
+  `comnet:30 · book-linux-proc-mem:14 · book-wifi7:8 · book-linux-net:5 · book-80211-guide:2 · book-linux-kernel-net:1`）；
+  其余如 `收发包路径`(4 项目) / `无线安全`(4 项目) / `物理内存分配`(4 项目) / `进程与调度`(3 项目)。
+- **正文 `#词` 收编成标签**：加了**开关与计划**，但**默认不开、也没有 `--apply`**（等老板定「只收词表内」）：
+  `tags <项目> --promote-plan (--only-vocab | --any)` —— 算出「哪个节点会多出哪个标签」，
+  给 `wouldTouchNodes` / `wouldAddTags` / 逐词清单；**scope 必须显式二选一**，本命令**不替你选口径**。
+- **两个 scope 的实测差异（这是给老板定口径用的关键读数）**：
+  · `--only-vocab`（只收词表内）⇒ 全库**0 个词 / 0 个节点** —— 正文里的 `#词` 一个都不在 `docs/TAGS.md` §4 里；
+  · `--any`（词表内外都收）⇒ comnet 里 **53 个词 / 226 条标签 / 138 个节点**，但前几名全是 C 预处理噪声：
+    `#include` 415 次（81 节点）、`#define` 165 次（71 节点）、`#if`、`#else`、`#-8`。
+  ⇒ 「只收词表内」这条口径在**当前数据上产出为零**；要它有用，得先扩词表（把 `TCP`/`SMB` 这类真词收进 §4）；
+    或者改口径为「词表内 + 排除代码块」。
+- 判据：`tests/tag-promote-plan.test.js` 10 条（scope 必选 3 + 两条 scope 各 1 + 数字自洽 1 + 零写盘 2 + help/文本 2）。
+### 标签治理第一段：过泛标签**候选**清单（`tags --overbroad`）（卡 tmw4mnl8e，2026-11-06）
+
+三段里先做**能直接做且不写数据**的那一段（另两段：推荐已由 `tag-suggest` 交付、与历史对齐已由 `tags --vocab` 交付；
+**过泛迁移**仍等你一句口径）：
+
+- `tags [<项目>…] --overbroad [--min <n>]`：列出"大到几乎不区分东西"的标签**候选**。
+  判据两条、**取或**：① 用了 ≥ `--min`（缺省 40）个节点；② 占本库**带标签**节点 ≥ 15%。
+  每条给：节点数 / 跨几个项目 / 占比 / 在不在词表 / **凭什么入表**（逐条写明命中哪一条）/ 项目分布。
+- 真库读数（全库 14 个项目 / 6915 节点 / 带标签 1200）：**12 个候选 / 49 个标签** ——
+  `协议 129`（1 个项目，占 10.8%）· `机制 89` · `概念 85`（2 个项目）· `计算 61` · `性能观测 60`（6 个项目）·
+  `进程与调度 60`（3 个项目）· `分层 50` · `收发包路径 48`（4 个项目）· `无线 45` · `fork与程序装载 42` ·
+  `物理内存分配 40`（4 个项目）· `安全 40`。**≥100 的只有 1 个**。
+- ⚠️ 输出叫**候选**不叫判决，且本命令**一条数据都不改**（sha256 前后相同，判据里钉着）：
+  "该拆还是该留"要人定 —— 例如 `协议` 在 comnet 里可能本来就该这么大。
+- 判据：`tests/tag-overbroad.test.js` 11 条（纯函数 4 + 端到端 5 + 登记 2）。
+### 控制通道目录跟着 userData 走（卡 tmw4rj1xh，2026-11-06）
+
+- **根因**：`cli/commands/ui.js` 的 `userDataDir()` 写死 `%APPDATA%\AI MindMap`；应用搬进
+  `<工程>\.appdata` 之后，CLI 还盯着旧目录 ⇒ `draft-map` 永远报「主界面没有响应（…\AppData\Roaming\AI MindMap）」，
+  小窗永远弹不出来。
+- **修法**：判定收到 `src/user-data-dir.js` 的 `resolveControlUserData`（唯一处），优先级
+  **① 环境变量 `AI_MINDMAP_USER_DATA` ② `--user-data-dir` ③ 工程内 `.appdata`（探测到 `control/` 或 `dsh-home/` 才算）
+  ④ 旧默认 `%APPDATA%\AI MindMap`**。CLI / 主进程 / 内置实例三方现在算到同一处。
+- 真跑读数：`draft-map --file … --source …` ⇒ `ok:true`，`fp=c47da19324b1f770`、`count:1`；
+  主进程日志 `[draft] 已开草稿窗 fp=c47da19324b1f770 source=… 节点=3 深度=2`；
+  控制目录落在 `<工程>\.appdata\control`；`%APPDATA%` 快照前后哈希 `6e35baa6c5118109` 相同（**旧路径零写入**）。
+- 判据：`tests/user-data-dir.test.js` 新增 5 条（四档优先级各一条 + 空 env 不算给了）；
+  另把 `tests/control-point.test.js` 的沙箱**显式钉死**目录（它原来只改 APPDATA，会被第 ③ 档顶掉）。
+  相关 5 个测试文件 **60 passed**。
+### AI 入口统一预设：headless 平面也带上 aimindmap 人设（卡 tmw4mnvlo，2026-11-06）
+
+上一张卡把"走哪个平面"收敛了；这张卡把**人设**也收敛了。
+
+- **单一真源**：`aimindmap` 人设文本移到 `src/ai-entry.js` 的 `PERSONA.aimindmap`，两个消费方都读它 ——
+  ① `scripts/dsh-embedded-overrides.js`（渲染 **web** 平面的 preset 块，从前它自己抄了一份人设）；
+  ② `src/dsh-ask.js` 的 `buildAskPrompt`（**一次性问答**在提示词最前面挂同一份，带可核对的 banner）。
+- **为什么是"随提示词"而不是"给 headless 装预设"**：`profiles/headless/package.json` 只有
+  `dsh-base` + `dsh-headless` 两个 bundles、`cordis.patch.yml` 是空数组 ⇒ **那个平面装不了 preset 插件**。
+  一次性问答本来就只看这一次的提示词，准则放提示词里比"靠平面声明"更直接，也不用改运行实例的装配。
+
+收敛前后（`node -e "require('./src/ai-entry.js').table()"`）：
+
+| 入口 | 平面 | 收敛前 | 收敛后 |
+|---|---|---|---|
+| 侧栏对话 | web | aimindmap（平面声明） | aimindmap（平面声明） |
+| 解释 / 问问AI / 消息栏 / MCP ask / CLI ask | headless | **无** | **aimindmap（随提示词）** |
+
+- 判据：`tests/ai-entry.test.js` 的 D1 改成"6 个都带、不带 0"，D2 改成两种到达方式各证一次，
+  D3 逐字节比对"overrides 读的就是 ai-entry 那一份"，D4 真调 `buildAskPrompt` 核对 banner 在最前、准则在、
+  且**同一入参两次调用逐字节相同**。全部 86 条（含 dsh-ask / overrides / assembly-probe）绿。
+- 真跑读数：`node cli/mm-cli.js ask AI产品经理 --kind ask --question "这门课讲了什么" --dry-run` ⇒
+  打印出来的提示词第一段就是 `[工程准则 · aimindmap 模式 …]` + 5 条准则。
+### AI 入口收敛到一处：6 个入口 × 走哪套平面（卡 tmw4las30，2026-11-06）
+
+实测（现役实例 `%APPDATA%/AI MindMap/dsh-home`）——**不是"忘了声明"，是那个平面没装**：
+
+| 平面 | bundles | patch 里的预设 | 结论 |
+|---|---|---|---|
+| `web`（侧栏） | **10 个**（含 `dsh-web-app` 等） | `- insert: id: preset-aimindmap` + `agent-preset-registry.default: aimindmap` | **带 `aimindmap` 人设** |
+| `headless`（一次性问答） | **2 个**（`dsh-base` + `dsh-headless`） | 空的 `[]` | **没有任何预设** |
+
+6 个入口里：**只有侧栏**（web 平面）带预设；「解释」「问问AI」「消息栏项目级提问」「MCP `ask`」「CLI `ask`」
+五条全部走 `headless` ⇒ 与侧栏**不是同一个助手**。
+
+- **本件交付的是"收敛点"，不是"把两件事硬并成一件"**：新增 `src/ai-entry.js` ——
+  `PLANES`（两个平面的实况：多轮与否、有没有预设）、`USES` / `planeOf()`（走哪个平面**唯一判定**，未知用法抛错）、
+  `ENTRIES`（6 个入口各自走哪、有没有预设、代码落点）。
+- 两个 spawn 点**已经收敛**：`src/dsh-ask.js` 的 `buildAskArgs` 与 `cli/commands/dsh-ask.js` 的 dry-run 预览
+  都从 `aiEntry.planeOf('one-shot')` 取平面，**不再写死 `headless`**（argv 实测与改动前逐字相同：`["headless","你好"]`）。
+- **没有做**（如实标缺）：把 `aimindmap` 预设铺到 headless 平面 —— 那要往 `profiles/headless` 的 bundles 里装
+  preset 插件并在现役实例上真机验证（改的是运行实例的装配，不是本仓的代码）。所以 5 条入口的 `preset` 现在是 `null`。
+- 判据：`tests/ai-entry.test.js` 9 条 —— 其中两条是**防漂**：① 每个 `site` 标记串要能在对应文件里找到；
+  ② `buildAskArgs` 函数体里**不许再出现平面名字面量**。
+### 图谱剩余·数据与命令批（8 条）：先做两条 —— `pdf-info` 与 `link-why`（卡 tmw4la2zp，2026-11-06）
+
+卡上是 8 条，本轮先挑**能直接做**的两条（其余六条只交方案，见交付说明）：
+
+- **`pdf-info <pdf> [--split <层>]`**（MCP `pdf_info`）：补的是"这份 PDF 是什么、几页、提纲怎么分层、
+  按章切开各占哪几页"这四问——此前只能 `import-project` 出一棵树，问不了这些。
+  数字全部来自**同一个**读 PDF 的子进程（`pdfParseViaHelper` 是把原有 spawn 段抽出来的，
+  `ELECTRON_RUN_AS_NODE` 与"超时/超限"的辨别都还在原处 ⇒ **spawn 点仍然只有一处**）。
+  `--split` 是**逻辑**切分：`标题 + 起页–止页 + 含几条提纲`。
+  ⚠️ 本件**不产新 PDF**：物理切分要写库（`pdf-lib` 一类，未装），明确不做。
+  ⚠️ 切分**不能用目录页那份 `toc`**（它只是目录页那十几条）：真提纲在 `md` 的 `#` 里、页码按 `pages[i]` 逐行对齐。
+  读数（真库那份 30 页 PDF）：`页数 30 · 文字层 · 标题 76 · 段落 320 · 字数 28534 · 第1/2/3层 = 1/13/62`；
+  `--split 2` ⇒ **13 段**（例：`3. 01-proc文件系统（第 3–5 页，含 7 条提纲）`）。
+- **`link-why [<项目>…]`**（MCP `link_why`）：量"链接有没有写为什么"，并**留一个可复跑的基线**。
+  实测决定了它"只量不改"：**1091 条跨项目链接 100% 带 caption、17 篇关联笔记 100% 带 note**，
+  `related` 也已回显 caption ⇒ 字段与读侧都不缺，缺的是"写的时候没人提醒"。
+  所以本件交付一把尺子：覆盖率 / 缺理由 / 短到像标签（<8 字）/ **"为什么型"占比** / 长度区间 + `baseline`。
+  读数：`1091 条 · 覆盖率 100% · 缺理由 0 · 短到像标签 2 · 长度 6–126 字 · 为什么型 191 条（17.5%）`。
+  ⚠️ 刻意是**粗判据**：判"像不像在解释"，判不了"解释得对不对" ⇒ 只报数、不判好坏。
+  **口径必须跟着数一起给**（改自实测教训）：同一个命令**点不点名项目**差得很远 ——
+  点名 `comnet` 是 **300 条 / 为什么型 40.7%**，全库 14 个项目是 **1091 条 / 17.5%**
+  （被 `学习链路-7书` 的 560 条 / 2.1% 拉低）。所以 `baseline` 里带 `scope`，回显也把口径印在同一行，
+  且**全库时也列逐项目** —— 免得同一个数被跨口径引用。
+- 判据：`tests/pdf-info.test.js`（7 条，含真库 30 页 PDF 的端到端）+ `tests/link-why.test.js`（6 条）。
+- 命令 92 → **94**，MCP 工具 65 → **67**（两个都只读，不挂 `dry_run`）。
+
+### `ai-retr-trace`：AI 回答前查了什么，看得见（2026-11-06）
+
+- **来源**：图谱条目 `ai-retr-trace` / 功能池 `F-028` 的缺口 —— AI 问答那一侧此前是"把情境拼进提示词就问"，
+  没有任何一步记录**它查过什么**；"答偏了"只能猜，"查了 0 条"与"根本没查"也分不开。
+- **做法**：`src/retrieval-trace.js` —— 只有设了 `AI_MINDMAP_TRACE_FILE` 才记录（默认零成本）；
+  `search` / `search-all` 在**返回命中之后**追加一行 JSONL（cmd / 检索词 / hitCount / 命中 id / matchIn 分布 / 逐路名次）；
+  `ask` 在拉起内嵌 DSH 前把变量指向临时文件，返回后读回，汇总进 `--json` 的 `trace` 与文本档末行。
+- **读数**：单测 6 条（`tests/ai-retr-trace.test.js`：默认关闭 / 记录与读回 / 去重汇总 / 真 CLI 检索落一行 /
+  ask 的 `--json` 能读到 `trace` / 文本档"查了什么"）；耗时对照（同一条 search 各 5 次，进程内）：
+  **无 trace 88.4ms vs 有 trace 85.7ms**（噪声内，不构成变慢）。
+- **真跑**：`ask comnet td-ch3-cc --kind explain --json` 在本机返回 `trace:{searches:[],keywords:[],hitIds:[],fed:["td-ch3-cc"]}`；
+  该次模型调用本身失败于 `EPERM ... \dsh-home\profiles\headless\cordis.yml`（老板的应用正在跑、该文件被占用）——
+  **不是本批代码的问题**，如实记录；trace 字段在失败应答里同样可见（这正是"它到底查没查"要能分辨的那一半）。
+- **边界**：记录只覆盖经由本工程 CLI 的检索（内嵌 AI 若用别的工具查，不在账上）；trace 文件是临时文件，
+  ask 结束即删；默认档（ask 之外）不写盘、不变慢。
+
+### 检索尺子固化成一条命令：`scripts/search-bench.js`（2026-11-06）
+
+- **来源**：图谱条目 `retr-bench`「检索有了尺子」—— 之前 A/B 只存在于 `.review/` 的一次性脚本里，
+  尺子会随工作目录被删（`T-079` 那套 30 题已经因此丢了）。
+- **做法**：题目与真值落 `tests/fixtures/retrieval-bench.json`（30 题 / 8 项目 / 一题多答案），
+  `node scripts/search-bench.js` 一条命令跑「默认档 vs 语义档」，出命中率 / 前 10 / 噪声条数 / 耗时，
+  基线落 `tests/fixtures/retrieval-baseline.json`（无时间戳、无随机 ⇒ 两跑逐字节相同）。
+- **读数**（team 副本 `projects/`，`--no-time`）：A 默认档 **14/30**（前 10 14）、B 语义档 **28/30**（前 10 19）；
+  多接回真命中 **40 条 / 14 题**；噪声 **2811 条**（新增候选 2851，真命中占比 1.4%）；丢命中 0。
+  `--no-time --check` ⇒ `两跑 sha256: 99790502e08d2f06 vs 99790502e08d2f06 ⇒ PASS`；另跑两次落盘文件逐字节相同。
+- **边界**：读数工具不进 `verify`（它不判红）；target 整题失效会 `exit 2` 并点名（一题多答案时个别失效只告警）。
+
+### 边带含义：边的**语义类型** `kind`（支持 / 反驳 / 关联 / 自定义说明）（卡 tmw4f0pv6，2026-11-06）
+
+- **来源**（老板原话）：「不只"支持/反驳"，也可以写"普通有什么关联"」⇒ 做成**边的类型**（数据字段），
+  不是给两种边各写一套画法。
+- **数据**：`graph.edges[].kind` ∈ `support` 支持 / `refute` 反驳 / `relate` 关联 / `custom` 自定义说明。
+  **缺省不写键** ⇒ 老项目逐字节不变、`formatVersion` 不升、不报错；闭集之外的取值 `validate` 判红并列出合法值。
+  `custom` 的说明文字放**同一个边的 `label`**（不新开第二个文本字段）。**取值与中文名的唯一源**是
+  `src/edges.js` 的 `KINDS`/`KIND_LABELS`，界面侧同一份由 `renderer/edge-store.js` 导出，
+  契约侧 `src/diagram/schema.js` 的 `EDGE_KINDS` 由单测钉住"三处逐字相同"。
+  ⚠️ 与「学习路径」的 `kind` **同名但作用域不交**：那是 `src/learn-path.js` 的分析产物字段，从不落进 `graph.edges`
+  （schema 里那句"我们的边一律不带 kind"的注释已同批改写成这条边界）。
+- **界面**：右键一条边 ⇒ 菜单四项（✓ 标出当前值）+「编辑边的说明…」+「清除边的含义」。类型设/改/清都走
+  `MM.edgeSetKind`（唯一写入口 `edgeCommit`，与连边同一条链）；**没有变化就不写盘**。
+  画面：类型的名字画在线段中点（`<text class="mm-edge-label">`，白描边、不挡指针、不旋转），
+  `custom` 显示「自定义说明：<label>」。
+  ⚠️ 右键能打到线靠**几何命中**（`MM.edgeHitAt`：边层是 `pointer-events:none`，`event.target` 永远不是那条线）；
+  它把 `clientX/Y` 换成**画布容器内坐标**再算距离 —— 路由量的就是容器内坐标，两个坐标系混用会恒不命中。
+- **CLI**：`edge-add --kind <类型>`；新增 **`edge-set`**（改类型 / 说明 / 方向 / 线型，`--clear-kind` /
+  `--clear-label` / `--clear-style` 删键）。为什么必须单列它：`edge-add` 对已存在的同向边是**幂等拒绝**，
+  补类型只能先删再加 —— 那会**换掉边 id**（界面选中/引用全断）。MCP 侧同步：`edge_add` 增 `kind`、
+  新增工具 `edge_set`（工具数 62 → 63）。
+- **同批抓出并修掉的两个既有缺陷**（都不是本卡引入，但都挡在"画两条边 + 改类型"这条路上）：
+  ① `renderer/app-core.js` 的 `edgeConnectNodes` 把 `edgeGetGraph()` 的**包壳** `{graph}` 当成 graph 传给
+     `MM.addEdge` ⇒ **连第二条边时第一条消失**，且盘上多出 `graph.graph` 嵌套键 ⇒ `validate` 判"未知字段"
+     ⇒ **保存直接失败**（真帧读数：`saved:false`）。修法：新增 `edgeGraphNow()` 返回**真 graph**，三个内部调用点改用它。
+  ② `kind` 在**画这一跳**被丢掉两次：`renderer/edge-router.js` 的 route 对象没带 `kind`、
+     `edgeDraw` 的 `edgeRoutesLogical` 映射只搬了 `id/from/to/points` ⇒ 数据里有类型、线上一个字都没有。
+     两处都补上（`label` 一起搬），并写清"少搬一个字段不会有任何东西红"。
+- **读数**：
+  · 单测 **15 条**（`tests/edges-kind.test.js`：三处清单不漂 / 旧数据兼容（零写入）/ 四种类型各一条 /
+    改·清·幂等·非法值拒绝）+ 域 64 形状锁 **7 条**（`tests/smoke-64-judgments.test.js`）；
+  · 真帧 **3 条全 PASS**（`SMOKE_ONLY=64`，11/11、exit 0，实测单域 9.5 s）：
+    ① `MM.edgeConnectNodes` 连两条 ⇒ 2 条 path、`data-count="2"`、`edgeGraph` 2 条；
+    ② 在线段中点**真派发 contextmenu**（命中距离 0.5px）→ 点「支持」⇒ `kind=["support","custom"]`、
+       标注 `["支持","自定义说明：普通关联，不是支持"]`；
+    ③ `save()` 后从**盘上**读回 `kind=["custom","support"]` ⇒ 换项目再回来 ⇒ 仍是 2 条线 + 两段标注。
+  · 门禁：`docs/CLI.md` 重生成（92 条命令）、`docs/VERIFY.md` 重生成、`pre-merge` 5/5。
+- **同批顺手修掉的两处"判据自身"缺陷**（都没放宽任何判据，只把判据对准它宣称的东西）：
+  ① 域 62 的对照组拿 `MM.fdDropState().counts.feeds` 的**累计值**判"这一轮没投喂"⇒ 前面两条断言投喂过 2 次后
+     它必然红（真帧读数 `feeds:2`）。改成**取基线做差**，报文同时贴 before/after/delta。
+  ② `scripts/smoke-assertions.js` 里一句举例把热度权重写成小数（`0.03–0.08`），撞上
+     `tests/search-heat.test.js` A3「那三串数字只许出现在 `src/heat.js`」⇒ 单测红。改成百分比表述（含义不变），
+     并在原处留下"别把权重值写出来"的提醒。
+- **工具数 64 → 65 的同批同步**（`edge_set` 是新增工具，写死真值的判据跟着事实走）：
+  `tests/mcp-ask-apply.test.js` / `tests/recheck.test.js` / `tests/search-all.test.js` / `tests/w8-dry-run.test.js`
+  （后者连 `dry_run` 工具数 35 → 36 一起改）；`scripts/cli-integration.js` 的 `W1_TOOLS` 与 `W21·E` 同步 65。
+  `edge-set` 同时登记进 `cli/core.js` 的 `DRY_RUN_COMMANDS`（漏了会被当成只读，`W8` 当场红）。
+  全量单测 **221 文件 / 4389 用例全绿**；`cli-integration` **697/702**（余下 5 条都是既有/环境项：
+  `comnet/dns` 已不存在导致的 `link`/`links`/`unlink`、`W15` 的导入保真度 0.9959、`W21·B` 的 `point` 报文）。
+
+### F-010 后半：一个标签的**自动汇总页**（`tag-page` / MCP `tag_page`）（卡 tmw4em5r9，2026-11-06）
+
+- **要修的难受**：点一个标签只看到一堆标题，还得一条条点开才知道它们是什么（`docs/BACKLOG.md` F-010）。
+  现在给定一个标签就出一页：`node cli/mm-cli.js tag-page <标签> [--limit <n>] [--json]`（MCP `tag_page`，工具数 63 → 64）。
+- **一页里给齐四样**（任务书点名要的）：**项目名**（连项目分布）/ **节点标题** / **时间**（变更日志里最后一笔）/
+  **来源**（它在树里的路径 `A › B › C` + 节点 id —— 一眼看出这条笔记出处在哪）。
+- **"说明"只从结构里长**：项目分布、时间跨度（只统计**有日志**的节点，一个都没有就两端 `null` —— **不编时间**）、
+  最常出现的父主题、同现标签（同一个节点上还带着的）。**不生成摘要、不猜"这个标签什么意思"**（语义不在本件）。
+- **派生视图**（老板定的"自动汇总"）：不写盘、不改 `tags`、不新增节点、**不产任何文件** ——
+  输出只活在这一次调用里；判据用"跑前跑后项目文件 sha256 相同 + 目录里没多出文件"钉住。
+- **数与 `tags` 对得上**：主清单只认**节点级** `node.tags`（与 `src/query.js` 的 `computeTagCounts` 同一口径）⇒
+  同一标签，`tags` 报的节点数 == 这一页的 `total`（真库实测 132 == 132）；条目级 `items[].tags` 的命中**单独一栏**，
+  不混进主清单（混了就是两处数对不上）。
+- 不存在的标签 ⇒ **明确的零结果**（说清"库里没有这个标签 + 扫了多少"）并用 `tag-suggest` 那套字面谓词给相近词，不重写一份。
+- **判据**：`tests/tag-page.test.js` 9 条（纯函数 3 + 端到端 5 + 登记 1）+ `scripts/cli-integration.js` 的 `F010·A–E` 段（真库只读）。
+- **仍未做（不在本件）**：界面那一半 —— 点标签 ⇒ 打开这一页（F-010 的前半"点一个标签看它带的全部笔记"也在界面侧）。
+
+### F-011 第一步：打标签时给**历史建议**（`tag-suggest` / MCP `suggest_tags`）（卡 tmw4bojjx，2026-11-06）
+
+- **要修的难受**：同一件事被叫成「无线优化 / WiFi 排障 / wifi优化」，标签越攒越多近义词，之后没人敢用它们检索
+  （`docs/BACKLOG.md` F-011）。现在手里有一个草稿词，就能问一句"我以前是怎么叫这件事的"：
+  `node cli/mm-cli.js tag-suggest <项目> <草稿词> [--node <id>] [--limit <n>] [--json]`（MCP `suggest_tags`，工具数 62 → 63）。
+- **只做纯历史命中，不引语义**（本批的边界）：候选池**只来自本库历史真的用过的标签**，
+  按**字面**四档命中 `exact` > `prefix` > `substring` > `subsequence`；子序列那档**复用**
+  `src/palette-rank.js` 的 `fuzzyMatch`（与命令面板 / `search` 同一个谓词，没有第二套"像不像"）。
+  没有词向量、不合并 `alias-list` 的同义词 —— 那是检索侧的另一条轴。
+- **词表只用来标注，不往池子里加词**：`docs/TAGS.md` §4 只标 `inVocab`。
+  "词表里有、本库从没用过"**不进建议**（那是"该不该新增"，不是"历史怎么叫"），
+  但会作为参考读数给出（`vocabNotUsed`）。
+- **每条建议给两样证据**：`nodes`（多少节点在用）/ `lastAt`（这些节点最后一次被改动的时间，取自变更日志）。
+  ⚠️ 如实标注边界：`lastAt` **不是**"标签是哪天加上去的" —— 全库没有标签级时间戳，这里不编一个。
+- **`--node <id>`**：把该节点**已有的标签**排除并单列（`excludedAlreadyOnNode`）—— "建议一个它已经有的"是噪音。
+- **零命中是明确的零结果**：如实说"库里没有相近的历史标签"，并报"扫了 N 个项目 / M 个节点"+ 零命中，
+  再给两条下一步（新起标签 / 用 `tags` 看全量，或 `alias-list` 看检索侧同义词）—— 绝不拿词表凑数。
+- **只读**：不写盘、不进 `WRITE_COMMANDS` / `DRY_RUN_COMMANDS`、不带 `--dry-run`。
+- **判据**：`tests/tag-suggest.test.js` 11 条（纯函数 4 + 端到端 5 + 登记 2，含一条"词表里有但没用过的词不许进建议"的
+  判别力用例）+ `scripts/cli-integration.js` 的 `F011·A–D` 段（真库只读：正例证据 / 池子来源 / 负例原文 / 零写盘）。
+- **仍未做（第二步，不在本件）**：语义相近（近义词/同义词归并）、一键把旧标签批量改写成建议的那个。
+
+### F-018 第一步：高亮抽单源 + `point --mode highlight`（2026-11-06）
+
+- **来源**（老板原话）：「AI 能把就这几个节点指给我看」—— 从"打开一篇/一个关联视图"扩到"**任意一组 id**"。
+- **① 高亮抽成唯一实现**：判定 `src/highlight-model.js`（`normalizeIds` / `partition` → `{hit,dim,unknown}`，纯逻辑、可单测）；
+  写 DOM `renderer/highlight.js`（`MM.highlight.apply/clear`，WeakSet 记账避免每帧重写全量）。
+  `renderer/app-related.js` 与 `renderer/app-tag-view.js` 各自那份遍历 + `classList.toggle` **删掉**，改为交 ids 的薄调用
+  （类名仍是 `mm-rel-*` / `mm-tag-*`，两轴可同时开）。**grep 读数**：
+  `grep -rn "classList.toggle" renderer/{highlight,app-related,app-tag-view}.js` ⇒ **只有 `highlight.js` 一处**（2 行代码）。
+- **② CLI 入口**：`point <项目> --mode highlight --ids <id1,id2,…>`（`POINT_MODES` 加 `highlight`；`control-plan` 生成
+  调用 `MM.highlightNodeIds(ids)` 的 JS，仍走"项目不符就拒绝 / 不切项目 / 不写盘"三条既有不变量）。
+  新类名 `mm-ai-hit` / `mm-ai-dim`（与两个视图的类分开，可同时开）；高亮后按这批 id 调 `MM.fitToNodes` **缩放到框住**
+  （几何唯一实现仍是 `app-related.js`，不另算一套）——指给我看要真的看得见。
+- **③ 读数**：单测 **38 条**（`tests/highlight-model.test.js` 6 + `tests/highlight-point.test.js` 7 + `tests/control-point.test.js` 25）；
+  **无 Electron 端到端**：`.review/20261106-f018/run-highlight.js` 用真规划器 + 真渲染层实现 + 假 DOM（5 个节点）跑通，
+  原样回执 `{"ok":true,"mode":"highlight","highlighted":2,"dimmed":3,"total":5,"unknown":["zz-not-on-canvas"]}`，
+  执行后 `n1[mm-ai-dim] n2[mm-ai-hit] n3[mm-ai-dim] n4[mm-ai-hit] n5[mm-ai-dim]`。
+- **边界（如实）**：控制通道在 `--smoke` 下不启动，且本轮禁令不跑界面步 ⇒ **真界面那一步没有自动判据**
+  （规划层 + 假渲染层 + 注入面已覆盖）；note/related 的通道载荷**逐键不变**（只有 highlight 多一个 `ids`）。
+
+### 侧栏 AI 也能移动节点位置：`node-offset`（+ MCP `set_node_offset`）（卡 tmw38704w，2026-11-05）
+
+- **补的是同一类缺口**：节点被拖到哪里（`meta.themeOffsets` / `meta.nodeOffsets`）**只有界面能写**
+  ⇒ 侧栏 AI 说"把这个节点挪到右边"落不了地。现在：
+  `node-offset <项目> <id> (--x <n> [--y <n>] | --clear)`，MCP 侧 `set_node_offset`（工具数 61 → 62，挂 `dry_run`）。
+- **键域自动判定**（不让人记两张表）：root 的直接子节点 ⇒ `meta.themeOffsets`；更深的节点 ⇒ `meta.nodeOffsets`。
+  判据的**唯一实现**新落在 `src/schema.js` 的 `offsetTableOf()` —— 此前这条规则只活在渲染层
+  `app-view.js` 的 `collectOffsets()`（一次分两个桶）里，命令再用一次就会变成"界面上落 A 表、命令行落 B 表"。
+- **三条与界面逐字相同的口径**：坐标是整数（界面写回也是 `Math.round`）；**零偏移 = 无偏移 ⇒ 删键**
+  （不是写 `{x:0,y:0}`），表因此变空 ⇒ **连表键一起删**（与 `serializeTree` 的"非空才写"同一口径 ⇒
+  没动过的项目逐字节不变，实测：设一次再归零，项目文件 sha 与改动前**逐字节相同**）；分量 ±20000（`OFFSET_LIMIT`）。
+- **只给一维就只改一维**：`--x 120` = 只右移，y 沿用盘上现值（不必先读再写全）。
+- **幂等**：结果与盘上逐字节相同 ⇒ `SKIP_WRITE`（不写盘、不记空变更）。
+- **一处与直觉不同、已在回显里写明的地方**：变更账里记的是 **`changed:["meta"]`**，不是 `node:<id>` ——
+  偏移属于 meta，不是节点字段（回显直接这么说，免得调用方去日志里找一条不存在的记录）。
+- **R5 连带面**：① **GUI 无影响**（渲染层一个字节没改，命令写的是同一份 `meta`；界面打开即见到移过去的位置）；
+  ② 冒烟无影响（偏移的界面路径没动）；③ 文档三处同批：`docs/CLI.md`（生成物）、`docs/ARCHITECTURE.md` §2.1
+  （新模块入档）、`docs/EXTENSIONS.md` §1.2；④ 判据新增：`tests/node-offset.test.js` 11 条 +
+  `scripts/cli-integration.js` 的 `OFF·A–F` 段（含"零偏移删键后与改动前逐字节相同"这条）。
+- **负值写法**：`--x=-40`（以 `-` 开头的值会被解析器当成选项；MCP 侧已用等号形态，模型不必记这件事）。
+
+### 编辑/保存分离：视图（平移缩放·折叠·拖动位置）不算编辑但要被记住（卡 tmw386o43，2026-11-05）
+
+- **老板口径**：中键平移/缩放、折叠展开、拖动节点位置**不算编辑**（不弹未保存、不进撤销栈），
+  但**必须被记住**、下次打开恢复；只有真改内容才算编辑。
+- **病灶（读数）**：判脏只有一处 —— `isDirty()` = `snapshot() !== lastSavedSnapshot`，而
+  `snapshot()` = `JSON.stringify(serializeTree())`，`serializeTree` 恰好把每个节点的 `expanded`
+  与 `meta.themeOffsets` / `meta.nodeOffsets` 一起序列化 ⇒ **折叠一下、拖一下就算"有未保存编辑"**。
+  三条连带：① 外部改盘被自己挡住（`onProjectDiskChange` 见 dirty 就拒绝采纳 ⇒ AI 改的看不见）；
+  ② 关导图页弹「保存后关闭／取消」；③ 切项目也被 `confirmDiscardIfDirty` 拦。
+- **改法（两条，互不越界）**：
+  ① **判脏只比内容**：新增 `contentSnapshot()`（`serializeTree` 的产物**就地**剥掉 `expanded` /
+     两个 offsets / `meta.view` 三个视图键），`isDirty()` 改比它；`snapshot()`（**全量**）一个字没改
+     —— 撤销栈仍装完整快照，undo/redo 恢复的树与改动前逐字节相同（少一个键就会丢字段，栽过五次）。
+  ② **视图态落旁路文件** `projects/<项目>/.view-state.json`（契约与纯逻辑在新增的
+     `src/view-state.js`，主进程原子写，与 `.ui-state.json` 同一块地）：平移缩放 + 折叠表 + 两桶偏移
+     + `baseVersion`。渲染侧 `renderMind` 渲染期**禁止**落盘，结束后尾随 800ms 落一次；平移/缩放
+     （`fdApplyView` 是唯一出口）、展开/收起、拖动松手都会触发；关页/切项目 `flushViewState()` 立刻落。
+     **一次都不写项目 JSON** ⇒ 外部改盘不被自己触发、老板数据零扰动。
+- **打开时**：`openProject` 先读旁路，`applyViewStateToData` 把展开/偏移/视野**铺进这次要渲染的数据**
+  （旁路缺失或坏文件 ⇒ 什么都不铺，老项目与首次打开走原"只展开根"归一，行为逐字不变）。
+  铺上了就**跳过**"只展开根"（旁路里的展开态就是用户最后看到的视野）。
+- **外部改盘优先**：旁路的 `baseVersion` ≠ 盘上版本 ⇒ 判定"盘上被别的进程改过"，展开与偏移**改用
+  JSON 的**（AI 的 `expand-depth` / `node-offset` 才能生效），只保留视野（平移缩放盘上表达不了）。
+  采纳外部改版重读时**保留用户当下的视野与折叠**（不再被"重读"折回成只展开根）。
+- **新增只读读数**：`MM.editModelReport()` → `{project, dirty, contentDirty, undoDepth, view,
+  expandedCount, nodeOffsetCount, themeOffsetCount}`（判据与真帧读它，不靠猜）。
+- **连带面**：`meta.view` 是项目 JSON 里的**条件写回**键（非初始档才写，缺省档逐字节不变）；
+  `save()` 成功后推进旁路的 `baseVersion`；命令面板「展开全部」仍是用户的显式动作（不受影响）；
+  域 45 乙的口径**同批改**（`isDirty 拖动后=true` → `false` **且**"旁路记下了这次位移"，
+  是语义变更不是放宽：新判据多要求一条"不保存也记住了"）。
+  真帧已跑（本机需要 `ELECTRON_DISABLE_SANDBOX=1` + 把 TMP 指到工作区）：**域 63 甲/乙/丙 三条全绿**、
+  `SMOKE_ONLY=03,09,11,13,15` **45 通过 / 0 失败**。顺带修了三处**夹具前提腐烂**（与判脏无关）：
+  域 11/13/15 都拿 `addNode('overview')` 造脏改动，而 comnet 没有 `overview` 节点 ⇒ addChild 静默 no-op
+  ⇒"内存没变 ⇒ 脏=false"、banner 永不出现。判据表达式一个字没改，只把"撞车/计数的父"换成一定存在的
+  `root` 与真实存在的 `md-root`；域 03 出口补"交还项目"（删夹具后界面还开着它，批量跑里下一个域
+  `openProject(当前项目名)` 会报"项目不存在"）。读数见 `.review/20261105-编辑保存分离/真帧复跑-20261105夜.md`。
+  另：域 63 的夹具原来在**同一次跑动里被建三遍**（甲/乙/丙 各调一次 `init`）⇒ 第二、三遍报"项目已存在"，
+  旧写法里那个异常直接冒成 `THREW: Script failed to execute`（日志里没有页内错误行）；现已改成
+  每进程只建一次 + 夹具名带时间戳 + 每个 exec 都过带 catch 的统一口（失败时点名是哪一步）。
+  **原先那条未验证**：本机 Electron 起不来（旧读数，已推翻）⇒ 真帧（域 45 / 46 / 05 / 13）
+  交助理按批次跑，读数口径见 `.review/20261105-编辑保存分离/方案.md` 的 P1–P7。
+
+### 块不许叠：真帧打回后修三处（取不到树 / ok 不并 complete / 树来源可读）（2026-11-05）
+
+- **真帧读数（打回）**：`SMOKE_ONLY=60` 的「块不许叠」报 `量到块数=0 ｜ skipped=0 ｜ complete=false ｜ ok=true`。
+  根因不是块没挂上，而是 `MM.blockOverlapReport()` **省略 `jm`** 时 `j` 恒 null ⇒
+  `MM.adapter.getRoot(null)`（它**要实参**）那一步直接早退 ⇒ 返回一份**空报告**；
+  而旧 `ok` 只判 `pairs` ⇒ 空报告给出 `ok:true`。
+- **修法（只加严）**：
+  ① 新增 `currentJm()`：省略 `jm` 时按三档取树 —— 主窗状态（`MMApp.getState().jm`）→ **最近一次渲染用的那棵**
+  （`syncBlocks` 记的 `lastSyncJm`，换项目/状态没装好时最可靠）→ 都没有才是 `none`；
+  ② `ok = complete && pairs.length === 0` —— **没量到就不许说"没叠"**，空报告现在 `ok:false`；
+  ③ 报告新增 **`source`**（`arg` / `state` / `last-sync` / `none`）与 `skippedIds`：下次红了第一眼就知道
+  **它量的是哪棵树**；域 60 的报文也会带 `source` + 页面诊断（`jmnode` 在不在 / `hasJm` / 项目名）。
+- **真帧复跑（连续四次绿，2026-11-05 20:06–21:00）**：两块真实矩形
+  `b-layered x[379,699] y[359,403]` / `b-mermaid x[433,801] y[333,428]`，相交 1 对
+  `b-layered ∩ b-mermaid` **11,704 px²**，`complete=true`、`skipped=0`、`source=state`；
+  下移 300 ⇒ `ok=true`（0 对）；再叠回 −58 ⇒ `ok=false`。
+- **A 面改成确定性地叠**：不再依赖"打开时那两块本来就叠"（相交条件 = 块高 > 72，取决于 mermaid
+  实际渲染高度，会随图源/字体变），改为先 `nudgeOffsetRoot(0,-58)`（= 兄弟中心距 38+20）
+  把两块中心对齐 ⇒ 必然相交。
+- 单测：`tests/block-overlap-report.test.js` 14 → **17 条**（新增"省略 jm 取当前导图"、
+  "状态取不到时退到 last-sync"、"两者都没有 ⇒ source=none 且 ok=false"三条回归锁）；
+  域 60 形态锁 22 → **23 条**。
+
+### 拖浮框（节点详情 / 关联笔记）到侧栏 + 拖完画布鼠标状态复位（2026-11-05）
+
+- **能做什么**：按住浮框**标题行**拖到右侧 DSH 侧栏上松手 ⇒ 把这块浮框的内容送进侧栏输入框
+  （节点详情 ⇒ 那个节点，走既有 `MM.sendNodesToSidebar`；关联笔记 ⇒ 那条关联，走新
+  `MM.sendAssocToSidebar`），**框回拖拽前的位置**（投喂 ≠ 移动，与"把节点拖到侧栏"同一条规格）。
+- **不新增第二套拖拽通道**：复用既有的选区拖拽那条（`dsh-sidebar:sel-drag-start/end` + 侧栏页 mouseup
+  上报 + `src/drop-target.js` 的终点判定），上报的是**合成 id** `fdbox:node:<id>` / `fdbox:assoc:<id>`；
+  渲染层在 `dsh-sidebar:sel-drop` 处理器里**先**交给 `MM.fdDropFromSidebarIds` 认领（顺序是判据：
+  反了就会把合成 id 当节点送进侧栏）。主进程/preload 的 IPC 面**一个 key 都没新增**。
+- **拖完画布鼠标状态必须复位**（老板点名的三样，做成可程序读/可复位的两个出口）：
+  · `MM.canvasMouseState()` → `{rubberVisible, outlineVisible, dashedCount, draggingClass, cursor, selectionDrag, rubber}`
+    （"虚线框元素数"只数**可见**的那两个；`display:none` 的不算 —— 元素本身留着复用）；
+  · `MM.resetCanvasMouseState()` → 摘 `body.mm-dragging`（CSS 的 grabbing）、隐藏两个虚线框、清手势标志
+    （选区拖拽走 `abortSelDrag`，**偏移还原仍只在它自己的收尾里**，不在这里做第二遍）。
+  · 投喂那条路与普通松手那条路**都**复位（不是投喂专属）。
+- **文本拼装只有一处**：`src/sidebar-context.js` 新增 `buildAssocSidebarText`（纯函数，与节点那一路
+  共用 `oneLine` / `isSafeUnit` 护栏：无 `@`、行首非触发符、单行、截断）——渲染层只调，不拼。
+- **判据**：域 62（真帧，`scripts/smoke/62-fd-drop-sidebar.js`）三条 —— 节点详情投喂 + 回原位 + 三样复位 /
+  关联笔记投喂的是**关联不是节点** / 对照组（普通松手不投喂，状态照样复位）；静态接线锁
+  `tests/fd-drop-sidebar.test.js`（12 格，含"顺序"与"缺一样就红"）；文本 `tests/sidebar-context.test.js` +4 格；
+  域 62 自述/形态锁 `tests/smoke-61-judgments.test.js`（8 格）。
+- ⚠️ **边界**：冒烟**没有真侧栏**，所以域 62 走的是"手势真 + 主进程回执那条消息的形状真"；
+  "真的把窗口拖到原生侧栏上"那段（主进程判定 + 侧栏页 mouseup 上报）由域 30/33 的既有判据覆盖，本域不重做。
+- **副本内数据**（同批 `tmw386ubo`，**老板数据一个字节没动**）：`复杂结构模式能力总览` 的
+  `meta.nodeOffsets` 新增 `"b7-mermaid":{"x":440,"y":0}` —— 4 个块的相交对 **1 → 0**（离线模型：
+  `b7-layered ∩ b7-mermaid` 65,520 px² 消失；`validate` 通过）。老板那份仍是 2 个 offset。
+
+### 写笔记多一步硬要求：新增/大改节点后必须跑 `mentions`（2026-11-05）
+
+- **为什么**：`validate` 只判文件结构合法。正文里提到某个已有节点、却没建 `links` —— 这种
+  "写完了但没连上"在数据上**完全合法**，`validate` 永远绿 ⇒ 交付看起来完成了，知识却是断的
+  （`orphans` 只看得到"没人引用我"，看不到"我提到了它却没连"）。
+- **要求**（三处同批写死，避免只写在某份文档里没人执行）：`SKILL.md` 铁律 3 的**硬要求** +
+  `docs/AI-GUIDE.md` §2「写后必须（两件事）」+ `docs/RULES.md` 的 `R3a`（条数不变，仍是 14 条）。
+  动作 = 新增或大改节点之后跑 `node cli/mm-cli.js mentions <项目> --json`（跨项目加 `--cross`）：
+  该连的当场连（跨项目 `link`、多者之间 `assoc-*`），不该连的在交付说明里**逐条**写"为什么不连"。
+  **判据** = `mentions` 输出为空，**或**每条命中都有"已连 / 为何不连"的结论。
+  **只跑 `validate` 就交付 = 不算交付**。
+- **内置实例那份 skill 同批更新**：`src/dsh-sidebar-skill.js` 生成的指针 skill 现在带这条
+  （命令行示例 + 边界各一处），`tests/dsh-sidebar-skill.test.js` 加了一条断言钉住它 ——
+  否则侧栏 AI 只会跑 `validate` 就宣布完成。现网 `ui-real\dsh-home\skills\ai-mind-map\SKILL.md`
+  已按生成器重生成（快照 2585 → 3228 B，与生成器逐字节相同）。
+- **读数**：`npx vitest run tests/dsh-sidebar-skill.test.js` ⇒ 8 passed；
+  `mentions 功能图谱-2026-11-02 --json` ⇒ `mentions: 1`（这条要求当场可执行，不是空话）；
+  G8 / G6 / G9 / intake 四条门禁全 exit 0。
+
+### 画布绘画能力：桥接四修 + 图表块 + 公式（2026-11-05）
+
+- **来源**（卡 `tmw3avbur` / 老板原话）：「他们能画的效果，aimindmap 也要可以画，并且要画的好。」
+  调研矩阵（`_refs/plugin-survey/CAPABILITY-MATRIX.md`）查出**四条"内核会画、桥接层丢了"**，
+  本批先修这四条，再补两类最高频的缺口（数据图表 / 公式）。
+- **四修（全部在桥接层或布线层，内核能力本来就在）**：
+  1. `diamond` 在 v3 条目化数据下永远出不来：`diagramNodeOf` 里 `items ⇒ row` 排在
+     `qa ⇒ diamond` 之前，而 v3 把 `qa[]` 收敛成 `items[type:'qa']`。现改为**先判"条目里有没有 qa"**
+     （`hasQaItem`），再判 items（`renderer/app-core.js`）。
+  2. `containers[].padding` / `gap` 桥接丢失：写了不生效、行距恒为内核缺省 8px。现按值搬运
+     （`diagramPickStoredParts`）。
+  3. `layers[].watermark` 桥接丢失：数据里写了水印、画布上 0 条。现按 `{text,rotate,opacity}` 搬运。
+  4. `route:'straight'` 在布线档里被"正交性保险"拆成 L 形，而 `data-route` 仍写 straight：
+     现让 straight 边**不进 lane/repair/正交性保险**（语义就是"两点一条线段"），并新增单测
+     `tests/diagram-straight.test.js`（含判别力：删掉守卫 ⇒ 3 个点、`E_ROUTE_SKEW` 出现）。
+- **图表块（新能力）**：`node.embed.kind:'chart'`，五种图 `bar / line / area / pie / scatter`。
+  几何与 SVG 在新文件 `renderer/chart.js`（**纯函数**、零第三方引擎、调色板走 token、40 点上限、
+  坏数据在块里显示"渲染失败：原因"）。`src/schema.js` 的 `EMBED_KINDS` / CLI `embed-set --chart --data`
+  / 右键「插入图表块（示例）」三处入口同一份契约；上限与数据校验只在渲染层判（不抄第二份）。
+- **公式（KaTeX）**：`renderer/app-md.js` 新增懒加载链（`MM.mdLoadKatex`）——只在第一次探测到
+  `$…$` / `$$…$$` 后才加载 `renderer/vendor-libs/katex/`（KaTeX 0.19.1，本地、不走 CDN）；
+  跳过 `pre/code/a`，上界 40 条 / 单条 4KB，失败给可见降级条（原文不丢）。`trust:false`，不外链。
+- **判据**：`tests/chart-svg.test.js`（18 条：几何/比例/角度/决定论/转义）·
+  `tests/diagram-straight.test.js`（5 条）· `tests/schema.test.js` 新增图表契约 3 条 ·
+  `scripts/smoke/61-绘图能力.js`（真帧六条：diamond / 容器 gap / 水印 / straight / 图表 / 公式）。
+- **连带**：`renderer/index.html` 与 `draft-map.html` 加载 `chart.js`（块两窗共用）·
+  `renderer/style.css`（`.mm-math` / `.fd-math-fail`）· `docs/ARCHITECTURE.md` §2.1（新文件与
+  `app-md.js` 四件事）· `docs/DATA-FORMAT.md`（embed 的 chart 形状）· `docs/CLI.md`（生成物，已重生成）。
+- **真帧读数（2026-11-05，Electron 离屏，`SMOKE_ONLY=61` ⇒ 14/14 通过）**：
+  ① diamond 数=1 ② 容器纵向间隙=40px ③ 水印命中且 opacity=0.2 ④ straight 点数=2
+  ⑤ 图表 `data-chart=bar` + 3 根柱 + 无失败态 ⑥ KaTeX `.katex`×1 + formulas=1 + 无降级条。
+  三张截图（图形剖面 / 图表块 / 公式详情）落 `.review/20261105-绘图能力/shots/`。
+  离线侧：上述单测 + `npm run check:docs` + `doc-facts --check` 通过。
+
+### 语义/向量检索落地：`semantic` 路由 + 词法向量引擎（2026-11-05）
+
+- **来源**（老板原话）：「新加的 W3 节点怎么可能和七本书没关系？它分析关联性的时候不用那些内置的
+  复杂高效检索工具吗？什么 RAG 什么向量检索的？」⇒ 要的是**换个说法也能召回**（例："链上四道校验"
+  vs "签名验证流程"）。
+- **落地的是什么**：`semantic` 那一行从 `installed:false` 翻成**已装**，引擎是**词法向量**
+  （新文件 `src/vector-index.js`：中文 char-bigram 倒排 + BM25，零依赖、零 I/O、两跑逐字节相同）。
+  ⚠️ 它**按字面相近、不按意思** —— `--explain` 的 `engine` 如实报 `lexical`；真语义（预训练嵌入）
+  仍是台账 `T-041` 的条件项（可选组件，装上才启用 `engine:model`）。
+- **接入方式（两处，沿用 W4b 的既有机制）**：① **候选生成** `--recall semantic`（`topN` = 路由表的 200，
+  与 `expand`/`graph` 同一条硬过滤、跨路去重）；② **排序信号**（`orderings.semantic`，只给它自己接回来的
+  候选定名次）。`MATCH_IN` 10 → 11（`semantic`），命中仍是契约 §3.4 的 12 键。新增预设 `--mode semantic`
+  （text .5 / semantic 1 / graph .2 / expand .5 / trust .1 / time 0）——**唯一**允许 `semantic > text` 的档；
+  `--mode semantic` **隐含**点名 `--recall semantic`（否则这一档结构上什么都不会发生；`--explain` 的
+  `recall.asked` 如实写 `['semantic']`）；
+  其余三档 `semantic` 权重仍为 0 ⇒ 不给开关时输出**逐字节不变**。
+- **读数**（W3 那 18 条换说法，`.review/20261105-semantic/10-方案与基线.md`）：默认档 **0/18** →
+  `--mode semantic --recall semantic` **16/18**（单项目 `comnet` 前 10 11/18；跨库 6/18，受既有
+  "`search-all` 不做跨项目重排"影响）。仍漏 2 条：`SB-04`（需要正文索引）、`SB-09`（零词法重叠，
+  真语义才能救）。
+- **判据**：`tests/vector-index.test.js`（10 条）· `tests/search-semantic.test.js`（8 条：默认档不变 /
+  候选生成 / 12 键 / 不许盖过字面 / engine 与 topN 如实报）；`tests/search-hybrid.test.js` 的 B1 改判
+  `installed:true` + `engine:lexical`。
+- **连带**：`docs/ITEM-MODEL.md` §3.4（取值表 10→11）· `docs/FEATURES.md` 的 `SM` 行 ·
+  `docs/ARCHITECTURE.md` §2（新模块）· `cli/registry.js` 与 MCP 的描述 · `docs/CLI.md`（生成物）。
+
+### 块「不许叠」判定 + 域 60 真帧断言（2026-11-05）
+
+- **来源**（老板原话）：「刚打开的时候这些块怎么**叠在一起**了，加一个**不能叠起来**的判定，
+  除非打开的是二次窗口，比如节点详情这种、或者关联笔记之类的，这种允许叠」。
+- **判定（新出口，只读）**：`MM.blockOverlapReport(jm)` →
+  `{ok, complete, source, pairs:[{a,b,rectA,rectB,overlapArea}], allowed, blocks, skipped, skippedIds, surfaces}`。
+  判据 = **任意两块外接矩形相交即算叠**（贴边不算，与 `renderReceipt` 的 `hit()` 同口径）；
+  这条判据**只许加严**（为了某个项目过而放宽 = 把判据删了）。
+- **`ok` 必须并上 `complete`**（2026-11-05 真帧打回后加严）：`ok = complete && pairs.length === 0`。
+  `skipped>0`（视口裁剪摘掉 / 折叠 / 尺寸 0）或取不到树时 `complete:false` ⇒ **`ok` 也是 false**
+  —— "一块都没量到"**不许**冒充"证明没叠"（旧式只判 `pairs`，空报告返回 `ok:true`，真帧当场抓到）。
+  `skippedIds` 逐个点名，`source` 说明量的是哪棵树。
+- **例外 = 显式白名单**（`MM.BLOCK_OVERLAP_ALLOWED`，每项带 `why`）：`.float-detail`（节点详情 /
+  关联笔记页 / AI 浮窗 —— 同一组件、二次渲染面、关掉即恢复）、`#assoc-dialog`（关联编辑模态）、
+  `#file-preview`（md/pdf 预览模态）。命中**照样**记进 `allowed[]`（读数要能区分"没叠"与"叠了但允许"）；
+  名单外的面压住块不影响 `ok`，也不会被记成"允许"。
+- **跨文档边界也写明**：`MM.BLOCK_OVERLAP_SCOPE` —— 草稿图窗（`draft-map.html`，独立 BrowserWindow /
+  另一份 document）**不跨窗口量**（它本身就是老板说的二次窗口，叠放允许），不是漏判。
+- **域 60 新增第 ⑤ 条真帧断言**（三面夹一条判据）：夹具两块相交 ⇒ `ok:false` + `pairs` 点名这一对 +
+  面积 >0；右移一块（走既有 `MM.nudgeOffsetRoot`，**不新开坐标表**）⇒ `ok:true`；复位 ⇒ 又回到 `ok:false`；
+  A/B 两面都要求 `complete:true`。形态锁进 `tests/smoke-60-judgments.test.js`（4 条 → 5 条）。
+  ⇒ 真帧命令：`SMOKE_ONLY=60 npm run smoke`；单测：`tests/block-overlap-report.test.js`（14 条）。
+- **没做（等老板点头）**：项目 `复杂结构模式能力总览` 的 4 个块**现在仍 `ok:false`**（离线模型：
+  1 对相交 `b7-layered ∩ b7-mermaid`，约 **65,520 px²**；节点高 26–46 全扫 ⇒ 恒 ≥1 对）。
+  最小改动候选 = 给 `b7-mermaid` **新增** `meta.nodeOffsets:{"x":440,"y":0}`（1 个键、其余不动）⇒ 0 对；
+  **本轮一个字节没写**。任务书里说的"补显式 `embed.offset`"不存在（契约只有 kind/src/layers/w/h，
+  渲染层不读它）—— 偏移的唯一真源是 `meta.nodeOffsets` / `meta.themeOffsets`。
+- **为什么没做"自动排布避让"**：块是 `jmnode` 的绝对定位子元素（`embed-block.css` 口径①），
+  要让位只能改成"节点盒 = 块尺寸"（库 `data.width/height` 扩展点）—— 那是**所有带块的项目**的布局
+  都会变，且与视口裁剪纠缠，属于 `DESIGN.md` 标注的「下一单」；另开块级偏移表 = 本项目反复治的
+  "第二份几何"。取舍与可复算读数见 `.review/20261105-块不许叠/README.md`。
+
+### 关系审计面板点孤立节点：先展开祖先链再选中（2026-11-05）
+
+- **缺陷**：点面板里的孤立节点条目，详情框弹出来了，但**选中是空的**（真帧读数 `选中=null 详情可见=true`）。
+  根因在 jsMind：`select_node` 对**不可见**节点是 no-op（vendor `layout.is_visible(e) && (mind.selected = e, …)`），
+  而深节点在“只展开根”的默认视野里本来就不可见；面板那条路径只 `selectNode + showDetail`，**不展开祖先链**。
+- **修法**：点条目时先 `MM.expandAncestors(jm, id)`（与 `jumpToNode` 同一个实现），再选中、再 `centerOnNode` 摆进视口 ——
+  与断言名“**定位**并打开详情”对齐。判据没动：选中真的成立才算过。
+- 读数：`SMOKE_ONLY=07,08` 全绿；该条 `目标=code-01-proc-example-c 选中=code-01-proc-example-c 详情可见=true`。
+
+### 修「默认只展开一层」被三条展开入口绕过：圆钮 / 跳转祖先链 / 框选展开（2026-11-05）
+
+- **报障**：老板「打开 comnet/课程笔记 一下子全部展开了」+「不是说要默认只展开一层吗」。
+- **先读数、再下结论**（离线复述 jsMind 可见性规则，探针
+  `.review/20261105-默认只展开一层/probe-open-visible.js`，comnet 真实 5429 节点 / 8 个顶层主题）：
+  打开项目 **9**（= 根 + 8 主题，`collapseBelowRoot` 生效）；点「课程笔记」的**圆钮**后 **720**；
+  双击/右键同一节点 **13**；跳到「课程笔记」里的节点 **721**；不做归一（撤销/重做那一档）**835**。
+  ⇒ 打开这一步**是**归一的（②"归一没跑"不成立），炸开的是**打开之后的一次展开动作**（①那一类）。
+- **成因（一条）**：jsMind 的 `set_visible(children, true)` 会**递归穿过所有 `expanded` 的后代**
+  （`vendor/jsmind.js`），于是任何"裸 `expand_node`"都会把一棵**预展开过**的子树整片亮出来。
+  2026-11-02 的裁决（展开 = 只展开一级）只落在**双击 / 右键**两条入口上，另外三条漏了：
+  ① **圆钮**（`jmexpander`）走库自己的 `click_handle` → `toggle_node`，本工程完全没接管；
+  ② **跳转/定位**的 `expandAncestors` 对链上每个祖先调裸 `expandNode`；
+  ③ **框选展开**（`expandSelection`）注释写着"逐个展开一层"，实现也是裸 `expandNode`。
+- **定义（本次写死，唯一口径）**：「默认只展开一层」= **打开从盘上载入的项目时，可见 = 根 + 根的全部
+  直接子节点**（comnet = 9），其余层不可见；**任何"展开"动作（双击 / 右键 / 圆钮 / 跳转 / 框选）
+  一次只多出一层**；**跳转**是"沿祖先链逐层展开一层"，目标节点自身不展开。
+- **修法（只动展开语义，不动数据归一）**：新增 `expandOneLevelCore`（`app-actions.js`，无状态提示版）
+  作为"只展开一层"的**唯一实现**，三条漏网入口全部接到它：`jm.toggle_node` 在 `renderMind` 里被接管
+  （圆钮）、`expandAncestors` 逐层调它（跳转）、`expandSelection` 改调它（框选）。打开时的
+  `collapseBelowRoot` **一个字节没改**（深层的 `expanded` 依旧不动；圆钮的 +/− 与数据层一致）。
+- **读数（可程序判定）**：`MM.openViewReport()` 现在返回
+  `{collapseToRoot, collapsedThemes, expected, visible, definition, ok}`，
+  `expected` = 1 + 根的直接子节点数、`ok` = `collapseToRoot ? visible === expected : null`。
+  修了两个读数缺陷：`countVisibleNodes()` 曾在 `state.jm = jm` **之前**被调用（首开读到 0、
+  切项目读到上一个项目）；且它把**根自己的** `expanded` 也当展开开关（jsMind 对根是 no-op）。
+- **连带面**：双击/右键语义不变（仍走同一个 `expandOneLevel`）；命令面板「展开全部」不变
+  （那是用户的显式动作）；README 无对应操作说明 ⇒ 不改；冒烟 17 ② / 41 丙 的判据未改、未放宽。
+  **未验证**：Electron 在本机起不来（`electron --version` 退出码 3）⇒ 真帧读数交开发组长跑
+  `SMOKE_ONLY=41` 与第 99 号诊断域的读数（命令见交接说明）。
+
+### 内置 DSH 运行包升到 0.2.1-rc.5（0.1.7-rc.2 → 0.2.1-rc.5）（2026-11-05）
+
+- **换包**：`vendor\dsh` 现役 `dsh-0.2.1-rc.5-win32-x64-63614f-2a43bbceff7b`（63614 文件 / 796.4 MB），
+  旧包留作 `vendor/dsh-0.1.7-rc.2-backup`（连同已有的 `0.2.0-rc.2` / `0.1.5-rc.1` 备份共三份）。
+  `npm run dsh:maint -- verify` = **OK**（零补丁、哈希清单逐项通过）。
+- **升级把「aimindmap 模式」的生成块打旧了，这是本次真正的缺陷**：`cordis.patch.yml` 里那个 `$presets`
+  块是**按旧运行包的 `presets\standard.patch.yml` 生成的**，新包已经变了（`persona.suffix`
+  被上游删掉、新增 `time-context` 与 `tool-schedule` 两个装配行、`plan-mode` 文案改、subagent 的
+  `backgroundMode` 去掉）⇒ 自检第 6 项 `✗ 生成块与现在重新生成的结果不一致`。
+  修法即既有机制：`node scripts\dsh-embedded-overrides.js render`（写盘前自动备份
+  `cordis.patch.yml.bak-2026-11-05T05-08-32-655Z`）→ `check` **✓ 逐行一致**。
+  ⚠️ **但那次 render 打在了错的 home 上**（见下面那条"最大的坑"）—— 真 home 上这一项**至今仍是红的**。
+- **两条判据跟着运行包走**（不是放宽，是"夹具/期望必须随包重生成"）：
+  `tests\fixtures\dsh-composed-tree-web.txt` 用 `node scripts\dsh-fixture-freshness.js --write` 重生成
+  （287 → **300 行**），`tests\dsh-assembly-probe.test.js` 的层级读数与 `disabled` 三态计数同批改
+  （59/41/18 → 50/29/21、`compaction-basic` 同名 4 → 5）；
+  `tests\dsh-embedded-overrides.test.js` 里"人设保留 `{{cwd}}`"那条改为**从运行包现读**期望值
+  （"只改 prefix、其它键一个都不动"）—— 写死"应该有 suffix"同样是第二份运行包事实，下次升级必红。
+- **载荷没有重跑迁移，这是有意的**：`profiles\web\node_modules` 现 10061 文件 / 558.65 MB，与
+  2026-09-30 回执（7543 / 199.02 MB）差 13 个顶层项（A6 的 electron/browser-plus、被升过版本的
+  几个插件、pnpm 留下的 `@deepseek-ai.stale-0.1.7-rc.2`、A7 的 chip-feed）。`dsh-migrate-in` 会按源侧
+  覆盖 `node_modules` ⇒ **重跑会把 A6 与 A7 一起回退**。⇒ 自检第 4 项维持 FAIL 并已在台账 A8 里
+  逐项点名；要收口必须走 A6 那条"重建三处 + bundles 清单 + 重启"的完整路径。
+- ⚠️ **最大的坑：改的是"没人读的那个 dsh-home"**。应用是 `--user-data-dir` 启动的 ⇒ 内置实例真正读的是
+  **`<userData>\dsh-home`**（本机 `…\ui-real\dsh-home`），**不是** `%APPDATA%\AI MindMap\dsh-home`；
+  而 `dsh-embedded-check` / `dsh-embedded-overrides` / `dsh-status` 三处的默认 home **都是 `%APPDATA%`**
+  （`scripts\dsh-embedded-check.js:23`、`scripts\dsh-embedded-overrides.js:64`、`cli\commands\ui.js:74`）⇒
+  默认档"改得静默成功、查得 UNKNOWN、问得没有响应"，**三种都不报错**。
+  证据（同一文件名的两份）：备份 `cordis.patch.yml.bak-2026-11-05T05-08-32-655Z` **只出现在 `%APPDATA%` 那份里**，
+  真 home 最新备份停在 10-16；两处 sha256 不同（`f8936daf…` / 29024 B vs `2784b2bd…` / 29912 B）。
+  ⇒ 以后凡跑这两个脚本必须显式 `--home "<真 home>"`；**收口待办**：带 `--home` 补跑一次 `render` → `check`
+  （写老板正在用的实例，故本次没执行），台账 A9 有完整判据。
+- **数据侧同批对齐**（全部在真 home 上做）：旧核心包隔离为 `@deepseek-ai.stale-0.1.7-rc.2`；
+  `@linxin666` 整族 **0.4.3 → 0.4.14**（现读 24 个包版本全一致）；5 个插件升到
+  `dsh-context 0.81.0` / `dsh-cost-meter 1.9.55` / `dsh-plugin 2.3.3` / `dsh-permission-rules 0.7.20` /
+  `dsh-auto-review 0.15.0`；`profiles\web\package.json` 依赖**恰好 6 项**、逐项对齐。
+  ⚠️ **上游 0.4.14 少了三样**：`dsh-update`、`dsh-client-ui-model-capabilities`、`dsh-remote-web-ui` ——
+  依赖它们的功能会**静默消失**（不报错），复核要按名字点名找。
+- **配置侧**：`cordis.patch.yml` 尾部禁用 `web-ui-browser-view`（与 `dsh-browser-plus` 抢 `browser_click` 工具名）
+  与 `web-ui-win-bash`（起不来）。这两条**不在 overrides 白名单里**（`ALLOWED` 只有 4 个 id、没有 `disabled` 键）⇒
+  只能手写，重跑导入会丢（`render --dry-run` 实测不会抹掉它）。
+- **应用侧**（`main-dsh-sidebar.js:337-376`）：`MM_DSH_NODE` 显式优先，否则探测 `mkdtemp` 能力再退回系统 node；
+  侧栏服务改用独立干净临时目录 `<userData>\dsh-tmp`。根因是"路径级 EPERM"：运行包自带 node 与系统 node
+  **逐字节相同**，但放在 `D:\` 工程目录下运行时 `mkdtemp` 一律 EPERM ⇒ 0.2.1 的核心插件 `spill-local` 起不来。
+- **升级后 10 项自检现状（2026-11-05T05:47Z 快照，真 home）**：**PASS 5 · FAIL 2 · UNKNOWN 3** ——
+  第 2 项 PASS（`npm run dsh:maint -- verify` = `OK dsh-0.2.1-rc.5-…`，脚本自己报 UNKNOWN 只是它不代跑）；
+  第 4 项 FAIL（载荷 vs 回执，预期内，差额见上）；第 6 项 **FAIL**（真 home 的 `$presets` 生成块仍是旧的）；
+  第 8/9 项 **UNKNOWN**（第 8 项不是"应用没开"，是 `dsh-status` 够不着这个 userData；第 9 项要人点一次）。
+  逐项依据在 `docs/DSH-EMBEDDED.md` §4.1。
+
+### CLI 也能造块了：`shape-set` / `embed-set`（+ MCP `set_shape` / `set_embed`）（2026-11-05）
+
+- **补的是一条"只有人能走的路"**：节点的 `shape`（矩形/菱形/圆角）与 `embed`（svg / mermaid / 分层块）
+  **界面右键菜单早就能造**，CLI 一条入口都没有 ⇒ AI 只能看别人造的块、自己造不了。
+  现在两条命令与右键菜单**同一份语义**：`shape-set <项目> <id> --shape rect|diamond|round`、
+  `embed-set <项目> <id> --kind svg|mermaid|layered (--src | --src-file | --layers | --layers-file) [--w] [--h] [--collapsed true|false] | --clear`。
+- **取值与校验只有一处**：取值表**现取** `src/schema.js` 的 `SHAPE_VALUES` / `EMBED_KINDS`（写盘闸门判的就是它），
+  结构校验**只走写盘闸门**（命令里不写第二套）⇒ `html` 这一档照旧被拒（渲染层画不了它）。
+- **与界面逐字相同的三条"少写一个字节"**：`--shape rect` = **删键**（不是写 `shape:"rect"`）、
+  `--collapsed false` = **删键**（不写 `false`）、结果与盘上逐字节相同 ⇒ `SKIP_WRITE`（不写盘、不记空变更）。
+- **幂等 + 不静默覆盖**：同一形状/同一块再设一次 ⇒ 报「未变化」且一个字节都不写；替换已有块时回显**点名**被替换的 kind。
+- **配套读回**：`get` / `read --json` 现在带出 `shape` / `embed`（`src/query.js`；**有才带**，没有形状/块的节点视图**逐字节不变**）
+  —— 写进去必须读得回来，否则改一块只能盲写。`--skeleton`（最窄档）照旧省掉它们。
+- **MCP 同批补两条工具**（`set_shape` / `set_embed`，工具数 59 → 61，都挂 `dry_run`）：
+  按 `S2` 的 `mcp-gap` 纪律，新命令**进 `TOOLS` 而不是缺口册**（缺口册只减不增，上限一格没动）。
+- **命名裁决（用户 2026-11-05 拍板）**：`embed-set` 的 layers 走 **`--layers-file`**（或 `--layers <JSON>`），
+  **不加 `--json` 别名** —— `--json` 在 57 条命令里是**输出开关**（还被 `registry.allowedOptions()` 派生
+  `--compact`、被幂等回放读 `ctx.args.json`），拿它同时当"输入文件路径"会让同一面旗帜在两条语义间摇摆，
+  正是本工程禁止的"同一件事两处表达"。⇒ **只留一套**。
+- **R5 连带面逐条核过**：① **GUI 交互无影响** —— 渲染层与右键菜单一个字节没改（新命令写的是**同一份数据**，
+  界面打开即见到块）；② 冒烟断言无影响（域 60 判的是界面造块那条路，本批没动它）；③
+  `AI-GUIDE.md` 无影响（那是**笔记内容**规范，与块的写入口无关）；④ 集成断言与单测**新增**
+  （`tests/block-commands.test.js` 17 条 + `scripts/cli-integration.js` 一组）；⑤ 文档三处同批：
+  `docs/CLI.md`（生成物）、`docs/ARCHITECTURE.md` §2.1（新模块入档）、`docs/EXTENSIONS.md` §1.2（稳定性表）。
+- **一处被迫的副本，由判据钉住**：缺省尺寸（320×200）的唯一源在 `renderer/embed-block.js`，
+  而 `cli/` **不许** require `renderer/`（S1 单向依赖）⇒ `cli/commands/block.js` 里那份由
+  `tests/block-commands.test.js` 读渲染层源文本**逐字比对**（渲染层改了而 CLI 没改 ⇒ 该用例红）。
+
+### 草稿小窗也能画块和形状了（2026-11-05）
+
+- **草稿图窗口画完树之后，按主窗的顺序补「形状 → 内嵌块」两步**：草稿里带的 `shape`（矩形/菱形/圆角）与
+  `embed`（svg / mermaid / 分层块）现在**画得出来**；Mermaid 走的是与主窗**同一个**懒加载入口
+  （没有 Mermaid 块就一次都不加载那个 5MB 库）。缺模块或渲染失败会**写进状态栏**，不会静默当"这棵树本来就没有块"。
+- **窗口按块的渲染尺寸定大小**：块是绝对定位、居中覆盖在节点上的子元素（不参与节点盒）⇒ 以前"块伸出去的那一圈"
+  会被裁掉；现在内容 bbox 把它并进去（收纳态的摘要横条按**渲染高**算，不按数据里的大块高）。
+- **形状与块进草稿契约白名单**：`normalize` 只留 `topic` / `detail` / `shape` / `embed` ⇒ 草稿窗里看到的就是
+  并入之后得到的（`apply` 的 `add` op 会把两者一起写进去，合法性由写盘闸门按 `src/schema.js` 判一份）。
+  不带形状/块的草稿，并入结果与从前**逐字节相同**；非法形状/块**响亮拒绝**并点名原因。
+- **一份画法两页共用**：节点的形状类从 `style.css` 抽成 `renderer/node-visual.css`，块那一组（定位 / 居中 / 收纳态 /
+  展开 / 选中描边）再从它拆成 `renderer/embed-block.css`（草稿页仍然**不引** `style.css`）；「形状 → 类名」抽成
+  `renderer/node-shape.js`（主窗与草稿窗加载同一份）。
+
+### 一块画布：节点能承载"分层块"，块能被连线连到，还能收起来（2026-11-10）
+
+- **节点里能放一张小分层图**：一个节点可以变成一块"分层块"（层 + 层里的条目，条目有方框/胶囊/菱形三种画法），
+  右键「插入分层块…」填层名与条目即可；双击块可再编辑。**块有尺寸、有四个锚点**，所以别的节点能连线连到它。
+- **块是画布上的一员，不是贴图**：连线会绕开它、线穿过它会被判"不合格"；层数或条目超过上限（12 层 / 每层 40 条）
+  会在块上**写明"渲染失败 + 原因"**，不会静默变空白。
+- **块能收起来**：折叠态只显示一行摘要「3 层 · 6 条（层名 / 层名）」+「展开」，高度从 260 降到 **44 像素**；
+  点「展开」是**把标记删掉**（不写 false）；未折叠时数据与旧文件逐字节一致。
+- **能点中块里的某一条**：命中测试告诉你它在第几层第几条（只读，不改数据）。
+
+### 节点可以有形状：矩形 / 菱形 / 圆角（2026-11-10）
+
+- 右键「节点形状」三选一；菱形是**内切**在节点盒子里 ⇒ 布局与拖拽热区一个数都没变。
+- 形状与内嵌块都能被"复制节点"带走、被保存带走（两个字段都已进数据契约）。
+
+### 大图只画看得见的部分（视口裁剪）（2026-11-10 起，默认开）
+
+- 2000 个节点的实测：页面里的节点元素 **2001 → 274 个（−86%）**，一次裁剪 10.4 毫秒；**小于 800 节点的图不裁**（小图本来就不慢）。
+- **默认是开的**（代码 `viewport-cull.js` 的 `enabled = true`）。早先担心"详情框定位 / 缩放判定"两处旧代码一裁就读到 0，
+  那两处**已经修好并被冒烟覆盖**（域 01 的缩放与居中、域 10/12 的框选与详情），所以在"代码与文档一致"这件事上，
+  正确做法是**把文档改成事实**，而不是反过来把实现关掉。
+- 出问题可一键回退：`MM.setViewportCulling(false)`；现场读数 `MM.cullStats()`。
+
+### 几个块可以对齐、等距排开，还能一键排成表格（2026-11-25）
+
+- 选中几个块 → 右键：**六种对齐**（左/右/顶/底/水平居中/垂直居中）+ **等间距**（水平/垂直）+ **一键成表**。
+- 对齐基准是"最外侧那条边"，居中基准是"选区包围盒的中线" —— **不是某一块的中心**（那样没有唯一解）。
+- 等间距**首尾不动**，中间按空档均分；如果排完会重叠，状态栏会**明说"会重叠"**，不悄悄排。
+- 一键成表按 **√n 定列数**（能整除优先），格子的宽高取选区里**最大的那个块**，间距 24px；**顺序就是你的选中顺序**，不会替你重排。
+- 排完会**自己再量一遍**：差超过 1.5px 就把状态栏染红（不假装排好了）。「还原视图」可以全部复原。
+- 两条会当场说明的限制：**祖孙同选会被拒绝**（移动祖辈会带走后代，排不齐是模型表达力的限制）；只选 1 个块做等距/成表也会明确拒绝并说清要几个。
+
+### 块能拖、也能改大小了（2026-11-24）
+
+- **拖动块**：按住块空白处拖，块跟着走；**松手才记一次**（拖的过程中一个字节都不写盘）。
+  位置用的是**既有的"这棵树挪了多少"记账** —— 所以缩放、平移之后位置仍然对，**"还原视图"也能清掉**。
+- **改大小**：展开状态下块的右下角有把手，拖它改尺寸；松手写一次。最小 120×80；
+  **收起来（一行摘要）时不给把手** —— 免得"改了看不见"。
+- 两条硬约束：**Mermaid 块画完之后不会把你刚拖好/改好的位置和尺寸覆盖掉**；
+  块上的手势和"拖动节点"不打架（按在块上归块，按在别处还是原来的拖节点）。
+- 已知：拖动过程中连线还挂在原位，松手才跟着走；**触摸与键盘暂不支持**。
+
+### 节点里能直接放一张 Mermaid 图（2026-11-23）
+
+- 右键节点 →「插入 Mermaid 块…」⇒ 立刻进入编辑，写图源（例如 `flowchart LR` 那一套）就画出来。
+- 这块图**和别的块一样**：能被连线连到、参与"画不出来会被判红"的检查、可以收起来（摘要写「🔷 Mermaid · N 行」）。
+- **画得慢不会卡住整张图**：先显示「渲染中…」，画好之后按**实际图形大小**调整块（只调一次）；画失败会**写明原因**，不会变成空白。
+- **没有 Mermaid 块的项目不会为它付任何代价**：那个库**不在首屏加载**，只有真插入 Mermaid 块（且没被收起）时才去取。
+
+### 打开大项目快了两成多（2026-11-23）
+
+- 拿真实的五千多个节点项目量的：打开 **10.2 秒 → 7.9 秒（−23%）**。
+- 原因不是"算法慢"，是**同一个决定被反复执行**：打开过程中有一拍照样"看不到面板尺寸"，程序就把五千多个节点**全挂回页面**，下一拍又全摘。
+- 改法很小：**量不到尺寸的那一拍不做新决定，沿用上一拍**（并且只有在"已经裁过、且页面上确实挂着节点"时才这么做，否则仍然全量挂，不会白屏）。
+- 顺手留了一份**逐拍读数**（每一拍挂几个、摘几个、为什么），下次再慢可以直接看是哪一拍，不用再盲猜。
+
+### 块能选中、点条目能连线；收纳态的摘要与展开也补齐了（2026-11-16）
+
+- **点块能选中它**：点块的空白处（不是点里面的条目）⇒ 这个块被选中，与"选中一个节点"是同一套状态，
+  出视口也不会被收走；点别处就取消。
+- **右键块里的某一条 ⇒ "以此条目为终点连线"**：起点是**当前选中的节点**，终点是**这个块所属的节点** ——
+  **边的端点只到节点**，条目只决定"你点的是哪一条"，没有编造一个"条目端点"这种数据里不存在的东西。
+  没选起点、或起点就是终点，会**直接拒绝并说明**；放不下时**不硬连**、状态栏说明原因。
+- **收纳态更好用**：层名太长会截断并保留全文（悬停可看）；「展开」按钮可以用键盘（Tab 到它、回车/空格）。
+
+### 命令可以直接读一个项目文件（不必先放进 projects/）（2026-11-16）
+
+- 只读命令现在都接受「项目名 **或** 一个存在的 `.json` 项目文件路径」，两者结果**逐字节相同**。
+- **写命令仍然只接受项目名** —— 不给"往任意文件写"开口子；项目名里带 `..` 或斜杠**照样被拒**（挡路径穿越那条没松）。
+- 路径不存在时说"文件不存在"，与"项目不存在"是两种错，能分清。
+- 顺带把一件长期存在的事修了：AI 侧工具说明里那句"项目名或 JSON 文件路径"**以前是不成立的**（50 处说明、实际只认名字），现在成立，并有一条判据逐条扫命令表盯着它。
+
+### 检索能按"轴"组合排序了（`recent --axes`）（2026-11-16）
+
+- `recent <项目> --since 14d --axes text,meta,struct` ⇒ 按"命中了几条轴"排序，并在检索说明里给出**每轴命中了多少**；
+- **不带 `--axes` 时输出一个字节都没变**（默认行为不动），排序规则可复算（不是写死一个顺序）。
+
+### 合并前有一道统一检查（2026-11-16）
+
+- `npm run pre-merge` 一条命令跑五道检查：入库体检 → 文档登记 → 文档真值 → 规则自洽 → 连带清单；
+  一条检查一行、带耗时；**判红会点名是哪一道**。
+- 它与"跑得动跑不动"分开报：**能跑但判红 = exit 1**，**根本没跑起来 = exit 2** —— 后者混进"通过"就是假绿。
+- **默认 5.8 秒跑完**（原来 54 秒，其中 49.5 秒全是为了"取一个用例数"现跑一遍单测）：用例数改取缓存，
+  **改任何测试文件都会让它失效并重算**；要绝对真值加 `--strict`（约 58 秒，读数与默认档逐字段相同）。
+
+### 检索：量了一把尺子，并补了同义词（2026-11-10）
+
+- **30 个"我知道答案在哪"的问题**：字面检索 **58.3%**（5 道"只知道大概意思"的题全不中），
+  结构/元数据/路径/聚合四轴 **100%**；总体 83.3%。结论：**不是检索坏了，是"用户会怎么说"和"库里怎么写"对不上**。
+- 因此加了一张**同义词/别名表**（23 组，每条都有依据）：那 5 道题从"0 条"救回命中，**原有 25 道一条没丢**，
+  关掉别名它们全部回落（证明是别名起的作用）。别名**只扩查询、不替你改词**，命中会标「经别名命中：网堵 → TCP拥塞」。
+- `recent` 能一条命令答完"最近两周 + 讲 DHCP 的"；跨库检索也接了别名。
+- **向量检索暂不做**：别名没扩完之前，没有证据说明它必要。
+
+### 连线有了命令行入口，并且进变更账（2026-11-10）
+
+- `edge-add` / `edge-rm` / `edge-list`：**重复加不会产生第二条**（明说"已存在"），自环、端点不存在、方向非法
+  都会被**点名拒绝**；删到最后一条时 `graph` 键整个消失，不留空数组。
+- 与界面拖出来的边**同一套写盘出口** ⇒ 都进变更账（以前脚本加的边没有账）。
+
+### 剖面精简到**两个**：界面只留「复杂结构」与「思维导图」，其余保留代码但不可达（2026-11-02）
+
+- 界面上的剖面选择器现在只有两项：**复杂结构**（`complex`）与**思维导图**（`mindmap`）。
+- 其余剖面（逻辑 / 模块 / 路径等）**代码与用例都还在**，只是**从任何入口都进不去**：下拉里没有、全开档按钮不给、
+  旧档恢复也回不到那些剖面 —— 所以"撤掉入口"是可验证的，不是"看起来没了"。
+- 为什么这么做：老板要的是"一张图里左边导图、右边一朵花或一座塔"，剖面一多入口就成迷宫；
+  将来要放回来，只需把入口加回去，不用重写。
+
+### 单选与框选的**大虚线框**也能直接拖进 AI 侧栏；顺手修掉"投喂时节点被挪走"（2026-11-02）
+
+- 以前只有"多选的小虚线框"能拖进侧栏投喂；现在**单选**与**框选出来的大虚线框**也能拖进去。
+- 旧规格写的是"单选松手在侧栏 = 取消"，用户在 2026-11-02 **推翻了它**：拖进侧栏就是要投喂，不是取消。
+- 顺手修掉一个老毛病：投喂的那一刻，被拖的节点会被顺手挪到别处（看起来像"投喂顺手改了我的图"）。
+  现在投喂只投喂，不动图。
+
+### 新增：按时间回顾"这段时间新增了什么"（2026-11-02）
+
+- 新能力能回答"这两周我新写了哪些"：按时间窗列出**这段时间第一次出现的节点**，而不是"最后改过的"。
+- 时间来源是**既有日志**，数据格式没变；导入进来的节点，把"新增时刻"算作**导入那一刻**。
+- **不知道就说不知道**：老项目或日志被截断时，结果明确标"未知"，不假装"这段时间没新增"。
+
+### 需求池拆成**两份、两个读者**：老板看功能（`F-###`）、工程看台账（`T-###`）+ G8 新增「功能池红线」判定（2026-10-30）
+
+- **为什么要拆（用户口径）**：老板只关注"实现了什么功能"，不关注技术细节、bug 与内部问题。原先那份 50 行的池子把门禁缺口、
+  断言红、契约漏校验全摆在老板面前 ⇒ **池子不合格**。⇒ 拆成：
+  - `docs/BACKLOG.md` = **功能池**（`F-002`–`F-023` **21 行**，`F-001`/`F-003` **作废不复用**）：六列
+    `编号 | 功能名（人话） | 它让谁不再难受 | 优先级 | 目标版本 | 状态`；
+  - `docs/ENG-BACKLOG.md` = **工程台账**（`T-001`–`T-056` **56 行**）：技术细节、缺陷、门禁缺口；每条挂 `F-###` 或写"无功能归属（纯工程）"。
+- **红线（可机械判，这是本批最要紧的一条）**：功能池任一行出现 **① 文件路径 ② 门禁编号（`G*`/`V*`/`S*`/`R0*`）③ 工程词
+  （`RULES`/`scripts`/`断言`/`冒烟`/`契约`/`内核`…）④ 缺陷现象词（`恒红`/`崩溃`/`丢失`/`静默`…）⑤ `T-###`** ⇒ **各自判红**。
+  另判：列齐列序、编号唯一且**必须单独占第一列**（写进功能名格 ⇒ 整表判红）、目标版本 ≥ `package.json` 现读版本、
+  **只在「在飞」这一档**做池子↔交接面双向闭包。
+- **实测踩到的形状（如实记）**：第一版把编号写成 `F-002 · 功能名` 塞在同一格 ⇒ `check:docs` 一次报 **52 处**
+  （21 处"取不到编号" + 30 处闭包 + 1 处未入档），而**真因只有一个**（编号不在第一列）。⇒ 修完 `check:docs` **exit 0**，
+  通过行自带读数：`功能池 docs/BACKLOG.md（F-002–F-023，21 行）：卡片结构 / 取值 / 红线 / 目标版本都合法（在飞 4 行与
+  交接面双向闭包 · 目标版本 ≥ 0.19.0 · 红线命中 0 处）`。
+- **G8 仍是 20 条**（`⑰`–`⑳` 语义改为跨两池 + 红线并入 `⑱`）：`㉑` 没加，因为 G9 的标记正则只认 `①`–`⑳`，
+  扩一格是另一件事 —— 不为了让编号好看去动两处。
+- **连带面（R5）**：`SKILL.md` 第一屏加 `ENG-BACKLOG` 一行 · `docs/ARCHITECTURE.md` §4b ADR「两份台账、两个读者」+
+  §2.6 登记新脚本 `verify-labels.js` · `docs/ROADMAP.md` 的锚改 `F-###`/`T-###` · `.review/…待做清单.md` 头部加"已降级为方案正文"指针。
+- 证据：`.review/20261031-需求池拆分/README.md`（原 50 行逐条去向、13 条注入步骤）。
+
+### 验证链 · 四条"恒红"冒烟断言按**真读数**定性并全部转绿（其中一条原来是**恒真判据**）（2026-10-30）
+
+- **先取读数再定性**（不再照台账诊断改）：单次 `SMOKE_ONLY='05,11,16,30'` ⇒ **81/82 passed**；域 11 单跑 **20/20**。
+  ⇒ 四条里 **3 条本来就已修好**（台账还写着"在飞"），第 4 条的**红是断言自己写错**。
+- **域 11（唯一真红，且是我方判据的错）**：原断言"开侧栏后错误条右缘必须左移 ≥ 侧栏宽"。反推
+  `renderer/style.css:1281-1283`（`#err-toast` 是 `#main` 里的绝对定位、`left:12px` + `max-width: min(560px, calc(100vw − var − 24))`）
+  ⇒ 两档 `right = 12 + min(560, …)` = **572 / 572**，正是实测值；`730 > 560` ⇒ `max-width` 的夹取**没绑定** ⇒ **几何上不可能右移**。
+  ⇒ 删掉那条错期望，换成**夹取档**（判别力所在）：侧栏拉到**产品上界** `sidebar.MAX_WIDTH = 900` ⇒ 逼 `calc(100vw − var − 24)` 真绑定
+  ⇒ 实测量到 **宽 500 < 560（档① 的 560）、right 512 ≤ 524** ⇒ 通过。**夹不上时不判红也不冒充通过**（打"档② 不可判"）。
+  **判别力**：注释掉 `renderer/app-core.js:448` 的 `setProperty('--dsh-sidebar-width')` ⇒ 两档都是 560 ⇒ 必红
+  （原来的"自己设 420 再读回 420"是**恒真**，恒绿，已废）。
+- **域 16**：残留 3 处仍在 `sleep` 后单次取账 ⇒ 改走条件等（`waitLedger(ctx,n)` 等第 n 条 `exec` 非空、超时判红）。
+  **域 05**：判据仍是**严格 0**（没放宽），只加"丢失点归因"（21×21 墨数 + 最近墨距，≤3 判为取样偏移）。
+  **域 30**：`insertText: true` 由"必备"降为**只作诊断**（回执是 API 口径、不是用户可见后果），另要求"必须有尝试记录 +
+  要么 true、要么声明 `input-event` 兜底"，读回/行数/bucket 一条没动。
+- **连带面（R5）**：`docs/ROADMAP.md`「在飞」表那四行按读数改 `已收口` 并写清"哪个命令跑出什么读数"；
+  `F`/`T` 台账同步；`scripts/smoke/11-dsh-sidebar.js` 那条**判据语义变了**（从"左移"到"夹取"），已在断言行写明。
+- **本批修掉一处自己造的语法错**：改域 16 时把带反引号的注释塞进模板字符串（`` `waitLedger()` ``）⇒ 模板提前闭合
+  ⇒ `scripts/smoke/16-local-path.js` **整份不合法**，连带 `doc-facts`（它 require `smoke-assertions.js`）**抛异常**、
+  文档链全红。已改成 `\`` 转义，四个冒烟域 `node --check` 全 exit 0。**教训**：模板字符串里的反引号必须转义。
+
+### 验证链 · `failedGateLabel` 抽成唯一实现 + **渲染器接缝补上"改坏必红"的断言**（2026-10-30）
+
+- **U1（同一句话两处表达，只翻译了一处）**：上一条批次的 `failedGateLabel()` 只接在 `verify.js`，而
+  `scripts/docs-registry-check.js` 仍打印 `failedGate` 原值 ⇒ 同一次 `verify` 里两处对同一个值给出两种呈现（G8 会打 `BUDGET`）。
+  ⇒ 抽出 `scripts/verify-labels.js`（38 行、**零 require**）作为**唯一实现**，两个宿主各自 require（**不能**让 G8 require
+  `verify.js` —— 会成环：`verify.js:1332` 已 require G8）。判定与退出码一个字没动。
+- **U2（接缝只锁了一半）**：`scripts/dsh-embedded-check.js:202` 是渲染器唯一的**真调用方**，而
+  `tests/dsh-embedded-check.test.js` **零条** `by.get(6)` 断言；更深的洞是 `:206` 在"子进程非 0 + 没有 overrides"时判
+  **UNKNOWN** ⇒ `:266` 不计 FAIL ⇒ **渲染器被改坏与"没什么要查"同形，整链 exit 0**。⇒ 补 **1 个 describe / 2 条 `it`**（只加不减）：
+  断言 `state === 'FAIL'` + `status !== 0` + `stderr` 里必须出现 `期望 workspace-write，实际 full-access-review`（防"没跑却写 FAIL"的假绿）；
+  第二条 `it` 把缺口本身在册（无 overrides ⇒ 现行 `UNKNOWN` 且 `status === 0`）。
+- **判别力（全当场跑）**：U1 —— 删掉 `verify-labels.js` 的 `BUDGET` 分支 ⇒ `tests/verify-budget.test.js` **exit 1**，
+  红在 `failedGateLabel：… expected 'BUDGET' to contain '预算守卫'`；还原三记 `sha=c7ffff804b62 / 2298 B / CR=0` 一致、复跑 exit 0。
+  U2 —— ① `:206` 的 `'FAIL' → 'PASS'` ⇒ **exit 1**（只红新用例）；② `:202` 的渲染器调用换成 `['-e','0']` ⇒ **exit 1**
+  （新用例 2 条全红，其余三个 describe 仍绿 —— 这就是"该调用过去无人守"的实证）；还原三记 `sha=bcfc15296b4a / 17582 B / CR=0` 一致、复跑 exit 0。
+- **独立审计（第二双眼睛）的结论如实记**：A 判"有牙"（唯一入口唯一、无环、计数判据能打红），但点了两个**已知弱处**：
+  ① 文本代理不剥注释 ⇒ 注释里写一句旧写法会**假红**；② 刻意形态（保留调用 + 再叠一份 `lv['failedGate']`）抓不到 ⇒ 记进 `T` 台账，不扩改动面。
+- 证据：`.review/20261031-交叉复核/README.md` · `.review/20261031-独立审计/审计结论.md`。
+
+### 文档体系 · 待办收成受管「需求池」（`docs/BACKLOG.md`），同批给 G8 补四项判定（2026-10-30）
+
+- **怎么发现的（实测，不是推理）**：待办散在**四处** —— `docs/ROADMAP.md`「在飞 / 未收口」（**40 行**：在飞 14 / 外部阻塞 9 / 未开始 6 / 已收口 11）、
+  工作产物区那份讨论稿的 `W` 系列、`docs/FEATURES.md` 的名册缺口、DSH task board 的卡。于是"这件事谁在等什么"只能靠人脑拼；
+  而那份讨论稿**可整目录删、不进任何扫描** ⇒ "删了它会不会丢需求"**没有任何判据能回答**（头号损害类别「没做，却看不出没做」的形状）。
+- **裁定**：把**需求元数据**（来源 / 目的 / 优先级 / 规划完成版本 / 实现方案一行 / 状态）回迁成**受管文档** `docs/BACKLOG.md`。
+  它**订正了 `3529671`**（用户 2026-10-10「待办留在讨论目录」那条裁定）—— 为什么今天必须改回去、代价与边界，写在
+  `docs/ARCHITECTURE.md` §4b 的 ADR「需求池回迁为受管文档」里（**点名 `3529671`**；更早的 `f7a0b69` 也记着，别再翻旧账）。
+- **池子（读数由收口人现算，不采信口述）**：`R-001`–`R-050` 共 **50 条**、编号唯一且单调、**永不复用**；每行带**出处指针**。
+  来源分布 **用户 28 / 自省审计 16 / 事故 3 / 门禁缺口 3**（合计 50 = 行数）；**来源待补 0 条**（文档 §2.2 与门禁通过读数各打印一次）。
+  优先级 **P0 6 / P1 9 / P2 29 / P3 6**；状态 **在飞 14 / 外部阻塞 11 / 未开始 25**；规划完成版本 **待定 49 / `next` 1**。
+  `P0` **由用户定**，代理只能初判并请追认（本批初判五条 `R-014/015/016/027/029`，`R-030` 用户自定）。
+  `规划完成版本` 只准 `待定` / `next` / `vX.Y.Z`，且 `vX.Y.Z` **必须 ≥ `package.json` 现读版本** —— 禁止"下个版本 / 近期"这类必然腐坏的描述。
+  状态**复用 `ROADMAP` 那五个词**，不许新造第六个。
+- **门禁（G8 新增四项，标记 `⑰`–`⑳`）**：`⑰` 列齐且列序固定 + 编号唯一且严格递增；`⑱` 三个枚举列取值合法（来源含出处指针 / 优先级 / 状态）；
+  `⑲` `规划完成版本` 与 `package.json` 对拍（**取不到真值 ⇒ 判红**，不许 fail-open）；`⑳` **只对「在飞」这一档**做池子↔交接面的双向闭包
+  （扩到其它档会把"`ROADMAP` 记阶段、池子记需求"这个设计判成违规）。⇒ **G8 16 → 20 条**，声明条数与实现标记**同批对齐**（G9 判这条）。
+  判别力：`tests/docs-registry.test.js` **+12 用例**（每条注入的判别力用例 + 真实工程回归守护）、`scripts/mutate-gates.js` 补 `G8-17`–`G8-20` 四条变异体。
+- **连带面（R5）**：① `SKILL.md` ⑥ 记录层 + 接手第 1 步各加一行（G8 判"受管文档必须从第一屏可达"）→ **改**；
+  ② `docs/ROADMAP.md` **15 行**加 `R-###` 锚、"逐条待做"指针与「看板取法」② 改指池子，**不复制**来源/优先级/规划版本 → **改**；
+  ③ `docs/ARCHITECTURE.md` §5 登记表是**生成物 → 没手改**，由 `npm run docs:registry` 生（表里因此多 `docs/BACKLOG.md` 一行，本批已生成）；
+  ④ `docs/FEATURES.md`：名字权威不变，池子只写代号 → **无影响**；⑤ 工作稿 `.review/…/待做清单.md` 头部加了"降级为方案正文"的指针行（收口人补）。
+- **读数（收口人现跑，全 8 项）**：`docs-registry --write` exit 0（19 份文档 + 2 行归档族前缀）· `check:docs` **exit 0** ·
+  `check:rules` **exit 0** · `doc-facts --check` 先红 1 处（用例数 3998 → **4010**，A 加了 12 条）⇒ `--write` 重生成后 **exit 0** ·
+  `check:encoding` **exit 0** · `tests/docs-registry.test.js` **exit 0** · `tests/mutate-gates.test.js` **exit 0（11.7s）** ·
+  `tests/rules-consistency.test.js` **exit 0**。
+- ⚠️ **如实标注**：`⑰`–`⑳` 的四条注入证明**以常驻变异体形式**存在（`mutate-gates` 已跑绿 = 它们真的能拦下变异），
+  但「低于当前版本 ⇒ 必红」那条是 `--write` 后的**手工**注入步骤，本批**未逐条手工复跑**（记在 `.review/20261030-需求池/README.md` §3）。
+- 证据：`.review/20261030-需求池/README.md`（清单、注入步骤）`CHANGELOG-段.md`（原始稿）。
+
+### 验证链 · G3 最贵的那一份单测改「进程内化」：28 次 node 冷启动 → 0（2026-10-30）
+
+- **为什么动它（父会话已量过）**：G3 是全链最紧一步（预算 96s），而 `tests/dsh-embedded-overrides.test.js` **单文件占 G3 的 54.2s**；
+  同一文件**单跑只要 15.1s** ⇒ **3.6× 是并发争抢**，不是文件本身慢。根因是每个用例一次
+  `spawnSync(process.execPath, [SCRIPT, …])`：一次全流程 **620ms**，其中 **node 启动 523ms**、真实工作仅 ~90ms，
+  `require()` 那个脚本 **+0ms** ⇒ 纯进程启动税，且争抢下每次值 1–2s。
+- **改法（不动判据）**：脚本新增 `main(argv, opts) ⇒ { code, out }`（另附 `stdout` / `stderr` 原文），CLI 分支缩成
+  **取结果 → 原样打印 → 按 code 退出**；`die(msg)` 由"打印 + `process.exit(1)`"改成**抛 `CliError`**，由 `main()` 收成
+  `{ code: 1, out: 'error: …' }`；`check()` / `checkTag()` 两处 `process.exit(bad ? 1 : 0)` 改 `return`；
+  `HOME / PATCH / OVERRIDES / RUNTIME / PRESETS_DIR` 五个**模块级常量**改成**每次调用现算的 ctx**（`makeCtx` 注入 `home/runtime/io`）；
+  18 处 `console.*` 改写入注入的 `io`（默认 `= console`）。**没有**用"拦截 `process.exit`"那种脏法：全文件只剩 CLI 分支末尾一处 `process.exit`。
+- **测试侧**：26 个用例的 `expect` **一字未改**，只把子进程那层收敛成**一个** `run()`（`ov.main([...args, '--home', home])`）——
+  判据仍只认「退出码 + 报文文本」，**没有**换成"返回值形状"；末条「require 守卫」同一条用例内**追加**三条断言
+  （存在 `main()` / 调用返回 `code:1` / 真 stdout 一个字节都没被写，`finally` 还原 `process.stdout.write`）。
+- **读数（收口人现跑，四项齐）**：① CLI 六组命令（`render` / `--dry-run` / `check` / `--tag 好` / `--tag 坏` / usage）
+  stdout+stderr+退出码**逐字节相同**（`e1197976…` / `e543ed94…` / `dfcd4124…` / `32a0f2ab…` / `547305c4…` / `2e3eee3d…`，stderr 均空，**RESULT: PASS**）·
+  ② 该文件 **26 passed**（改前基线 26，一条没改）· ③ 文件墙上耗时 **15.1s → 0.34s**；**全量 G3 68.61s → 45.27s（−23.3s，−34%）** ·
+  ④ 注入：掐 `out` 通道 ⇒ **12 条红**、掐退出码通道 ⇒ **10 条红**（两组红集不相交、正对各自语义）、只改注释 ⇒ **26 绿**；
+  三轮还原 sha256 / 字节 / CR **全一致**（`6e3b44d38144…` / 20875 B / CR=0）。
+- **连带面（R5）**：`scripts/dsh-embedded-check.js` 第 6 项走 `execFileSync(..., 'check', '--home')`，依赖的是**同一份字节与退出码** ⇒ **行为不变**
+  （它仍起子进程，本次只治单测侧）。**GUI / 冒烟 / MCP 无影响**（无人调用导出的 `HOME/PATCH/PRESETS_DIR`，导出仍保留）。
+- **没做**：没改 `scripts/verify.js` 的 G3 预算（那是另一条，见下条）· 没删/跳任何断言 · 没拆文件搞"并行"（总工作量不变，只会多几个抢 CPU 的） · 没动 `vitest.config.mjs` 超时口径。
+- 证据：`.review/20261030-G3进程内化/README.md`（26 条 `it` 标题逐条、探针与"失败先看哪一行"）。
+
+### 验证链 · 「门禁全绿、只因预算超线」的那次全链**原来一条记录都不写**（交接面说谎 + 定线样本被截断）（2026-10-30）
+
+- **怎么发现的（实测，不是推理）**：一次 `npm run verify --release` —— **16 步门禁全绿**、G4 **676/676**、
+  G5 **full 档 725.3s 全绿**（日志 290.3 KB），**只因 G3 95.0s > 93000ms** 而 `exit 1`。跑完核对记账：
+  `.review/last-verify.json` **仍停在两天前**那条 `ok:false / failedGate:G3`，`.review/verify-history.jsonl`
+  **仍 451 条**（这次没追加）。⇒ 那次跑**整条消失**。
+- **根因**：`scripts/verify.js` 有三条出口，**只有两条写了记录** —— 失败收口（某步 exit≠0）与全绿收口都写；
+  而 `if (printOverBudget(...))` 与 `if (divergence && !divergence.ok)` 两条**打印完就 `process.exitCode = 1; return;`**，
+  一句都不写。这与本工程头号损害类别同形：**没做，却看不出没做**。
+- **两处真实损害**：① **交接面说谎** —— 记录说"上次全链失败于 G3"，接手者会去查 G3 的**逻辑**，
+  而真相是"内容全绿、只差 2.0s 预算"；② **定线样本被系统性截断** —— G3 预算的口径是
+  「最近 10 次**成功**全链的 median」（该批注释自己写着 `93000 / 73737 = 1.2612`），
+  而"恰好越线"的那次永远不入册 ⇒ 越线样本被排掉 ⇒ median 偏低 ⇒ 线显得更宽裕。**这是自我强化的**。
+  ⚠️ 那 10 个读数我独立复算过（读 `verify-history.jsonl`）：数组与 median 都对，**是样本被截断**，不是算错。
+- **修法（判定与退出码一个字没动）**：新增 `recordNotGreen(kind, chk, results, opts)`，两条出口都落盘，
+  形状 = `ok:false` + `failedGate:'BUDGET'|'PLAN'`（**不是门禁 ID**，故不用 `G*`）+ `gatesGreen:true`
+  + 成因布尔（`budgetOver` / `diverged`）；照 `envRefused` 的先例，给一个**可分辨**而不是"长得像产品真红"的记录。
+  `buildVerifyHistory` 把 `gatesGreen` 带进历史（**通过的那条不多一个键**，老记录逐字节不变）。
+- **口径订正（这次是截断的正解，不是放宽）**：`tests/verify-budget.test.js` 的两个窗口
+  （`recentMeasured` / `recentFullG5`）与 `scripts/verify.js` 的 `pickHistoryBaseline` 都改成
+  **`ok:true` 或 `gatesGreen:true`** 都算读数；新增纯函数 `lastFullFromRow()`（`readLastFullG5` 只剩读文件），
+  `ok` 口径同改 —— 否则那条红会**永久锁 full 档**（每次 ×2 成本），而它跟"deep 域该不该重跑"不是同一件事；
+  它仍然**重置**全量档时钟。**门禁失败的记录仍不收**（那一步可能被 abort，耗时不是完整读数）。
+- **人看到的那一行多了一种值**（`R5` 连带面）：`verify` 开头「上次全链」现在会打印
+  `❌ 失败于 预算守卫（门禁全绿，只是某一步超了它的预算线）`，由新增的 `failedGateLabel()` 翻译；
+  **记录里的值仍是 `BUDGET` / `PLAN`**（机器读那个），翻译只在这一处做，不造第二份口径。
+- **判别力（全当场跑，判据只认 exit code）**：真注入 4 条各红 —— i1 删预算出口的记账行 / i2 抹掉
+  `lastFullFromRow` 的 `gatesGreen` / i3 去掉历史里的 `gatesGreen` 标记 / i4 删分叉出口的记账行，
+  **4/4 exit 1**；**无害对照 2 条仍绿**（只改注释文字，2/2 exit 0）。每轮从**原始 Buffer** 还原并复核三记
+  （`sha256` / 字节 / CR），六轮全部一致（`R1a`）。
+- **单向断言（防"两处收尾"这条纪律被单点破坏）**：`tests/changed-plan.test.js` 的条数从 2 改成 **3**，
+  并加一条反向断言：`writeLastVerify(run);` 的出现次数**必须等于**"被 `if (partial) … else …` 守卫的那对"的次数。
+- **口径校准（不是"又抬线"）**：修好截断之后，"恰好越线"的读数**第一次进了窗口**，守卫当场从绿转红 ——
+  现算（`node` 读 `verify-history.jsonl`，212 条合格读数，口径 = `ok:true` **或** `gatesGreen:true`）：
+  最近 10 个 G3 = `[56290,66410,63810,76763,86383,81023,88065,75730,71744,94568]` ⇒ **median = 76246.5ms**
+  ⇒ 1.25× = **95308ms** > 93000 ⇒ 比值 **1.2197**，判红。⇒ G3 预算取 **96000** = 95308 的最小 10s 档
+  （`96000 / 76246.5 = 1.2591` ✓）。与上一次（90000→93000）的**本质区别**：那次分母是**被截断的** 73737，
+  这次是**完整的** 76246.5 ⇒ 线现在指向真值，而不是"我们愿意付多少"。
+- **G3 降本在同一批里做了**（不是欠账）：`dsh-embedded-overrides.test.js` 的 28 次 node 冷启动**进程内化**，
+  该文件 **15.1s → 0.34s**、全量 G3 **68.61s → 45.27s（−23.3s）** ⇒ `96000` 现在有 ~25s 余量；
+  按 `96000/1.25 = 76800` 现算，等 median 落到 76800 以下就该**把线降回去**（届时带逐窗口回溯读数，不许照抄这里）。
+- **改前那次 95.0s 找不回来**（从未入册；手改机器产物 = 伪造历史），本批之后的下一次才会第一次被记下。
+- 证据：`.review/20261030-verify记账缺口/README.md`（读数、注入表、未做项）。
+
 ### 未知命令行参数必须响亮退出（堵住"误写参数 ⇒ 桌面弹出一个可见窗口"的根因）
 
 - **根因**：`main.js` 原来对**不认识的 `--xxx` 既不报错也不退出**，按普通模式起应用。
@@ -77,8 +1384,6 @@
   `main.js` 不认它就**按普通模式起了一次应用**，**桌面上开了约 4 分钟的可见窗口**（16:17–16:21）——
   违反"探针窗口必须不可见"。已按启动时间清掉相关进程、复核 `projects/` 零写入，
   并给 `--export-image` 补**永久自查**：1s 后任一 `BrowserWindow.isVisible()` 为 true ⇒ `exit(2)`。
-
-### MS3 把 SVG 内核接进画布（双渲染器）
 
 ### MS3 · 把 SVG 内核接进画布（剖面决定渲染器）
 
@@ -149,8 +1454,6 @@ id 过桥：内核的 id 规范是 `/^[a-z0-9][a-z0-9-]*$/`，而项目节点 id
 `docs/DIAGRAM-MODES.md` §10.3）；`logic` 的形状取值收窄（§4.2）未落地；结构轴（树/复杂结构）与图剖面同屏时
 关系层的连线坐标对不上（未处理）；`graph.pinned` 未被用上。
 
-### MS4 剖面开关 + 数据落点打通（多结构可用）
-
 ### MS4 剖面开关 + 数据落点（`renderer/**` + 一个新冒烟域）
 
 - **做了什么**：界面多了一条「剖面」条（`#profile-bar`，在 `#main` 与 `#msg-bar` 之间），五个剖面
@@ -179,8 +1482,6 @@ id 过桥：内核的 id 规范是 `/^[a-z0-9][a-z0-9-]*$/`，而项目节点 id
 - ⚠️ **留给下一批的一笔**：新增 6 条冒烟断言 ⇒ `docs/VERIFY.md` 的「冒烟断言」数已过期
   （G6 会在下一次全链时红）。本批被明令**不许**跑 `npm run doc-facts -- --write` ⇒
   请下一批（或父代理）跑一次 `npm run facts:write` 收口。
-
-### verify 欠账收口（G5 证据留存 + G3 预算有据）
 
 ### 验证体系：G5 的 stdout 不再被吞掉 · G3 预算按实测重定（收口批「修两条体系欠账」）
 
@@ -916,7 +2217,7 @@ validate exit 0
 ### 【名册】立「产品功能名册」`docs/FEATURES.md`（契约层 · 名字唯一权威）+ 15 个功能代号落地（2026-10-19）
 
 用户原话：「**也约定一个名字**，另外**把所有这种没有约定名字的功能都约定好名字**，写进文档体系里应该存放的文档中，
-并且更新到那个**卖点与待办的 aimindmap 思维导图**中」。起因是"持续跟踪"（实为 `bind-sync`）被提起时**没有名字**：
+并且更新到那个**卖点与待办的 mindmap 思维导图**中」。起因是"持续跟踪"（实为 `bind-sync`）被提起时**没有名字**：
 命令自称 `【R4】`、台账里是 `W` 编号，而 `R4` 在 `docs/RULES.md` §3 是**另一件东西**（一条铁律）。
 
 - **新增契约文档** `docs/FEATURES.md`（层 `契约`，已由 `npm run docs:registry` 进 §5；`SKILL.md` ④契约层表加**一行**导航 ——
@@ -7021,7 +8322,7 @@ node scripts/verify.js --for docs --plan-only    # 只报计划，一步都不�
 
 ### 并发可见性：AI 改的**看得见** + 打架时能**预览冲突内容**（用户 2026-10-13 反馈，2026-10-13）
 
-> 用户原话（判据原文）："我的 aimindmap 显示我有保存，导致 **AI 编辑的我看不到** ✗，这不符合设计：
+> 用户原话（判据原文）："我的 mindmap 显示我有保存，导致 **AI 编辑的我看不到** ✗，这不符合设计：
 > **AI 编辑除非和我的编辑打架，不然互不影响** ✓；**就算打架也要可以预览冲突内容** ✓✓"
 > 本批把这两条**首次写进文档**（此前全仓从未声明过"界面与 CLI 互不影响"与"冲突内容可预览"）：
 > 见 `docs/ARCHITECTURE.md` §2.4 的「保存时的并发处理」与「外部编辑冲突规则」两段。
@@ -7266,19 +8567,19 @@ node scripts/verify.js --for docs --plan-only    # 只报计划，一步都不�
 
 ### 内置 DSH 新增第二种作业模式「迭代模式」+ 修掉一处会让多模式误报的门禁（2026-10-10）
 
-- **新增**：`$presets.iterate`（标签「迭代模式」）—— 与既有的「aimindmap 模式」（**改笔记**）分工，它的人设是
+- **新增**：`$presets.iterate`（标签「迭代模式」）—— 与既有的「mindmap 模式」（**改笔记**）分工，它的人设是
   **改本工程本体**（代码/文档/数据/工具链）：单一真源先行（`SKILL.md` + `docs/AI-GUIDE.md`）、落盘规矩（**别用 PowerShell 写中文**）、
   数据面只走 CLI、**改完跑完整验证链才算完**、改文档要登记、远端被拦 ⇒ **只做本地提交**。
   **人设文本的唯一真源**依旧只有一处：`scripts/dsh-embedded-overrides.js` 的 `PRESETS`（渲染时写进生成块）；
-  数据侧只写**差异**（`dsh-home\.embedded-overrides.json`）✓。**不设 `makeDefault`** ⇒ 默认模式仍是 aimindmap，
+  数据侧只写**差异**（`dsh-home\.embedded-overrides.json`）✓。**不设 `makeDefault`** ⇒ 默认模式仍是 mindmap，
   免得把"改笔记"的日常会话默认变成"改代码"。
 - **修**：**多模式会让 `overrides check` 必红**（误报）—— 旧形态是"**每个 preset 各一对横幅**"（渲染时首尾相接），
   而 `check` 天生只认**第一个**生成块 ⇒ 声明第二个模式时它报"iterate 不一致"，**即使文件完全正确** ✗。
   现在：**一个横幅对包住全部 preset 的声明**（"文件里有几个生成块"**恒等于 1**），`check` 判据 = 整个生成区与"现在重新生成"逐行一致。
   另加 **`--tag <patch 文件>`**（把任意候选 patch 按正式判据核一遍，便于排查"到底哪里不一致"）。
 - **判据（现场读数）**：`overrides render` ✓ 写盘（自动备份）→ `overrides check` **exit 0**
-  （`✓ permission.defaultPreset` + `✓ $presets（aimindmap ← standard, iterate ← standard）`）；
-  patch 里 `BEGIN/END` **各 1 个**，两种模式的声明都在，`agent-preset-registry.default` 仍为 **aimindmap** ✓；
+  （`✓ permission.defaultPreset` + `✓ $presets（mindmap ← standard, iterate ← standard）`）；
+  patch 里 `BEGIN/END` **各 1 个**，两种模式的声明都在，`agent-preset-registry.default` 仍为 **mindmap** ✓；
   单测 `tests/dsh-embedded-overrides.test.js` **26 条全过**（新增回归：多模式单块 + 幂等 + 手改可抓）。
   **生效核对**（人工，5 秒）：内置侧栏 → 新建任务 → 模式选择器里应看到「**迭代模式**」；
   ⚠️ **用户选择优先** —— 若你曾在界面里选过模式，部署默认对已选值不生效。
@@ -8686,20 +9987,20 @@ G6 只查"文档与代码一致"（删完重跑 `facts:write` 就又一致了 �
 - **判别力证明（实跑）**：把 `scripts/smoke/13-ui-state.js` 的导出改成 `assertions.slice(1)`（模拟悄悄少一条断言）
   + 重跑 `facts:write`（真值降为 137）⇒ 地板检查**报红**并直指"冒烟断言下降"；撤销两处后转绿 ✓。
 
-### 权限漂移按"对齐现实"收口 + aimindmap 设为默认模式（2026-10-08，使用者决定）
+### 权限漂移按"对齐现实"收口 + mindmap 设为默认模式（2026-10-08，使用者决定）
 
 **权限漂移**：`overrides` 声明 `permission.defaultPreset: workspace-write`，而现网（自 2026-09-30 那次手工改动被重跑导入冲掉之后）
 一直是 `full-access-review` —— 两个文件说的不是一回事，且**任何一次 `render`（升级运行包 / 重跑插件导入之后都要跑）都会把声明悄然生效**，
 即"一个会自己找时机生效的决定"。使用者选择 **B：把声明改成现实**（`full-access-review`）⇒ 声明与现网一致，
 **本次 render 对权限零改动**（值本来就相同），隐患消除，`check` 的 `✓ permission.defaultPreset` 转绿 ✓。
 
-**默认模式**：应用户原话"单独加一个**默认使用**的 aimindmap 模式"，渲染器新增 `$presets.<id>.makeDefault`：
-在同一个生成块里追加一条**按 id 覆盖**的 `agent-preset-registry: {default: aimindmap}`
+**默认模式**：应用户原话"单独加一个**默认使用**的 mindmap 模式"，渲染器新增 `$presets.<id>.makeDefault`：
+在同一个生成块里追加一条**按 id 覆盖**的 `agent-preset-registry: {default: mindmap}`
 （注册表那行由 `dsh-web-app` bundle 定义、不在 profile patch 里 ⇒ 只能用按 id 覆盖这种形态；
 该行 config 只有 `default` 一个键 ⇒ 整份替换是完整的 ✓）。
-⚠️ **用户选择优先**：界面里选过模式（volatile `selectedDefault`）时部署默认不生效 —— 那时再选一次 aimindmap 即可。
+⚠️ **用户选择优先**：界面里选过模式（volatile `selectedDefault`）时部署默认不生效 —— 那时再选一次 mindmap 即可。
 
-**结果**：`overrides check` **全绿**（`✓ permission.defaultPreset = full-access-review` + `✓ $presets.aimindmap`）；
+**结果**：`overrides check` **全绿**（`✓ permission.defaultPreset = full-access-review` + `✓ $presets.mindmap`）；
 自检 **PASS 8 / FAIL 0 / UNKNOWN 2**（此前 6/2/2：漂移一条 + 一次热重载瞬态）；
 服务日志 `[hub] routes mounted (profile=web)` 无激活错误 ⇒ 侧栏照常起。
 
@@ -8718,7 +10019,7 @@ G6 只查"文档与代码一致"（删完重跑 `facts:write` 就又一致了 �
 （"内核已不读，仅留档"）；内容级核对（生成块逐行比对）留在第 6 项，**不在两处表达同一事实**。
 台账 §4 的自检表同步更新。
 
-**实测**：第 5 项 ⇒ `PASS 已声明且在 patch 里: aimindmap；遗留 .agent-presets: liangshen（内核已不读，仅留档）`；
+**实测**：第 5 项 ⇒ `PASS 已声明且在 patch 里: mindmap；遗留 .agent-presets: liangshen（内核已不读，仅留档）`；
 `--json` 输出仍是**纯 JSON**（10 项，已单独验证 —— 该项的 stdout 纯度是既有契约）。
 另两项 UNKNOWN 保持原样（第 2 项需跑重命令、第 9 项需人工点一次右栏）；第 6 项仍 FAIL，
 原因是**既有的** `permission.defaultPreset` 漂移（`workspace-write` vs 现网 `full-access-review`），
@@ -8754,7 +10055,7 @@ G6 只查"文档与代码一致"（删完重跑 `facts:write` 就又一致了 �
 ② `meta` 在冲突指纹里是**整体一个键** ⇒ "你拖主题 A、我拖主题 B"会被判成同一对象冲突（不能自动合并）——
 拖动是低频动作，撞车时人工决定即可；③ CLI **只读透传**（`read --json` 里能看到），不提供写命令（没有这个需求）。
 
-### 覆盖渲染器支持 agent preset 声明：为「aimindmap 模式」备好可重放的载体（2026-10-08）
+### 覆盖渲染器支持 agent preset 声明：为「mindmap 模式」备好可重放的载体（2026-10-08）
 
 **背景**（功能 6，调研见 `.review/20261008-DSH深度集成调研/07-功能6-DSH模式与人设.md`）：
 内置 DSH 的「模式」= `@deepseek-ai/dsh-agent-preset` 的一条**声明**，而它的 `plugins` 是**该模式 agent 的全部能力**
@@ -8763,7 +10064,7 @@ G6 只查"文档与代码一致"（删完重跑 `facts:write` 就又一致了 �
 ⇒ 手抄一份清单进本仓库 = 又一份会漂移的副本（同 `docs/DSH-EMBEDDED.md` §5「快照漂移」那一类）。
 
 **实现**（扩 `scripts/dsh-embedded-overrides.js`，它是那份 patch 的**唯一写者**，不另开脚本）：
-- 新的陈述式键 `"$presets": { "aimindmap": { "cloneFrom": "standard", "order": 0 } }`；
+- 新的陈述式键 `"$presets": { "mindmap": { "cloneFrom": "standard", "order": 0 } }`；
 - 渲染时**从运行包自带的 `presets/<cloneFrom>.patch.yml` 读出 plugins 段原文**，
   只把 `persona` 行的 `prefix` 换成脚本内的人设文本（块标量 `|-`，往返逐字相等）⇒ 单一真源 ✓；
 - 生成块带 BEGIN/END 横幅、**幂等**（重复渲染整块覆盖，第二次"无需改动"）、写盘前备份；
@@ -8777,10 +10078,10 @@ G6 只查"文档与代码一致"（删完重跑 `facts:write` 就又一致了 �
 不碰真实实例 ✓。
 
 **现网已 apply（2026-10-08 11:27）**：`render` 把生成块写进 `profiles\web\cordis.patch.yml`（先备份 `.bak-<时间>`）；
-`check` ⇒ `✓ $presets.aimindmap`。⚠️ **apply 时故意不动权限键**：overrides 里原有的
+`check` ⇒ `✓ $presets.mindmap`。⚠️ **apply 时故意不动权限键**：overrides 里原有的
 `permission.defaultPreset: workspace-write` 与现网（`full-access-review`）不一致是**既有漂移**（台账 A3 那次手改被冲掉的后果），
 改它等于改内置 AI 的沙箱档位 —— 与"加模式"无关，故**保留原样**、`check` 仍如实报那一条 ✗（与 apply 前一致）。
-**生效判据**（人工 5 秒）：内置侧栏 → 新建任务 → 模式选择器里应有「aimindmap 模式」。
+**生效判据**（人工 5 秒）：内置侧栏 → 新建任务 → 模式选择器里应有「mindmap 模式」。
 台账 `docs/DSH-EMBEDDED.md` 同批更新（新增 A5 行；并**更正 A1**：遗留 `.agent-presets\liangshen` 是内核已不再读取的形态，
 "文件数+哈希"核对的是**不影响生效的副本** ✗ —— 真正生效靠插件声明）。
 

@@ -205,14 +205,39 @@
   }
 
   /**
-   * 页面相对地址（`renderer/` 是页面根）—— **唯一一处**拼这个串的地方。
-   * 算式与改动前 `renderer/app-detail-content.js` 图片区那一行**逐字相同**
-   * （`'../projects/' + name + '/' + file`）：`<img src>` 走的是页面相对地址而不是绝对路径
-   * （直接换 `file://` 会改 DOM 字节、动到真帧断言），所以这一形态由本模块一起给出，
-   * 调用方**不许**再自己拼（那就是第二份解析）。
+   * 兜底基址（页面相对地址的根）—— 全仓**代码里**唯一持有这个字面量的地方
+   * （注释/文档里提到它是在讲历史形态，不算第二份实现；判据按"剥注释后的命中数"数）。
+   * 含义：`'../projects/'` = "相对 `renderer/index.html` 的项目根"，正是改动前 `rendererUrlOf`
+   * 一直拼的那个前缀；用途只剩"调用方给不出基址"时那一支（纯静态打开 / IPC 不可用 / 单测直调）。
+   * 渲染侧要打"回落"那句日志时读它（`MMPathChain.ASSET_BASE_FALLBACK`），**不许自己再写一份** ——
+   * 同一个事实两处字面量，迟早漂一格（本工程同类事故的墓志铭见 `docs/INCIDENTS.md`）。
    */
-  function rendererUrlOf(project, raw) {
-    return (project && project.name) ? ('../projects/' + project.name + '/' + raw) : String(raw);
+  const ASSET_BASE_FALLBACK = '../projects/';
+
+  /**
+   * 页面地址（`<img src>` / 正文里的相对资源）—— **全仓唯一一处拼这个串的地方**。
+   * 两种形态（判据 2 靠"给不给基址"区分）：
+   *   · **给了基址**（`assetBase` 非空字符串）⇒ `基址 + '/' + 项目名 + '/' + 文件`。
+   *     基址的**唯一真源是主进程**（IPC `app:asset-base`：非冒烟 = 仓库 `projects/`、
+   *     冒烟 = 沙箱项目根，都是 `file://` 地址）。这是"沙箱夹具里的图真能加载"的唯一路径 ——
+   *     渲染侧读不到 `AI_MINDMAP_PROJECTS_DIR`，靠页面相对地址只会指回仓库。
+   *   · **基址为空 / 缺省**（`''` / `undefined` / 非字符串）⇒ **回落**改动前那一形态
+   *     （`ASSET_BASE_FALLBACK + 项目名 + '/' + 文件`，相对页面 ⇒ 落在仓库 `projects/`）。
+   *     ⚠️ **绝不回落成空串**（那会让 `src` 解析成页面自己），也绝不静默：
+   *     取不到基址的那一侧必须在控制台说明一句（`renderer/app-core.js` 的 `loadAssetBase`）。
+   * 纯函数：不读环境变量、不碰盘、不看时钟、不改入参 —— 基址一律由调用方传（判据 2 的前提）。
+   *
+   * @param {{name?:string}|null} project `state.project`（缺 `name` ⇒ 原样返回 `raw`，与改动前一致）
+   * @param {string} raw 项目内相对路径（`assets/xxx.png`）
+   * @param {string} [assetBase] 基址（`file:///…/projects`；末尾斜杠可有可无）
+   * @returns {string} `<img src>` 用的地址
+   */
+  function rendererUrlOf(project, raw, assetBase) {
+    if (!(project && project.name)) return String(raw);
+    const base = (isString(assetBase) && assetBase)
+      ? (assetBase.replace(/\/+$/, '') + '/')
+      : ASSET_BASE_FALLBACK;
+    return base + project.name + '/' + raw;
   }
 
   /** `action` 分档（**唯一一处**）：图片恒内预览；md/pdf 内预览；其余交系统 */
@@ -379,6 +404,8 @@
     REASONS: REASONS,
     projectDirOf: projectDirOf, extOf: extOf, normalizeForJudge: normalizeForJudge,
     rendererUrlOf: rendererUrlOf,
+    /* 兜底前缀**只读**导出：渲染侧打"落到哪个地址"的日志时读它，不许自己再写一份字面量。 */
+    ASSET_BASE_FALLBACK: ASSET_BASE_FALLBACK,
     isUncOrDevice: isUncOrDevice, hasControlChar: hasControlChar,
     isDriveAbsolute: isDriveAbsolute, isAbsoluteLike: isAbsoluteLike
   };

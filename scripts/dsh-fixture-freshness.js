@@ -110,7 +110,12 @@ function compose(vendorDir) {
   const nodeExe = path.join(vendorDir, 'node', process.platform === 'win32' ? 'node.exe' : 'node');
   const binJs = path.join(vendorDir, 'app', 'lib', 'bin.js');
   if (!fs.existsSync(nodeExe) || !fs.existsSync(binJs)) return { code: 3, error: NO_VENDOR_MSG + '（' + vendorDir + '）' };
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-fresh-'));
+  /* 隔离 home 的落点：**工作区内、仓库外**（`<repo>/../.dsh-fresh-*`）。
+   * 为什么不放系统临时目录（2026-11-02 实测的坑）：受限沙箱下 vendor 那个 node **只能写工作区内**
+   * —— 写 `%TEMP%`（在 `%LOCALAPPDATA%` 下）与写 `%APPDATA%` 一样报 `EPERM`，于是 `--dump-config`
+   * 拿不到配置、本判据假红（`patch=` 空 / exit 1）。仓库内也不行：会触发 G8「工作目录无状态」。 */
+  const tmpBase = path.resolve(__dirname, '..', '..');
+  const home = fs.mkdtempSync(path.join(tmpBase, '.dsh-fresh-'));
   try {
     const pw = path.join(home, 'profiles', 'web');
     fs.mkdirSync(pw, { recursive: true });

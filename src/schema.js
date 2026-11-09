@@ -128,6 +128,63 @@
   /** 偏移分量的绝对值上界（唯一一处；两个键共用） */
   const OFFSET_LIMIT = 20000;
 
+  /* ==========================================================================
+   * 节点**形状**与**内嵌块**的取值表（各一处；校验与 docs 的字段表都照它说）
+   * --------------------------------------------------------------------------
+   * 这一节治的正是本批的病：**界面已经支持、契约里没有** ⇒ 字段不在 `NODE_FIELDS` 里
+   * ⇒ `validate` 只能给一条"未知字段"警告、而"整树保存是手挑字段白名单"那句话
+   * 是真的（`renderer/app-core.js` 的 `walk()`）—— 字段进不了契约，就随时可能被抹掉。
+   *
+   * `shape`：`rect | diamond | round`，缺省 `rect` —— 而且**缺省不写键**（界面整树保存
+   *   只在非 `rect` 时写）。几何层面的单源是 `renderer/render-receipt.js` 的 `SHAPES`
+   *   （渲染 / 包围盒 / 菱形判交都用它）；本表是**契约侧**那一份：`src/` 是 Node+浏览器
+   *   双端模块，校验不能 require 一个浏览器模块才跑得起来。两处取值**必须一致** ——
+   *   漂了就是"写进去合法、画不出来"（界面把不认识的形状一律退回 `rect`），故这边判红。
+   * `embed`：`kind` 的合法取值**跟着"渲染层真的能画"那一档走**（`renderer/embed-block.js` 的 `KINDS`；
+   *   它另有 `ALL_KINDS` 用来把"认识但这一版还画不了"与"根本不认识"分开报）。
+   *   2026-11-23 起 `mermaid` 进契约 —— 理由是**渲染层真的能画了**（块级 Mermaid，异步渲染
+   *   + 失败可见），不是"先放行、以后再实现"；
+   *   `html` 仍然**不放行**：写进盘上就是非法 —— 宁可写盘闸门当场拒，
+   *   也不要存一个"界面永远渲染失败"的块（那正是"校验通过 ≠ 被支持"的老病）。
+   * ======================================================================== */
+  /** 节点形状的合法取值（缺省 `rect`，且缺省不写键） */
+  const SHAPE_VALUES = Object.freeze(['rect', 'diamond', 'round']);
+  /** `embed.kind` 的合法取值（扩的时候连 `renderer/embed-block.js` 的 `KINDS` 一起扩）
+   *  `svg` = 自由 SVG 片段；`mermaid` = Mermaid 图源（正文是文本，渲染层异步画成 SVG）；
+   *  `layered` = 分层块（层 + 条目，只判结构，画法在渲染层）；
+   *  `chart` = 数据图表（`chart` + `data`，结构在本文判、几何与上限在 `renderer/chart.js`）。
+   *  ⚠️ 顺序即报错文案里的顺序（"只认 svg / mermaid / layered"）—— 加一档要同批把
+   *     `renderer/embed-block.js` 的 `KINDS` 加上，否则就是"盘上合法、界面渲染失败"。 */
+  const EMBED_KINDS = Object.freeze(['svg', 'mermaid', 'layered', 'chart', 'ui', 'sandbox', 'frame']);
+  /** `embed.chart` 的合法取值（**封闭表**：与 `renderer/chart.js` 的 `CHARTS` 同一套，加一种同批改两处） */
+  /** `embed.ui` 的合法取值（**封闭表**：与 `renderer/embed-ui.js` 的 `UIS` 同一套） */
+  const EMBED_UI = Object.freeze(['buttons', 'checkbox', 'radio', 'slider', 'tabs']);
+  /** `embed.kind:'sandbox'` 的体积上限（**必须与 `renderer/embed-sandbox.js` 的 LIMITS.maxBytes 相等**，`tests/embed-sandbox.test.js` 逐字比对） */
+  const EMBED_SANDBOX_LIMIT = 64 * 1024;
+  const EMBED_CHARTS = Object.freeze(['bar', 'line', 'area', 'pie', 'scatter', 'radar', 'gauge', 'sankey']);
+  /** `embed.layers[].items[].kind` 的合法取值（只改画法，不改块包围盒） */
+  const EMBED_ITEM_KINDS = Object.freeze(['box', 'pill', 'diamond']);
+
+  /**
+   * **一个 id 该落哪张偏移表**（键域判据的唯一实现；契约见 `docs/DATA-FORMAT.md` §1）。
+   *
+   * 规则只有一条：**root 的直接子节点 ⇒ `themeOffsets`；更深的节点 ⇒ `nodeOffsets`**。
+   * 为什么放在契约侧而不是命令里：这条规则有**两个写入方** —— 渲染层的整树保存
+   * （`renderer/app-view.js` 的 `collectOffsets()`，一次分两个桶）与 CLI 的单点写
+   * （`node-offset` 命令，只算一个 id）。两处各写一遍必然漂，而漂的后果是"同一次移动
+   * 在界面上落进 A 表、命令行落进 B 表"，按哪张表读都会丢一半。
+   * 本函数只判**一个 id**、不遍历树（调用方手上就有 root ⇒ 别为一次判断走整棵树）。
+   *
+   * @param {object} root 项目根节点（`data.data`）
+   * @param {string} id 目标节点 id（**root 自己不算**：它没有偏移 —— `OFFSET_KEYS` 的键域不含 root）
+   * @returns {'themeOffsets'|'nodeOffsets'} 该 id 归属的偏移表键名
+   */
+  function offsetTableOf(root, id) {
+    const kids = (root && Array.isArray(root.children)) ? root.children : [];
+    for (let i = 0; i < kids.length; i++) if (kids[i] && kids[i].id === id) return 'themeOffsets';
+    return 'nodeOffsets';
+  }
+
   /**
    * 一张偏移表的形状校验（**一处实现，两个键各一行调用**）。
    * 报错文案带完整键路径（`meta.<键>.<id>.<分量>`）—— 判红的**修法**要能照着报文改。
@@ -305,6 +362,24 @@
       // 缺省 = 未偏移 ⇒ 老项目零迁移、formatVersion 不升（见 `migrateNodeOffsets`）。
       if (data.meta.nodeOffsets !== undefined) {
         validateOffsetMap(data.meta.nodeOffsets, 'meta.nodeOffsets', err);
+      }
+      /* 视野（可选，2026-11-05 · 卡 tmw386o43）：`meta.view = { x, y, s }`。
+       * 它只是**旁路文件**（`projects/<项目>/.view-state.json`）缺位时的兜底：三种视图动作
+       * （平移缩放 / 折叠 / 拖动位置）不算编辑，界面真源在旁路里；但换台机器/旁路被删时，
+       * 项目 JSON 里这一份至少还能把视野还原回来。缺省档（0,0,1）**不写这个键**。
+       * `s` 的区间与渲染层缩放同一处口径（0.15–4），越界判红 ⇒ 不许出现"打开就缩到看不见"。 */
+      if (data.meta.view !== undefined) {
+        const v = data.meta.view;
+        if (!v || typeof v !== 'object' || Array.isArray(v)) {
+          err('meta.view 必须是对象 {x,y,s}');
+        } else {
+          ['x', 'y', 's'].forEach((k) => {
+            if (typeof v[k] !== 'number' || !Number.isFinite(v[k])) err('meta.view.' + k + ' 必须是有限数字');
+          });
+          if (typeof v.s === 'number' && Number.isFinite(v.s) && (v.s < 0.15 || v.s > 4)) {
+            err('meta.view.s 必须落在 0.15–4（与渲染层缩放同一区间，收到 ' + v.s + '）');
+          }
+        }
       }
     }
     /* ---- 工作区文件夹绑定（R4，2026-10-13；契约 docs/DATA-FORMAT.md §1.5）-------------------
@@ -744,6 +819,26 @@
         if (!img || typeof img !== 'object') { err('images[' + i + '] 不是对象', node.id); return; }
         if (typeof img.file !== 'string' || !img.file) err('images[' + i + '] 缺少 file', node.id);
         if (typeof img.caption !== 'string' || !img.caption.trim()) err('images[' + i + '] 缺少 caption（AI 理解图片的备注）', node.id);
+        /* ---- 图片自由位置（2026-11-05 · P1）-----------------------------------------
+         * `x` / `y` = 图片左上角在**详情框图片区**里的位置，**百分比 0–100**（不是 px）。
+         * 为什么必须是百分比：详情框宽度是自适应的（`renderer/app-detail-content.js` 的
+         * `fitFdWidth`，380–560），导图本身还能缩放；写 px 的话窗口一宽、图就漂到别处去。
+         * 为什么必须成对出现：位置是二维的，只给一个数没有"落在哪"可言 —— 与其猜一个缺省，
+         * 不如当场拒（本工程的一贯口径：越界就判红，不静默补值）。
+         * 为什么缺省 = 不写这两个键：老项目（以及没拖过的图）保持**流式列表**，一个像素都不挪。 */
+        const hasX = img.x !== undefined;
+        const hasY = img.y !== undefined;
+        if (hasX !== hasY) {
+          err('images[' + i + '] 的 x/y 必须成对出现（位置是二维的，只写一个没法落点）', node.id);
+        } else if (hasX) {
+          ['x', 'y'].forEach((k) => {
+            const v = img[k];
+            if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100) {
+              err('images[' + i + '].' + k + ' 必须是 0–100 的数字（相对图片区的百分比；收到 '
+                + JSON.stringify(v) + '）', node.id);
+            }
+          });
+        }
       });
     }
     if (node.files !== undefined) {
@@ -789,6 +884,259 @@
         }
         if (typeof o.at !== 'string' || !o.at.trim()) err('origin.at 必须是非空字符串（ISO 时间）', node.id);
         if (o.tool !== undefined && typeof o.tool !== 'string') err('origin.tool 必须是字符串', node.id);
+      }
+    }
+    /* ---- 节点形状（**可选字段**；`rect | diamond | round`，缺省 `rect` 且缺省不写键）-------
+     * 为什么**未知取值判红**（而"未知字段"只警告）：两者不是一回事 —— 未知字段可能是别的
+     * 工具写的历史键（判红会让昨天合法的项目今天不可写）；而 `shape` 是本契约**认识的键**，
+     * 只是值不认识，这与本文件 `detailMode` / `origin.kind` 同一档（那两处也判红）。
+     * 为什么必须先判：界面把不认识的形状**静默归成 `rect`**（`MM.shapeOf` 要保证渲染不抛）
+     * ⇒ 盘上一个 `shape:"star"` 只会"看不见地失效"，谁也不知道它没生效。
+     * 取值表在 `SHAPE_VALUES`（一处，与形状校验共用，别在这里抄字面量）。
+     */
+    if (node.shape !== undefined) {
+      if (typeof node.shape !== 'string' || SHAPE_VALUES.indexOf(node.shape) < 0) {
+        err('shape 只认 ' + SHAPE_VALUES.join(' / ') + '（缺省 rect 且缺省不写键；收到 '
+          + JSON.stringify(node.shape) + '）', node.id);
+      }
+    }
+    /* ---- 内嵌块（**可选字段**；`{kind, src|layers, w, h}`；`kind` 只认 `EMBED_KINDS` 那三档）--------
+     * 四样都判，各有各的坏法：
+     *   · `kind` 缺/不认识 ⇒ 块画不出来（渲染层只会显示"这一版还不支持"）；
+     *   · `src` 空（`svg` / `mermaid` 的正文）⇒ 块里是一片空白，而节点看起来"有个块"；
+     *   · `w`/`h` 必须是**正数** —— 它们直接进 CSS 尺寸与包围盒估算，0 或负数会让块退化成
+     *     一条线/倒挂，界面**不报错**、只是"看不见"（最典型的那种静默坏）。
+     * ⚠️ 契约比渲染层**严**一档（这里要求 `w`/`h` 必填，而 `renderer/embed-block.js` 的
+     *    `blockSizeOf` 缺省会拿 320×200 兜住）：`setNodeEmbed` 只在调用方给了 `w`/`h` 时才写
+     *    ⇒ 缺了就是"界面上能用、盘上不合法"。宁可写盘闸门当场拒，也不要存一份 `validate` 红的项目。
+     * ⚠️ `mermaid` 的 `src` 只判**非空**：图源语法对不对由渲染那一步判（那里失败会在块里显示原因），
+     *    这里不抄一份 mermaid 语法表（与库版本必然漂）。
+     */
+    if (node.embed !== undefined) {
+      const e = node.embed;
+      if (!e || typeof e !== 'object' || Array.isArray(e)) err('embed 必须是对象 {kind,src|layers,w,h}', node.id);
+      else {
+        if (typeof e.kind !== 'string' || EMBED_KINDS.indexOf(e.kind) < 0) {
+          err('embed.kind 只认 ' + EMBED_KINDS.join(' / ') + '（收到 '
+            + JSON.stringify(e.kind) + '）', node.id);
+        } else if (e.kind === 'svg') {
+          if (typeof e.src !== 'string' || !e.src.trim()) err('embed.src 必须是非空字符串（SVG 片段）', node.id);
+        } else if (e.kind === 'mermaid') {
+          if (typeof e.src !== 'string' || !e.src.trim()) err('embed.src 必须是非空字符串（Mermaid 图源）', node.id);
+        } else if (e.kind === 'chart') {
+          /* `chart`：只判**结构**（图型封闭表 + data 是非空对象数组 + 每项该有的数）。
+           * 几何、40 点上限、负饼值这些由渲染层 `renderer/chart.js` 判（失败在块里显示原因）
+           * —— 同一份规则不在这里抄第二遍。 */
+          if (typeof e.chart !== 'string' || EMBED_CHARTS.indexOf(e.chart) < 0) {
+            err('embed.chart 只认 ' + EMBED_CHARTS.join(' / ') + '（收到 ' + JSON.stringify(e.chart) + '）', node.id);
+          }
+          if (e.chart === 'radar') {
+            /* radar：axes（轴名）+ series（每组 values 与轴**等长**）。
+             * 这里只判"在不在、类型对不对、长度配不配"；上限（12 轴 / 4 组）与几何在
+             * `renderer/chart.js` 的 LIMITS 一处判（同一组数不抄第二遍）。 */
+            if (!Array.isArray(e.axes) || e.axes.length < 2) {
+              err('radar 需要 axes（至少 2 条轴名，字符串数组）', node.id);
+            } else {
+              e.axes.forEach((a, i) => {
+                if (typeof a !== 'string' || !a.trim()) err('radar.axes[' + i + '] 必须是非空字符串', node.id);
+              });
+              if (!Array.isArray(e.series) || !e.series.length) {
+                err('radar 需要 series（至少 1 组 {name?, values:[数…]}）', node.id);
+              } else {
+                e.series.forEach((s, i) => {
+                  if (!s || typeof s !== 'object' || Array.isArray(s)) { err('radar.series[' + i + '] 必须是对象', node.id); return; }
+                  if (!Array.isArray(s.values)) { err('radar.series[' + i + '].values 必须是数组', node.id); return; }
+                  if (s.values.length !== e.axes.length) {
+                    err('radar.series[' + i + '].values 有 ' + s.values.length + ' 个，轴有 ' + e.axes.length + ' 条（必须一一对应）', node.id);
+                  }
+                  s.values.forEach((v, j) => {
+                    if (typeof v !== 'number' || !Number.isFinite(v)) err('radar.series[' + i + '].values[' + j + '] 必须是有限数字', node.id);
+                  });
+                  if (s.name !== undefined && typeof s.name !== 'string') err('radar.series[' + i + '].name 必须是字符串', node.id);
+                });
+              }
+            }
+            if (e.data !== undefined) err('radar 不吃 data 数组（正文是 axes + series）', node.id);
+          } else if (e.chart === 'gauge') {
+            /* gauge：min / max / value 三个有限数，max > min */
+            if (typeof e.min !== 'number' || !Number.isFinite(e.min)) err('gauge 需要 min（有限数字）', node.id);
+            if (typeof e.max !== 'number' || !Number.isFinite(e.max)) err('gauge 需要 max（有限数字）', node.id);
+            if (typeof e.min === 'number' && typeof e.max === 'number' && !(e.max > e.min)) {
+              err('gauge 的 max 必须大于 min（收到 min=' + e.min + ', max=' + e.max + '）', node.id);
+            }
+            if (typeof e.value !== 'number' || !Number.isFinite(e.value)) err('gauge 需要 value（有限数字）', node.id);
+            if (e.label !== undefined && typeof e.label !== 'string') err('gauge.label 必须是字符串', node.id);
+            if (e.data !== undefined) err('gauge 不吃 data 数组（正文是 min/max/value）', node.id);
+          } else if (e.chart === 'sankey') {
+            /* sankey：nodes（id 唯一）+ links（source/target 必须在 nodes 里、value > 0）。
+             * 分层/环检测在渲染层（几何判据），这里只判结构能对上。 */
+            if (!Array.isArray(e.nodes) || !e.nodes.length) {
+              err('sankey 需要 nodes（至少 1 个 {id,label?}）', node.id);
+            } else {
+              const ids = Object.create(null);
+              e.nodes.forEach((n, i) => {
+                const id = (n && typeof n === 'object') ? n.id : n;
+                if (typeof id !== 'string' || !id.trim()) { err('sankey.nodes[' + i + '] 缺 id（非空字符串）', node.id); return; }
+                if (ids[id]) err('sankey.nodes 的 id 重复：' + JSON.stringify(id), node.id);
+                ids[id] = true;
+                if (n && typeof n === 'object' && n.label !== undefined && typeof n.label !== 'string') {
+                  err('sankey.nodes[' + i + '].label 必须是字符串', node.id);
+                }
+              });
+              if (!Array.isArray(e.links) || !e.links.length) {
+                err('sankey 需要 links（至少 1 条 {source,target,value}）', node.id);
+              } else {
+                e.links.forEach((l, i) => {
+                  if (!l || typeof l !== 'object' || Array.isArray(l)) { err('sankey.links[' + i + '] 必须是对象', node.id); return; }
+                  if (!ids[String(l.source)]) err('sankey.links[' + i + '].source 不在 nodes 里：' + JSON.stringify(l.source), node.id);
+                  if (!ids[String(l.target)]) err('sankey.links[' + i + '].target 不在 nodes 里：' + JSON.stringify(l.target), node.id);
+                  if (String(l.source) === String(l.target)) err('sankey.links[' + i + '] 是自环（source = target）', node.id);
+                  if (typeof l.value !== 'number' || !Number.isFinite(l.value) || l.value <= 0) {
+                    err('sankey.links[' + i + '].value 必须是正有限数', node.id);
+                  }
+                });
+              }
+            }
+            if (e.data !== undefined) err('sankey 不吃 data 数组（正文是 nodes + links）', node.id);
+          } else if (!Array.isArray(e.data) || e.data.length === 0) {
+            err('embed.data 必须是非空数组（每个元素一个数据点）', node.id);
+          } else {
+            e.data.forEach((d, i) => {
+              if (!d || typeof d !== 'object' || Array.isArray(d)) { err('embed.data[' + i + '] 必须是对象', node.id); return; }
+              if (e.chart === 'scatter') {
+                if (typeof d.x !== 'number' || !Number.isFinite(d.x)) err('embed.data[' + i + '].x 必须是有限数字（散点）', node.id);
+                if (typeof d.y !== 'number' || !Number.isFinite(d.y)) err('embed.data[' + i + '].y 必须是有限数字（散点）', node.id);
+              } else {
+                if (typeof d.value !== 'number' || !Number.isFinite(d.value)) err('embed.data[' + i + '].value 必须是有限数字', node.id);
+                if (d.label !== undefined && typeof d.label !== 'string') err('embed.data[' + i + '].label 必须是字符串', node.id);
+              }
+            });
+          }
+          if (e.title !== undefined && typeof e.title !== 'string') err('embed.title 必须是字符串（图表标题，可选）', node.id);
+        } else if (e.kind === 'sandbox') {
+          /* `sandbox`（2026-11-06，口径=安全评审 TM-4TXV3E 的 A 方案）：自包含 HTML，
+           * 渲进 `<iframe sandbox="allow-scripts">`（opaque origin ⇒ 拿不到 window.desktop / Node / file://）。
+           * 写盘前这里判三件：**是不是字符串 / 有没有超体积上限 / 有没有外部或本地引用**。
+           * 正则与 `renderer/embed-sandbox.js` 的 RULES 同一套（两边由单测逐例比对，不靠"看起来一样"）。 */
+          if (typeof e.html !== 'string' || !e.html.trim()) err('sandbox 块需要 html（非空字符串）', node.id);
+          else {
+            const bytes = Buffer.byteLength(e.html, 'utf8');
+            if (bytes > EMBED_SANDBOX_LIMIT) {
+              err('sandbox.html 有 ' + bytes + ' 字节，超过上限 ' + EMBED_SANDBOX_LIMIT + '（超了不写、不截断）', node.id);
+            }
+            const RULES = [
+              [/<script[^>]+\bsrc\s*=/i, '禁外部脚本（<script src=…>）'],
+              [/<iframe[\s>]/i, '禁嵌套 iframe'],
+              [/<(object|embed)[\s>]/i, '禁 <object>/<embed>'],
+              [/\bjavascript\s*:/i, '禁 javascript: 伪协议'],
+              [/\bfile\s*:\/\//i, '禁 file:// 本地文件引用'],
+              [/\b(https?):\/\//i, '禁外部 URL（沙箱块不许联网）']
+            ];
+            for (let i = 0; i < RULES.length; i++) {
+              if (RULES[i][0].test(e.html)) { err('sandbox.html ' + RULES[i][1], node.id); break; }
+            }
+          }
+          if (e.src !== undefined) err('sandbox 块的正文是 html，不收 src', node.id);
+        } else if (e.kind === 'ui') {
+          /* `ui`（2026-11-06）：**声明式交互组件**。安全面在这里只判"结构有没有"，
+           * 真正的渲染与状态机在 `renderer/embed-ui.js`（零 innerHTML、零脚本、零网络）。 */
+          if (typeof e.ui !== 'string' || EMBED_UI.indexOf(e.ui) < 0) {
+            err('embed.ui 只认 ' + EMBED_UI.join(' / ') + '（收到 ' + JSON.stringify(e.ui) + '）', node.id);
+          } else if (e.ui === 'slider') {
+            if (typeof e.min !== 'number' || !Number.isFinite(e.min)) err('ui:slider 需要 min（有限数字）', node.id);
+            if (typeof e.max !== 'number' || !Number.isFinite(e.max)) err('ui:slider 需要 max（有限数字）', node.id);
+            if (typeof e.min === 'number' && typeof e.max === 'number' && !(e.max > e.min)) {
+              err('ui:slider 的 max 必须大于 min（收到 min=' + e.min + ', max=' + e.max + '）', node.id);
+            }
+            if (e.value !== undefined && (typeof e.value !== 'number' || !Number.isFinite(e.value))) {
+              err('ui:slider 的 value 必须是有限数字', node.id);
+            }
+            if (e.step !== undefined && (typeof e.step !== 'number' || !(e.step > 0))) err('ui:slider 的 step 必须是正数', node.id);
+            if (e.items !== undefined) err('ui:slider 不吃 items（正文是 min/max/value/step）', node.id);
+          } else if (!Array.isArray(e.items) || !e.items.length) {
+            err('ui:' + e.ui + ' 需要 items（至少 1 项 {id,label}）', node.id);
+          } else {
+            const ids = Object.create(null);
+            e.items.forEach((it, i) => {
+              if (!it || typeof it !== 'object' || Array.isArray(it)) { err('embed.items[' + i + '] 必须是对象', node.id); return; }
+              if (typeof it.id !== 'string' || !it.id.trim()) { err('embed.items[' + i + '].id 必须是非空字符串', node.id); return; }
+              if (ids[it.id]) err('embed.items 的 id 重复：' + JSON.stringify(it.id), node.id);
+              ids[it.id] = true;
+              if (it.label !== undefined && typeof it.label !== 'string') err('embed.items[' + i + '].label 必须是字符串', node.id);
+              if (it.body !== undefined && typeof it.body !== 'string') err('embed.items[' + i + '].body 必须是字符串', node.id);
+              if (it.checked !== undefined && typeof it.checked !== 'boolean') err('embed.items[' + i + '].checked 必须是布尔', node.id);
+            });
+            if (e.value !== undefined && (typeof e.value !== 'string' || (e.value && !ids[e.value]))) {
+              err('embed.value 必须是 items 里某个 id（收到 ' + JSON.stringify(e.value) + '）', node.id);
+            }
+          }
+          if (e.title !== undefined && typeof e.title !== 'string') err('embed.title 必须是字符串（可选）', node.id);
+        } else if (e.kind === 'layered') {
+          /* `layered`：只判**结构**，不在这里抄渲染层的 12 层 / 40 条上限
+           * （上限的唯一源是 `renderer/embed-block.js` 的 `LAYERED_LIMITS`；
+           *  超限由渲染层"失败可见"，不在数据闸门再写一份会漂的规则）。 */
+          const ls = e.layers;
+          if (!Array.isArray(ls) || ls.length === 0) err('embed.layers 必须是非空数组（layered 至少要有一层）', node.id);
+          else {
+            ls.forEach((layer, i) => {
+              if (!layer || typeof layer !== 'object' || Array.isArray(layer)) {
+                err('embed.layers[' + i + '] 必须是对象 {title, items}', node.id);
+                return;
+              }
+              if (typeof layer.title !== 'string' || !layer.title.trim()) {
+                err('embed.layers[' + i + '].title 必须是非空字符串（层名）', node.id);
+              }
+              /* 【2026-11-06 · 层别名】`id` 可选：给这一层一个**稳定名字**（改 title 不换身份，
+               * 命令行/判据/将来的表格映射靠它指层）。缺省不写键 ⇒ 老数据逐字节不变。
+               * 形状与其它 id 同一档（小写字母/数字/连字符，见 `ID_RE`），不一致就判红。 */
+              if (layer.id !== undefined) {
+                if (typeof layer.id !== 'string' || !ID_RE.test(layer.id)) {
+                  err('embed.layers[' + i + '].id 必须是小写字母/数字/连字符的别名（如 l-device；收到 '
+                    + JSON.stringify(layer.id) + '；不想要别名就别写这个键）', node.id);
+                }
+              }
+              if (layer.items !== undefined) {
+                if (!Array.isArray(layer.items)) { err('embed.layers[' + i + '].items 必须是数组', node.id); return; }
+                layer.items.forEach((it, j) => {
+                  if (!it || typeof it !== 'object' || Array.isArray(it)) {
+                    err('embed.layers[' + i + '].items[' + j + '] 必须是对象 {label, kind?}', node.id);
+                    return;
+                  }
+                  if (typeof it.label !== 'string' || !it.label.trim()) {
+                    err('embed.layers[' + i + '].items[' + j + '].label 必须是非空字符串', node.id);
+                  }
+                  if (it.kind !== undefined && EMBED_ITEM_KINDS.indexOf(it.kind) < 0) {
+                    err('embed.layers[' + i + '].items[' + j + '].kind 只认 ' + EMBED_ITEM_KINDS.join(' / ')
+                      + '（收到 ' + JSON.stringify(it.kind) + '）', node.id);
+                  }
+                  /* 【2026-11-06 · 多文字槽】`slots` 可选：一个格子里除了 `label` 还能再写几行小字
+                   * （"设备框一框三行两列"里每格要放 名称/型号/端口 这种）。
+                   * 契约只判**形状**（数组、非空字符串、1–3 行）；版式与上限的**唯一源**在渲染层
+                   * （`renderer/embed-block.js` 的 `LAYERED_LIMITS.maxSlotsPerItem`，超了那里"失败可见"）。 */
+                  if (it.slots !== undefined) {
+                    if (!Array.isArray(it.slots)) {
+                      err('embed.layers[' + i + '].items[' + j + '].slots 必须是字符串数组（每行一句小字）', node.id);
+                    } else if (it.slots.length > 3) {
+                      err('embed.layers[' + i + '].items[' + j + '].slots 最多 3 行（收到 ' + it.slots.length + ' 行）', node.id);
+                    } else {
+                      it.slots.forEach((s, k) => {
+                        if (typeof s !== 'string' || !s.trim()) {
+                          err('embed.layers[' + i + '].items[' + j + '].slots[' + k + '] 必须是非空字符串', node.id);
+                        }
+                      });
+                    }
+                  }
+                });
+              }
+            });
+          }
+        }
+        ['w', 'h'].forEach((k) => {
+          const v = e[k];
+          if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) {
+            err('embed.' + k + ' 必须是正数（块的显示尺寸，逻辑画布像素；收到 ' + JSON.stringify(v) + '）', node.id);
+          }
+        });
       }
     }
   }
@@ -928,7 +1276,12 @@
     { name: 'qa', status: 'optional', desc: 'AI 问答记录（v2 节点级；数据格式第 2 节）' },
     { name: 'origin', status: 'optional', desc: '来源指纹（数据格式第 2 节）' },
     { name: 'items', status: 'optional', desc: '条目层 v3 真源（条目模型第 1 节）' },
-    { name: 'detailMode', status: 'optional', desc: '富文本节点标记（条目模型第 2 节）' }
+    { name: 'detailMode', status: 'optional', desc: '富文本节点标记（条目模型第 2 节）' },
+    /* ↓ 这两个是**本批补的**：界面早就支持、契约里一直没有 ⇒ `validate` 只能报"未知字段"，
+     *   而界面整树保存是手挑白名单 ⇒ 它们随时会被抹掉（真实数据里 `shape` 已经用上了）。
+     *   顺序照 DATA-FORMAT §2 的字段表：都接在尾部（"改动看起来就是加一行"）。 */
+    { name: 'shape', status: 'optional', desc: '节点形状 rect/diamond/round（缺省 rect 且缺省不写键；数据格式第 2 节）' },
+    { name: 'embed', status: 'optional', desc: '内嵌块 {kind,src|layers,w,h}（kind = svg / mermaid / layered；数据格式第 2 节）' }
   ]);
 
   /** 全字段名（按契约表序）—— 判据与测试从这里取，**不要手抄一份** */
@@ -1082,6 +1435,8 @@
     BINDING_STATUSES, BINDING_STATUS_DEFAULT, BINDING_IGNORE_DEFAULT,
     isBindingActive, migrateBindings,
     // 树偏移（themeOffsets / nodeOffsets）的取值表 + 形状校验 + 迁移（**唯一一处**）
-    OFFSET_KEYS, OFFSET_LIMIT, validateOffsetMap, migrateNodeOffsets
+    OFFSET_KEYS, OFFSET_LIMIT, validateOffsetMap, offsetTableOf, migrateNodeOffsets,
+    // 节点形状 / 内嵌块的取值表（契约侧那一份；`node.shape` 与 `node.embed` 的校验照它们判）
+    SHAPE_VALUES, EMBED_KINDS, EMBED_CHARTS, EMBED_ITEM_KINDS, EMBED_UI, EMBED_SANDBOX_LIMIT
   };
 });

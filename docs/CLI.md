@@ -27,16 +27,35 @@
 | `read` | read <项目> [--json] [--brief] [--skeleton] [--compact] [--subtree id] [--items <条目id,…>] [--images] |
 | `list` | list <项目> [--json] |
 | `get` | get <项目> <id> [--json] [--item <itemId>] [--detail] [--images] |
-| `search` | search <项目> <关键词|--tag 标签> [--json] [--topic-only] [--full] [--tag <t>] [--src <s>] [--verified] [--type text|rich|qa] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit <n>] [--max-bytes <n>] [--no-heat] [--mode <预设>] [--weights <路由=权重,…>] [--recall <路由>] [--explain] |
-| `search-all` | search-all <关键词|--tag 标签> [--scope 项目名,…] [--json] [--compact] [--topic-only] [--full] [--tag <t>] [--src <s>] [--verified] [--type text|rich|qa] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit <n>] [--max-bytes <n>] [--no-heat] [--mode <预设>] [--weights <路由=权重,…>] [--recall <路由>] [--explain] |
+| `search` | search [<项目>] <关键词|--tag 标签> [--expand-query] [--json] [--topic-only] [--full] [--tag <t>] [--src <s>] [--verified] [--type text|rich|qa] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit <n>] [--max-bytes <n>] [--no-heat] [--mode <预设>] [--weights <路由=权重,…>] [--recall <路由>] [--explain] [--explain-time] |
+| `search-all` | search-all <关键词|--tag 标签> [--scope 项目名,…] [--expand-query] [--vocab] [--json] [--compact] [--topic-only] [--full] [--tag <t>] [--src <s>] [--verified] [--type text|rich|qa] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit <n>] [--max-bytes <n>] [--no-heat] [--mode <预设>] [--weights <路由=权重,…>] [--recall <路由>] [--explain] [--explain-time] |
 | `stats` | stats <项目> [--json] |
-| `tags` | tags [<项目>…] [--json] [--vocab] |
+| `recent` | recent <项目> --since <ISO|Nd|Nh|Nm|Nw> [--now <ISO>] [--about <关键词>] [--axes text,meta,struct] [--limit n] [--json] [--explain-time] |
+| `alias` | alias list | alias add <别名> <指向词> | alias rm <别名> | alias suggest <词> [--json] |
+| `alias-list` | alias-list [--json] |
+| `edge-add` | edge-add <项目> --from <节点id> --to <节点id> [--kind support|refute|relate|custom] [--label 文本] [--dir forward|both|none] [--style dashed|dotted] [--id 边id] [--json] |
+| `edge-set` | edge-set <项目> (<边id> | --from <节点id> --to <节点id>) [--kind support|refute|relate|custom | --clear-kind] [--label 文本 | --clear-label] [--dir forward|both|none] [--style dashed|dotted | --clear-style] [--json] |
+| `edge-rm` | edge-rm <项目> (<边id> | --from <节点id> --to <节点id>) [--json] |
+| `edge-list` | edge-list <项目> [--node <节点id>] [--json] |
+| `shape-set` | shape-set <项目> <id> --shape rect|diamond|round [--json] |
+| `embed-set` | embed-set <项目> <id> --kind svg|mermaid|layered|chart|ui (--src <文本> | --src-file <文件> | --layers <JSON> | --layers-file <文件> | --chart bar|line|area|pie|scatter|radar|gauge|sankey --data <JSON> | --kind ui --data <JSON 对象> [--title <文本>]) [--w <数>] [--h <数>] [--collapsed true|false] [--clear] [--json] |
+| `tags` | tags [<项目>…] [--json] [--vocab] [--candidates] [--overbroad] [--min <n>] [--promote-plan (--only-vocab|--any)] [--governance] |
+| `tag-cross` | tag-cross [--top <n>] [--json] | tag-cross --hash [--json] |
+| `tag-page` | tag-page <标签> [--limit <n>] [--json] |
+| `pdf-info` | pdf-info <pdf 路径> [--split <层>] [--json] |
+| `link-why` | link-why [<项目>…] [--json] [--ask] |
 | `init` | init <项目> [--title 标题] [--dry-run] |
+| `tag-suggest` | tag-suggest <项目> <草稿词> [--node <节点id>] [--limit <n>] [--json] |
 | `backlinks` | backlinks <项目> <id> [--json] |
 | `related` | related <项目> <id> [--json] [--depth N] |
 | `source-chain` | source-chain <项目> <id> [--json] [--depth N] [--reverse] |
-| `ask` | ask <项目> [<节点id>] [--nodes a,b,c] [--question "..."] [--kind explain|ask] [--effort low|medium|high|xhigh] [--json] [--timeout 秒] [--dry-run] |
+| `book-seams` | book-seams [--list] [--json] ｜ book-seams --apply --pick <编号…> [--json] ｜ book-seams --undo --pick <编号…> [--json] |
+| `book-seams-undo` | (内部) 由 book-seams 的撤销分支调用：只接 --pick <编号…>，不单独暴露 |
+| `graph-stage` | graph-stage <项目> --file <json> [--batch <id>] [--json] ｜ graph-stage [<项目>] --list [--json] |
+| `graph-merge` | graph-merge <项目> --batch <id> [--pick id,id] ｜ graph-merge <项目> --revert <批次> [--dry-run] ｜ graph-merge <项目> --discard <批次> |
+| `ask` | ask <项目> [<节点id>] [--nodes a,b,c] [--question "..."] [--kind explain|ask] [--effort low|medium|high|xhigh] [--json] [--timeout 秒] [--dry-run] [--no-presearch] [--verify-first N] [--evidence] [--top-k N] [--user-data <应用数据目录>] [--provider <id>] [--model <id>] [--api-key-env <变量名>] [--base-url <url>] [--no-skill-rules] |
 | `theme-layout` | theme-layout <项目> [--left a,b] [--right c,d] [--clear] [--dry-run] |
+| `node-offset` | node-offset <项目> <id> (--x <n> [--y <n>] | --clear) [--json] |
 | `video-summary` | video-summary <目录|.m3u8> [--method auto|subtitle|ffmpeg|hybrid] [--level coarse|detailed] [--json] |
 | `add` | add <项目> <父id> --topic 标题 [--id id] [--detail html | --detail-md markdown] [--local-path 绝对路径] [--expanded true|false] [--force] [--dry-run] |
 | `add-root` | add-root <项目> --topic 标题 [--id id] [--detail html | --detail-md markdown] [--local-path 绝对路径] [--expanded true|false] [--force] [--dry-run] |
@@ -63,7 +82,7 @@
 | `merge-project` | merge-project <目标项目> <源项目> [<源项目…>] [--parent <id>] [--links keep|repoint] [--group-id <id>] [--dry-run] [--json] |
 | `export-md` | export-md <项目> <输出目录> [--format heading|list] [--with-detail] |
 | `bind-sync` | bind-sync <项目> [--bind --dir <目录> --mode flat|mirror --include <模式,…> --ignore <模式,…> --ext <扩展名,…> --debounce <毫秒> --id <绑定id>] [--binding <绑定id>] [--pause|--resume|--unbind|--list] [--watch-dirs] [--forget-snapshot] [--confirm-deletions] [--json] [--dry-run] |
-| `learn-path` | learn-path <项目…> [--out <新项目名>] [--order 项目,…] [--limit n] [--title 标题] [--force] [--json] [--dry-run] |
+| `learn-path` | learn-path <项目…> [--out <新项目名>] [--order 项目,…] [--shape book|affinity] [--propose-seams [--per-concept n] [--max-terms n] [--seams c01,i02]] [--limit n] [--title 标题] [--force] [--json] [--dry-run] |
 | `export-json` | export-json <项目> <输出.json> |
 | `export-html` | export-html <项目> <输出目录> |
 | `import-json` | import-json <aimap.json> [--name 项目名] [--json] |
@@ -79,7 +98,9 @@
 | `dsh-status` | dsh-status [--json] |
 | `dsh-prefill` | dsh-prefill "<文本>" | dsh-prefill --file <路径> [--json] |
 | `draft-map` | draft-map --file <树.json> [--source 说明] [--json] |
-| `point` | point <项目> <节点id> [--mode note|related] [--json] |
+| `locate` | locate <项目> <节点id> [--open] [--json] |
+| `point` | point <项目> <节点id> [--mode note|related] [--json]
+       point <项目> --mode highlight --ids <id1,id2,…> [--json] |
 | `link` | link <项目> <id> --to 目标项目 --id 目标id [--item 目标条目id] [--caption 说明] [--dry-run] |
 | `unlink` | unlink <项目> <id> --to 目标项目 --id 目标id [--dry-run] |
 | `links` | links <项目> [--json] |
@@ -96,7 +117,7 @@
 | `validate-all` | validate-all |
 | `ui-state` | ui-state [<项目>] [--json] |
 | `changes` | changes [<项目>] [--since <rev|版本号>] [--json] [--limit n] |
-| `timeline` | timeline [<项目>] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit n] [--json] |
+| `timeline` | timeline [<项目>] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit n] [--json] [--created] |
 | `visit` | visit <项目> <节点id> --channel <通道> [--json] |
 | `heat` | heat <项目> [--json] [--limit <n>] [--node <id>] [--derived <summary|keys>] |
 | `docs-gen` | docs-gen [--check] [--json] |
@@ -141,18 +162,18 @@ node cli/mm-cli.js get <项目> <id> [--json] [--item <itemId>] [--detail] [--im
 
 ### search
 
-搜索（**默认口径 = 搜条目**：节点 topic ∪ 条目正文；`--topic-only` 回退 v2 只搜标题）。**命中 = 关键词是命中面的「非连续子序列」**（大小写不敏感 —— 与界面命令面板**同一个谓词、同一份打分**，`src/palette-rank.js` 是唯一实现处）：`闸门` 命中 `闸 与 门` 之间隔了字的标题，`tp` 命中 `TCP`；纯 `--tag`（无关键词）不参与这套排序。**顺序 = 那份模糊打分升序，同分保持「深度优先 + 条目序」** ⇒ 本机没有热度日志（或加 `--no-heat`）时，同一查询的节点顺序与命令面板**逐条相同**。命中形状：`{id,topic,nodeId,nodeTopic,itemId,type,itemized,matchIn,snippet,src,verified,score}`（`id`/`topic` 是 v2 兼容别名；未条目化节点 itemId=null/type=null/itemized=false；`score` 仍是**子串出现次数**，模糊命中回落 1）。过滤：`--tag`（条目级标签 → item-tag / 节点级 → node-tag；未条目化节点照 v2 报 tag）、`--src`（src 子串，字符串或数组任一项）、`--verified`（只要已核条目）、`--type`（text|rich|qa）、`--since <ISO|相对时长>`（at >= 界；**给了它就不给未条目化的节点命中** —— 节点上本来没有写入时间（`TL` 的节点级时间走 `timeline` 命令）；相对时长 `7d`/`24h`/`90m`/`2w` **必须配 `--now <ISO>`**，否则**报错**：本命令不读墙钟 —— 读墙钟会让同一查询两跑结果不同）；`--full` 在默认口径之上再并上 v2 的额外面（图片 caption / 节点级标签 / 链接说明）。排序：模糊打分（上面那一条）先定基线，热度（人 / AI 两条，近 30 天窗口）作为**一个封顶向量**在其上重排 —— 只重排、不改变命中与否，占总分 ≤ 8%（取值与理由的唯一一处：src/heat.js 的 SEARCH_RANK）；本机没有该日志时**不参考热度**（≠ 热度为 0，`--json` 的 heat.reason 会说明）。`--no-heat`：**显式**跳过热度日志 —— 本次调用**完全不碰它（不读、不写、不排序）**：日志坏了 / 认不出通道 / 时间乱序时这是**先拿到结果**的出口（往坏日志里再追加一条只会搅得更坏 ⇒ 写入这一半也必须一起关）；⚠ 它不改变默认档：默认遇到坏日志仍然**响亮失败**（不许静默降级成"按 0 排"）。预算：`--limit`（缺省 200，上界 1000）/ `--max-bytes`（缺省 65536，16–4194304）；`--json` 顶层 `{project,keyword,hits,hitCount,truncated,mode,budget:{bytes,estTokens,limit,maxBytes},heat:{applied,reason,weights,windowDays,rankedNodes,hitNodes,log}}`，超限截断并给续取方式（budget.resume）。非法值（含 --verified/--type/--since 写错）**当场报错**，不静默退化成默认值或"0 命中"。混合检索（**W4**）：**不给 `--mode` / `--weights` 时这一层是关的 —— 输出与从前逐字节相同**；给了才启用，且只在**既有命中内部**重排（不增删命中、不改命中形状与 hitCount）。`--mode`：balanced(text=1,graph=0.5,expand=0.5,trust=0.2,time=0.2,semantic=0) / recent(text=1,graph=0.2,expand=0.2,trust=0.1,time=1,semantic=0) / conceptual(text=0.5,graph=1,expand=0.5,trust=0.2,time=0,semantic=0)（预设表与理由的唯一一处：src/palette-rank.js 的 MODES）。`--weights text=1,graph=.5,…` 自己定权重：它是**完整名单**，没提到的路由权重按 0（写在明面上，不做"在预设上偷偷覆盖"那套）；可选路由 text / graph / expand / trust / time / semantic—— 语义（`semantic`）那一档的**向量**那一半仍未落地 ⇒ **未安装**（权重收下但不产生名次，`--explain` 里逐路点名，不静默少一路）；"生成候选"那一半已由 `expand` 落地（见下，**它是词法不是向量**）。`--mode` 与 `--weights` **不能同给**（预设 vs 完整名单，两种口径不混）。融合是 **RRF**：总分 = Σ 权重/(k + 名次)，k = 60（只吃名次 ⇒ 不含量纲、不需要归一化；k 与理由只有 src/palette-rank.js 一处）。`--explain` 只**多给读数**、**不改排序**：文本档逐路 + 逐条列出"由哪几路贡献、各自什么排名"，`--json` 多一个顶层 `explain:{enabled,mode,k,weights,recall,routes,hits}`（`explain.hits` 与 `hits` 逐条同长同序；命中对象**不加任何键** —— 12 键契约不动）。扩召回（**W4b**）：`--recall <路由>` —— **不给它时输出与从前逐字节相同**（候选集、`hitCount`、`matchIn` 取值集合都不变，与 W4 那条"默认关"同一条纪律）。给了才**真的扩召回**：把"非字面命中"也接进结果 —— 候选来源逐路由表：`graph` = 头名在有界邻域里的近邻（门槛 = 那一行的 `bound`）；【W3-do】`expand` = **候选生成**（查询与**标题**的最长公共片段 ≥ 2 字，**不需要头名** ⇒ 零字面命中的查询也能接回候选；**它是词法片段，不是向量、没有模型**）⇒ `hitCount` 与 `hits` **会因此变多**，新命中的 `matchIn` = 该路声明的取值（graph(matchIn=near，上界 2 跳) / expand(matchIn=expand，最短公共片段 ≥ 2 字)）。能扩召回的只有路由表里标了 `recall` 的那几路（graph / expand）；它必须与 `--mode` / `--weights` **同给**（它改变的是**候选集**，而"这批候选怎么排"是融合那一层的事 —— 只给 --recall 就等于替你偷偷挑一个默认预设）；不认识的 route / 不能扩召回的路由 / 写两遍 ⇒ **当场报错**。硬过滤仍正交：`--tag` 与关键词照旧 AND，给了条目级过滤（--src/--verified/--type/--since）就只允许条目命中 ⇒ 扩召回不参与（它不许绕过过滤）。`--explain` 里逐路报"这次接回来几条 / 为什么是 0"（没点名的那几路也在，标 `asked:false`）。**命中形状仍是 12 键**：本件是**开** `matchIn` 的取值表（多一个 `near / expand`），**不是加键**。判据与读数：`tests/search-recall.test.js`（默认档逐字节不变 / 上界来自路由表 / 硬过滤不被绕过 / 黄金集扩量给读前读后 / 注入证明 / 一处实现的静态把守），语料 `tests/fixtures/hybrid-golden.json`。
+搜索（**不给项目 ⇒ 全库检索**：`search <关键词>` 跨项目命中，每条带 `project`；实现委托 `search-all`，输出顶层也带 scope/scanned）。**默认口径 = 搜条目**：节点 topic ∪ 条目正文；`--topic-only` 回退 v2 只搜标题）。**命中 = 关键词是命中面的「非连续子序列」**（大小写不敏感 —— 与界面命令面板**同一个谓词、同一份打分**，`src/palette-rank.js` 是唯一实现处）：`闸门` 命中 `闸 与 门` 之间隔了字的标题，`tp` 命中 `TCP`；纯 `--tag`（无关键词）不参与这套排序。**顺序 = 那份模糊打分升序，同分保持「深度优先 + 条目序」** ⇒ 本机没有热度日志（或加 `--no-heat`）时，同一查询的节点顺序与命令面板**逐条相同**。命中形状：`{id,topic,nodeId,nodeTopic,itemId,type,itemized,matchIn,snippet,src,verified,score}`（`id`/`topic` 是 v2 兼容别名；未条目化节点 itemId=null/type=null/itemized=false；`score` 仍是**子串出现次数**，模糊命中回落 1）。过滤：`--tag`（条目级标签 → item-tag / 节点级 → node-tag；未条目化节点照 v2 报 tag）、`--src`（src 子串，字符串或数组任一项）、`--verified`（只要已核条目）、`--type`（text|rich|qa）、`--since <ISO|相对时长>`（at >= 界；**给了它就不给未条目化的节点命中** —— 节点上本来没有写入时间（`TL` 的节点级时间走 `timeline` 命令）；相对时长 `7d`/`24h`/`90m`/`2w` **必须配 `--now <ISO>`**，否则**报错**：本命令不读墙钟 —— 读墙钟会让同一查询两跑结果不同）；`--full` 在默认口径之上再并上 v2 的额外面（图片 caption / 节点级标签 / 链接说明）。排序：模糊打分（上面那一条）先定基线，热度（人 / AI 两条，近 30 天窗口）作为**一个封顶向量**在其上重排 —— 只重排、不改变命中与否，占总分 ≤ 8%（取值与理由的唯一一处：src/heat.js 的 SEARCH_RANK）；本机没有该日志时**不参考热度**（≠ 热度为 0，`--json` 的 heat.reason 会说明）。`--no-heat`：**显式**跳过热度日志 —— 本次调用**完全不碰它（不读、不写、不排序）**：日志坏了 / 认不出通道 / 时间乱序时这是**先拿到结果**的出口（往坏日志里再追加一条只会搅得更坏 ⇒ 写入这一半也必须一起关）；⚠ 它不改变默认档：默认遇到坏日志仍然**响亮失败**（不许静默降级成"按 0 排"）。预算：`--limit`（缺省 200，上界 1000）/ `--max-bytes`（缺省 65536，16–4194304）；`--json` 顶层 `{project,keyword,hits,hitCount,truncated,mode,budget:{bytes,estTokens,limit,maxBytes},heat:{applied,reason,weights,windowDays,rankedNodes,hitNodes,log}}`，超限截断并给续取方式（budget.resume）。非法值（含 --verified/--type/--since 写错）**当场报错**，不静默退化成默认值或"0 命中"。混合检索（**W4**）：**不给 `--mode` / `--weights` 时这一层是关的 —— 输出与从前逐字节相同**；给了才启用，且只在**既有命中内部**重排（不增删命中、不改命中形状与 hitCount）。`--mode`：balanced(text=1,graph=0.5,expand=0.5,trust=0.2,time=0.2,semantic=0) / recent(text=1,graph=0.2,expand=0.2,trust=0.1,time=1,semantic=0) / conceptual(text=0.5,graph=1,expand=0.5,trust=0.2,time=0,semantic=0) / semantic(text=0.5,graph=0.2,expand=0.5,trust=0.1,time=0,semantic=1)（预设表与理由的唯一一处：src/palette-rank.js 的 MODES）。`--weights text=1,graph=.5,…` 自己定权重：它是**完整名单**，没提到的路由权重按 0（写在明面上，不做"在预设上偷偷覆盖"那套）；可选路由 text / graph / expand / trust / time / semantic—— 语义（`semantic`）已落地**词法向量**引擎（`src/vector-index.js`：char-bigram + BM25，**不是模型**；`--explain` 的 `engine` 如实报 `lexical`）；它既能生成候选（`--recall semantic`）也能给名次，候选门槛 = 路由表的 `topN`；`--mode semantic` **隐含**点名 `--recall semantic`（否则这一档结构上什么都不会发生，`--explain` 的 `recall.asked` 会如实写出来）。另一条"生成候选"路是 `expand`（词法片段，不是向量）。`--mode` 与 `--weights` **不能同给**（预设 vs 完整名单，两种口径不混）。融合是 **RRF**：总分 = Σ 权重/(k + 名次)，k = 60（只吃名次 ⇒ 不含量纲、不需要归一化；k 与理由只有 src/palette-rank.js 一处）。`--explain` 只**多给读数**、**不改排序**：文本档逐路 + 逐条列出"由哪几路贡献、各自什么排名"，`--json` 多一个顶层 `explain:{enabled,mode,k,weights,recall,routes,hits}`（`explain.hits` 与 `hits` 逐条同长同序；命中对象**不加任何键** —— 12 键契约不动）。扩召回（**W4b**）：`--recall <路由>` —— **不给它时输出与从前逐字节相同**（候选集、`hitCount`、`matchIn` 取值集合都不变，与 W4 那条"默认关"同一条纪律）。给了才**真的扩召回**：把"非字面命中"也接进结果 —— 候选来源逐路由表：`graph` = 头名在有界邻域里的近邻（门槛 = 那一行的 `bound`）；【W3-do】`expand` = **候选生成**（查询与**标题**的最长公共片段 ≥ 2 字，**不需要头名** ⇒ 零字面命中的查询也能接回候选；**它是词法片段，不是向量、没有模型**）⇒ `hitCount` 与 `hits` **会因此变多**，新命中的 `matchIn` = 该路声明的取值（graph(matchIn=near，上界 2 跳) / expand(matchIn=expand，最短公共片段 ≥ 2 字) / semantic(matchIn=semantic，取前 200 名)）。能扩召回的只有路由表里标了 `recall` 的那几路（graph / expand / semantic）；它必须与 `--mode` / `--weights` **同给**（它改变的是**候选集**，而"这批候选怎么排"是融合那一层的事 —— 只给 --recall 就等于替你偷偷挑一个默认预设）；不认识的 route / 不能扩召回的路由 / 写两遍 ⇒ **当场报错**。硬过滤仍正交：`--tag` 与关键词照旧 AND，给了条目级过滤（--src/--verified/--type/--since）就只允许条目命中 ⇒ 扩召回不参与（它不许绕过过滤）。`--explain` 里逐路报"这次接回来几条 / 为什么是 0"（没点名的那几路也在，标 `asked:false`）。**命中形状仍是 12 键**：本件是**开** `matchIn` 的取值表（多一个 `near / expand / semantic`），**不是加键**。判据与读数：`tests/search-recall.test.js`（默认档逐字节不变 / 上界来自路由表 / 硬过滤不被绕过 / 黄金集扩量给读前读后 / 注入证明 / 一处实现的静态把守），语料 `tests/fixtures/hybrid-golden.json`。
 
 ```
-node cli/mm-cli.js search <项目> <关键词|--tag 标签> [--json] [--topic-only] [--full] [--tag <t>] [--src <s>] [--verified] [--type text|rich|qa] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit <n>] [--max-bytes <n>] [--no-heat] [--mode <预设>] [--weights <路由=权重,…>] [--recall <路由>] [--explain]
+node cli/mm-cli.js search [<项目>] <关键词|--tag 标签> [--expand-query] [--json] [--topic-only] [--full] [--tag <t>] [--src <s>] [--verified] [--type text|rich|qa] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit <n>] [--max-bytes <n>] [--no-heat] [--mode <预设>] [--weights <路由=权重,…>] [--recall <路由>] [--explain] [--explain-time]
 ```
 
 ### search-all
 
-**跨项目检索**：一次调用扫**全库**（`projects/` 下全部项目，按**项目名升序**），每条命中带 `project` —— 这是卖点 1 那句"AI 不必每次上网搜"的技术前提（从前 `search` 必须点名**单个**项目）。`--scope 项目甲,项目乙` 把范围收回来（名单里的项目不存在 ⇒ **报错并逐个点名**；`--scope` 裸写/空名单 ⇒ 报错，不静默当"全库"）；其余选项与 `search` **同一个语义**（同一条 `searchItems` 实现）：`--tag` / `--full` / `--topic-only` / `--src` / `--verified` / `--type` / `--since` / `--limit` / `--max-bytes`；**命中口径与排序口径也逐字同一条**（命中 = 关键词是命中面的**非连续子序列**；项目内顺序 = 模糊打分升序、同分保持「深度优先 + 条目序」—— 打分与定序的唯一实现在 `src/palette-rank.js`，界面命令面板吃的是同一份）。顺序 = **项目名升序 × 项目内既有顺序**（项目内与 `search <该项目>` 逐条同序，含它自己的热度榜）；**不做跨项目重排**（**热度重排**的唯一实现是 `src/item-index.js` 的 `orderByHeat`；跨项目比分数会是第二份排序实现，且 nodeId 只在项目内唯一）。热度**逐项目各算各的榜**（人 / AI 两条，窗口 30 天，封顶见 `src/heat.js` 的 SEARCH_RANK）；`--no-heat` = `search` 的同名开关（本次完全不碰任何项目的热度日志）。两条**硬上限**（调用方改不了，越限 ⇒ **响亮报错 + 一条命中都不返回**，与"截断"是两件事）：命中总数 2000 条、扫描耗时 3000 ms（取值与报文都在 `src/item-index.js` 的 `scanGate`）。`--limit` / `--max-bytes` 是**调用方预算**：截断时如实写 `truncated` 并给续取方式。**不许静默少扫**：某个项目的**数据读不出来** ⇒ 跳过它，但在 `skipped` 里逐个点名（文本档一行 `⚠ 跳过项目「…」`，汇总行写"⚠ 另有 N 个项目没扫成"）；它的**热度日志坏了** ⇒ 整体失败并点名那个项目（与 `search` 同一条纪律，出路 `--no-heat`）。无命中时**明确报"0 条"**（不是空输出）。`--json` 顶层 `{keyword,tag,scoped,scope,scanned,skipped,hits,hitCount,truncated,mode,budget,heat:{applied,reason,weights,windowDays,rankedNodes,hitNodes,perProject}}`。混合检索（**W4**）：`--mode` / `--weights` / `--explain` = `search` 的同名开关（同一处解析与同一份路由表，`src/palette-rank.js`）；**不给 `--mode` / `--weights` 时这一层是关的**（输出与从前逐字节相同）。顺序仍是 **项目名升序 × 项目内顺序**：融合是**逐项目各算各的**（每路的名次都是项目内的）⇒ 每个项目的分片与 `search <该项目> --mode/--weights …` 逐条同序；**仍然不做跨项目重排**（跨项目比分数/名次会是第二份排序实现，且 nodeId 只在项目内唯一）。`--explain` 的 `routes[].ranked` 是**跨项目合计** + 逐项目分账（名次不能跨项目相加，所以分账也一并给），`explain.hits` 每条带 `project`。扩召回（**W4b**）：`--recall <路由>` = `search` 的同名开关（同一处解析；能扩召回的是 graph / expand，报 `matchIn` = near / expand）；**不给它时输出与从前逐字节相同**；给了也**逐项目各算各的**（候选来源与名次都是项目内的 ⇒ 每个项目的命中与 `search <该项目> --recall …` 逐条相同）。`--explain` 的 `recall.routes[].added` 同样是**跨项目合计 + 逐项目分账**；命中形状仍是 **12 键**（开的是 `matchIn` 取值表，不是加键）
+**跨项目检索**：一次调用扫**全库**（`projects/` 下全部项目，按**项目名升序**），每条命中带 `project` —— 这是卖点 1 那句"AI 不必每次上网搜"的技术前提（从前 `search` 必须点名**单个**项目）。`--scope 项目甲,项目乙` 把范围收回来（名单里的项目不存在 ⇒ **报错并逐个点名**；`--scope` 裸写/空名单 ⇒ 报错，不静默当"全库"）；其余选项与 `search` **同一个语义**（同一条 `searchItems` 实现）：`--tag` / `--full` / `--topic-only` / `--src` / `--verified` / `--type` / `--since` / `--limit` / `--max-bytes`；**命中口径与排序口径也逐字同一条**（命中 = 关键词是命中面的**非连续子序列**；项目内顺序 = 模糊打分升序、同分保持「深度优先 + 条目序」—— 打分与定序的唯一实现在 `src/palette-rank.js`，界面命令面板吃的是同一份）。顺序 = **项目名升序 × 项目内既有顺序**（项目内与 `search <该项目>` 逐条同序，含它自己的热度榜）；**不做跨项目重排**（**热度重排**的唯一实现是 `src/item-index.js` 的 `orderByHeat`；跨项目比分数会是第二份排序实现，且 nodeId 只在项目内唯一）。热度**逐项目各算各的榜**（人 / AI 两条，窗口 30 天，封顶见 `src/heat.js` 的 SEARCH_RANK）；`--no-heat` = `search` 的同名开关（本次完全不碰任何项目的热度日志）。两条**硬上限**（调用方改不了，越限 ⇒ **响亮报错 + 一条命中都不返回**，与"截断"是两件事）：命中总数 2000 条、扫描耗时 3000 ms（取值与报文都在 `src/item-index.js` 的 `scanGate`）。`--limit` / `--max-bytes` 是**调用方预算**：截断时如实写 `truncated` 并给续取方式。**不许静默少扫**：某个项目的**数据读不出来** ⇒ 跳过它，但在 `skipped` 里逐个点名（文本档一行 `⚠ 跳过项目「…」`，汇总行写"⚠ 另有 N 个项目没扫成"）；它的**热度日志坏了** ⇒ 整体失败并点名那个项目（与 `search` 同一条纪律，出路 `--no-heat`）。无命中时**明确报"0 条"**（不是空输出）。`--json` 顶层 `{keyword,tag,scoped,scope,scanned,skipped,hits,hitCount,truncated,mode,budget,heat:{applied,reason,weights,windowDays,rankedNodes,hitNodes,perProject}}`。混合检索（**W4**）：`--mode` / `--weights` / `--explain` = `search` 的同名开关（同一处解析与同一份路由表，`src/palette-rank.js`）；**不给 `--mode` / `--weights` 时这一层是关的**（输出与从前逐字节相同）。顺序仍是 **项目名升序 × 项目内顺序**：融合是**逐项目各算各的**（每路的名次都是项目内的）⇒ 每个项目的分片与 `search <该项目> --mode/--weights …` 逐条同序；**仍然不做跨项目重排**（跨项目比分数/名次会是第二份排序实现，且 nodeId 只在项目内唯一）。`--explain` 的 `routes[].ranked` 是**跨项目合计** + 逐项目分账（名次不能跨项目相加，所以分账也一并给），`explain.hits` 每条带 `project`。扩召回（**W4b**）：`--recall <路由>` = `search` 的同名开关（同一处解析；能扩召回的是 graph / expand / semantic，报 `matchIn` = near / expand / semantic）；**不给它时输出与从前逐字节相同**；给了也**逐项目各算各的**（候选来源与名次都是项目内的 ⇒ 每个项目的命中与 `search <该项目> --recall …` 逐条相同）。`--explain` 的 `recall.routes[].added` 同样是**跨项目合计 + 逐项目分账**；命中形状仍是 **12 键**（开的是 `matchIn` 取值表，不是加键）
 
 ```
-node cli/mm-cli.js search-all <关键词|--tag 标签> [--scope 项目名,…] [--json] [--compact] [--topic-only] [--full] [--tag <t>] [--src <s>] [--verified] [--type text|rich|qa] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit <n>] [--max-bytes <n>] [--no-heat] [--mode <预设>] [--weights <路由=权重,…>] [--recall <路由>] [--explain]
+node cli/mm-cli.js search-all <关键词|--tag 标签> [--scope 项目名,…] [--expand-query] [--vocab] [--json] [--compact] [--topic-only] [--full] [--tag <t>] [--src <s>] [--verified] [--type text|rich|qa] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit <n>] [--max-bytes <n>] [--no-heat] [--mode <预设>] [--weights <路由=权重,…>] [--recall <路由>] [--explain] [--explain-time]
 ```
 
 ### stats
@@ -163,12 +184,116 @@ node cli/mm-cli.js search-all <关键词|--tag 标签> [--scope 项目名,…] [
 node cli/mm-cli.js stats <项目> [--json]
 ```
 
-### tags
+### recent
 
-**标签清单**（只读）：有哪些标签、各多少个节点、分布在哪几个项目 —— 答的是 `stats` 答不了的那半（`stats` 只给标签总数，而 `search --tag` 要求你先知道标签名）。**不给项目名 = 全库**（按项目名升序扫）；点名项目 = 只扫这些（`tags 甲 乙`）。`--vocab` 追加**词表核对**三条判据：① 出现的标签是否都在 `docs/TAGS.md` §4 那个闭集里（`tags[].inVocab`）；② 落点是否达到 §2 第 6 条 / §8 判据① 的下限（≥5；§4 该行写明「门面特性」的 ≥3）；③ §4 里有、本次扫描面 0 落点的"词表空转"。⚠️ `--vocab` **必须点名项目**：那份词表的标题是「7 本书共用」，而"哪几个项目适用"在盘上没有机器可读的声明（`comnet` 有自己的标签，不受它约束）⇒ 全库只给清单、不给合规判断（不带项目名会响亮拒绝并给出路）。**不做标签之间的共现/孤岛/层级**（理由见 `cli/commands/project.js` 的 `tags` 函数头）。`--json` **两跑逐字节相同**：键序固定、无时间戳、排序一律码点序（不用 locale）。
+**时间窗 × 主题**一次答完（只读）：节点**最后一次被写**的时刻落在 `--since` 之后、**并且** `--about` 命中它 ⇒ 才列出来。时间轴 = `.changes.jsonl`（与 `timeline` 同源）；主题轴 = `searchItems`（与 `search` 同一实现），本命令只做交集、不另写匹配。相对写法（`14d`/`2w`）**必须配 `--now <ISO>`**（不读墙钟 ⇒ 两跑结果一致）。不给 `--about` ⇒ 等价于「这段时间改过的」（与 `timeline --since` 同口径，但输出形状一致便于脚本）。`--json` 给 `windowNodes` / `aboutNodes` / `hitCount` / `rows[]`，没有交集时也**明确说「时间窗内还有 N 个」**（不静默成空）。
 
 ```
-node cli/mm-cli.js tags [<项目>…] [--json] [--vocab]
+node cli/mm-cli.js recent <项目> --since <ISO|Nd|Nh|Nm|Nw> [--now <ISO>] [--about <关键词>] [--axes text,meta,struct] [--limit n] [--json] [--explain-time]
+```
+
+### alias
+
+**别名表维护闭环**：list 出表（词/指向/依据/使用次数=库内标题含该指向词的节点数）；add/rm 带校验（空值/重复/指向不存在/删内置 都拒并给原因；用户别名存 <userData>/aliases.json）；suggest <词> 按历史用法给候选（内置别名 / TAGS 词表 / 库内标题，不引模型）
+
+```
+node cli/mm-cli.js alias list | alias add <别名> <指向词> | alias rm <别名> | alias suggest <词> [--json]
+```
+
+### alias-list
+
+列出检索别名表（用户会怎么说 → 库里怎么写）：每条带 `aliases`、`term`、`why`、`ref`。只读。别名只**扩查询**（或语义），命中与排序逻辑不变；`AI_MINDMAP_NO_ALIASES=1` 可整表停用以做判别力自检。
+
+```
+node cli/mm-cli.js alias-list [--json]
+```
+
+### edge-add
+
+加一条**画布边**（`graph.edges`，形状 `{id?,from:{node},to:{node},dir,label?,style?,kind?}`）。`kind` = **边的语义类型**（`support` 支持 / `refute` 反驳 / `relate` 关联 / `custom` 自定义说明），**缺省不写键**（老数据逐字节不变）；`custom` 的说明文字放 `--label`。**幂等**：同一对节点同方向已有 ⇒ 报「已存在」且一个字节都不写（要给已有边补类型请用 `edge-set`，它会换 id）。自环 / 端点不存在 / `dir`·`kind` 非法 ⇒ **点名拒绝**。写盘走既有出口 ⇒ 会进 `.changes.jsonl`。
+
+```
+node cli/mm-cli.js edge-add <项目> --from <节点id> --to <节点id> [--kind support|refute|relate|custom] [--label 文本] [--dir forward|both|none] [--style dashed|dotted] [--id 边id] [--json]
+```
+
+### edge-set
+
+**改一条画布边**（语义类型 / 说明 / 方向 / 线型）：只动点名字段，没点名的保持原样。`--clear-kind` / `--clear-label` / `--clear-style` = **删键**（回到"没设过"，与 `--collapsed false` 同一口径）。非法 `kind`/`dir`/`style` 当场拒；**没有变化就不写盘**（不产生空变更账）。为什么必须有它：`edge-add` 对已存在的同向边是幂等拒绝 ⇒ 补类型只能先删再加，那会**换掉边 id**（界面选中/引用会断）。写盘走 `ctx.mutate` ⇒ 版本闸门 / 校验 / 原子写 / 变更账全复用。
+
+```
+node cli/mm-cli.js edge-set <项目> (<边id> | --from <节点id> --to <节点id>) [--kind support|refute|relate|custom | --clear-kind] [--label 文本 | --clear-label] [--dir forward|both|none] [--style dashed|dotted | --clear-style] [--json]
+```
+
+### edge-rm
+
+删一条**画布边**（按边 id 或 `from→to`）。删空之后 `graph.edges` **不留空数组**；整张图没有实义内容时连 `graph` 键一起按既有规则去掉。边不存在 ⇒ exit 1 并点名。会进 `.changes.jsonl`。
+
+```
+node cli/mm-cli.js edge-rm <项目> (<边id> | --from <节点id> --to <节点id>) [--json]
+```
+
+### edge-list
+
+列**画布边**（只读）：可按节点过滤（出边或入边）。答的是「脚本加了哪些线、有没有账」这件事的一半 —— 另一半看 `changes`。
+
+```
+node cli/mm-cli.js edge-list <项目> [--node <节点id>] [--json]
+```
+
+### shape-set
+
+设节点**形状**（`node.shape`），与界面右键「矩形（缺省）/ 菱形 / 圆角」同一份语义：取值只有 `rect` / `diamond` / `round`（**现取** `src/schema.js` 的 `SHAPE_VALUES`，与写盘闸门同一份）；`rect` = **删键**（缺省档，盘上与"从没设过形状"逐字节相同），不是写 `shape:"rect"`。不认识的取值**当场拒**（界面会把它静默归成 `rect` ⇒ 写进去等于"看不见地失效"）。**幂等**：盘上已是目标形状 ⇒ 报「未变化」且一个字节都不写（不产生空变更）。写盘走 `ctx.mutate` ⇒ 校验/原子写/并发闸门/`--dry-run`/变更账全复用既有机制
+
+```
+node cli/mm-cli.js shape-set <项目> <id> --shape rect|diamond|round [--json]
+```
+
+### embed-set
+
+设节点**内嵌块**（`node.embed`，界面右键「插入分层块… / 插入 Mermaid 块… / 插入图表块…」的 CLI 等价物）：`kind` 只认 `svg` / `mermaid` / `layered` / `chart` / `ui`（**现取** `src/schema.js` 的 `EMBED_KINDS`；`html` 故意不放行 —— 渲染层画不了它，写进盘上就是"界面永远渲染失败"的块）。正文按 kind 取：`svg`/`mermaid` 用 `--src`（多行文本建议 `--src-file <文件>`），`layered` 用 `--layers`（JSON 数组 `[{title,items:[{label,kind?}]}]`）或 `--layers-file`，`chart` 用 `--chart <类型>` + `--data`（点图 bar/line/area/pie 每项 `{label,value}`、scatter 每项 `{x,y}` 传**数组**；radar/gauge/sankey 传**对象**：`{axes,series}` / `{min,max,value}` / `{nodes,links}`），`ui` 用 `--data <JSON 对象>`（`{ui:buttons/checkbox/radio/slider/tabs, items:[{id,label,body,checked}], min,max,value}`；**声明式、不执行脚本、不落盘交互状态**）；三种都支持 `--title`。`--layers-file` 与 `--data` **不占用 `--json`** —— 那是全仓统一的**输出**开关：几十条命令都拿它开关 JSON 输出，且被 `--compact` 派生与幂等回放读取；同一面旗帜两种语义正是本工程禁止的"两处表达"；给错组合（layered 却给 src、chart 却给 src、svg 却给 layers、两种来源同时给）**逐条点名拒绝**。`--w`/`--h` 是块的显示尺寸（缺省沿用盘上那一个，盘上也没有才用渲染层那份缺省 320×200 —— 数字的唯一源在 `renderer/embed-block.js`，这里由测试逐字钉住）；`--collapsed true` = 收成一行摘要，`false` = **删键**（契约：`false` 与"没有这个键"必须逐字节相同）；`--clear` = 去掉块。**一个节点只有一个块**：再设一次就是**替换**，回显会点名被替换的 kind（不静默覆盖）。**幂等**：结果与盘上逐字节相同 ⇒ 一个字节都不写。SVG 的消毒、Mermaid/图表的数据校验与渲染失败**都在渲染层**（`renderer/embed-block.js` / `renderer/chart.js`），本命令只负责把合法数据写进去
+
+```
+node cli/mm-cli.js embed-set <项目> <id> --kind svg|mermaid|layered|chart|ui (--src <文本> | --src-file <文件> | --layers <JSON> | --layers-file <文件> | --chart bar|line|area|pie|scatter|radar|gauge|sankey --data <JSON> | --kind ui --data <JSON 对象> [--title <文本>]) [--w <数>] [--h <数>] [--collapsed true|false] [--clear] [--json]
+```
+
+### tags
+
+**标签清单**（只读）：有哪些标签、各多少个节点、分布在哪几个项目 —— 答的是 `stats` 答不了的那半（`stats` 只给标签总数，而 `search --tag` 要求你先知道标签名）。**不给项目名 = 全库**（按项目名升序扫）；点名项目 = 只扫这些（`tags 甲 乙`）。`--vocab` 追加**词表核对**三条判据：① 出现的标签是否都在 `docs/TAGS.md` §4 那个闭集里（`tags[].inVocab`）；② 落点是否达到 §2 第 6 条 / §8 判据① 的下限（≥5；§4 该行写明「门面特性」的 ≥3）；③ §4 里有、本次扫描面 0 落点的"词表空转"。⚠️ `--vocab` **必须点名项目**：那份词表的标题是「7 本书共用」，而"哪几个项目适用"在盘上没有机器可读的声明（`comnet` 有自己的标签，不受它约束）⇒ 全库只给清单、不给合规判断（不带项目名会响亮拒绝并给出路）。**不做标签之间的共现/孤岛/层级**（理由见 `cli/commands/project.js` 的 `tags` 函数头）。`--json` **两跑逐字节相同**：键序固定、无时间戳、排序一律码点序（不用 locale）。**`--overbroad`** = **过泛标签候选清单**（只读、**永不写盘、不改数据**）：判据只有两条、命中任一即入表 —— ① 用了 ≥ `--min`（缺省 40）个节点；② 占本库**带标签**节点 ≥ 15%。每条给：节点数 / 跨几个项目 / 占比 / 在不在词表 / **凭什么入表**（逐条写明是哪一条命中）。⚠️ 输出叫**候选**不叫判决：机械只说"用了多少、跨几个项目、占比、在不在词表"，"该拆还是该留"要人定（例如 `协议` 在 comnet 里可能本来就该这么大）。迁移那一步（重写节点标签）**不在本命令**，要另走"报告 → dry-run → 生效"。**`--promote-plan`** = 正文 `#词` **收编成标签的计划**（只出计划、**一个字节都不写**）：把候选折成「哪个节点会多出哪个标签」，给 `wouldTouchNodes` / `wouldAddTags` / 逐词清单（词 → 标签 → 节点）。**口径已拍板（2026-11-06）：只收词表内** —— 默认就是 `--only-vocab`：只有 `docs/TAGS.md` §4 里已有的词才自动成标签；不在词表里的**不建标签**，但在计划的 `notInVocab` 里给一句「这不在词表里（docs/TAGS.md §4）⇒ 不自动建标签」的提示（界面照这句显示）。`--any` 保留但降级为**诊断用**（实测 comnet 会多收 53 个词，前几名是 `#include` 415 次、`#define` 165 次这类代码预处理噪声）。两个 scope 同时给 ⇒ 报错（口径只能一条）。⚠️ **没有 `--apply`** —— 写的那一步等口径定了再单独做（那时本命令才登记进 `WRITE_COMMANDS` / `DRY_RUN_COMMANDS`）。
+
+```
+node cli/mm-cli.js tags [<项目>…] [--json] [--vocab] [--candidates] [--overbroad] [--min <n>] [--promote-plan (--only-vocab|--any)] [--governance]
+```
+
+### tag-cross
+
+**标签两条**（只读）：①默认 = 跨库统计表，每个标签给 项目数/节点数/最近一次使用（lastAt=变更日志里该标签节点的最后一次写入，与 tag-page 同一口径），按节点数降序取前 N（默认 10）；② = 正文里的 `#中文标签` 提议（**只报告不写盘**），每条带依据行号与上下文，并给"若写盘会改哪些节点"的 dry-run 计数。边界：`#` 后至少 2 个汉字才算，`#abc`/`#123`/`#—` 都不算，遇非汉字即截断。
+
+```
+node cli/mm-cli.js tag-cross [--top <n>] [--json] | tag-cross --hash [--json]
+```
+
+### tag-page
+
+**一个标签的自动汇总页**（只读；F-010 后半 = 老板定的**自动汇总**）：给定一个标签，把**带它的全部节点**排成一页 —— 每条给**四样**：项目名 / 节点标题 / 时间（变更日志里最后一笔）/ 来源（它在树里的路径 + 节点 id，能一眼看出这条笔记出处在哪）。**说明部分只从结构里长**：项目分布 / 时间跨度 / 最常出现的父主题 / 同现标签（同一个节点上还带着的），全部可复算；**不生成摘要、不猜"这个标签什么意思"**（那是语义，不在本件）。**派生视图**：不写盘、不改 `tags`、不新增节点、不产文件 —— 老板要的是"自动汇总"，不是"生成一份文档存起来"。**数与 `tags` 对得上**：主清单只认**节点级** `node.tags`（与 `src/query.js` 的 `computeTagCounts` 同一口径 ⇒ `tags` 报的节点数 == 这一页的 `total`）；条目级 `items[].tags` 的命中**单独一栏**（`itemHits`），不混进主清单。排序全序（时间降序 → 项目名 → 节点 id）⇒ 两跑逐字节相同。库里没有这个标签 ⇒ **明确的零结果** + 用同一套字面谓词给相近词（`tag-suggest` 的实现，不重写）。`--limit n` 只截**显示**（`truncated` 会说是截断）。**关键词 ≠ 标签**：给一个不是标签的词（如 `802.11`）⇒ 仍是**明确的零结果**，并**如实报这个词在节点标题里出现几次**（纯字面、不含语义）—— 回答的正是「我记得它成员很多」那种情况；同时提示：书名 / 领域名按 `docs/TAGS.md` §5 **禁用当标签**，此时正确的入口是 `search` 而不是标签页
+
+```
+node cli/mm-cli.js tag-page <标签> [--limit <n>] [--json]
+```
+
+### pdf-info
+
+**一份 PDF 的元数据摘要 + 逻辑切分**（只读；tmw4la2zp 的 pdf-split-metadata 那一半）。数字全部来自读 PDF 的那个子进程（`scripts/pdf-outline-helper.mjs` 的 `stats`/`toc`/`notes`，经 `src/doc-import.js` 的 `pdfParseViaHelper` —— **spawn 点仍然只有一处**），再用 `src/pdf-report.js` 做摘要与切分。给：页数 / 提纲来源（书签 or 文字层）/ 标题数 / 段落数 / 字数 / **提纲层级分布** / 目录页条目 / 可疑页 / 剔除的页眉页脚行。`--split <层>` 按提纲第 1–6 层做**逻辑**切分：每段给「标题 + 起页–止页 + 含几条提纲」。⚠️ **不产新 PDF**：物理切分要 PDF 写库（本工程没装），不在本件范围。⚠️ 切分**不能用目录页**：`toc` 只是目录页那十几条；真提纲在 `md` 里、页码按 `pages[i]` 逐行对齐。**只读**：不写盘、不改项目。
+
+```
+node cli/mm-cli.js pdf-info <pdf 路径> [--split <层>] [--json]
+```
+
+### link-why
+
+**量"链接有没有写为什么"并留基线**（只读；tmw4la2zp 的自省提示那半）。实测：1091 条跨项目链接 100% 带 `caption`、17 篇关联笔记 100% 带 `note`，且 `related` 已回显 caption⇒ **字段与读侧都不缺**，缺的是"写的时候没人提醒要说为什么"。所以最便宜的实验 = 加一句提示 + 两周后用**同一条命令**再量。给：覆盖率 / 缺理由条数 / 短到像标签（<8 字）条数 / **"为什么型"占比**（含 因为·所以·对照·依赖·否则·前提…）/ 长度区间；`--json` 另给逐项目与 `baseline`。⚠️ "为什么型"是**粗判据**：能说"像在解释"，说不了"解释得对不对" ⇒ 只报数、不判好坏。**`--ask`** 给**每一条连出边**一句反问「我当初为什么这么连「<目标>」？」（指向具体那一对节点，**不需要任何模型、不消耗一次调用**），并按 caption 判**答不答得上**：`ok`（有理由）/ `tooShort`（<8 字，像标签）/ `missing`（空缺）—— 口径与覆盖率同源。读数给：**问得出来**（多少节点 / 多少条边）与**答不上来**（多少条，含空缺与过短各几条）。它是把人和 AI **拉回现场**的工具，不是打分器：分数会让人去优化分数，一句反问才会让人想起当时的判断。只读。
+
+```
+node cli/mm-cli.js link-why [<项目>…] [--json] [--ask]
 ```
 
 ### init
@@ -177,6 +302,14 @@ node cli/mm-cli.js tags [<项目>…] [--json] [--vocab]
 
 ```
 node cli/mm-cli.js init <项目> [--title 标题] [--dry-run]
+```
+
+### tag-suggest
+
+**打标签时给历史建议**（只读；F-011 第一步：**纯字面命中，不引语义**）。候选池**只来自本库历史真的用过的标签**（扫全部项目现算）；`docs/TAGS.md` §4 的词只用来标 `inVocab`，**不往池子里加词**（"词表里有、库里没人用过"是"该不该新增"，不是"历史怎么叫"）。命中四档按优先级：`exact` > `prefix` > `substring` > `subsequence`（子序列**复用** `src/palette-rank.js` 的 `fuzzyMatch` —— 与命令面板/`search` 同一个谓词，不写第二套）。每条建议带**两样证据**：`nodes`（多少节点在用）与 `lastAt`（这些节点最后一次被改动的时间，取自变更日志 —— 如实说明：**不是**"标签是哪天加上的"，全库没有标签级时间戳）；另附 `projects` / `inProject`（本项目几个）/ `inVocab`（在不在受控词表）。`--node <id>` 会把**该节点已有的标签排除**并单列（`excludedAlreadyOnNode`），节点不存在则点名拒绝。`--limit` 1–50（缺省 8）。**零命中是明确的零结果**：如实报"库里没有相近的历史标签"，并给出扫了多少节点/多少标签、以及"词表里有 N 个从没被用过"这个参考读数，绝不拿词表凑数。与邻居分工：`tags` = 清单 / `tags --candidates` = 该不该收编 / `tag-suggest` = 怎么叫 / `alias-list` = 检索侧同义词（另一条轴，不在这里合并）。只读、零写盘、不进 `WRITE_COMMANDS`
+
+```
+node cli/mm-cli.js tag-suggest <项目> <草稿词> [--node <节点id>] [--limit <n>] [--json]
 ```
 
 ### backlinks
@@ -203,12 +336,44 @@ node cli/mm-cli.js related <项目> <id> [--json] [--depth N]
 node cli/mm-cli.js source-chain <项目> <id> [--json] [--depth N] [--reverse]
 ```
 
-### ask
+### book-seams
 
-向内嵌 DSH 提一个问题（走 `dsh headless` 一次性通道，stdout 即为答案）；**节点可选** —— 不给节点就是项目级提问，--nodes 可一次问多个节点（情境逐个列出）；**思考强度可调**（解释默认 low、问答默认 medium，经 `--patch` 覆盖 `agent-default-model`，取值由模型自己声明）；自动补齐情境；--dry-run 只打印提示词/思考强度 patch/命令行、**不调用模型**
+**7 本书的书间接缝**：不加参数打印**可勾选清单**（编号 / 从哪本→到哪本 / 理由（引章名）/ 源节点→目标节点 / 建议标签 / **现状**（未写 · 目标链已存在））；`--apply --pick 1,3` **只写勾中的那几对**（写 links，caption 存那句理由；**写前先备份**到 `.review/book-seams-backup/<项目>/<时间戳>.json`，什么都不写时不造备份）；`--undo --pick 1` 按 from 节点+目标匹配删回。没有 pick 一律不写；pick 里编号不存在 ⇒ 响亮拒绝；同一条链不重复写（重跑同一条 pick 盘上零变化）。**不提供 `--dry-run`**：`--list` 打印的那一条就是 `--apply` 会写下去的那一条（清单即预览），另造一份"计划"只会与写盘口径漂。`--json` 给机械可读的清单 / 写入结果（`wrote` / `skipped` / `backups` / `undo`）。
 
 ```
-node cli/mm-cli.js ask <项目> [<节点id>] [--nodes a,b,c] [--question "..."] [--kind explain|ask] [--effort low|medium|high|xhigh] [--json] [--timeout 秒] [--dry-run]
+node cli/mm-cli.js book-seams [--list] [--json] ｜ book-seams --apply --pick <编号…> [--json] ｜ book-seams --undo --pick <编号…> [--json]
+```
+
+### book-seams-undo
+
+占位，不单独暴露
+
+```
+node cli/mm-cli.js (内部) 由 book-seams 的撤销分支调用：只接 --pick <编号…>，不单独暴露
+```
+
+### graph-stage
+
+把 **AI 生成的图先放进暂存区**（`.staging/<项目>/<批次>.json`），**projects/ 一个字节都不动** —— 没 merge 之前导图里看不见任何 AI 节点。输入形状 `{nodes:[{id,topic,detail?}]}`（也可以直接给数组）；id 必填且同批唯一。下一步 `graph-merge`。
+
+```
+node cli/mm-cli.js graph-stage <项目> --file <json> [--batch <id>] [--json] ｜ graph-stage [<项目>] --list [--json]
+```
+
+### graph-merge
+
+**人点才并入**：`--pick a,b` 只并勾中的那几条（不给就并全部）；并入时把「并了哪些 id」记进 `<批次>.merged.json`，`--revert <批次>` 按那份清单逐个删 ⇒ **可撤销**（读不到清单就响亮拒绝，不猜）。写盘走 `ctx.mutate` ⇒ 校验/原子写/并发闸门/--dry-run/变更账全复用。
+
+```
+node cli/mm-cli.js graph-merge <项目> --batch <id> [--pick id,id] ｜ graph-merge <项目> --revert <批次> [--dry-run] ｜ graph-merge <项目> --discard <批次>
+```
+
+### ask
+
+向内嵌 DSH 提一个问题（走 `dsh headless` 一次性通道，stdout 即为答案）；**节点可选** —— 不给节点就是项目级提问，--nodes 可一次问多个节点（情境逐个列出）；**思考强度可调**（解释默认 low、问答默认 medium，经 `--patch` 覆盖 `agent-default-model`，取值由模型自己声明）；自动补齐情境；--dry-run 只打印提示词/通道 patch/命令行、**不调用模型**。**回答前自动检索**（默认开，--no-presearch 关）：按问题拆词在项目内检索前 5 条，**首次 N 次（--verify-first，默认 5）自动核验**（本地交叉验证：节点存在 + 标题/正文支撑关键词，不过的剔除不喂给模型）。**通道四样都能显式指定**（--user-data / --provider / --model / --api-key-env，不给就自动复用 web 平面那一套）；凭据只报「来源与是否存在」，值只注入子进程 env
+
+```
+node cli/mm-cli.js ask <项目> [<节点id>] [--nodes a,b,c] [--question "..."] [--kind explain|ask] [--effort low|medium|high|xhigh] [--json] [--timeout 秒] [--dry-run] [--no-presearch] [--verify-first N] [--evidence] [--top-k N] [--user-data <应用数据目录>] [--provider <id>] [--model <id>] [--api-key-env <变量名>] [--base-url <url>] [--no-skill-rules]
 ```
 
 ### theme-layout
@@ -217,6 +382,14 @@ node cli/mm-cli.js ask <项目> [<节点id>] [--nodes a,b,c] [--question "..."] 
 
 ```
 node cli/mm-cli.js theme-layout <项目> [--left a,b] [--right c,d] [--clear] [--dry-run]
+```
+
+### node-offset
+
+**移动节点位置**（`meta.themeOffsets` / `meta.nodeOffsets`，与界面拖动同一份数据、同一套口径）。键域**自动判定**：`root` 的直接子节点 ⇒ `meta.themeOffsets`，更深的节点 ⇒ `meta.nodeOffsets`（判据的唯一实现在 `src/schema.js` 的 `offsetTableOf()`）。`--x/--y` 给几维改几维，**没给的维度沿用盘上现值**（只右移就 `--x 120`）；`--clear` = 回到自动布局。三条与界面逐字相同的口径：① 坐标是**整数**（界面写回也是 `Math.round`）；② **零偏移 = 无偏移 ⇒ 删键**（不是写 `{x:0,y:0}`），表因此变空 ⇒ **连表键一起删**（`serializeTree` 同一口径 ⇒ 没动过的项目逐字节不变）；③ 分量绝对值 ≤ `OFFSET_LIMIT`（±20000，护栏：自动布局是千像素级，更大的值会把内容推到视口外找不回来）。`root` 没有偏移 ⇒ 点名拒绝。**幂等**：结果与盘上逐字节相同 ⇒ 一个字节都不写。⚠️ **负值要写 `--x=-40`**（以 `-` 开头的值会被解析器当成选项）。写盘走 `ctx.mutate` ⇒ 校验/原子写/并发闸门/`--dry-run`/变更账全复用既有机制
+
+```
+node cli/mm-cli.js node-offset <项目> <id> (--x <n> [--y <n>] | --clear) [--json]
 ```
 
 ### video-summary
@@ -432,7 +605,7 @@ node cli/mm-cli.js bind-sync <项目> [--bind --dir <目录> --mode flat|mirror 
 【LP】**学习链路**：把若干本已入库的书（或若干份有树 + 正文的资料/经验）排成**一条有序的链路**，落成一个**新项目**（`projects/<--out>/`）：步骤顺序 = `children` 顺序，每步的 `links[]` 指回原书节点，`detail` 里写着"为什么排在这"。**输入只读**（生成前后对输入项目逐字节对拍，任一字节不同即响亮失败）。**有序从哪来**（封闭四档，写在每步的 `why.kind` 里）：`chapter-order` 书内章序（权威）、`explicit-prereq` 人工标注的显式前置（权威：`links[].caption` 以「前置：」开头）、`term-affinity` 术语共现导航（**弱** —— 共现是对称的，只决定"下一步学谁"，**不宣布前置**）、`mechanical` 确定性兜底序（书序 → 书内序 → nodeId；**机械序，如实标注，不冒充推断**）。图只有两种边（书内骨架 + 显式前置）⇒ 共现/兜底**不可能造出环**；真成环时**响亮拒绝并逐条点名成环的边**（含声明处 `at`），**一条边都不静默丢**。`unresolvedEdges` 点名"指向非学习单元的显式前置"（未生效的前置绝不当没事）。`gaps` = **跳级读数**（这一步引用了路径外的知识点，按 outside-path / later / not-a-unit 三档计数）。**AI 预算**：单位 = **调用次数**（计数来自调用日志的**条数**，不是自报计数器），上界公式见 `src/learn-path.js` 的 `AI_BUDGET.maxCalls`；**本版是纯程序侧切片，maxCalls = 0、一次也不调模型**（AI 只留接口位）。`--order` 只影响**同分优先**（不覆盖章序与显式前置）；`--out` 缺省 `学习链路-<N>书`，已存在则拒绝（覆盖必须显式 `--force`）；`--limit` 只生成前 N 步（`truncated` 如实报）；`--json` 给全量报告（含 `sourceIntegrity` 与 `determinism.sha256` —— 同输入两次必须同一个值）。
 
 ```
-node cli/mm-cli.js learn-path <项目…> [--out <新项目名>] [--order 项目,…] [--limit n] [--title 标题] [--force] [--json] [--dry-run]
+node cli/mm-cli.js learn-path <项目…> [--out <新项目名>] [--order 项目,…] [--shape book|affinity] [--propose-seams [--per-concept n] [--max-terms n] [--seams c01,i02]] [--limit n] [--title 标题] [--force] [--json] [--dry-run]
 ```
 
 ### export-json
@@ -555,12 +728,21 @@ node cli/mm-cli.js dsh-prefill "<文本>" | dsh-prefill --file <路径> [--json]
 node cli/mm-cli.js draft-map --file <树.json> [--source 说明] [--json]
 ```
 
+### locate
+
+**检索的闭环**：打印该节点的父链路径（项目 › … › 自己）/ 是否叶子 / 一行摘要。`--open` 时通过**控制通道**让正在运行的界面定位到它（与 point --mode note 同一条协议，不另写一套）；界面没在跑 ⇒ **明确报错**（无回执 ≠ 成功）。零写盘
+
+```
+node cli/mm-cli.js locate <项目> <节点id> [--open] [--json]
+```
+
 ### point
 
 **指给你看**（`AP`）：让正在运行的界面做一件**只读视图动作** —— `--mode note`（默认）= 打开那篇笔记（选中 + 展开祖先链 + 详情框显示它）；`--mode related` = 打开它的关联视图（高亮本节点与关联节点、其余虚化、视口缩放到框住）。⚠️ 只作用于界面**当前打开的那个项目**：项目不符会被界面**拒绝并点名两个项目名**（本命令不切项目：切项目会丢界面上未保存的编辑）；**无回执即报错**（界面没在跑就非 0 退出）；**零写盘**（不读 projects/**、不调 mutate/write，界面侧调的是不写盘的两个渲染层函数）
 
 ```
 node cli/mm-cli.js point <项目> <节点id> [--mode note|related] [--json]
+       point <项目> --mode highlight --ids <id1,id2,…> [--json]
 ```
 
 ### link
@@ -696,7 +878,7 @@ node cli/mm-cli.js changes [<项目>] [--since <rev|版本号>] [--json] [--limi
 时间线（只读，`TL`／台账 `W2`）：**哪些笔记最近被改过**，按时间新→旧。不给项目名 ⇒ 全库（与 `changes` 同一形态）。时间来源 = 变更日志（`.changes.jsonl`，唯一写盘出口顺带产生）：窗口内出现过的节点给**精确**时间（`atSource:"changes"`）、没出现的只知"**早于**窗口起点"（`before-window`，给上界不给假时间）、本项目没有日志则 `unknown` —— 三档**都可分辨**，且 `summary` 逐档计数（"时间未知"绝不静默消失）。⚠ 节点上没有 `updatedAt` 这类字段（`src/schema.js` 的契约表 15 项里没有），`origin.at` 是**导入**时刻、不是改动时刻 ⇒ 只作 `importedAt` 信息列，不参与排序与判定。排序 = `at` 降序 → 项目名升序 → nodeId 升序（`(项目,nodeId)` 全库唯一 ⇒ **同时间戳也有唯一答案**）。`--since` 收绝对时间或相对时长（`m`/`h`/`d`/`w`）；**相对时长必须配 `--now <ISO>`**（不读墙钟：读墙钟会让两跑结果不同）。`--limit 0` = 不截断
 
 ```
-node cli/mm-cli.js timeline [<项目>] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit n] [--json]
+node cli/mm-cli.js timeline [<项目>] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit n] [--json] [--created]
 ```
 
 ### visit

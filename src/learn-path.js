@@ -761,6 +761,15 @@
   function topoOrder(graph, collected, opts) {
     const o = opts || {};
     const limit = (o.limit === undefined || o.limit === null) ? null : Number(o.limit);
+    /* **形状（shape）** —— 决定"同一步有多个就绪候选时挑谁"的那把尺子：
+     *   · `affinity`（缺省，历史口径）：先比"与上一步的术语共现加权"，再比书序/书内序。
+     *     缺点（2026-11-06 实测）：七本书的顶层单元都叫「全书概览与使用说明」这类**模板句**，
+     *     共现分把七本书的概览吸成一串，再一章一章地跨书打转 ⇒ 560 步被打散成 30 段
+     *     （见 `.review/20261105-编辑保存分离/` 之外的那次读数：7 本书 60/69/74/88/28/116/125）。
+     *   · `book`（F-005「一本书接一本」）：**先书序、再书内骨架**，共现只作为读数、不再参与挑选。
+     *     于是产物天然是"一段 = 一本书"，跨书只在**显式前置（T2）**那条通道上出现。
+     * 两种形状都**不动** precedence 边（书内骨架 + 显式前置）⇒ 不会因为换形状而造环/丢边。 */
+    const shape = (o.shape === 'book') ? 'book' : 'affinity';
     const units = collected.units || [];
     const unitByKey = collected.unitByKey || {};
     const termDf = collected.termDf || Object.create(null);
@@ -815,7 +824,12 @@
         if (i === 0) { bestIdx = 0; bestAff = aff; continue; }
         const cur = unitByKey[ready[bestIdx]];
         let better;
-        if (aff !== bestAff) better = aff > bestAff;
+        if (shape === 'book') {
+          /* 一本书接一本：**只在书序 / 书内骨架这两档上比**，共现（affinity）只留作读数。
+           * 这样"同一步的两个候选"永远先比书序 —— 上一本没走完，下一本不会被拽进来。 */
+          if (cand.bookRank !== cur.bookRank) better = cand.bookRank < cur.bookRank;
+          else better = cand.spineIndex < cur.spineIndex;
+        } else if (aff !== bestAff) better = aff > bestAff;
         else if (cand.bookRank !== cur.bookRank) better = cand.bookRank < cur.bookRank;
         else better = cand.spineIndex < cur.spineIndex;
         /* ↑ 这三档就是**全序**，不需要再加 nodeId 兜底：`(bookRank, spineIndex)` 唯一
@@ -1077,7 +1091,7 @@
     const graph = buildGraph(collected, { projects: projects });
     if (!graph.ok) return graph;
 
-    const topo = topoOrder(graph, collected, { limit: o.limit });
+    const topo = topoOrder(graph, collected, { limit: o.limit, shape: o.shape });
     if (!topo.ok) return topo;
 
     const gaps = computeGaps(collected, graph, topo.steps, { projects: projects, sampleLimit: 20 });
@@ -1117,10 +1131,235 @@
         cycles: []
       },
       steps: topo.steps,
+      shape: (o.shape === 'book') ? 'book' : 'affinity',
       truncated: !!topo.truncated,
       gaps: { count: gaps.count, byKind: gaps.byKind, samples: gaps.samples },
       ai: { calls: aiLog.length, maxCalls: maxCalls, unit: AI_BUDGET.unit, adapter: o.ai ? 'injected' : 'none', log: aiLog },
       determinism: { canonical: canonical }
+    };
+  }
+
+  /* ==========================================================================
+   * 9. 跨书接缝**提议**（`--propose-seams`，2026-11-06）
+   * ------------------------------------------------------------
+   * 口径（F-006 / PRD 阶段二）：**机器只提议，人来点**。本函数**零写盘**（纯逻辑），
+   * 产物是一张候选表；落盘永远由人把条目写成 `links[].caption = '前置：…'`（T2 通道）。
+   *
+   * 三类证据（方向性必须分清，混淆就是"编造顺序"）：
+   *   · `concept`（同概念）—— **无向**。两本书各有一个节点命中同一个概念词 ⇒ 只能说"相关"，
+   *     不能宣布谁在前。`from`/`to` 只是**显示顺序**（按项目名升序），不代表前置。
+   *   · `spec-to-impl`（规范→实现）—— **有向**。协议/标准族的节点 → 内核实现族的节点。
+   *   · `prereq`（前置）—— **有向且权威**，但**不由本函数发明**：只把**已存在**的
+   *     `links[].caption = '前置：…'` 读出来（跨书的那几条；书内的另有 `topoOrder` 用）。
+   *
+   * 书族判定（唯一一处）：`book-linux-*` = 实现族；`book-80211-*` / `book-wifi*` / `book-net-topdown`
+   * = 协议族；其余不参与 spec-to-impl（如实报 `family:''`）。
+   *
+   * @param {Array<{name:string,data:object}>} projects
+   * @param {{order?:string[], perConcept?:number, maxTotal?:number, familyOf?:Function}} [opts]
+   * @returns {{ok:boolean, mode:string, written:boolean, counts:object, seams:object, truncated:boolean}}
+   */
+  function familyOfProject(name) {
+    const n = String(name);
+    if (/^book-linux/.test(n)) return 'impl';
+    if (/^book-(80211|wifi|net-topdown)/.test(n)) return 'protocol';
+    return '';
+  }
+
+  function proposeSeams(projects, opts) {
+    const o = opts || {};
+    const perConcept = (o.perConcept === undefined || o.perConcept === null) ? 3 : Math.max(1, Number(o.perConcept));
+    const maxTotal = (o.maxTotal === undefined || o.maxTotal === null) ? 200 : Math.max(1, Number(o.maxTotal));
+    const famOf = typeof o.familyOf === 'function' ? o.familyOf : familyOfProject;
+
+    const collected = collectUnits(projects, { order: o.order });
+    if (!collected.ok) return collected;
+    const units = collected.units || [];
+    const unitByKey = collected.unitByKey || {};
+    const termDf = collected.termDf || Object.create(null);
+    const unitCount = collected.unitCount || units.length;
+
+    /* 每个 (概念, 书) 只留**一个**代表节点（PRD §2.3：同一本书同一概念取最深那个；
+     * 深度相同取书内更靠前 = spineIndex 更小）—— 否则一个概念能喷出几十条同义候选。 */
+    const byTerm = Object.create(null);
+    const META_TOPIC = /概览|大纲|总览|使用说明|阅读指南/;   // 只装"怎么读这本书"的元节点
+    /* 术语切分常把虚词粘在两头（实测 `中断与` / `与策略路由`）—— 提议阶段把它削掉再归并，
+     * 削完不足两个字符的就不要（`与` 本身不是概念）。**只在本函数内生效**，不改全局术语口径。 */
+    const FUNC_CH = '与和的及在对是为从把被让给就也都还又而且或则';
+    function trimFunc(t) {
+      const s = String(t);
+      const head = s.replace(new RegExp('^[' + FUNC_CH + ']+'), '').replace(new RegExp('[' + FUNC_CH + ']+$'), '');
+      return head;
+    }
+    units.forEach(function (u) {
+      if (META_TOPIC.test(String(u.topic || ''))) return;   // 元节点的正文是进度/边界，不是概念
+      (u.terms || []).forEach(function (raw) {
+        const t = trimFunc(raw);
+        if (t.length < 2) return;
+        const bag = byTerm[t] || (byTerm[t] = Object.create(null));
+        const cur = bag[u.project];
+        if (!cur || u.depth > cur.depth || (u.depth === cur.depth && u.spineIndex < cur.spineIndex)) {
+          bag[u.project] = u;
+        }
+      });
+    });
+
+    function refOf(u) { return { project: u.project, id: u.nodeId, topic: u.topic }; }
+
+    const concept = [];
+    const specToImpl = [];
+    let truncated = false;
+
+    /* 候选词的**排序与过滤**（词面提议最容易变成噪声的地方，逐条有理由）：
+     *   · 先按 IDF 权重降序（越"这本书才讲"的越可能是真概念），同权按名字升序 ⇒ 确定性；
+     *   · 去掉**命令行开关形状**的（`-nn`、`--json` 这类从正文命令里抽出来的），
+     *     纯 ASCII 且长度 < 3 的（`ok`/`ip` 之外的碎片），以及形状噪声（`isNoiseTerm`）；
+     *   · 只取**前 `maxTerms` 个词**考虑（缺省 40）：人要点的是十几条，不是五百条。 */
+    const maxTerms = (o.maxTerms === undefined || o.maxTerms === null) ? 40 : Math.max(1, Number(o.maxTerms));
+    const defOf = Object.create(null);
+    let crossBookPrereq = 0;
+    let insideBookPrereq = 0;
+    const docOf = Object.create(null);
+    (projects || []).forEach(function (p) { docOf[String(p.name)] = p.data || {}; });
+    const prereq = [];
+
+    const rankedTerms = Object.keys(byTerm)
+      .filter(function (t) {
+        const bag = byTerm[t];
+        const books = Object.keys(bag);
+        if (books.length < 2) return false;                        // 只在一本书里 ⇒ 不是跨书接缝
+        if (/^[-_./]/.test(t)) return false;                       // 命令行开关 / 路径碎片
+        /* 以虚词/连接词开头的短语（`与策略路由`、`的细节`）—— 术语抽取把前后文一起截进来了，
+         * 人一眼就知道不是概念 ⇒ 提议阶段直接不提（误命中处置，PRD §2.3）。 */
+        if (/^[与和的及在对是为从把被让给就也都还又而且或则]/.test(t)) return false;
+        /* 状态句/进度话（`本地 PDF 正文解析待做`、`本次入库边界`）与**长短语**（> 8 个中文字）
+         * 不是概念 —— 它们是正文里的句子被截断，人一看就知道该划掉。 */
+        if (/待做|待补|待定|待写|边界|TODO|todo/.test(t)) return false;
+        if (CJK_RE.test(t) && t.replace(/[^\u3400-\u4dbf\u4e00-\u9fff]/g, '').length > 8) return false;
+        if (/^[\x20-\x7e]+$/.test(t)) {
+          /* 纯 ASCII：带数字的一律当**标识符碎片**（`accept4`/`mpdu4`/`80211`），太短的是噪声（`ok`/`ip`）。 */
+          if (/\d/.test(t)) return false;
+          if (t.length < 4) return false;
+        }
+        if (isNoiseTerm(t)) return false;
+        const df = termDf[t] || books.length;
+        if (idfWeight(df, unitCount) <= 0) return false;           // 每本书都有 = 模板级噪声
+        return true;
+      })
+      .map(function (t) {
+        const booksOfTerm = Object.keys(byTerm[t]);
+        /* df 取"出现的单元数"，但**不能小于跨到的书数**（术语表按 df 截断过，截断后查不到时
+         * 以书数为下界 —— 否则会报出 df=1 却横跨 2 本书这种自相矛盾读数）。 */
+        const df = Math.max(termDf[t] || 0, booksOfTerm.length);
+        return { term: t, df: df, weight: idfWeight(df, unitCount), books: booksOfTerm.sort() };
+      })
+      .sort(function (x, y) {
+        /* 排序键（三段，全序 ⇒ 两跑逐字节相同）：
+         *   ① **中文术语优先** —— 这七本书的概念是中文写的（「中断」「路由」），
+         *      ASCII 命中里混着 `address`/`alg` 这类英文泛词，排后面才不至于把真概念挤掉；
+         *   ② IDF 权重降序（越"这本书才讲"越可能是真概念）；
+         *   ③ 词面升序（确定性兜底）。 */
+        const cx = CJK_RE.test(x.term) ? 0 : 1;
+        const cy = CJK_RE.test(y.term) ? 0 : 1;
+        if (cx !== cy) return cx - cy;
+        if (y.weight !== x.weight) return y.weight - x.weight;
+        return x.term < y.term ? -1 : (x.term > y.term ? 1 : 0);
+      })
+      .slice(0, maxTerms);
+
+    rankedTerms.forEach(function (row) {
+      if (truncated) return;                                       // 总上限到点 ⇒ 后面一个都不提
+      const { term, df, weight, books } = row;
+      const bag = byTerm[term];
+      let made = 0;
+      for (let i = 0; i < books.length && made < perConcept && !truncated; i++) {
+        for (let j = i + 1; j < books.length && made < perConcept; j++) {
+          const a = bag[books[i]];
+          const b = bag[books[j]];
+          concept.push({
+            kind: 'concept',
+            directed: false,
+            from: refOf(a),
+            to: refOf(b),
+            evidence: { type: 'shared-term', term: term, df: df, weight: weight, books: books.slice() },
+            reason: '两本书都讲「' + term + '」：' + books[i] + ' / ' + books[j]
+              + ' —— **只是相关**，不表示谁在前'
+          });
+          made++;
+          if (concept.length >= maxTotal) { truncated = true; break; }
+        }
+      }
+      /* spec-to-impl：同一概念在**协议族**与**实现族**各有一本 ⇒ 规范在前、实现在后（有向）。 */
+      if (!truncated) {
+        const proto = books.filter(function (b) { return famOf(b) === 'protocol'; });
+        const impl = books.filter(function (b) { return famOf(b) === 'impl'; });
+        let madeSpec = 0;
+        proto.forEach(function (pb) {
+          impl.forEach(function (ib) {
+            if (madeSpec >= perConcept) return;
+            specToImpl.push({
+              kind: 'spec-to-impl',
+              directed: true,
+              from: refOf(bag[pb]),
+              to: refOf(bag[ib]),
+              evidence: { type: 'shared-term+family', term: term, df: df, weight: weight,
+                fromFamily: 'protocol', toFamily: 'impl' },
+              reason: '「' + term + '」：' + pb + '（规范）→ ' + ib + '（实现）'
+            });
+            madeSpec++;
+          });
+        });
+      }
+    });
+
+    /* 前置：**只读**已有的跨书「前置：」声明（本函数不发明）。书内的由 topoOrder 消费。 */
+    units.forEach(function (u) {
+      const doc = docOf[u.project];
+      if (!doc || !doc.data) return;
+      const node = findNodeIn(doc.data, u.nodeId);
+      const links = node && Array.isArray(node.links) ? node.links : [];
+      links.forEach(function (link, li) {
+        if (!link || typeof link !== 'object') return;
+        if (!isPrereqCaption(link.caption)) return;
+        const targetKey = keyOf(link.project, link.id);
+        if (!unitByKey[targetKey]) return;              // 未解析的由 buildGraph 点名，这里不重复
+        if (String(link.project) === u.project) { insideBookPrereq++; return; }
+        crossBookPrereq++;
+        const t = unitByKey[targetKey];
+        prereq.push({
+          kind: 'prereq',
+          directed: true,
+          from: refOf(t),
+          to: refOf(u),
+          evidence: { type: 'existing-prereq', caption: String(link.caption || ''), at: u.project + '/' + u.nodeId + '#links[' + li + ']' },
+          reason: '人已声明：先学 ' + link.project + '/' + link.id + '，再学 ' + u.project + '/' + u.nodeId
+        });
+      });
+    });
+
+    return {
+      ok: true,
+      mode: 'propose-seams',
+      written: false,                                   // **本函数的契约**：一个字节都不写
+      books: (collected.books || []).map(function (b) {
+        return { project: b.project, title: b.title, family: famOf(b.project) || '', units: b.units };
+      }),
+      units: { total: units.length, books: (collected.books || []).length },
+      counts: {
+        concept: concept.length,
+        specToImpl: specToImpl.length,
+        prereq: prereq.length,
+        crossBookPrereq: crossBookPrereq,
+        insideBookPrereq: insideBookPrereq,
+        total: concept.length + specToImpl.length + prereq.length
+      },
+      seams: { concept: concept, specToImpl: specToImpl, prereq: prereq },
+      truncated: truncated,
+      /* 给每条候选一个**稳定 id**（c01/i01/p01…）：人点的时候说 id 就行，不用贴一长串节点路径。
+       * 顺序由生成顺序决定（全序 + 无随机）⇒ 同一份数据两跑的 id 相同。 */
+      idOf: function (kind, i) { return ({concept:'c','spec-to-impl':'i',prereq:'p'}[kind] || 'x') + String(i + 1).padStart(2, '0'); },
+      note: '只提议、不落盘。要把某条变成真接缝：把 from 节点写成 links[{project,id,caption:"前置：…"}] '
+        + '（T2 通道），然后重跑 learn-path —— 跨书边数会等于人点中的条数。'
     };
   }
 
@@ -1143,6 +1382,7 @@
     whyTokenOf: whyTokenOf, parseWhyToken: parseWhyToken,
     // 总入口
     planPath: planPath,
+    proposeSeams: proposeSeams, familyOfProject: familyOfProject,
     keyOf: keyOf
   };
 });

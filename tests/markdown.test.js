@@ -189,7 +189,11 @@ describe('markdown · 围栏代码块不被当结构解析（回归）', () => {
     expect(node.detail).toContain(' * 这一行以「空格+星号」开头');
     expect(node.detail).not.toContain('<li>');              // 「 * 」没被当列表
     expect(node.detail).not.toContain('<em>');              // 没被当强调
-    expect(node.detail).toContain('<pre><code>');
+    /* 断言"是一个 <pre><code> 块"，**不钉死"没有属性"**：详情排版批给围栏补了语言类
+     * （`<code class="language-c">`，见 `src/convert.js` 与 `tests/detail-rich.test.js`），
+     * 那条改动与本条要守的东西（整段代码一个块、逐字符保留、不被当结构）无关。 */
+    expect(node.detail).toContain('<pre><code');
+    expect(node.detail).toMatch(/<pre><code(?: class="language-c")?>/);
   });
 
   it('围栏内以「# 」（井号+空格）开头的行**不能**变成节点标题', () => {
@@ -247,10 +251,19 @@ describe('【W14】第一个标题之前的正文（前导正文）', () => {
     expect(r.preamble).toBe('');
   });
 
-  it('前导区里的图片/附件引用按**正文**处理（不挂进 images/files）—— 坏引用属 W19 的口径', () => {
+  /* 【F-025】这条**改过口径**（2026-10-31，PM 批准）：以前它断言 `preamble` **含** `'assets/a.png'`，
+   * 那正好把缺陷钉成了契约 —— 那条语法会被 `convert.markdownToHtml` 渲成
+   * `<img src="assets/a.png">` 落进父/文件节点的 `detail`，而**项目里没有这个文件**（源目录相对路径）
+   * ⇒ 裂图，`validate` 还照样绿。现在：前导区的资源引用**认定 → 交出（`preambleRefs`）→ 从正文里摘掉**，
+   * 由调用方复制成项目内文件（`import-dir` 这一跳已接，读数见 `.review/20261001-前导区引用/README.md`）。
+   * **不变的仍然是"不挂进节点"**：`markdownToTree` 只交出去，挂哪由调用方决定 ⇒ 子节点的
+   * `images/files` 照旧为空（这一条一个字没改）。 */
+  it('前导区里的图片/附件引用：认定并交出（`preambleRefs`）、**不再渲成裂图**；仍不挂进节点', () => {
     const r = markdownToTree('![图：x](assets/a.png)\n\n# 标题\n', 'root');
-    expect(r.preamble).toContain('assets/a.png');
-    expect(r.data.children[0].images || []).toEqual([]);
+    expect(r.preamble, '不再把资源语法留在正文里（留着就是一条指不到文件的 <img>）').not.toContain('<img');
+    expect(r.preamble, '整行只有那条引用 ⇒ 这段正文为空').toBe('');
+    expect(r.preambleRefs).toEqual([{ kind: 'image', file: 'assets/a.png', caption: 'x' }]);
+    expect(r.data.children[0].images || []).toEqual([]);     // 口径不变：本层不往节点上挂
     expect(r.data.children[0].files || []).toEqual([]);
   });
 });
@@ -291,4 +304,61 @@ describe('【W20】条目/节点 id 的唯一性（中文标题）', () => {
     expect(dupIds.length).toBe(200);
     expect(new Set(dupIds).size).toBe(1);            // 全塌成一个 ⇒ 断言确实在看"唯一性"这件事
   });
+});
+
+/* 【F-025】前导区（第一个标题之前）的图片/附件引用：**认定 → 交出 → 从正文里摘掉**
+ *
+ * 病灶（审计组实测 + 本目录 `repro.js` / `repro-dir.js`）：前导区的 `![图](cover.png)`
+ *   · 不进 `images/files`（W19 的口径只管"整行资源行"，而前导区在 `if (!cur)` 分支里）；
+ *   · 于是 `resolveImportRefs` 扫不到 ⇒ 不复制、不进报告（`total=0`）；
+ *   · 而 `preamble` 把它渲成 `<img src="cover.png">` 落进父/文件节点的 detail ⇒ **盘上没这个文件**
+ *     （裂图），`validate` 只看 `images[].file` ⇒ 照样 exit 0。
+ *
+ * 本层（`src/markdown.js`）能负责的：**认定**（同一处判据 `splitResourceRefs`）+ **交出**
+ * （`preambleRefs`）+ **从正文里摘掉**（不摘就永远剩一条裂图）。复制/改名/计数由接管方做
+ * （`import-dir` 已在 `src/doc-import.js` 接上；读数见 `.review/20261001-前导区引用/README.md`）。
+ * ⚠️ 不变的：`images/files` 依旧**不由本层**挂（挂哪由调用方决定）—— 子节点那两条断言一个字没改。 */
+describe('【F-025】前导区的资源引用：认定并交出（`preambleRefs`），正文里不再留裂图', () => {
+  it('图片 + 附件都交出来（kind/file/caption 齐、按出现顺序），正文里那两条语法**已被摘掉**、文字一个不丢', () => {
+    const md = [
+      '![图：封面](assets/cover.png)', '',
+      '[📎 前言附件 — attachments/pre.md](attachments/pre.md)', '',
+      '正文一段。', '',
+      '# 甲', '', '![图：正文里的](assets/in.png)', ''
+    ].join('\n');
+    const r = markdownToTree(md, 'root');
+    expect(r.preambleRefs, '前导区两条都要交出来，顺序 = 出现顺序').toEqual([
+      { kind: 'image', file: 'assets/cover.png', caption: '封面' },
+      { kind: 'file', file: 'attachments/pre.md', caption: '前言附件' }
+    ]);
+    // 摘掉：正文里不再留那条会渲成裂图的语法（这正是"打不开的坏引用"的来源）
+    expect(r.preamble).not.toContain('<img');
+    expect(r.preamble).not.toContain('assets/cover.png');
+    expect(r.preamble).not.toContain('attachments/pre.md');
+    // 但**文字**一个不丢（W14 的口径）
+    expect(r.preamble).toContain('正文一段');
+    // 口径不变：不挂进节点（只有标题之后那张整行图进 images）
+    expect(r.data.children[0].images).toEqual([{ file: 'assets/in.png', caption: '正文里的' }]);
+    expect(r.data.children[0].files || [], '前导区的附件不许挂进 files').toEqual([]);
+  });
+
+  it('没有前导引用时是空数组（默认档不多出任何一条；`preamble` 仍是空串）', () => {
+    const r = markdownToTree('# 只有标题\n正文\n', 'root');
+    expect(r.preambleRefs).toEqual([]);
+    expect(r.preamble).toBe('');
+  });
+
+  it('行内形态的前导引用也认（`前文 ![图](a.png) 后文`），且**不进 `preambleRefs` 以外的任何地方**', () => {
+    const r = markdownToTree('前文 ![图：夹着的](assets/mid.png) 后文。\n\n# 甲\n', 'root');
+    expect(r.preambleRefs).toEqual([{ kind: 'image', file: 'assets/mid.png', caption: '夹着的' }]);
+    expect(r.preamble, '那段正文照旧原样转 HTML（文字都在）').toContain('前文');
+    expect(r.preamble).toContain('后文');
+    expect(r.data.children[0].images || [], '口径不变：不挂进节点').toEqual([]);
+  });
+
+  /* ⚠️ 本组**没有**"自带判别力"用例：这三条断言判的是"交出来的清单对不对"，
+   * 而 `markdownToTree` 内部的 `splitResourceRefs` 是**闭包引用**，进程内打桩打不到
+   * （与 `tests/import-refs.test.js` 的 T8 记录的那条缝同一个原因）。
+   * 所以判别力用**真改文件**证明：`.review/20261001-前导区引用/mutate.js`
+   * （把"认定"那一步改成恒不认定 ⇒ 本组必红 ⇒ 原始 Buffer 还原 + 三记）。读数在该目录 README。 */
 });

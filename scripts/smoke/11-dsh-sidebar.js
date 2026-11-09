@@ -244,8 +244,11 @@ const assertions = [
       // 「真关」语义（v0.19）：`sidebarOnly` 那条（只隐藏页面的旧语义）**已删除**，换成
       //    `closeMapPage`（卸载导图页）/ `openMapPage`（重新加载）/ `bootProject`（重开后该开哪个
       //    项目，只回项目名 ⇒ 不是 url/token ✓）—— 三个都只回结构化结果，理由同上 ✓
-      const ok = r.keys.join(',') === 'beginDrag,bootProject,closeMapPage,endDrag,isDshOnly,onSelDrop,'
-        + 'openMapPage,prefill,selDragEnd,selDragStart,status,toggle'
+      // 【2026-11-07】➖/❌ 浮层化新增 `minimize` / `close` 两个导出：都走**显式通道名**
+      //    （`dsh-sidebar:minimize` / `dsh-sidebar:close`），只回 {ok, reason}，不含 url/token ✓
+      //    ⇒ 白名单显式加这一笔（这正是本判据的用途：API 面一变就必须有人在这里签字）。
+      const ok = r.keys.join(',') === 'beginDrag,bootProject,close,closeMapPage,endDrag,isDshOnly,'
+        + 'minimize,onSelDrop,openMapPage,prefill,selDragEnd,selDragStart,status,toggle'
         && !r.hasLoad && !r.hasToken;
       return { ok, text: 'desktop.dsh keys=' + r.keys.join(',') };
     }
@@ -263,7 +266,7 @@ const assertions = [
       })()`);
       const base = JSON.parse(st0);
       // ① 经 CLI 加探针节点（外壳侧；写沙箱副本）—— **显式指定 id**，删起来可精确回收
-      ctx.runCli(['add', base.project, 'overview', '--id', 'disk-sync-probe-9x7',
+      ctx.runCli(['add', base.project, 'root', '--id', 'disk-sync-probe-9x7',
         '--topic', '磁盘同步探针', '--detail-md', '外部编辑实时同步探针']);
       // ② 等渲染层感知（fs.watch 300ms 防抖 + 重读，轮询最长 8s）
       const got = await ctx.exec(`(function () {
@@ -311,7 +314,7 @@ const assertions = [
       const r = await ctx.exec(`(async () => {
         const app = window.MMApp;
         // 制造脏改动（内存加节点，不保存）
-        app.addNode('overview');
+        app.addNode(app.getState().jm.mind.root.id);   // 挂根：不再依赖"当前项目有 overview 节点"（夹具化后那个前提已烂）
         const dirtyBefore = app.isDirty();
         const nodesBefore = Object.keys(app.getState().jm.mind.nodes).length;
         // 直接调用磁盘变更处理器（模拟主进程通知）——脏状态下必须拒绝重读
@@ -361,7 +364,7 @@ const assertions = [
       const st = await ctx.exec(`(function () {
         var app = window.MMApp;
         var n0 = Object.keys(app.getState().jm.mind.nodes).length;
-        app.addNode('overview');
+        app.addNode(app.getState().jm.mind.root.id);   // 挂根：不再依赖"当前项目有 overview 节点"（夹具化后那个前提已烂）
         var n1 = Object.keys(app.getState().jm.mind.nodes).length;
         return { n0: n0, n1: n1, dirty: app.isDirty() };
       })()`);
@@ -498,7 +501,7 @@ const assertions = [
       const beforeText = fs.readFileSync(projFile, 'utf8');
 
       // ① 界面脏 + 外部改盘（构造"界面落后"）
-      await ctx.exec('(function () { window.MMApp.addNode("overview"); return window.MMApp.isDirty(); })()');
+      await ctx.exec('(function () { window.MMApp.addNode(window.MMApp.getState().jm.mind.root.id); return window.MMApp.isDirty(); })()');
       const sealed = await mm.closeDialogs(ctx);
       const disk = JSON.parse(beforeText);
       const tpl = (disk.data.children && disk.data.children[0]) || disk.data;
@@ -566,7 +569,7 @@ const assertions = [
       const seen0 = JSON.parse(ctx.runCli(['ui-state', 'comnet', '--json']));
 
       // ① 界面脏 + 外部改盘 ⇒ 界面所见**停在旧版**，盘上已经是新版（这就是"落后"）
-      await ctx.exec('(function () { window.MMApp.addNode("overview"); return window.MMApp.isDirty(); })()');
+      await ctx.exec('(function () { window.MMApp.addNode(window.MMApp.getState().jm.mind.root.id); return window.MMApp.isDirty(); })()');
       const sealed = await mm.closeDialogs(ctx);
       const disk = JSON.parse(beforeText);
       const tpl = (disk.data.children && disk.data.children[0]) || disk.data;
@@ -668,11 +671,39 @@ const assertions = [
   },
 
   {
-    name: '【UI 优化】`#err-toast` 让位给原生侧栏：右缘 ≤ 可用区宽（侧栏开 0 / 420 两档各量一次）',
+    name: '【UI 优化】`#err-toast` 让位给原生侧栏：不越过可用区 + `max-width` 的让位夹取真的生效（侧栏 = 产品实际占宽 / 产品上界 两档）',
     run: async (ctx) => {
+      /* ⚠️ 2026-10-31 修（**判据没放宽**：删掉一条**期望本来就错**的，补上一条**有判别力**的）。
+       *  ① **不许把 420 当期望值**。420 只是 `renderer/style.css:182` 的**兜底**值
+       *     （`body.dsh-sidebar-on { --dsh-sidebar-width: 420px }`），权威值由渲染层
+       *     `applyLayout()` 按 `status().actualWidth` 写（`renderer/app-core.js:448`）。
+       *     ⇒ 开档的值取**产品读数**（可见 actualWidth / 收起 width）；取不到 ⇒ **判红**。
+       *  ② **删掉的那条（PM 2026-10-31 实测判定：期望写错，不是产品缺陷）**：
+       *     上一版我写成"开档右缘必须比关档左移 ≥ 侧栏宽−1"。反推 `#err-toast` 的 CSS
+       *     （`style.css:1281-1283`）就否掉它了 —— 它是 `#main` 里的**绝对定位**元素，
+       *     `left: 12px` + 内容宽，**根本不贴右缘**；它的让位只由 `#main` 的
+       *     `margin-right: var(--dsh-sidebar-width)` 与 `max-width: min(上限, calc(100vw − 侧栏宽 − 24px))` 承载。
+       *     实测（vw=1424 / 侧栏 694）两档都是 `right=572 = 12 + 560`，而 560 是 `max-width`
+       *     的**上限**（730 > 560 ⇒ 夹取没绑定）⇒ **产品是对的**，那条期望从前提上不成立。
+       *  ③ **补上的那条（判别力所在）= 夹取档**：把侧栏拉到产品**上界** `MAX_WIDTH`（拖宽上界，
+       *     产品常量、不是断言编的数），让 `max-width` 的第二项 `calc(100vw − 侧栏宽 − 24px)`
+       *     **真的绑定** ⇒ 元素宽必须被夹小。CSS 没消费这个变量 ⇒ 宽不变 ⇒ **必红**。
+       *     绑不上（窗口太宽 / 上界太小）⇒ **不可判**：如实打印、**不判红也不冒充通过**。
+       *  ④ 还原**走产品路径**（`setGeometry({})` 让渲染层自己回写 class 与变量），不手摘 class +
+       *     `removeProperty`（那是 CHANGELOG 记的"上游清了却不摆回来"的污染形状），也不 `hide()`
+       *     （它会 `savePrefs()` 改用户偏好）。 */
+      /* 量之前把文案换成**超长**的一行：`max-width` 夹的是"元素能有多宽"，而元素实际宽 =
+       * min(内容宽, max-width) ⇒ 短文案量到的是**内容宽**，看不出夹取（这正是本轮踩到的坑）。
+       * 只为量几何：量完把 innerHTML 原样还原、并立刻藏回去（不闪、不抢命中）。 */
+      const PROBE_TEXT = '让位探针：这一行故意写得很长，用来把 #err-toast 的内容宽顶到 max-width 的上限，'
+        + '这样量到的宽度就是 max-width 的生效值（短文案只能量到内容宽，看不出有没有让位）。'
+        + '□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□□';
       const measure = `(function () {
         var b = document.getElementById('err-toast');
+        var t = document.getElementById('err-toast-text');
         if (!b) return { ok: false, why: '没有 #err-toast' };
+        var saved = t ? String(t.innerHTML) : '';
+        if (t) t.textContent = ${JSON.stringify(PROBE_TEXT)};
         b.hidden = false;
         b.style.visibility = 'hidden';           /* 只为量几何：不闪、不抢命中 */
         var r = b.getBoundingClientRect();
@@ -680,37 +711,90 @@ const assertions = [
         var side = parseFloat(raw) || 0;
         var vw = window.innerWidth;
         b.style.visibility = '';
+        b.hidden = true;
+        if (t) t.innerHTML = saved;
         return { ok: true, right: Math.round(r.right), left: Math.round(r.left), width: Math.round(r.width),
                  side: side, vw: vw, avail: vw - side };
       })()`;
-      const restore = `(function () {
-        var b = document.getElementById('err-toast');
-        if (b) { b.hidden = true; b.style.visibility = ''; }
-        document.body.classList.remove('dsh-sidebar-on');
-        document.body.style.removeProperty('--dsh-sidebar-width');
-        return 1;
-      })()`;
+      /** 只做"摆现场"的机械动作（值来自产品读数，不是常量）；断言仍然一个副作用都不自己写回数据 */
+      const setSide = (px) => ctx.exec('(function (px) { var b = document.body;'
+        + ' if (px > 0) { b.classList.add("dsh-sidebar-on");'
+        + '   b.style.setProperty("--dsh-sidebar-width", px + "px"); }'
+        + ' else { b.classList.remove("dsh-sidebar-on"); b.style.removeProperty("--dsh-sidebar-width"); }'
+        + ' return 1; })(' + Number(px || 0) + ')');
+      /* 开档的宽度 = **产品读数**，按两档取（**都不是常量**，也不自己造一个 420）：
+       *   · 侧栏可见 ⇒ `actualWidth`（原生 view 真实 bounds ⇒ 页面该让出的量）；
+       *   · 侧栏收起 ⇒ `width`（用户偏好；收起时 actualWidth 为 0/null，拿它会让开档等于关档 ⇒ 判不了）。
+       * 两个都取不到 ⇒ 判红（采不到真值 = 红），**不拿 style.css 的兜底 420 顶替**。 */
+      const st0 = sidebar.getStatus();
+      const wasVisible = st0.visible === true;
+      const openW = st0.actualWidth || st0.width;
+      if (!openW) {
+        return { ok: false, text: '拿不到侧栏宽度真值（status().actualWidth 与 width 都空）'
+          + '⇒ 开档的期望值没有依据，按红处理（**不**拿 style.css 的兜底 420 顶替）✗' };
+      }
+      let restNote = '';
+      /** 还原 = **产品路径**：`setGeometry({})` → relayout → notifyRenderer → 渲染层 applyLayout。
+       *  可见 ⇒ 重新写回真实占宽；收起 ⇒ 产品自己发 0 ⇒ class 摘掉、变量 0px。
+       *  ⚠️ 不手摘 class、不 `removeProperty`（那是"上游清了却不摆回来"的污染形状），也不调 `hide()`
+       *  （它会 `savePrefs()` ⇒ 改用户偏好，本断言不该动数据）。 */
+      const restoreProduct = async () => {
+        try { sidebar.setGeometry({}); }
+        catch (e) { restNote = '还原抛错：' + ((e && e.message) || e); return false; }
+        const s = sidebar.getStatus();
+        const want = wasVisible ? (s.actualWidth || 0) : 0;
+        const back = await waitTrue(ctx, '(function () { var b = document.body;'
+          + ' var on = b.classList.contains("dsh-sidebar-on");'
+          + ' var raw = (getComputedStyle(b).getPropertyValue("--dsh-sidebar-width") || "").trim();'
+          + ' return (on === ' + (want > 0) + ') && (raw === ' + JSON.stringify(want + 'px') + '); })()', 3000);
+        if (!back.ok) restNote = '还原未回写到 DOM（want=' + want + 'px，等了 ' + back.ms + 'ms）';
+        return back.ok;
+      };
+      /* 产品常量：侧栏拖宽上界（`main-dsh-sidebar.js` 的 `MAX_WIDTH`，已导出）。
+       * 用它当"夹取档"的侧栏宽 —— 那是产品**可达**的宽度，不是断言自己编的数。 */
+      const MAXW = sidebar.MAX_WIDTH;
+      let done = false;
       try {
-        // 档① 侧栏开：可用区 = innerWidth − 420
-        await ctx.exec('(function () { document.body.classList.add("dsh-sidebar-on");'
-          + ' document.body.style.setProperty("--dsh-sidebar-width", "420px"); return 1; })()');
+        await setSide(openW);                      // 档① 产品实际占宽
         const on = await ctx.exec(measure);
-        // 档② 侧栏关：可用区 = innerWidth
-        await ctx.exec('(function () { document.body.classList.remove("dsh-sidebar-on");'
-          + ' document.body.style.removeProperty("--dsh-sidebar-width"); return 1; })()');
-        const off = await ctx.exec(measure);
-        const okA = on && on.ok && on.side === 420 && on.right <= on.avail + 1 && on.width > 0;
-        const okB = off && off.ok && off.side === 0 && off.right <= off.avail + 1;
+        const okA = !!on && on.ok === true && on.side === openW && on.right <= on.avail + 1 && on.width > 0;
+        /* 档② **夹取档**（本条的判别力所在）：把侧栏拉到产品上界 MAXW，逼
+         * `max-width: min(上限, calc(100vw − 侧栏宽 − 24px))` 的第二项**真的绑定** ⇒ 元素宽必须被夹小；
+         * CSS 没消费这个变量 ⇒ 宽不变 ⇒ 红。绑不上 ⇒ **不可判**（如实打印，不判红也不冒充通过）。 */
+        const avail2 = (on && on.ok) ? (on.vw - MAXW - 24) : 0;
+        const binds = !!on && on.ok === true && on.width > 0 && avail2 < on.width;
+        let okB = true, off = null, skipped = '';
+        if (!binds) {
+          skipped = '档② 不可判：vw−MAX_WIDTH−24=' + avail2 + ' ≥ 档① 实测宽=' + (on && on.width)
+            + ' ⇒ 本窗口下 max-width 的 calc 绑不上 ⇒ 这一档**不判**（别读成通过）';
+        } else {
+          await setSide(MAXW);
+          off = await ctx.exec(measure);
+          okB = !!off && off.ok === true && off.side === MAXW
+            && off.width <= avail2 + 1 && off.width < on.width
+            && off.right <= (off.vw - MAXW) + 1;
+        }
+        const restored = await restoreProduct();
+        done = true;
         return {
-          ok: okA && okB,
-          text: '侧栏开（--dsh-sidebar-width=' + (on && on.side) + '）⇒ 错误条 right=' + (on && on.right)
-            + ' ≤ 可用区 ' + (on && on.avail) + ' ⇒ ' + okA
-            + ' ｜ 侧栏关（=' + (off && off.side) + '）⇒ right=' + (off && off.right)
-            + ' ≤ 可用区 ' + (off && off.avail) + ' ⇒ ' + okB
-            + '（视口宽 ' + (on && on.vw) + '；量的时候临时把 visibility 藏起来，不闪）'
+          ok: okA && okB && restored,
+          text: '档① 产品读数 openW=' + openW + (wasVisible ? '（actualWidth）' : '（width·侧栏收起）')
+            + ' ⇒ 错误条 right=' + (on && on.right) + ' ≤ 可用区 ' + (on && on.avail) + ' ⇒ ' + okA
+            + ' · 宽=' + (on && on.width) + '（长文案顶到 max-width 上限，量的是上限不是内容宽）'
+            + ' ｜ ' + (binds
+              ? ('档② 夹取（侧栏拉到产品上界 ' + MAXW + ' ⇒ max-width 生效值应 ≤ ' + avail2 + '）⇒ 宽 '
+                + (off && off.width) + ' 应 < ' + (on && on.width) + ' ⇒ ' + okB
+                + ' · right=' + (off && off.right) + ' 应 ≤ ' + (off && (off.vw - MAXW)))
+              : skipped)
+            + ' ｜ 还原（产品路径）=' + restored + (restNote ? '（' + restNote + '）' : '')
+            + '（视口宽 ' + (on && on.vw) + '；量之前临时换成长文案、量完还原，不闪）'
         };
       } finally {
-        await ctx.exec(restore);
+        if (!done) {
+          /* 例外路径也必须把现场摆回（照 R1d：不静默 —— 这条日志说清"还原是补救跑的"） */
+          const r2 = await restoreProduct();
+          console.log('[smoke] 域 11：#err-toast 例外收尾 ⇒ 已按产品路径尝试还原（' + r2 + '）' + (restNote ? ' ' + restNote : ''));
+        }
       }
     }
   }

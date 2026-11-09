@@ -96,7 +96,7 @@ const TOOLS = [
       + ' —— 预设表与理由的唯一一处是 src/palette-rank.js 的 MODES'),
     weights: s('可选：自己定权重（对应 CLI 的 --weights），形如 `text=1,graph=.5`；它是**完整名单**，'
       + '没提到的路由权重按 0；可选路由 ' + paletteSpec.ROUTE_IDS.join(' / ')
-      + '（semantic = W3 未落地 ⇒ 未安装，权重收下但不产生名次）。与 mode **不能同给**'),
+      + '（semantic = 词法向量引擎，不是模型；`--explain` 的 engine 报 lexical）。与 mode **不能同给**'),
     explain: b('可选：只要"每路贡献"的读数（对应 CLI 的 --explain）—— **只多给读数、不改排序**：'
       + '结果里多一个顶层 explain:{enabled,mode,k,weights,recall,routes,hits}，逐路给权重与有名次条数'
       + '（含"这一路为什么没出力"），`recall` 那一栏逐路报"扩召回接回来几条 / 为什么是 0"，'
@@ -215,6 +215,122 @@ const TOOLS = [
     nodes: s('可选：只清理本项目里这些节点（逗号分隔）'),
     dry_run: b('只报告将要做的清理，不写盘')
   }, ['project']),
+  T('edge_add', '在两个节点之间加一条画布连线（幂等：同向重复不会新建）。`kind` = 边的语义类型（support 支持 / refute 反驳 / relate 关联 / custom 自定义说明，缺省不写），`custom` 的说明文字放 label；自环 / 端点不存在 / 非法 dir·kind 一律点名拒绝；本命令等价于界面里拖出来的边，会进变更账', {
+    project: s('项目名或 JSON 文件路径'),
+    from: s('起点节点 id'),
+    to: s('终点节点 id'),
+    dir: s('可选：forward（缺省）| both | none'),
+    kind: s('可选：边的语义类型 support | refute | relate | custom（缺省 = 没有语义类型）'),
+    label: s('可选：边上的文字（kind:custom 的自定义说明就写这里）'),
+    style: s('可选：dashed | dotted'),
+    edge_id: s('可选：指定边 id（缺省自动生成）'),
+    dry_run: b('只报告将要加的边，不写盘')
+  }, ['project', 'from', 'to']),
+  T('edge_set', '改一条画布连线的**语义类型 / 说明 / 方向 / 线型**（按 edge_id，或 from+to 定位）。只动点名的字段；kind 传空串或 clear_kind = 删键（回到没有语义类型）；同一值重设 ⇒ 一个字节都不写（幂等）；非法 kind 当场拒', {
+    project: s('项目名或 JSON 文件路径'),
+    edge_id: s('可选：边 id'),
+    from: s('可选：起点节点 id（与 to 一起用时可代替 edge_id）'),
+    to: s('可选：终点节点 id'),
+    kind: s('可选：support | refute | relate | custom'),
+    clear_kind: b('删掉语义类型（回到"没有含义"）'),
+    label: s('可选：说明文字'),
+    clear_label: b('删掉说明文字'),
+    dir: s('可选：forward | both | none'),
+    style: s('可选：dashed | dotted'),
+    clear_style: b('删掉线型（回到实线）'),
+    dry_run: b('只报告将要改的边，不写盘')
+  }, ['project']),
+  T('edge_rm', '删一条画布连线（按 edge_id，或按 from+to）', {
+    project: s('项目名或 JSON 文件路径'),
+    edge_id: s('可选：边 id'),
+    from: s('可选：起点节点 id（与 to 一起给）'),
+    to: s('可选：终点节点 id'),
+    dry_run: b('只报告将要删的边，不写盘')
+  }, ['project']),
+  T('edge_list', '列出本项目所有画布连线（可只看某个节点相关的边）', {
+    project: s('项目名或 JSON 文件路径'),
+    node: s('可选：只看与这个节点相关的边')
+  }, ['project']),
+  /* ---- 块的两条写入口（`shape-set` / `embed-set`）----
+   * 界面右键菜单能造的块（形状 / 分层块 / Mermaid 块），AI 也必须能造 —— 否则「同一份数据能力
+   * 对人开放、对 AI 关闭」。两条工具都**只转发 CLI**（判定、取值表、写盘闸门全在 CLI 侧）。 */
+  T('set_shape', '设节点的**形状**（`node.shape`）：与界面右键「矩形（缺省）/ 菱形 / 圆角」同一份语义'
+    + '（纯转发 CLI `shape-set`）。取值只有 rect / diamond / round（取自 `src/schema.js`，与写盘闸门同一份）；'
+    + '**rect = 删键**（缺省档，盘上与"从没设过形状"逐字节相同），不是写 `shape:"rect"`。'
+    + '不认识的取值会被 CLI 当场拒（界面会把它静默归成 rect ⇒ 写进去等于"看不见地失效"）。'
+    + '**幂等**：盘上已是目标形状 ⇒ 报「未变化」且一个字节都不写', {
+    project: s('项目名（写命令只认目录名，不接受 JSON 文件路径）'),
+    id: s('节点 id'),
+    shape: s('rect | diamond | round（取 rect 即清除形状）')
+  }, ['project', 'id', 'shape']),
+  T('set_embed', '设节点的**内嵌块**（`node.embed`）：界面右键「插入分层块… / 插入 Mermaid 块…」的 CLI 等价物'
+    + '（纯转发 CLI `embed-set`）。kind 只有 svg / mermaid / layered（`html` 故意不放行 —— 渲染层画不了它，'
+    + '写进盘上就是"界面永远渲染失败"的块）。正文按 kind 取：svg/mermaid 用 src（多行文本建议 src_file），'
+    + 'layered 用 layers（JSON 数组 `[{title,items:[{label,kind?}]}]`）或 layers_file；给错组合会被逐条点名拒绝。'
+    + 'w/h 是块的显示尺寸（不给 ⇒ 沿用盘上那一个，盘上也没有才用渲染层那份缺省 320×200）；'
+    + 'collapsed=true 收成一行摘要、false **删键**（契约：false 与"没有这个键"逐字节相同）；clear=true 去掉块。'
+    + '**一个节点只有一个块**：再设一次就是**替换**（回显点名被替换的 kind，不静默覆盖）。'
+    + '**幂等**：结果与盘上逐字节相同 ⇒ 一个字节都不写。SVG 消毒与 Mermaid 渲染失败都在渲染层判', {
+    project: s('项目名（写命令只认目录名，不接受 JSON 文件路径）'),
+    id: s('节点 id'),
+    kind: s('svg | mermaid | layered（与 clear 二选一）'),
+    src: s('可选（svg / mermaid）：正文。SVG 片段或 Mermaid 图源 —— 多行文本建议改传 src_file'),
+    src_file: s('可选（svg / mermaid）：从文件读正文（避开 shell 引号/换行转义；对应 CLI 的 --src-file）'),
+    layers: s('可选（layered）：JSON 数组文本，形如 [{"title":"接入层","items":[{"label":"STA"}]}]（对应 CLI 的 --layers）'),
+    layers_file: s('可选（layered）：从文件读那段 JSON（对应 CLI 的 --layers-file）'),
+    w: { type: 'number', description: '可选：块的显示宽度（逻辑画布像素，正整数）；不给则沿用盘上那一个' },
+    h: { type: 'number', description: '可选：块的显示高度（同上）' },
+    collapsed: b('可选：true = 收成一行摘要（写 collapsed:true）；false = **删键**（不写 false）；不给则沿用盘上现状'),
+    clear: b('可选：去掉这个节点的内嵌块（与 kind/src/layers 互斥）')
+  }, ['project', 'id']),
+  /* 【树偏移】让侧栏 AI 也能"把那个节点挪过去"：与界面拖动同一份数据（纯转发 CLI `node-offset`）。 */
+  T('set_node_offset', '**移动节点位置**（`meta.themeOffsets` / `meta.nodeOffsets`）：界面拖动节点的 CLI 等价物'
+    + '（纯转发 CLI `node-offset`）。键域**自动判定**：root 的直接子节点 ⇒ `themeOffsets`，更深的节点 ⇒ `nodeOffsets`'
+    + '（判据的唯一实现在 `src/schema.js` 的 `offsetTableOf()`）。x/y 只给几维就改几维，**没给的维度沿用盘上现值**'
+    + '（只想右移就给 x）；clear=true 回到自动布局。**零偏移 = 无偏移 ⇒ 删键**（不是写 {x:0,y:0}），表空则连表键一起删'
+    + '（与界面整树保存同一口径 ⇒ 没动过的项目逐字节不变）。分量上限 ±20000（护栏：自动布局是千像素级）。'
+    + '`root` 没有偏移 ⇒ 点名拒绝。**幂等**：结果与盘上逐字节相同 ⇒ 一个字节都不写', {
+    project: s('项目名（写命令只认目录名，不接受 JSON 文件路径）'),
+    id: s('节点 id（root 除外：它没有偏移）'),
+    x: { type: 'number', description: '可选：相对自动布局位置的 x 偏移（整数，±20000；负值直接给负数）' },
+    y: { type: 'number', description: '可选：同上，y 偏移' },
+    clear: b('可选：回到自动布局（等价于把 x/y 都归零 ⇒ 删键；与 x/y 互斥）')
+  }, ['project', 'id']),
+  /* 【F-011 第一步】打标签时的**历史建议**（只读）：AI 写 `edit --tags` 之前先问一句"我以前怎么叫的"。 */
+  T('suggest_tags', '**打标签时给历史建议**（只读，纯转发 CLI `tag-suggest`）：F-011 第一步，**纯字面命中、不引语义**。'
+    + '候选池**只来自本库历史真的用过的标签**（扫全部项目现算）；词表（`docs/TAGS.md` §4）只用来标 `inVocab`，'
+    + '**不往池子里加词**（"词表里有、库里没人用过"是"该不该新增"，不是"历史怎么叫"）。'
+    + '命中四档：exact > prefix > substring > subsequence（子序列与命令面板/`search` 同一个谓词）。'
+    + '每条建议给**两样证据**：`nodes`（多少节点在用）与 `lastAt`（这些节点最后一次被改动的时间，取自变更日志；'
+    + '**不是**"标签加上的时间"——全库没有标签级时间戳）。给 node ⇒ 该节点已有的标签会被排除并单列。'
+    + '**零命中是明确的零结果**（如实说"库里没有相近的历史标签"，并报扫了多少节点/标签），绝不拿词表凑数', {
+    project: s('项目名或 JSON 文件路径'),
+    draft: s('你正想打的标签词（例：`无线`）'),
+    node: s('可选：节点 id —— 它已有的标签会从建议里排除（"建议一个它已经有的"是噪音）'),
+    limit: s('可选：返回条数 1–50（缺省 8）')
+  }, ['project', 'draft']),
+  /* 【F-010 后半】标签自动汇总页（只读）：给定标签，看它带着的全部笔记。 */
+  T('tag_page', "**一个标签的自动汇总页**（只读，纯转发 CLI `tag-page`）：给定一个标签，把**带它的全部节点**排成一页 —— 每条给四样：项目名 / 节点标题 / 时间 / 来源（树里的路径 + 节点 id）。说明部分只从结构里长（项目分布 / 时间跨度 / 最常出现的父主题 / 同现标签），**不生成摘要、不猜语义**。**派生视图**：不写盘、不改 tags、不新增节点、不产文件。主清单只认节点级 tags（与 `tags` 同一口径 ⇒ 同一标签的节点数两处必须相等）；条目级 `items[].tags` 的命中单独一栏。库里没有这个标签 ⇒ 明确的零结果 + 用同一套字面谓词给相近词", {
+    tag: s('标签名（库里已有的标签；给错会返回相近的历史标签）'),
+    limit: s('可选：只截显示条数（正整数；不给 = 全部）')
+  }, ['tag']),
+  /* 【tmw4la2zp】PDF 元数据摘要 + 逻辑切分（只读） */
+  T('pdf_info', "**一份 PDF 的元数据摘要 + 逻辑切分**（只读，纯转发 CLI `pdf-info`）：给页数 / 提纲来源（书签 or 文字层）/ 标题数 / 段落数 / 字数 / 提纲层级分布 / 目录页条目 / 可疑页 / 剔除的页眉页脚行。split 给层级（1–6）⇒ 按该层做**逻辑**切分：每段「标题 + 起页–止页 + 含几条提纲」。⚠️ 不产新 PDF（物理切分要 PDF 写库，未装）。⚠️ 切分按 `md` 的 # 层级 + `pages[i]` 取页，**不用目录页**那份 toc。", {
+    file: s('PDF 文件路径'),
+    split: s('可选：按提纲第几层切（1–6 的整数；不给就不切）')
+  }, ['file']),
+  /* 【tmw4la2zp】链接「为什么」的覆盖度 + 实验基线（只读） */
+  T('link_why', "**量链接有没有写为什么，并留实验基线**（只读，纯转发 CLI `link-why`）：给覆盖率 / 缺理由条数 / 短到像标签的条数 / \"为什么型\"占比（含 因为·所以·对照·依赖·否则·前提…）/ 长度区间，另给逐项目与 baseline。⚠️ \"为什么型\"是粗判据：只报数、不判好坏。实测数据面与读侧都不缺（related 已回显 caption）⇒ 该改的是写的时候有没有被提醒；两周后用同一条命令复跑比这个数", {
+    projects: s('可选：点名项目（逗号分隔）；不给 = 全库')
+  }, []),
+  T('recent', '一条命令答完"时间窗 × 主题"：最近 N 天内、且内容与某个词相关的节点（时间轴取变更账最后一次被写，与 timeline 同源；只做交集）', {
+    project: s('项目名或 JSON 文件路径'),
+    since: s('时间窗，如 14d / 7d / 2h（必填）'),
+    now: s('可选：把"现在"固定成这个时间（ISO），便于复跑'),
+    about: s('可选：主题词；接同义词别名展开'),
+    limit: s('可选：最多返回几条')
+  }, ['project', 'since']),
+  T('alias_list', '列出同义词别名表（库内词 / 用户会说的 / 依据），供审查与维护；只读', {}, []),
   T('links_prune', '清理"悬空链接"（目标节点已不存在）—— 别的项目把节点删掉后，本项目的链接会悬空并导致本项目所有写操作被校验闸门挡住；默认自动找出确认不存在的目标，nodes 可限定为指向本项目这些节点，dry_run=true 只报告不写盘', {
     project: s('项目名或 JSON 文件路径'),
     nodes: s('可选：只清理指向本项目这些节点的链接（逗号分隔）'),
@@ -447,6 +563,12 @@ const DRY_RUN_TOOL_CMD = {
   clone_node: 'clone', expand_depth: 'expand-depth', theme_layout: 'theme-layout',
   link_nodes: 'link', unlink_nodes: 'unlink',
   assoc_add: 'assoc-add', assoc_edit: 'assoc-edit', assoc_remove: 'assoc-remove', assoc_prune: 'assoc-prune',
+  edge_add: 'edge-add', edge_set: 'edge-set', edge_rm: 'edge-rm',
+  /* 【块的两条写入口】`shape-set` / `embed-set`：都是写类（`ctx.mutate`）⇒ 必须挂 `dry_run`
+   * （否则走 MCP 的 AI 拿不到"先审再写"这条出路，与 `ask_apply` 同一条理由）。 */
+  set_shape: 'shape-set', set_embed: 'embed-set',
+  /* 【树偏移】`node-offset` 是写类（ctx.mutate）⇒ 必须挂 dry_run */
+  set_node_offset: 'node-offset',
   links_prune: 'links-prune',
   add_image: 'add-image', remove_image: 'remove-image', add_file: 'add-file', remove_file: 'remove-file',
   import_markdown: 'import-md', import_project: 'import-project', import_dir: 'import-dir',
@@ -751,6 +873,103 @@ function callTool(name, args) {
       if (argOf('dry_run') === true) c.push('--dry-run');
       return runCli(c);
     }
+    case 'edge_add': {
+      const c = ['edge-add', argOf('project'), '--from', argOf('from'), '--to', argOf('to')];
+      if (argOf('dir')) c.push('--dir', argOf('dir'));
+      if (argOf('kind')) c.push('--kind', argOf('kind'));
+      if (argOf('label')) c.push('--label', argOf('label'));
+      if (argOf('style')) c.push('--style', argOf('style'));
+      if (argOf('edge_id')) c.push('--id', argOf('edge_id'));
+      if (argOf('dry_run') === true) c.push('--dry-run');
+      return runCli(c);
+    }
+    case 'edge_set': {
+      /* 定位：`edge_id` 优先；没有就用 `--from/--to`（CLI 两种写法都认）。参数只搬不改语义。 */
+      const c = ['edge-set', argOf('project')];
+      if (argOf('edge_id')) c.push(argOf('edge_id'));
+      if (argOf('from')) c.push('--from', argOf('from'));
+      if (argOf('to')) c.push('--to', argOf('to'));
+      if (argOf('kind') !== undefined) c.push('--kind', argOf('kind'));
+      if (argOf('clear_kind') === true) c.push('--clear-kind');
+      if (argOf('label') !== undefined) c.push('--label', argOf('label'));
+      if (argOf('clear_label') === true) c.push('--clear-label');
+      if (argOf('dir')) c.push('--dir', argOf('dir'));
+      if (argOf('style')) c.push('--style', argOf('style'));
+      if (argOf('clear_style') === true) c.push('--clear-style');
+      if (argOf('dry_run') === true) c.push('--dry-run');
+      return runCli(c);
+    }
+    case 'edge_rm': {
+      const c = ['edge-rm', argOf('project')];
+      if (argOf('edge_id')) c.push(argOf('edge_id'));
+      if (argOf('from')) c.push('--from', argOf('from'));
+      if (argOf('to')) c.push('--to', argOf('to'));
+      if (argOf('dry_run') === true) c.push('--dry-run');
+      return runCli(c);
+    }
+    /* ---- 块的两条写入口：只搬参数，不复制语义（取值表/校验/幂等全在 CLI 的 `block.js`）---- */
+    case 'set_shape':
+      return runCli(['shape-set', argOf('project'), argOf('id'), '--shape', argOf('shape')]);
+    case 'set_embed': {
+      const c = ['embed-set', argOf('project'), argOf('id')];
+      if (a.clear === true) c.push('--clear');
+      if (argOf('kind') !== undefined) c.push('--kind', argOf('kind'));
+      if (argOf('src') !== undefined) c.push('--src', argOf('src'));
+      if (argOf('src_file') !== undefined) c.push('--src-file', argOf('src_file'));
+      if (argOf('layers') !== undefined) c.push('--layers', argOf('layers'));
+      if (argOf('layers_file') !== undefined) c.push('--layers-file', argOf('layers_file'));
+      if (a.w !== undefined) c.push('--w', String(a.w));
+      if (a.h !== undefined) c.push('--h', String(a.h));
+      /* `collapsed` 是**两态**参数：true ⇒ `--collapsed true`，false ⇒ `--collapsed false`（= 删键）。
+       * 不给就不传 —— 语义是"沿用盘上现状"，不是"展开"（那是三件事，别混）。 */
+      if (a.collapsed !== undefined) c.push('--collapsed', a.collapsed === true ? 'true' : 'false');
+      return runCli(c);
+    }
+    /* 【树偏移】x/y 用 `--x=<值>` 的**等号形态**：负数（`--x -40`）会被 CLI 解析器当成选项，
+     * 等号形态能原样过去（CLI registry 的说明里写着"负值要写 --x=-40"，两边同一套口径）。 */
+    case 'set_node_offset': {
+      const c = ['node-offset', argOf('project'), argOf('id')];
+      if (a.clear === true) c.push('--clear');
+      if (a.x !== undefined) c.push('--x=' + String(a.x));
+      if (a.y !== undefined) c.push('--y=' + String(a.y));
+      return runCli(c);
+    }
+    /* 【F-011】候选词是**位置参数**：草稿词在前、开关在后（与 CLI 的 USAGE 逐字同序） */
+    case 'suggest_tags': {
+      const c = ['tag-suggest', argOf('project'), argOf('draft')];
+      if (argOf('node') !== undefined) c.push('--node', argOf('node'));
+      if (argOf('limit') !== undefined) c.push('--limit', argOf('limit'));
+      return runCli(c);
+    }
+    case 'tag_page': {
+      const c = ['tag-page', argOf('tag')];
+      if (argOf('limit') !== undefined) c.push('--limit', argOf('limit'));
+      return runCli(c);
+    }
+    case 'pdf_info': {
+      const c = ['pdf-info', argOf('file')];
+      if (argOf('split') !== undefined) c.push('--split', argOf('split'));
+      return runCli(c);
+    }
+    case 'link_why': {
+      const c = ['link-why'];
+      const ps = argOf('projects');
+      if (ps) String(ps).split(',').map((x) => x.trim()).filter(Boolean).forEach((x) => c.push(x));
+      return runCli(c);
+    }
+    case 'edge_list': {
+      const c = ['edge-list', argOf('project')];
+      if (argOf('node')) c.push('--node', argOf('node'));
+      return runCli(c);
+    }
+    case 'recent': {
+      const c = ['recent', argOf('project'), '--since', argOf('since')];
+      if (argOf('now')) c.push('--now', argOf('now'));
+      if (argOf('about')) c.push('--about', argOf('about'));
+      if (argOf('limit')) c.push('--limit', argOf('limit'));
+      return runCli(c);
+    }
+    case 'alias_list': return runCli(['alias-list']);
     case 'links_prune': {
       const c = ['links-prune', argOf('project')];
       if (argOf('nodes')) c.push('--nodes', argOf('nodes'));

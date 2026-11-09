@@ -61,6 +61,29 @@
       .replace(/\u2029/g, '\\u2029');
   }
 
+  /** 图片排序 = 「图片自由位置」在**静态导出里的显式降级**（2026-11-05 · P1）。
+   *
+   * 为什么要有它：详情框里图片可以被拖到 x/y（百分比），而**静态页没有"自由位置"这回事**
+   * （没有拖动、没有框、也不会跟着窗口缩放）。三条口径：
+   *   ① **不许静默丢**：坐标不进静态页，但顺序按 (y, x) 排 —— 读者看到的仍是"从上到下、从左到右"；
+   *   ② **没有坐标的图保持原相对顺序**，排在带坐标的后面（老项目 = 原来的流式列表，逐项不变）；
+   *   ③ 这不是"改数据"：只影响导出产物，盘上的 `images[]` 顺序与坐标一个字节都不动。
+   * @param {Array} list `node.images`
+   * @returns {Array} 新数组（不共享引用）
+   */
+  function sortImages(list) {
+    const arr = Array.isArray(list) ? list.slice() : [];
+    const hasPos = (i) => !!i && typeof i.x === 'number' && typeof i.y === 'number';
+    const pos = arr.filter(hasPos).sort((a, b) => (a.y - b.y) || (a.x - b.x));
+    const rest = arr.filter((i) => !hasPos(i));
+    return pos.concat(rest);
+  }
+
+  /** 图片坐标标记：本节点有没有"自由位置"的图（静态页据此决定要不要打那句降级说明） */
+  function hasImagePos(list) {
+    return Array.isArray(list) && list.some((i) => i && typeof i.x === 'number' && typeof i.y === 'number');
+  }
+
   /** 项目数据 → 静态页需要的扁平模型（节点 + 关系 + 标签） */
   function buildModel(data, opts) {
     const o = opts || {};
@@ -74,7 +97,9 @@
         parent: null,
         detail: n.detail || '',
         tags: Array.isArray(n.tags) ? n.tags : [],
-        images: (n.images || []).map((i) => ({ file: i.file, caption: i.caption || '', source: i.source || '' })),
+        images: sortImages(n.images).map((i) => ({ file: i.file, caption: i.caption || '', source: i.source || '' })),
+        /* 有自由位置的节点 ⇒ 静态页要多一句降级说明（见 sortImages 的口径①） */
+        imgPos: hasImagePos(n.images),
         files: (n.files || []).map((f) => ({ file: f.file, caption: f.caption || '', source: f.source || '' })),
         links: (n.links || []).map((l) => ({ project: l.project, id: l.id, caption: l.caption || '' })),
         children: (n.children || []).map((c) => c.id)
@@ -227,6 +252,9 @@
     '    return "<div class=\\"crumb\\">"+p.slice(0,-1).map(function(y){return "<a href=\\"#"+esc(y.id)+"\\">"+esc(y.topic)+"</a>";}).join(" / ")+"</div>";}',
     '  function resList(n){var h="";',
     '    if(n.images&&n.images.length){h+="<div class=\\"sec\\"><h3>图片（"+n.images.length+"）</h3>";',
+    /* 【2026-11-05 · 图片自由位置 P1】降级说明：只在**真有坐标**的节点上出现（老项目一个字节都不多）。
+     * 说清两件事：位置在应用里的详情框才有效；这一页按坐标顺序列出（排序见 sortImages）。 */
+    '      if(n.imgPos){h+="<div class=\\"cap\\">图片位置（x/y）只在应用内的详情框里生效；本页按坐标顺序（上→下、左→右）列出。</div>";}',
     '      n.images.forEach(function(i){',
     '        h+="<figure class=\\"fig\\"><a href=\\""+esc(i.file)+"\\" target=\\"_blank\\"><img src=\\""+esc(i.file)+"\\" alt=\\""+esc(i.caption||i.file)+"\\" loading=\\"lazy\\"></a>"',
     '          +"<figcaption>"+esc(i.caption||i.file)+(i.source?" <span class=\\"cap\\">出处："+esc(i.source)+"</span>":"")+"</figcaption></figure>";});',
@@ -350,5 +378,5 @@
     return out;
   }
 
-  return { buildIndexHtml, buildModel, collectAssets, safeJson, esc, CSP, searchKeep };
+  return { buildIndexHtml, buildModel, collectAssets, safeJson, esc, CSP, searchKeep, sortImages, hasImagePos };
 });

@@ -22,9 +22,11 @@
  *     绝不出现"点了没反应"。本工程最重的损害类别是静默。
  *
  * ★ 草稿窗**不能**做的事（能力位在 `capabilities` 里显式给，不在各调用点散 `if (isDraft)`）：
- *   写盘 · 记 `changes` · 撤销栈 · 标签 / 展开状态（契约只带 `topic`/`detail`，`normalize` 会丢）·
+ *   写盘 · 记 `changes` · 撤销栈 · 标签 / 展开状态（契约不带这两样，`normalize` 会丢）·
  *   图片 / 附件（不落盘 ⇒ 必断链）· 跨项目链接 · MD 导入导出（没有家项目）· 灯箱 / 详情框 / 预览。
  *   这些的**理由文案**在 `renderer/editor.js` 的 `CAP_NOTES` 一处，别在这里各写一句会漂的话。
+ *   ⚠️ 契约字段的**唯一清单**在 `src/draft-map.js` 的 `KEEP`（`topic/detail/shape/embed`）——
+ *   本文件**不再存第二份** `KEEP` 常量（存了就一定会与那边漂）。
  * ============================================================ */
 (function () {
   'use strict';
@@ -35,8 +37,6 @@
   const PAD = 28;
   /** 内容尺寸上报的收敛阈值（px）：小于它就当"没变"，免得 setContentSize 与 resize 事件互相追 */
   const EPS = 4;
-  /** 草稿树的契约字段（与 `src/draft-map.js` 的 `KEEP` 同一口径；多一个字段都是要 normalize 丢的） */
-  const KEEP = ['topic', 'detail'];
 
   let state = null;      // 主进程给的草稿 {id, source, tree, stats, fp}
   let jm = null;         // 本次的 jsMind 实例
@@ -45,6 +45,9 @@
   let selectedId = '';   // 当前选中的节点 id（草稿页自己的，不依赖库的选中态）
   let lastSent = null;   // 上一次报给主进程的 {w,h}
   let fitTries = 0;      // 上报次数上限（防振荡；正常 1 次就收敛）
+  /** 上一次「形状 / 内嵌块」那一步的读数（`renderExtras` 的返回值；只读出口见 `MM.draftPageState`）。
+   *  为什么留在这里而不是每次现算：`#status` 的那句话、以及"缺模块"这件事，都要能被人和判据读到。 */
+  let extras = null;
 
   function $(id) { return document.getElementById(id); }
 
@@ -77,7 +80,54 @@
 
   /* ---------------- ② 内容 bbox → 主进程 ---------------- */
 
-  /** 内容在视觉上的真实外接框（用 `getBoundingClientRect` 逐节点取并集）。
+  /** 块的类名（`embed-block.js` 的**唯一**来源；它没加载时退回那个字面量，
+   *  只为让"块没加载"这条路上的测量不至于抛 —— 不是第二份口径）。 */
+  function blockClass() { return MM.EMBED_BLOCK_CLASS || 'mm-embed-block'; }
+
+  /** 一个宿主节点上**块的包围盒**（最多一个；没有块 ⇒ 空数组）。
+   *
+   *  为什么必须单独算（这是本批最容易漏的一条）：块是 **绝对定位、居中覆盖在节点上的子元素**
+   *  （`renderer/style.css` 的 `jmnode.mm-embed-host > .mm-embed-block`：`left/top:50%` +
+   *  `translate(-50%,-50%)`）⇒ 它**不参与**节点的 `clientWidth/Height`，块比节点大时不会有任何一个
+   *  节点的盒子变大。只并 `jmnode` 的矩形 ⇒ "块伸出去的那一圈"整个漏掉 ⇒ 窗口按节点算小 ⇒ 图被裁。
+   *
+   *  尺寸来源 = **`MM.embedRenderSizeOf`（渲染尺寸）**，不是契约里的 `embed.w/h`：
+   *   · 收纳态（`collapsed:true`）画出来只有一条 `COLLAPSED_H` 高的摘要横条，数据里的高仍是大块的高；
+   *   · `mermaid` 块是**异步**的：渲染完成前是占位尺寸、完成后按实测 SVG 尺寸改过 DOM。
+   *  这两档下"契约尺寸 ≠ 眼睛看到的盒子"，拿它量 bbox 就是在给一个不存在的盒子留白/裁图。
+   *  另外再并一次块元素**自己的**矩形（有真实布局时它更准：边框、标题行都算进去）；
+   *  两者取并集 = 宁可多留一圈白，也不裁掉块。
+   *
+   *  @returns {Array<{left:number,top:number,right:number,bottom:number}>} */
+  function blockBoxOf(el) {
+    const boxes = [];
+    if (!el || !el.getBoundingClientRect) return boxes;
+    const node = (jm && MM.adapter && el.getAttribute && MM.adapter.getNode)
+      ? MM.adapter.getNode(jm, el.getAttribute('nodeid')) : null;
+    /* ① 按"节点中心 ± 渲染尺寸/2"算（与 CSS 的居中覆盖同一条几何） */
+    if (node && typeof MM.embedRenderSizeOf === 'function' && typeof MM.embedOf === 'function') {
+      let info = null, size = null;
+      try { info = MM.embedOf(node); } catch (e) { info = null; }
+      if (info && info.present !== false) {
+        try { size = MM.embedRenderSizeOf(node); } catch (e2) { size = null; }
+      }
+      if (size && size.w > 0 && size.h > 0) {
+        const r = el.getBoundingClientRect();
+        const cx = (r.left + r.right) / 2;
+        const cy = (r.top + r.bottom) / 2;
+        boxes.push({ left: cx - size.w / 2, top: cy - size.h / 2, right: cx + size.w / 2, bottom: cy + size.h / 2 });
+      }
+    }
+    /* ② 块元素自己的盒子（真 DOM 里这才是**画出来的**那一个；假 DOM / 还没有布局时它没有几何 ⇒ 跳过） */
+    const blk = (typeof el.querySelector === 'function') ? el.querySelector('.' + blockClass()) : null;
+    const rb = (blk && blk.getBoundingClientRect) ? blk.getBoundingClientRect() : null;
+    if (rb && rb.width > 0 && rb.height > 0) {
+      boxes.push({ left: rb.left, top: rb.top, right: rb.right, bottom: rb.bottom });
+    }
+    return boxes;
+  }
+
+  /** 内容在视觉上的真实外接框（用 `getBoundingClientRect` 逐节点取并集，**再并上块的盒子**）。
    *  为什么不用 jsMind 内部的 `view.size`：那是**库的内部字段**（本工程对内部符号的态度是
    *  "主动接管、列进 JSMIND-INTERNALS.md"，能不用就不用）⇒ 从 DOM 量，换库也不用改这一处。 */
   function contentBox() {
@@ -85,11 +135,16 @@
     const els = cont ? Array.prototype.slice.call(cont.querySelectorAll('jmnode[nodeid]')) : [];
     if (!els.length) return { w: 480, h: 320, nodes: 0 };
     let L = Infinity, T = Infinity, R = -Infinity, B = -Infinity;
+    const grow = (l, t, r, b) => {
+      L = Math.min(L, l); T = Math.min(T, t);
+      R = Math.max(R, r); B = Math.max(B, b);
+    };
     for (const el of els) {
       const r = el.getBoundingClientRect();
       if (!r.width && !r.height) continue;         // 收起的节点：没有几何，不参与
-      L = Math.min(L, r.left); T = Math.min(T, r.top);
-      R = Math.max(R, r.right); B = Math.max(B, r.bottom);
+      grow(r.left, r.top, r.right, r.bottom);
+      /* ★ 内嵌块（形状不改盒子尺寸 ⇒ 形状那一档不需要在这里做任何事；块需要，理由见 blockBoxOf） */
+      blockBoxOf(el).forEach((b) => grow(b.left, b.top, b.right, b.bottom));
     }
     if (!isFinite(L)) return { w: 480, h: 320, nodes: els.length };
     return { w: Math.ceil(R - L) + PAD * 2, h: Math.ceil(B - T) + PAD * 2, nodes: els.length };
@@ -134,11 +189,100 @@
     }, (e) => setStatus('窗口尺寸没调成：' + ((e && e.message) || e), true));
   }
 
+  /* ---------------- ①-b 树画完之后的两步：形状 / 内嵌块 ---------------- */
+
+  /** 一句可直接进状态栏的错误文本（模块抛出来的东西可能是任何形状）。 */
+  function errText(e) {
+    const m = (e && e.message) || e;
+    return String(m === undefined || m === null || m === '' ? '未知原因' : m).split(/\r?\n/)[0];
+  }
+
+  /** 主窗 `app-core.js` 的 `renderMind` 在 `loadTree` 之后按这个顺序做那三步：
+   *    `applyTopicMarkup(jm)` → `applyNodeShapes(jm)` → `MM.embedSyncBlocks(jm)`，
+   *  而且**三步都在 `installEdgeLayer()` 之前** —— 那条路会**量节点**：
+   *  形状要读 `data-mm-shape`，带块的节点量的是**块的盒子**。
+   *
+   *  草稿窗没有边层（本页不画连线），但**顺序照旧、理由照旧**：
+   *    ① 先贴形状 —— 它只改 paint 级别的类（`clip-path` / `border-radius`），盒子尺寸一个像素不变；
+   *    ② 再放块   —— 块是节点中心对齐的替身，必须在"节点已经定好形"之后量/放；
+   *    ③ 两步都在 `reportFit`（按内容定窗口大小）**之前** —— 否则量到的是一个"没有块的内容"，
+   *       窗口会按占位尺寸定死，块与 Mermaid 图被裁掉。
+   *
+   *  ⚠️ **两步都必须容错**，而且**不许静默**：这两个实现分别在 `renderer/app-core.js`
+   *     （主窗专用，本页**不加载**它）与 `renderer/embed-block.js`（本页由 `draft-map.html`
+   *     的脚本清单加载）。缺任何一条时本页**不抛**，但要把可读原因写进 `#status` ——
+   *     "小窗里看不到形状"这件事必须有一句话解释，不能表现得像"这棵树本来就没有形状"。
+   *
+   *  ★ 草稿窗是**显示副本**：这两步都**只画**，不许写数据（`MM.setNodeEmbed` 是唯一写入口，
+   *    本页**不提供**它 —— 渲染过程里它被调用的次数必须是 0）。
+   *
+   *  @param {object} j 本次的 jsMind 实例
+   *  @returns {{shapes:number, blocks:number, reasons:string[]}}
+   *           `-1` = 那一步没跑成（模块没加载 / 自己抛了）；`reasons` 逐条写清为什么。
+   *  ⚠️ 这里**不**记"还有几块 Mermaid 在渲染"：那是异步量，写在这一份快照里必然很快过期 ——
+   *     要读就读 `MM.draftPageState().extras.mermaidPending`（现算，见 `mermaidPendingNow`）。 */
+  function renderExtras(j) {
+    const out = { shapes: -1, blocks: -1, reasons: [] };
+    if (!j) { out.reasons.push('形状与内嵌块都没画：还没有导图实例'); return out; }
+
+    /* ① 形状：`node.data.shape` → 类名 + `data-mm-shape`（DOM 实施只有 `renderer/node-shape.js` 一处，
+     *   主窗与本页加载的是**同一份** ⇒ 本页没有第二套贴类逻辑）。 */
+    if (typeof MM.applyNodeShapes === 'function') {
+      try { out.shapes = MM.applyNodeShapes(j); }
+      catch (e) { out.reasons.push('形状没画出来：MM.applyNodeShapes 抛了（' + errText(e) + '）'); }
+    } else {
+      out.reasons.push('形状没画出来：本页没有 MM.applyNodeShapes（renderer/node-shape.js 没加载）');
+    }
+
+    /* ② 内嵌块（svg / layered / **mermaid**）。
+     *    Mermaid 的库**不在这里加载、也不许在这里加载**：块渲染到 mermaid 那一支时才去取
+     *    `MM.mdLoadMermaid`（`renderer/app-md.js` 的 `loadMermaid()`，**唯一实现**）⇒
+     *    "没有 Mermaid 块就一次都不加载那个 5MB 库"由那条懒加载链自己保证，本页只接线。 */
+    if (typeof MM.embedSyncBlocks === 'function') {
+      let r = null;
+      try { r = MM.embedSyncBlocks(j); }
+      catch (e2) { out.reasons.push('内嵌块没画出来：MM.embedSyncBlocks 抛了（' + errText(e2) + '）'); }
+      if (r) {
+        out.blocks = (r.blocks || 0);
+        (r.failures || []).forEach((f) => {
+          out.reasons.push('内嵌块渲染失败（节点 ' + f.id + '）：' + (f.reason || '未知原因'));
+        });
+      }
+    } else {
+      out.reasons.push('内嵌块没画出来：本页没有 MM.embedSyncBlocks（renderer/embed-block.js 没加载）');
+    }
+
+    return out;
+  }
+
+  /** 现在还有几块 Mermaid 在异步渲染（**现算**，不是快照）：
+   *  它会被 `MM.draftPageState()` 现调 —— 因为 mermaid 是异步的，`renderExtras` 那一刻读到的
+   *  `pending` 会在几百毫秒后变成 `ok`；判据要读"现在"，而"画完树那一刻"的读数没有意义。 */
+  function mermaidPendingNow() {
+    let n = 0;
+    try {
+      const st = (typeof MM.embedStats === 'function') ? MM.embedStats() : null;
+      const mr = (st && st.mermaid) || null;
+      if (mr) Object.keys(mr).forEach((k) => { if (mr[k] && mr[k].phase === 'pending') n += 1; });
+    } catch (e) { /* 读数坏了不影响已经画好的块 */ }
+    return n;
+  }
+
+  /** 把"画完树之后的读数"收口成一句人话：有原因 ⇒ **响亮**（状态栏 err 态 + 持久错误条）；
+   *  没原因 ⇒ 原来那句说明。★ 不许在这里把原因吞掉（本文件头的纪律③）。 */
+  function sayInfo(info) {
+    const reasons = (extras && extras.reasons) || [];
+    if (reasons.length) { setStatus(reasons.join('；'), true); return; }
+    setStatus(info);
+  }
+
   /* ---------------- ③ 编辑：宿主那一半（编辑器在 renderer/editor.js） ---------------- */
 
   /** 从**渲染视图**现算草稿树（页面的显示副本 ⇒ 契约形状）。
    *  为什么从 jm 现算而不是维护一份并行的模型：并行的两份必然漂（本工程的老教训）；
-   *  `detail` 挂在 jsMind 节点的 `data.detail` 上（载入时由 `attachDetail` 挂进去，见 `render`）。 */
+   *  `detail` / `shape` / `embed` 都挂在 jsMind 节点的 `data.*` 上（载入时由 `attachExtras` 挂进去）。
+   *  ⚠️ 这三样**必须**一起搬回去：少搬一样，界面改一次就把那样丢一次（`draft:update` 交给主进程
+   *  之后按 `KEEP` 归一化 ⇒ 丢了就是真的没了，而且不会有任何报错）。 */
   function draftTree() {
     const root = jm && MM.adapter.getRoot(jm);
     if (!root) return null;
@@ -146,6 +290,8 @@
       const out = { topic: String(n.topic === undefined || n.topic === null ? '' : n.topic) };
       const detail = (n.data && n.data.detail) || '';
       if (String(detail).trim()) out.detail = String(detail);
+      if (n.data && n.data.shape) out.shape = String(n.data.shape);
+      if (n.data && n.data.embed) out.embed = JSON.parse(JSON.stringify(n.data.embed));
       const kids = (n.children || []).map(conv);
       if (kids.length) out.children = kids;
       return out;
@@ -161,6 +307,8 @@
       const out = { id: String(n.id), topic: String(n.topic === undefined || n.topic === null ? '' : n.topic) };
       const detail = (n.data && n.data.detail) || '';
       if (String(detail).trim()) out.detail = String(detail);
+      if (n.data && n.data.shape) out.shape = String(n.data.shape);
+      if (n.data && n.data.embed) out.embed = JSON.parse(JSON.stringify(n.data.embed));
       out.children = (n.children || []).map(conv);
       return out;
     };
@@ -180,6 +328,10 @@
     MM.adapter.expandAll(jm);
     if (keepSelection) { try { MM.adapter.selectNode(jm, keepSelection); } catch (e) { /* 选不中就只丢选中 */ } }
     selectedId = keepSelection || '';
+    /* ★ 重建视图会**重建节点元素** ⇒ 上一次贴在元素上的形状类、挂在元素里的块全没了。
+     *  这里必须与 `render()` 走**同一处**（顺序、容错、原因都只有一份），否则"移动一次节点，
+     *  形状和块就消失" —— 一类最难查的回归。 */
+    extras = renderExtras(jm);
     if (MM.adapter.resize) MM.adapter.resize(jm);
     lastSent = null; fitTries = 0;
     reportFit(true);
@@ -189,6 +341,8 @@
   function stripForJsMind(n) {
     const out = { id: String(n.id), topic: String(n.topic || ''), children: [] };
     if (n.detail) out.detail = String(n.detail);
+    if (n.shape) out.shape = String(n.shape);
+    if (n.embed) out.embed = JSON.parse(JSON.stringify(n.embed));
     (n.children || []).forEach((c) => out.children.push(stripForJsMind(c)));
     return out;
   }
@@ -293,7 +447,7 @@
       mount: document.body,
       capabilities: {
         editTopic: true, editDetail: true,
-        editTags: false, editExpanded: false,   // 契约只带 topic/detail ⇒ 这两格会被 normalize 丢掉
+        editTags: false, editExpanded: false,   // 契约不带标签/展开态 ⇒ 这两格会被 normalize 丢掉
         addChild: true, addSibling: true, deleteNode: true, moveNode: true,
         undoRedo: false, save: false,           // 不落盘、没有撤销栈
         assets: false, markdown: false, crossProject: false, overlays: false
@@ -323,16 +477,19 @@
 
   /* ---------------- ① 画出来 ---------------- */
 
-  /** 把 `detail` 挂到 jsMind 的 node_tree 数据上。
-   *  为什么需要：`src/draft-map.js` 的 `toJsMind` 只输出 id/topic/children（那是**渲染**要的三个字段），
-   *  而本批要能在草稿窗里**改正文** ⇒ 正文必须进视图。
+  /** 把 `detail` / `shape` / `embed` 挂到 jsMind 的 node_tree 数据上。
+   *  为什么需要：`src/draft-map.js` 的 `toJsMind` 只输出**渲染**要的那几个字段（id/topic/children
+   *  + 有值时的 shape/embed），而本节要的是"页面手上那份视图数据 = 契约那一份"。
    *  jsMind 的 node_tree 载入会把它没认出的字段原样放进 `node.data`（`_extract_data` 只排掉
-   *  id/topic/children/direction/expanded）⇒ 挂上去之后 `node.data.detail` 就是正文，读写都走它。 */
-  function attachDetail(viewNode, plainNode) {
+   *  id/topic/children/direction/expanded）⇒ 挂上去之后 `node.data.detail` 就是正文，
+   *  `node.data.shape` / `node.data.embed` 正是渲染层认的两个位置（`MM.shapeOf` / `MM.embedOf`）。 */
+  function attachExtras(viewNode, plainNode) {
     if (!viewNode || !plainNode) return;
     if (plainNode.detail) viewNode.detail = String(plainNode.detail);
+    if (plainNode.shape) viewNode.shape = String(plainNode.shape);
+    if (plainNode.embed) viewNode.embed = JSON.parse(JSON.stringify(plainNode.embed));
     const kids = plainNode.children || [];
-    (viewNode.children || []).forEach((c, i) => attachDetail(c, kids[i]));
+    (viewNode.children || []).forEach((c, i) => attachExtras(c, kids[i]));
   }
 
   function render(payload) {
@@ -350,7 +507,7 @@
     updateHead();
 
     const view = D.toJsMind(t, (t && t.topic) || '草稿图');
-    attachDetail(view.data, t);     // ★ 正文进视图（`detail` 会落进节点的 `data`）
+    attachExtras(view.data, t);     // ★ 正文 / 形状 / 内嵌块进视图（落进节点的 `data`）
     if (jm) {
       // 同一张窗被"更新到"（a–e 的 d）：**换内容不换窗** ⇒ 直接重载这棵树
       MM.adapter.loadTree(jm, view);
@@ -379,12 +536,16 @@
     MM.adapter.expandAll(jm);
     selectedId = '';
     selectNode('');
+    /* ★ 树画完了 ⇒ 按主窗的顺序补上「形状 → 内嵌块」这两步（顺序与理由见 `renderExtras` 头注释）。
+     *  位置**必须在这里**：在 `expandAll` 之后（节点元素才齐）、在下面 `reportFit` 之前
+     *  （按内容定窗口大小要把块算进去 —— 见 `contentBox` / `blockBoxOf`）。 */
+    extras = renderExtras(jm);
     // 布局是异步落 DOM 的（jsMind 的 show_nodes 之后元素才带几何）⇒ 等两帧再量
     lastSent = null; fitTries = 0;
     const after = () => { reportFit(false); };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(after));
     else setTimeout(after, 60);
-    setStatus('这是**临时**的：不落 projects/、不参与检索/校验/统计；关掉窗口就没了。'
+    sayInfo('这是**临时**的：不落 projects/、不参与检索/校验/统计；关掉窗口就没了。'
       + '（可以改：双击节点 / 用上面那排按钮；改完的树会立刻交回主进程，「并入」用的是改后那份）');
   }
 
@@ -604,7 +765,15 @@
       pickOpen: !!($('pick') && $('pick').classList.contains('on')),
       moveOpen: !!($('move') && $('move').classList.contains('on')),
       want: lastSent ? { w: lastSent.w, h: lastSent.h } : null,
-      status: ($('status') || {}).textContent || ''
+      status: ($('status') || {}).textContent || '',
+      /* ★ 「形状 / 内嵌块」那两步的读数（`shapes` / `blocks` 为 -1 表示那一步没跑，原因在 `reasons`）。
+       *  判据要靠它区分三种情况：真的画了 / 模块没加载 / 模块抛了 —— 三者都不许混成"看起来正常"。 */
+      extras: extras ? {
+        shapes: extras.shapes, blocks: extras.blocks,
+        /* ★ 现算：mermaid 是异步的，"画完树那一刻"的 pending 会在渲染完成后变 0（见 mermaidPendingNow） */
+        mermaidPending: mermaidPendingNow(),
+        reasons: (extras.reasons || []).slice(0)
+      } : null
     };
   };
 
@@ -635,8 +804,13 @@
     };
   };
 
-  /** 给断言读"页面现算的草稿树"（例如某个节点的正文到底是多少） */
+  /** 给断言读"页面现算的草稿树"（例如某个节点的正文到底是多少）
+   *  ⚠️ 这一份**故意不带 id**（口径 = 并入载荷；`conv` 只出 topic/detail/shape/embed/children）。
+   *  要按 topic 找 `jmnode[nodeid]` 请用下面那个 `draftPageTreeIds` —— 拿这份凑 id 只会得到一列 undefined。 */
   MM.draftPageTree = function draftPageTree() { return draftTree(); };
+  /** 同一棵树的**带 id 版**：`draftTreeWithIds` 本页本来就有（回滚基准用），这里只是把它转出一个口
+   *  —— 不新增第二份实现、不改任何行为。探针/判据按 topic 找节点元素时用它。 */
+  MM.draftPageTreeIds = function draftPageTreeIds() { return draftTreeWithIds(); };
 
   /* 【2026-10-27 UI 优化】把本页的状态栏写入**对外开放一个口**（与主窗 `MM.setStatus` 同名同义）。
    * 为什么需要：主窗有 `MM.setStatus` 可以驱动"报错 / 灰字"两态，草稿页此前**没有出口**
@@ -645,4 +819,22 @@
   MM.draftSetStatus = function draftSetStatus(text, isErr) { setStatus(text, isErr); };
   /** 收起持久错误条（判据复位用） */
   MM.draftHideErrToast = function draftHideErrToast() { hideErrToast(); };
+
+  /* 【本批 · 与 embed-block.js 的两个接线点】两个都只是**转发**，没有第二份实现：
+   *
+   * ① `MM.setStatus` —— `embed-block.js` 的失败文案（"块渲染失败"/"改尺寸还没接线"…）走这个口，
+   *    主窗由 `app-core.js` 提供。草稿页不给它的话，那些消息会**无处可去**（= 静默），
+   *    而"静默"正是本文件头那条纪律要禁的东西。
+   * ② `MM.edgeScheduleRoute(delayMs, reason)` —— `embed-block.js` 在 **mermaid 异步渲染完成、
+   *    按实测尺寸改过块盒子之后**会调它（主窗那里是"重算连线"的节流入口）。草稿页**没有边层**，
+   *    它在这里唯一有意义的落点就是"重量一次内容 bbox"：不接这条，Mermaid 块画完就比窗口大
+   *    （窗口是按**占位尺寸**定的）⇒ 图被裁掉，而且没有任何提示。
+   *    ⚠️ 只清 `lastSent` 与 `fitTries`（允许多报一轮），不改 `EPS`/`fitTries<3` 那道防振荡闸。 */
+  MM.setStatus = function draftModuleStatus(text, isErr) { setStatus(text, isErr); };
+  MM.edgeScheduleRoute = function draftGeometryChanged() {
+    if (!jm) return;
+    lastSent = null;
+    fitTries = 0;
+    reportFit(false);
+  };
 })();

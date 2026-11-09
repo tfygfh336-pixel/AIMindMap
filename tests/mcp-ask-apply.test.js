@@ -27,6 +27,7 @@
  *   `callTool` 内部 `spawnSync` 起的是**同一个** `cli/mm-cli.js` ⇒ 与真客户端走同一条路。
  * ============================================================ */
 import { describe, it, expect, afterAll } from 'vitest';
+import { SLOW } from './helpers/tristate.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -79,12 +80,16 @@ const tool = (name) => mcp.TOOLS.filter((t) => t.name === name)[0];
  * 一、工具面：存在 / 形状 / 三处同源
  * ========================================================================== */
 describe('W21-M1 工具存在且形状对（必填只有 project/id：答案是否为空由 CLI 判）', () => {
-  it('M1.1 工具数 54、名字唯一、`ask_apply` 在里面（写死值是交付判据，见文件头）', () => {
+  it('M1.1 工具数 67、名字唯一、`ask_apply` 在里面（写死值是交付判据，见文件头）', () => {
     // 2026-10-20（`I-1`）：52 → 53 —— 新增 `features`（`features` 的只读 MCP 透传）。
     // 2026-10-26（`20261048` 视频摘要）：53 → 54 —— 新增 `video_summary`（`video-summary` 的只读透传；
     //   同一批给 registry 加了 1 条命令 ⇒ `MCP_GAP_DEBT` 不动、上限不抬，工具就**必须**补一个）。
-    expect(mcp.TOOLS.length).toBe(54);
-    expect(new Set(mcp.TOOLS.map((t) => t.name)).size).toBe(54);
+    // 2026-11-08（画布连线 + 时间窗检索 + 别名清单）：54 → 59 —— 新增 edge_add / edge_rm / edge_list /
+//   recent / alias_list 五个工具（这五条命令原本落在 MCP 缺口里，S2 的 mcp-gap 点名要求补）。
+    // 2026-11-05（块的两条写入口）：59 → 61 —— 新增 set_shape / set_embed（shape-set / embed-set 的透传；
+    //   同批给 registry 加了 2 条命令 ⇒ 按同一条纪律补工具，缺口册不动、上限不抬）。
+    expect(mcp.TOOLS.length).toBe(67);
+    expect(new Set(mcp.TOOLS.map((t) => t.name)).size).toBe(67);
     expect(tool('ask_apply')).toBeTruthy();
   });
 
@@ -190,7 +195,7 @@ describe('W21-M3 真调用（子进程转发同一个 CLI）', () => {
  * 三、预览与失败：都不写盘
  * ========================================================================== */
 describe('W21-M4 `dry_run:true` ⇒ 报告得出、一个字节都不写', () => {
-  it('M4.1 项目文件 sha256 不变、`.changes.jsonl` 还没被创建；报告里带 `dryRun:true` + `plan`', () => {
+  it('M4.1 项目文件 sha256 不变、`.changes.jsonl` 还没被创建；报告里带 `dryRun:true` + `plan`', SLOW, () => {
     seed();
     const h0 = sha(projFile());
     const hadLog = fs.existsSync(changesFile());

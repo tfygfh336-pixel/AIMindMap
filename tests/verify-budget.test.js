@@ -150,7 +150,12 @@ function recentMeasured(k) {
     if (!line.trim()) continue;
     let r;
     try { r = JSON.parse(line); } catch (e) { continue; }   // 坏行跳过（历史里可能有半截行）
-    if (r && r.ok === true && r.partial !== true && Array.isArray(r.steps)) ok.push(r);
+    /* 窗口口径（2026-10-30 订正）：**链跑完了、门禁全绿**就算一条读数 —— 包含
+     * 「门禁全绿但预算超线」（`ok:false` + `gatesGreen:true`）那一条。
+     * 为什么必须收它：此前只认 `ok===true`，而"恰好越预算"的那次**从来不入册**
+     * ⇒ 越线样本被系统性排掉（截断）⇒ median 偏低 ⇒ 线显得更宽裕 —— 自我强化。
+     * 为什么**不**收门禁失败的记录：那一步可能被 abort，它的耗时不是一次完整读数。 */
+    if (r && (r.ok === true || r.gatesGreen === true) && r.partial !== true && Array.isArray(r.steps)) ok.push(r);
   }
   const win = ok.slice(-k);
   const byGate = {};
@@ -197,7 +202,9 @@ function recentFullG5(k) {
     if (!line.trim()) continue;
     let r;
     try { r = JSON.parse(line); } catch (e) { continue; }
-    if (!r || r.ok !== true || r.partial === true || !Array.isArray(r.steps)) continue;
+    /* 与 `recentMeasured` 同一口径（2026-10-30）：`gatesGreen:true` = 「门禁全绿、只超预算」那一条，
+     * 它的 G5 是**真跑过的完整读数**，不收它同样会把越线那次从 G5 窗口里排掉。 */
+    if (!r || !(r.ok === true || r.gatesGreen === true) || r.partial === true || !Array.isArray(r.steps)) continue;
     const s = r.steps.filter((x) => x && x.gate === 'G5')[0];
     if (!s || s.skipped === true || typeof s.ms !== 'number' || s.ms <= 0) continue;
     // 老记录没有 tier 字段 ⇒ 分层之前 G5 跑的就是全部域
@@ -544,6 +551,99 @@ describe('G5 分层：decideG5Tier（纯函数；逐条触发条件都能判）'
     expect(verify.parseTierArgs(['node', 'x', '--g5=full']).explicit).toBe('full');
     const bad = verify.parseTierArgs(['node', 'x', '--g5=quick']);
     expect(bad.error, '写错的档位值必须报错 —— 静默落回默认等于"你以为在全量档里跑，其实没有"').toBeTruthy();
+  });
+});
+
+/* ============================================================================
+ * 「门禁全绿、但收口不是绿」那一档（2026-10-30 新增）
+ * ----------------------------------------------------------------------------
+ * 起因是**实测**：一次 `npm run verify --release` 16 步全绿、G5 full 档 725.3s 全绿，
+ * 只因 G3 95.0s > 93000ms 而 exit 1 ⇒ 而那次**一条记录都没写**（`.review/last-verify.json`
+ * 仍停在两天前那条 G3 真红，历史也没这一条）。
+ * 这里钉住两件事：
+ *   ① 记录里有**可分辨**的形状（`ok:false` + `gatesGreen:true` + `failedGate:'BUDGET'|'PLAN'`）；
+ *   ② `decideG5Tier` 的输入（`lastFullFromRow`）把这一档读成"**不是红**" —— 否则那条红
+ *      会永久锁 full 档（每次 ×2 成本），而它跟"deep 域该不该重跑"根本不是同一件事。
+ * ========================================================================= */
+describe('「门禁全绿但预算超线」这一档：记录形状 + 对 G5 档位判定不算红', () => {
+  const g5FullRow = (extra) => Object.assign({
+    at: '2026-10-30T08:58:00.000Z', ok: false, failedGate: 'BUDGET', gatesGreen: true, budgetOver: true,
+    totalMs: 891600, partial: false, g5Tier: 'full',
+    steps: [{ gate: 'G3', ms: 95000, code: 0, overBudget: true }, { gate: 'G5', ms: 725300, code: 0, tier: 'full' }]
+  }, extra || {});
+
+  it('`buildVerifyHistory` 把 `gatesGreen` 落进历史；通过的那条**一个键都不多**', () => {
+    const run = {
+      finishedAt: 'T', ok: false, failedGate: 'BUDGET', gatesGreen: true, totalMs: 891600,
+      partial: false, g5Tier: 'full'
+    };
+    const bad = verify.buildVerifyHistory(run, [{ gate: 'G5', ms: 725300, code: 0, tier: 'full' }]);
+    expect(bad.ok).toBe(false);
+    expect(bad.failedGate).toBe('BUDGET');
+    expect(bad.gatesGreen, '「门禁全绿却不是通过」必须可分辨（与 envRefused 同一个理由）').toBe(true);
+    const good = verify.buildVerifyHistory({ finishedAt: 'T', ok: true, failedGate: null, totalMs: 1 },
+      [{ gate: 'G5', ms: 1, code: 0, tier: 'full' }]);
+    expect(JSON.stringify(good), '通过的那条不许因为这次改动多出任何键（老记录逐字节不变）')
+      .not.toContain('gatesGreen');
+  });
+
+  it('`lastFullFromRow`：门禁全绿（ok:false + gatesGreen）⇒ 读成**不是红**（不锁 full 档）', () => {
+    const row = verify.lastFullFromRow(g5FullRow());
+    expect(row).toMatchObject({ at: g5FullRow().at, ok: true, totalMs: 891600 });
+    // 同一个形状，只是标记换成"门禁失败" ⇒ 必须仍读成红（那条红是真的，deep 域该重跑）
+    expect(verify.lastFullFromRow({ ok: false, g5Tier: 'full', steps: [{ gate: 'G5', ms: 1, code: 1 }] }).ok)
+      .toBe(false);
+  });
+
+  it('`lastFullFromRow` 的边界：partial / 快档 / G5 没真跑 ⇒ 一律 null（不许当"上次全量档"）', () => {
+    expect(verify.lastFullFromRow(g5FullRow({ partial: true }))).toBe(null);
+    expect(verify.lastFullFromRow(g5FullRow({ g5Tier: 'fast' }))).toBe(null);
+    expect(verify.lastFullFromRow(g5FullRow({ steps: [{ gate: 'G5', ms: 0, skipped: true }] }))).toBe(null);
+    expect(verify.lastFullFromRow(g5FullRow({ steps: [{ gate: 'G5', ms: 0, code: null }] }))).toBe(null);
+    expect(verify.lastFullFromRow(g5FullRow({ steps: [] }))).toBe(null);
+    expect(verify.lastFullFromRow(null)).toBe(null);
+    // 老记录没有 g5Tier ⇒ 当时跑的就是全部域（分层之前）
+    expect(verify.lastFullFromRow({ ok: true, steps: [{ gate: 'G5', ms: 1, code: 0 }] })).toMatchObject({ ok: true });
+  });
+
+  it('`failedGateLabel`：两个非门禁成因翻译成人话，门禁 ID 与缺值原样', () => {
+    expect(verify.failedGateLabel({ failedGate: 'BUDGET' })).toContain('预算守卫');
+    expect(verify.failedGateLabel({ failedGate: 'PLAN' })).toContain('改动面分叉');
+    expect(verify.failedGateLabel({ failedGate: 'G3' })).toBe('G3');   // 门禁 ID 不翻译（机器值与打印同一个）
+    expect(verify.failedGateLabel({})).toBe('?');                       // 缺值不许打印成 undefined
+    /* ---- 2026-10-31（U1 同源判据）：翻译**只许有一个入口** ----
+     * 「上次全链失败于 X」有**两个打印点**：`scripts/verify.js`（人跑 verify 看到的那行）与
+     * `scripts/docs-registry-check.js`（G8，每次 verify 都跑）。从前只有前者翻译、后者原值直出
+     * ⇒ 同一句话两处表达。现在翻译抽到 `scripts/verify-labels.js`，两个打印点都 require 它。
+     * 注入（判别力）：删掉 `scripts/verify-labels.js` 里的 `BUDGET` 分支 ⇒ 本用例**第一条**断言
+     * （`toContain('预算守卫')`）必红 —— 因为两处共用同一个函数，一处坏了两处同时露原值。 */
+    const labelsSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'verify-labels.js'), 'utf8');
+    const verSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'verify.js'), 'utf8');
+    const drcSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'docs-registry-check.js'), 'utf8');
+    // ① 翻译本体只在一个文件里（两个打印点都不许自己再定义一份）
+    expect(labelsSrc).toMatch(/function failedGateLabel/);
+    expect(labelsSrc).toContain("g === 'BUDGET'");
+    expect(labelsSrc).toContain("g === 'PLAN'");
+    expect(verSrc).not.toMatch(/function failedGateLabel/);
+    expect(drcSrc).not.toMatch(/function failedGateLabel/);
+    // ② 两个打印点都 require 同一个入口（各**恰好一次**；两次就是又开了一份）
+    expect(verSrc.match(/require\('\.\/verify-labels\.js'\)/g) || []).toHaveLength(1);
+    expect(drcSrc.match(/require\('\.\/verify-labels\.js'\)/g) || []).toHaveLength(1);
+    // ③ 谁也不许再把原值直接打给人：两个打印点都必须**经过** `failedGateLabel()`（数得出来、不是只看"有没有"）
+    expect(verSrc.match(/'❌ 失败于 ' \+ failedGateLabel\(/g) || []).toHaveLength(2);   // 上次全链 + 上次部分验证
+    expect(drcSrc.match(/'❌ 失败于 ' \+ failedGateLabel\(/g) || []).toHaveLength(1);   // G8 的"上次全链"
+    expect(drcSrc).not.toContain('lv.failedGate');                                       // 旧的直出写法不许回潮
+  });
+
+  it('两条出口都记账了（预算 / 分叉），且判定与退出码**一个字没动**', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'scripts', 'verify.js'), 'utf8');
+    expect((src.match(/recordNotGreen\('/g) || []).length, '两条出口各一次：PLAN 与 BUDGET')
+      .toBe(2);
+    expect(src).toContain("recordNotGreen('BUDGET'");
+    expect(src).toContain("recordNotGreen('PLAN'");
+    // 记账**不是**改判：两处仍各自 exitCode=1 后 return（记账在前、退出码在后，不许把自己记成通过）
+    const budgetAt = src.indexOf("recordNotGreen('BUDGET'");
+    expect(src.slice(budgetAt, budgetAt + 400)).toContain('process.exitCode = 1;');
   });
 });
 

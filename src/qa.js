@@ -74,20 +74,28 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
-  /** 本次要追加进 detail 的那一段 HTML（**带来源标记与时间** —— 用户要求） */
+  /** 本次要追加进 detail 的那一段 HTML（**带来源标记与时间** —— 用户要求）
+   *
+   * 【tmw504h9y-5】读起来要像人写的：**问句引用块、回答正文**，不要"问：/答："两张标签行。
+   *   · 旧形态是 `<p><em>问：</em></p><p>…</p><p><em>答：</em></p><p>…</p>` —— 四段、
+   *     两个标签各自占一行，读起来像一张填好的表单；
+   *   · 新形态是 `> 问句` + 回答正文（`<blockquote>` 由 CSS 画左侧竖线与淡底，
+   *     见 `renderer/style.css` 的 `.qa-q`）。"这是谁问的"由上面的来源标记（🤖 AI 问答 · 时间）交代，
+   *     正文里再写一个"答："是多余的。
+   *   · ⚠️ **不改数据形状**：仍然只有 Markdown 转出来的 HTML，没有新标签/新协议（消毒链照旧）；
+   *     `renderDetail` 与 `appendHtml` 的逐字节一致（`tests/migrate-items.test.js`）也仍然成立。
+   *   判据：`tests/qa-display.test.js`。 */
   function appendHtml(entry) {
     const parts = [markerHtml(entry)];
     const q = String(entry.q == null ? '' : entry.q).trim();
     if (q) {
-      const qHtml = convert.markdownToHtml(q);
-      parts.push('<p><em>问：</em></p>');
-      parts.push(qHtml);
+      /* 问句整段进引用块（多行问句也一起进去；块里仍是 Markdown 转出来的块级元素） */
+      parts.push('<blockquote class="qa-q">\n' + convert.markdownToHtml(q) + '\n</blockquote>');
     } else {
       parts.push('<p><em>（解释这个节点，我没有提问文本）</em></p>');
     }
     const aHtml = convert.markdownToHtml(String(entry.a == null ? '' : entry.a));
-    parts.push('<p><em>答：</em></p>');
-    parts.push(aHtml);
+    if (aHtml) parts.push(aHtml);
     return parts.join('\n');
   }
 

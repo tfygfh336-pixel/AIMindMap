@@ -369,6 +369,39 @@ describe('docs-registry-check：代码入档 / 归档横幅 / 工作目录状态
   });
 
   it('cli/commands 与 scripts 顶层同样纳入；tests/ 与 scripts/smoke 豁免', () => {
+  /* 反向判据（2026-11-07 · C1）：**新增渲染层模块必须同批登记**，否则红。
+   * 为什么单独立一条而不是靠上面那条 `src/` 的：`renderer/` 是 2026-10-20 才补进扫描根的，
+   * 当年"往 renderer/ 放个新文件什么都不登记、8 条廉价门禁全绿"就是真实缺口（G-16 第 ⑥ 处）；
+   * 这条把那个缺口钉成常驻证明 —— 造 ⇒ 红、删 ⇒ 绿、同批补一行 ⇒ 绿，三态都是机械可判的。 */
+  it('renderer/ 下新增模块必须同批登记：造 ⇒ 红 / 删 ⇒ 绿 / 补一行 ⇒ 绿', () => {
+    const [root, clean] = fakeProject(Object.assign({}, base, {
+      'src/known.js': '// ok',
+      'renderer/known.js': '// ok'
+    }));
+    const rel = 'renderer/zz-embed-new.js';
+    const abs = path.join(root, rel);
+    const arch = path.join(root, 'docs', 'ARCHITECTURE.md');
+    try {
+      // ① 造一个没登记的渲染层新模块 ⇒ 红，且**点名**是哪个文件
+      fs.writeFileSync(abs, '// 新渲染层模块，还没登记\n', 'utf8');
+      let problems = checkRegistry(root, fakeRegistry()).problems;
+      const hits = problems.filter((p) => p.kind === 'module-cover').map((p) => p.rel);
+      expect(hits).toContain(rel);
+
+      // ② 删掉它 ⇒ 绿（红确实跟着文件存在与否变，不是别的东西在报）
+      fs.rmSync(abs);
+      problems = checkRegistry(root, fakeRegistry()).problems;
+      expect(problems.filter((p) => p.kind === 'module-cover')).toEqual([]);
+
+      // ③ 再造一次，**同批**补进 §2.1 登记表一行 ⇒ 绿
+      fs.writeFileSync(abs, '// 同批登记后就该过\n', 'utf8');
+      fs.writeFileSync(arch, '# 架构\n\n| `known.js` | 已有模块 |\n'
+        + '| `zz-embed-new.js` | 新渲染层模块（同批登记） |\n', 'utf8');
+      problems = checkRegistry(root, fakeRegistry()).problems;
+      expect(problems.filter((p) => p.kind === 'module-cover')).toEqual([]);
+    } finally { clean(); }
+  });
+
     const [root, clean] = fakeProject(Object.assign({}, base, {
       'cli/commands/newcmd.js': '// 未入档',
       'scripts/newtool.js': '// 未入档',
@@ -952,6 +985,237 @@ describe('docs-registry-check：整行重复（G8 第 ⑯ 条判定）', () => {
     expect(r.stats.files).toBeGreaterThan(20);
     expect(r.stats.rows).toBeGreaterThan(300);              // 分母不是 0 ⇒ 判据真的扫到了东西
     expect(checker.DUP_ROW_EXEMPT.length).toBeLessThanOrEqual(checker.DUP_ROW_EXEMPT_MAX);
+  });
+});
+
+const {
+  parsePoolTable, judgePoolStructure, judgePoolEnums, judgeFeatureVersions,
+  judgePoolClosure, parseRoadmapInflight, readPkgVersion, summarizePools, loadPools,
+  FEATURE_COLUMNS, ENGINE_COLUMNS, FEATURE_ID_RE, ENGINE_ID_RE, ENGINE_OWNER_PURE
+} = checker;
+
+/** 功能池的合成表（6 列：编号 + 五列，列序与 `docs/BACKLOG.md` §4 一致）。
+ *  为什么单测里再写一份列名：要**能造坏表**（换列序 / 写非法取值 / 把路径塞进老板视图），
+ *  而真实工程的文件不能为了证明"它会不会红"就被改一下再改回来（铁律 R1a 的另一面：
+ *  注入要落在**副本**上）。列名漂了就与实现不一致，`judgePoolStructure` 会当场红 —— 那是特性不是缺陷。 */
+const F_HEADER = '| 编号 | 功能名（人话） | 它让谁不再难受 | 优先级 | 目标版本 | 状态 |';
+const F_SEP = '|---|---|---|---|---|---|';
+/** 第一参可以写 `F-002 · 某个功能`（编号 + 名字），也可以只写一个取不到编号的串（造"编号非法"用）。 */
+const fRow = (spec, o) => {
+  const x = o || {};
+  const s = String(spec === undefined ? '' : spec);
+  const m = s.match(/^(F-\d{3})\s*(?:·\s*)?(.*)$/);
+  const id = m ? m[1] : (s || 'F-001');
+  const name = (m && m[2]) ? m[2] : '某个功能';
+  return '| ' + id
+    + ' | ' + name
+    + ' | ' + (x.who || '需要它的人不必手工做一遍。')
+    + ' | ' + (x.prio || 'P2')
+    + ' | ' + (x.version || '待定')
+    + ' | ' + (x.status || '未开始') + ' |';
+};
+const fText = (rows) => ['# 功能池', '', F_HEADER, F_SEP].concat(rows).join('\n');
+
+/** 工程台账的合成表（7 列）。 */
+const T_HEADER = '| 编号 | 主题 | 属于功能 | 类型 | 来源 | 验收判据 | 状态 |';
+const T_SEP = '|---|---|---|---|---|---|---|';
+const tRow = (id, o) => {
+  const x = o || {};
+  return '| ' + (id || 'T-001')
+    + ' | ' + (x.topic || '某个技术子项')
+    + ' | ' + (x.owner || ENGINE_OWNER_PURE)
+    + ' | ' + (x.type || '工程改进')
+    + ' | ' + (x.source || '自省审计 · `docs/ROADMAP.md`')
+    + ' | ' + (x.judge || '判据 = 跑通并给出读数')
+    + ' | ' + (x.status || '未开始') + ' |';
+};
+const tText = (rows) => ['# 工程台账', '', T_HEADER, T_SEP].concat(rows).join('\n');
+
+const fTable = (rows) => parsePoolTable(fText(rows), FEATURE_COLUMNS);
+const tTable = (rows) => parsePoolTable(tText(rows), ENGINE_COLUMNS);
+
+/** 造一段 `ROADMAP` 的「在飞 / 未收口」小节（第一列是状态，其余列与真实表同形）。 */
+const rmText = (rows) => ['# 路线图', '', '## 在飞 / 未收口', '',
+  '| 状态 | 主题 | 当前结论 | 下一步 | 证据 |', '|---|---|---|---|---|']
+  .concat(rows).join('\n');
+
+describe('docs-registry-check：两份台账（功能池 + 工程台账）的四项判定（G8 第 ⑰–⑳）', () => {
+  it('解析：以「第一列等于约定列名」的表当表头，前面的分工表 / 口径表不算', () => {
+    const text = ['# 功能池', '', '| 处 | 是什么 |', '|---|---|', '| a | b |', '',
+      F_HEADER, F_SEP, fRow('F-001 · 某功能'), fRow('F-002 · 另一个')].join('\n');
+    const tbl = parsePoolTable(text, FEATURE_COLUMNS);
+    expect(tbl.found).toBe(true);
+    expect(tbl.header[0]).toBe('编号');
+    expect(tbl.rows.length).toBe(2);
+  });
+
+  it('★ 判别力注入：功能池换一列位置 / 工程台账少一列 ⇒ 各自必红，报文指名"列不齐或顺序不对"', () => {
+    const swapped = parsePoolTable(
+      [F_HEADER.replace('| 优先级 | 目标版本 |', '| 目标版本 | 优先级 |'), F_SEP, fRow('F-001 · 某功能')].join('\n'),
+      FEATURE_COLUMNS);
+    const ps1 = judgePoolStructure(swapped, FEATURE_COLUMNS, FEATURE_ID_RE, 'docs/BACKLOG.md', '功能池');
+    expect(ps1.map((p) => p.msg).join('\n')).toMatch(/列不齐或顺序不对/);
+    const short = parsePoolTable([T_HEADER.replace(' | 验收判据', ''), T_SEP, tRow('T-001')].join('\n'),
+      ENGINE_COLUMNS);
+    const ps2 = judgePoolStructure(short, ENGINE_COLUMNS, ENGINE_ID_RE, 'docs/ENG-BACKLOG.md', '工程台账');
+    expect(ps2.map((p) => p.msg).join('\n')).toMatch(/列不齐或顺序不对/);
+  });
+
+  it('★ 判别力注入：编号重复 / 逆序 / 第一格取不到编号 ⇒ 各自必红（两份池子各判一遍）', () => {
+    const shape = (tbl, cols, re, doc, label) => judgePoolStructure(tbl, cols, re, doc, label).map((p) => p.msg).join('\n');
+    expect(shape(fTable([fRow('F-001 · 甲'), fRow('F-001 · 乙')]), FEATURE_COLUMNS, FEATURE_ID_RE, 'docs/BACKLOG.md', '功能池'))
+      .toMatch(/重复/);
+    expect(shape(fTable([fRow('F-002 · 甲'), fRow('F-001 · 乙')]), FEATURE_COLUMNS, FEATURE_ID_RE, 'docs/BACKLOG.md', '功能池'))
+      .toMatch(/严格递增/);
+    expect(shape(fTable([fRow('某个功能但没写编号')]), FEATURE_COLUMNS, FEATURE_ID_RE, 'docs/BACKLOG.md', '功能池'))
+      .toMatch(/取不到编号/);
+    expect(shape(tTable([tRow('T-002'), tRow('T-002')]), ENGINE_COLUMNS, ENGINE_ID_RE, 'docs/ENG-BACKLOG.md', '工程台账'))
+      .toMatch(/重复/);
+  });
+
+  it('★ 判别力注入：功能池红线 —— 路径 / 门禁号 / 工程词 / 缺陷现象词 / 工程编号，各写一处 ⇒ 各自必红', () => {
+    const hit = (name) => judgePoolEnums(fTable([fRow(name)]), null).map((p) => p.msg).join('\n');
+    expect(hit('F-001 · 把它改成 `docs/RULES.md` 那样')).toMatch(/功能池里出现了文件路径/);
+    expect(hit('F-001 · 让 G8 那条别再红')).toMatch(/门禁或规则编号/);
+    expect(hit('F-001 · 把断言名改对')).toMatch(/工程词/);
+    expect(hit('F-001 · 修掉那个恒红的问题')).toMatch(/缺陷现象词/);
+    expect(hit('F-001 · 按 T-002 做')).toMatch(/工程编号/);
+    // 干净的老板语言 ⇒ 一处都不报（判据不能只会红）
+    expect(hit('F-001 · 把整个文件夹拖进来就能导入')).toEqual('');
+  });
+
+  it('★ 判别力注入：枚举取值 —— 优先级写 P9 / 状态写「已完成」/ 台账类型乱写 ⇒ 各自必红', () => {
+    expect(judgePoolEnums(fTable([fRow('F-001 · 甲', { prio: 'P9' })]), null).map((p) => p.msg).join('\n'))
+      .toMatch(/「优先级」写了 `P9`/);
+    expect(judgePoolEnums(fTable([fRow('F-001 · 甲', { status: '已完成' })]), null).map((p) => p.msg).join('\n'))
+      .toMatch(/不许新造第六个词/);
+    expect(judgePoolEnums(null, tTable([tRow('T-001', { type: '杂事' })])).map((p) => p.msg).join('\n'))
+      .toMatch(/「类型」写了 `杂事`/);
+    // 反向：五档里每一档都必须绿（`功能` 是 2026-11-02 补的第五档 —— 加词必须配一条"它真的被认"的用例，
+    // 否则下次有人把枚举改回四档，没有任何东西会红）
+    ['功能', '缺陷', '门禁缺口', '工程改进', '外部阻塞'].forEach((t) => {
+      expect(judgePoolEnums(null, tTable([tRow('T-001', { type: t })])).filter((p) => /「类型」/.test(p.msg)))
+        .toEqual([]);
+    });
+  });
+
+  it('★ 「属于功能」只准 `F-###` 或纯工程：写 `F-1` / 直接写功能名 ⇒ 必红', () => {
+    const ps = judgePoolEnums(null, tTable([tRow('T-001', { owner: 'F-1' }), tRow('T-002', { owner: '热度条' })]))
+      .map((p) => p.msg).join('\n');
+    expect(ps).toMatch(/「属于功能」写了 `F-1`/);
+    expect(ps).toMatch(/「属于功能」写了 `热度条`/);
+  });
+
+  it('★ 目标版本：写"下个版本" / 低于当前版本 / P0 只写裸 `待定` ⇒ 各自必红；明确让人排期 ⇒ 绿', () => {
+    const pkg = { version: '0.20.0', why: '' };
+    const j = (o) => judgeFeatureVersions(fTable([fRow('F-001 · 甲', o)]), pkg).map((p) => p.msg).join('\n');
+    expect(j({ version: '下个版本' })).toMatch(/只准 `待定` \/ `待定（等老板排期）` \/ `next` \/ `vX\.Y\.Z`/);
+    expect(j({ version: 'v0.19.0' })).toMatch(/低于当前发布版本/);
+    expect(j({ prio: 'P0', version: '待定' })).toMatch(/P0\/P1 必须给一个具体版本/);
+    // 反面：三种合法写法都必须绿（判据不能只会红）
+    expect(j({ prio: 'P0', version: '待定（等老板排期）' })).toEqual('');
+    expect(j({ prio: 'P1', version: 'next' })).toEqual('');
+    expect(j({ version: 'v0.20.0' })).toEqual('');
+  });
+
+  it('★ 采不到真值必红：读不到 `package.json` 的版本 ⇒ 判红，不许当成"这一列没写"放过去', () => {
+    const [root, clean] = fakeProject({});
+    try {
+      const pkg = readPkgVersion(root);                    // 假工程没有 package.json
+      expect(pkg.version).toBeNull();
+      expect(judgeFeatureVersions(fTable([fRow('F-001 · 甲')]), pkg).map((p) => p.msg).join('\n'))
+        .toMatch(/采不到真值＝红/);
+      // 反面：有 package.json 时必须真读到它（判据不能只会红）
+      fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '1.2.3' }), 'utf8');
+      expect(readPkgVersion(root).version).toBe('1.2.3');
+    } finally { clean(); }
+  });
+
+  it('★ 互指闭包：交接面点名 F-002 而池里没有 / 状态不符 / 池在飞但交接面没有 ⇒ 各自必红', () => {
+    const f = fTable([fRow('F-001 · 甲', { status: '在飞' })]);
+    const missing = judgePoolClosure(f, null, parseRoadmapInflight(rmText([
+      '| 在飞 | **F-002** · 某功能 | 结论 | 下一步 | `docs/RULES.md` |'])));
+    expect(missing.map((p) => p.msg).join('\n')).toMatch(/没有 `F-002`/);
+    const mismatch = judgePoolClosure(fTable([fRow('F-001 · 甲', { status: '未开始' })]), null,
+      parseRoadmapInflight(rmText(['| 在飞 | **F-001** · 甲 | 结论 | 下一步 | `docs/RULES.md` |'])));
+    expect(mismatch.map((p) => p.msg).join('\n')).toMatch(/同一件事两个状态/);
+    const orphan = judgePoolClosure(f, null, parseRoadmapInflight(rmText([
+      '| 外部阻塞 | 别的事 | 结论 | 下一步 | `docs/RULES.md` |'])));
+    expect(orphan.map((p) => p.msg).join('\n')).toMatch(/找不到它/);
+  });
+
+  it('闭包**只判「在飞」这一档**；但交接面出现 `T-###` ⇒ 必红（交接面只挂功能锚）', () => {
+    const f = fTable([fRow('F-001 · 甲', { status: '外部阻塞' })]);
+    const ok = judgePoolClosure(f, null, parseRoadmapInflight(rmText([
+      '| 外部阻塞 | **F-009** · 等拍板 | 结论 | 下一步 | `docs/RULES.md` |'])));
+    expect(ok).toEqual([]);
+    const tLeak = judgePoolClosure(fTable([fRow('F-001 · 甲', { status: '在飞' })]), null,
+      parseRoadmapInflight(rmText(['| 在飞 | **F-001** · 甲 | 结论 | 下一步 | `docs/RULES.md` · **T-002** |'])));
+    expect(tLeak.map((p) => p.msg).join('\n')).toMatch(/只挂功能锚/);
+  });
+
+  it('★ `T` 行的「属于功能」必须挂到存在的 `F`；纯工程行不判（指针单向：`F` 里出现 `T` 由红线那条守）', () => {
+    const f = fTable([fRow('F-001 · 甲')]);
+    const bad = judgePoolClosure(f, tTable([tRow('T-001', { owner: 'F-009' })]), parseRoadmapInflight(rmText([])));
+    expect(bad.map((p) => p.msg).join('\n')).toMatch(/没有这一行/);
+    const good = judgePoolClosure(f, tTable([tRow('T-001', { owner: 'F-001' }), tRow('T-002')]),
+      parseRoadmapInflight(rmText([])));
+    expect(good).toEqual([]);
+  });
+
+  it('★ 采不到真值必红：找不到「在飞 / 未收口」小节 ⇒ 闭包无从判起 ⇒ 判红（不是跳过）', () => {
+    expect(parseRoadmapInflight('# 路线图\n\n## 已发版\n')).toBeNull();
+    expect(judgePoolClosure(fTable([fRow('F-001 · 甲')]), null, null).map((p) => p.msg).join('\n'))
+      .toMatch(/采不到真值＝红/);
+  });
+
+  it('★ 状态 ↔ 证据（只做单向）：`已收口` 必须有读数或可解析指针；`未开始` 不判 —— 这条治的是"假账"',
+    () => {
+      const judge = (o) => judgePoolEnums(null, tTable([tRow('T-001', o)]), ROOT, null);
+      const msg = (ps) => ps.map((p) => p.msg).join('\n');
+      // ① 有读数指纹 ⇒ 绿
+      expect(judge({ status: '已收口', judge: '判据 = 跑通，`17 passed`' })).toEqual([]);
+      // ② 既没读数、也没可解析指针 ⇒ 红，且报文**点名行号 + 缺什么 + 举例**
+      const bad = judge({ status: '已收口', judge: '已修好' });
+      expect(msg(bad)).toMatch(/既没有\*\*读数\*\*也没有\*\*解析得出的证据指针\*\*/);
+      expect(msg(bad)).toMatch(/已修好/);                     // 点名它到底写了什么
+      expect(msg(bad)).toMatch(/total=2/);                    // 举例（"请写它跑出什么"）
+      expect(bad[0].rel).toMatch(/^docs\/ENG-BACKLOG\.md:\d+$/);  // 行号
+      // ③ `未开始` 行没有读数 ⇒ **绿**（反向不判：会误伤"下次复核条件""等外部放行"这类正当写法）
+      expect(judge({ status: '未开始', judge: '等外部放行后再跑' })).toEqual([]);
+      expect(judge({ status: '外部阻塞', judge: '等用户拍板' })).toEqual([]);
+      // ④ 没有读数，但有**解析得出**的指针 ⇒ 绿（"已交付的产物"那种行天生没有数字）
+      expect(judge({ status: '已收口', judge: '见 `CHANGELOG.md` 那段' })).toEqual([]);
+      // ⑤ 指针指向**不存在**的路径 ⇒ 红（不许"写个像路径的东西"就过关）
+      expect(msg(judge({ status: '已收口', judge: '见 `no/such/file.md`' }))).toMatch(/证据指针/);
+    });
+
+  it('★ 状态 ↔ 证据：交接面同一条（「当前结论」要有读数，或「证据」列要给可解析指针）', () => {
+    const rows = (concl, ev) => [{ line: 7, status: '已收口', cells: ['已收口', '某个阶段', concl, '下一步', ev] }];
+    expect(judgePoolEnums(null, null, ROOT, rows('已交付：书签树骨架（无数字）', '`docs/BACKLOG.md`'))).toEqual([]);
+    expect(judgePoolEnums(null, null, ROOT, rows('已交付：书签树骨架（无数字）', '（无）'))
+      .map((p) => p.msg).join('\n')).toMatch(/「已收口」但「当前结论」没有读数/);
+    expect(judgePoolEnums(null, null, ROOT, rows('`20/20` 全绿', '（无）'))).toEqual([]);
+  });
+
+  it('真实工程：两份台账现状通过这四项（回归守护 —— 加行 / 改列 / 写坏取值 / 塞路径都会当场红）', () => {
+    const pools = loadPools(ROOT);
+    expect(pools.f.missing).toBe(false);
+    expect(pools.t.missing).toBe(false);
+    expect(judgePoolStructure(pools.f.table, FEATURE_COLUMNS, FEATURE_ID_RE, 'docs/BACKLOG.md', '功能池')).toEqual([]);
+    expect(judgePoolStructure(pools.t.table, ENGINE_COLUMNS, ENGINE_ID_RE, 'docs/ENG-BACKLOG.md', '工程台账')).toEqual([]);
+    const rm = fs.readFileSync(path.join(ROOT, 'docs', 'ROADMAP.md'), 'utf8');
+    // 带上 root 与交接面：让"已收口必须有证据"这条也走一遍真实工程（不带 root 时这一半会跳过）
+    expect(judgePoolEnums(pools.f.table, pools.t.table, ROOT, parseRoadmapInflight(rm))).toEqual([]);
+    const pkg = readPkgVersion(ROOT);
+    expect(pkg.version).not.toBeNull();                    // 真值必须读得到（读不到就该红）
+    expect(judgeFeatureVersions(pools.f.table, pkg)).toEqual([]);
+    expect(judgePoolClosure(pools.f.table, pools.t.table, parseRoadmapInflight(rm))).toEqual([]);
+    const stats = summarizePools(pools.f.table, pools.t.table);
+    expect(stats.fRows).toBeGreaterThanOrEqual(20);        // 分母不是 0 ⇒ 判据真的读到了两份表
+    expect(stats.tRows).toBeGreaterThanOrEqual(50);
+    expect(stats.fInflight).toBeGreaterThan(0);            // 双向闭包必须真的判过东西
+    expect(stats.pure).toBeGreaterThan(0);
   });
 });
 

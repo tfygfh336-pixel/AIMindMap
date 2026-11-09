@@ -1,0 +1,109 @@
+{
+  "lockedAt": "2026-11-06T20:09:34.118Z",
+  "note": "册通胀治理：真册总数锁死（零和 —— 新增一册必须同批删/并一册）；长得像但不是册的登记为 lookalike，不计入总数",
+  "totalCap": 13,
+  "books": {
+    "void-book": {
+      "kind": "book",
+      "where": "docs/ACCEPTANCE-CRITERIA.md §8.2",
+      "cap": 8,
+      "why": "作废的 8 个幽灵号，只许减"
+    },
+    "semantic-whitelist": {
+      "kind": "book",
+      "where": "docs/ACCEPTANCE-CRITERIA.md §8",
+      "cap": 2,
+      "why": "V-042 语义注入白名单，只许减"
+    },
+    "criteria-debt": {
+      "kind": "book",
+      "where": "scripts/criteria-debt.json",
+      "cap": null,
+      "why": "三类计数欠账，上限=frozen 合计"
+    },
+    "write-outlet-blind": {
+      "kind": "book",
+      "where": "scripts/write-outlet-blind.js",
+      "cap": 6,
+      "why": "写盘出口盲区"
+    },
+    "MCP_GAP_DEBT": {
+      "kind": "book",
+      "where": "scripts/collateral-check.js",
+      "cap": 30,
+      "why": "MCP 缺口册"
+    },
+    "NONVISUAL_DEBT": {
+      "kind": "book",
+      "where": "scripts/visibility-judge-check.js",
+      "cap": 6,
+      "why": "非视觉债务册：上限 6 由 books-registry 定，V-044 守（原来是垃圾桶，本卡给它定了上限）"
+    },
+    "WRITE_OUTLET_DEBT": {
+      "kind": "book",
+      "where": "scripts/collateral-check.js",
+      "cap": 82,
+      "why": "写盘出口欠账"
+    },
+    "NOTE_RESIDUE_DEBT": {
+      "kind": "book",
+      "where": "scripts/collateral-check.js",
+      "cap": 0,
+      "why": "note 残留（零容忍）"
+    },
+    "FACT_OUTLET_DEBT": {
+      "kind": "book",
+      "where": "scripts/doc-facts.js",
+      "cap": null,
+      "why": "事实出口欠账"
+    },
+    "README_STATUS_DEBT": {
+      "kind": "book",
+      "where": "scripts/docs-registry-check.js",
+      "cap": null,
+      "why": "README 状态欠账"
+    },
+    "DEBT": {
+      "kind": "book",
+      "where": "scripts/determinism-check.js",
+      "cap": null,
+      "why": "确定性欠账"
+    },
+    "WORKTREE_CR_DEBT": {
+      "kind": "book",
+      "where": "scripts/encoding-check.js",
+      "cap": 2,
+      "why": "工作区 CR 欠账（2 条，等那批活提交）"
+    },
+    "IN_REGISTER_DEBT": {
+      "kind": "book",
+      "where": "scripts/vitest-timeout-check.js",
+      "cap": null,
+      "why": "vitest 超时在册欠账"
+    },
+    "DUP_ROW_EXEMPT": {
+      "kind": "lookalike",
+      "why": "表格重复行**豁免名单**，不是欠账册（上限只减不增在 docs-registry 里判）"
+    },
+    "EXEMPT_DIRS": {
+      "kind": "lookalike",
+      "why": "目录白名单，不是册"
+    },
+    "PROSE_EXEMPT": {
+      "kind": "lookalike",
+      "why": "散文豁免词表，不是册"
+    },
+    "EXEMPT_TARGETS": {
+      "kind": "lookalike",
+      "why": "依赖方向豁免，不是册"
+    },
+    "V2_EXEMPT_PROBE": {
+      "kind": "lookalike",
+      "why": "V2 豁免探针，不是册"
+    },
+    "BOOKS": {
+      "kind": "lookalike",
+      "why": "p1-seams-demo.js 的示例项目名，不是册"
+    }
+  }
+}

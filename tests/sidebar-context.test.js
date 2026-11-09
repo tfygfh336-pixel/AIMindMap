@@ -165,3 +165,44 @@ describe('⑨ 投喂单位：一行一个节点，不许有模板句', () => {
     expect(clean.split('\n').filter((ln) => !sc.isSafeUnit(ln))).toEqual([]);
   });
 });
+
+/* ============================================================
+ * ⑨-b **关联笔记**（`box.kind==='assoc'`）走同一套投喂口径（2026-11-05）
+ * ------------------------------------------------------------
+ * 与节点那一路**同一份护栏**（不吃 `@` / 行首不吃触发符 / 单行 / 截断），但**单位含义不同**
+ * （节点 vs 多方的关联实体）⇒ 单独一个函数。这里逐条钉住，免得"顺手复用 buildSidebarText"
+ * 把关联笔记写成一行标题、丢掉"它是什么"。
+ * ============================================================ */
+describe('⑨-b 关联笔记的投喂单位（buildAssocSidebarText）', () => {
+  it('① 一行、带项目前缀、带「（关联笔记）」标记（不是裸标题）', () => {
+    const t = sc.buildAssocSidebarText('proj', { id: 'a-1', effectiveTitle: '缓存与一致性' });
+    expect(t.split('\n').length).toBe(1);
+    expect(t).toBe('proj/缓存与一致性（关联笔记）');
+    expect(t).toContain('（关联笔记）');
+  });
+
+  it('② 没有标题 ⇒ 用 id 兜底；标题与 id 都没有 ⇒ 空串（由调用方报"没有内容"）', () => {
+    expect(sc.buildAssocSidebarText('proj', { id: 'a-9' })).toBe('proj/a-9（关联笔记）');
+    expect(sc.buildAssocSidebarText('proj', {})).toBe('');
+    expect(sc.buildAssocSidebarText('proj', null)).toBe('');
+  });
+
+  it('③ 护栏与节点那一路逐条相同：无 @、行首非触发符、单行、超长截断', () => {
+    const dirty = { id: 'a-1', title: '@proj/长\n标题@2' };
+    const t = sc.buildAssocSidebarText('proj', dirty);
+    expect(t.indexOf('@')).toBe(-1);
+    expect(t.split('\n').length).toBe(1);
+    expect(sc.isSafeUnit(t)).toBe(true);
+
+    const long = sc.buildAssocSidebarText('p', { title: 'x'.repeat(sc.REF_MAX + 50) });
+    expect(long.length).toBeLessThanOrEqual(sc.REF_MAX);
+    expect(long.charAt(long.length - 1)).toBe('…');
+  });
+
+  it('④ 判别力证明：把 `@` 加回去 ⇒ 输出必须被判红（护栏不是恒真）', () => {
+    const clean = sc.buildAssocSidebarText('p', { title: '甲' });
+    expect(sc.isSafeUnit(clean)).toBe(true);
+    expect(sc.isSafeUnit('@p/甲（关联笔记）')).toBe(false);
+    expect(sc.isSafeUnit('/p/甲（关联笔记）')).toBe(false);
+  });
+});

@@ -106,8 +106,10 @@
      *   ⇒ 干净笔记的注入字节与加消毒之前逐字节相同 ✓。 */
     const noteBox = document.createElement('div');
     noteBox.className = 'assoc-note';
+    /* ⚠️ `assetBase` 与节点 `detail` 同一条口径（`T-096`）：正文里手写的相对 `<img src>`
+     *   与图片区走**同一个** `rendererUrlOf`；不传 ⇒ 回落 `../projects/…`。空串照传（由算式回落）。 */
     if (note.trim() && MM.Sanitize) {
-      MM.Sanitize.inject(noteBox, note, { project: (st && st.project) || null });
+      MM.Sanitize.inject(noteBox, note, { project: (st && st.project) || null, assetBase: (st && st.assetBase) || '' });
     } else {
       noteBox.innerHTML = note;
     }

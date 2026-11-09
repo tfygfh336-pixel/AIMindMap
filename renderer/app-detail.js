@@ -68,11 +68,16 @@
       e.preventDefault();
       e.stopPropagation();
       bringFdBoxToFront(box);
+      /* `x0/y0` = **按下点**（`x/y` 在拖动过程中每帧被更新成"当前点"，两者不能混用 ——
+       * 用当前点算位移会让框自己"追"光标，实测表现为越拖越飘）。
+       * 起势同时向主进程上报"拖的是这块浮框"（`MM.fdDragArm`），这样拖到右侧原生侧栏上也能投喂：
+       * 合成 id `fdbox:node:<id>` / `fdbox:assoc:<id>`，主进程只负责判终点、不认识它。 */
       fdDrag = {
-        box, x: e.clientX, y: e.clientY,
+        box, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY,
         l: parseFloat(el.style.left || 0), t: parseFloat(el.style.top || 0)
       };
       el.classList.add('dragging');
+      if (MM.fdDragArm) MM.fdDragArm(box, { l: fdDrag.l, t: fdDrag.t });
     });
     fdBoxes.push(box);
     fdStartWatch(); // 有框了 → 启动逐帧看护

@@ -583,7 +583,7 @@
     if (bundlesBefore.indexOf(PLUGIN_NAME) < 0) {
       const stamp = (o.now instanceof Date ? o.now : new Date()).toISOString().replace(/[:.]/g, '-');
       backup = pkgFile + '.bak-aimm-chip-' + stamp;
-      fs.copyFileSync(pkgFile, backup);
+      SG.copyGuarded(pkgFile, backup);
       bundlesAfter = bundlesBefore.concat([PLUGIN_NAME]);
       const next = JSON.parse(JSON.stringify(before));
       next.dsh = next.dsh || {};

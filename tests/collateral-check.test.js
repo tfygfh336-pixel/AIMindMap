@@ -311,9 +311,10 @@ describe('S2 表自身：每一处连带都有身份（有守卫 / 是本门禁 
     expect(noGuard.problems.map((p) => p.kind)).toContain('artifact-guard');
     expect(noGuard.unguarded).toBe(1);
 
+    /* 【tmw5bxcqc】26→30：这条 fake 清单要与真实 pin 的 expect 对齐（上限同批抬过）。 */
     const ledgerProblems = (patch) => gate.checkCappedLiterals(ROOT,
       [Object.assign({ id: 'fake', kind: 'pin', file: 'scripts/collateral-check.js',
-        symbol: 'MCP_GAP_DEBT_MAX', expect: 26, why: 'w', close: 'c' }, patch)]).problems;
+        symbol: 'MCP_GAP_DEBT_MAX', expect: 30, why: 'w', close: 'c' }, patch)]).problems;
     // ⑧ 基线：真值对上 ⇒ 绿
     expect(ledgerProblems({})).toEqual([]);
     // ⑨ 上界被改了而册没跟上 ⇒ 红（"改上限必须同批改册"）

@@ -15,7 +15,7 @@
  *     **没有**左右分侧项（jsMind 只认 root 直接子节点，给深层节点设方向是骗人 ⇒ 不显示）；真鼠标拖它 ⇒
  *     **只有该子树移动**（其余节点屏幕矩形**逐项相同**）、**父子关系逐字节不变**、
  *     偏移只进 `meta.nodeOffsets`（`meta.themeOffsets` 一个键都不写）、**拖动期间盘上零写入**、
- *     `isDirty()` 由 false（打开后）到 true（拖动后）；移动后的子树每个节点在**新位置**上
+ *     `isDirty()` **全程 false**（2026-11-05 起拖动不算编辑）而**视图态旁路**记下了这次位移（不保存也能记住）；移动后的子树每个节点在**新位置**上
  *     `elementFromPoint` 命中自己；`save()` ⇒ 盘上偏移 == 屏幕位移；**重开项目**后
  *     两桶读数、DOM transform、屏幕矩形**全部还原**。
  *  丙 **方向入口**（顶层主题级语义，**不新增方向能力**）：右键顶层主题 ⇒ **四个拖动入口全不在**
@@ -416,6 +416,16 @@ const assertions = [
       await WAIT.frames(ctx, PAINT);
       const after = await ctx.exec(RADAR);
       const dirtyAfterDrag = await isDirty(ctx);
+      /* 【2026-11-05 卡 tmw386o43】拖动**不是编辑**：不许置脏；但它必须被记住 ⇒ 读旁路文件对拍。
+       * 旁路写是尾随 800ms 去抖的 ⇒ 这里最多等 3s（真机上一般 1s 内落地）。
+       * 判据只看"旁路里有这一项且数值 == 指针位移"——**不要求**项目 JSON 有（那要等 save）。 */
+      const sidecarFile = path.join(projectsDir(), P, '.view-state.json');
+      let sidecar = null;
+      for (let i = 0; i < 20; i++) {
+        try { sidecar = JSON.parse(fs.readFileSync(sidecarFile, 'utf8')); } catch (e) { sidecar = null; }
+        if (sidecar) break;
+        await WAIT.sleep(150);
+      }
       const dataAfter = await ctx.exec('JSON.stringify(window.MMApp.serializeTree().data)');
       const h1 = sha256(readRaw(P));                        // 拖动**不写盘**（纯视图操作）
       const bk = await buckets(ctx);
@@ -482,7 +492,12 @@ const assertions = [
         ['没有节点消失', d.gone.length === 0],
         ['拖动不改父子关系（data 子树逐字节相同）', dataAfter === dataBefore],
         ['拖动期间盘上零写入', h1 === h0],
-        ['isDirty 拖动后=true', dirtyAfterDrag === true],
+        ['isDirty 拖动后=false（拖动不算编辑）', dirtyAfterDrag === false],
+        ['视图态旁路已记下这次拖动（不保存也能记住）',
+          !!sidecar && !!sidecar.nodeOffsets && !!sidecar.nodeOffsets[TARGET]
+          && Math.abs(sidecar.nodeOffsets[TARGET].x - planUse.dx) <= 1
+          && Math.abs(sidecar.nodeOffsets[TARGET].y - planUse.dy) <= 1
+          && !!sidecar.view && typeof sidecar.view.s === 'number'],
         ['移动后每个节点都命中自己', Object.keys(hit).every((id) => hit[id] === 'hit')],
         ['save 成功', saved === true],
         ['保存后 isDirty=false', dirtyAfterSave === false],
@@ -518,7 +533,7 @@ const assertions = [
           + ' · 盘上偏移=' + JSON.stringify(diskOff) + ' · 重开后 桶=' + JSON.stringify(backBuckets.nodes)
             + ' 位移(绝对)=' + JSON.stringify(backSub) + ' 其余节点整体平移=' + JSON.stringify(panShift)
             + ' 位移(相对)=' + JSON.stringify(backRel) + ' transform=' + tf
-          + (fails.length ? ' ✗ 不成立：' + fails.join(' / ') : ' · 20 条判据全成立')
+          + (fails.length ? ' ✗ 不成立：' + fails.join(' / ') : ' · 21 条判据全成立')
       };
     }
   },

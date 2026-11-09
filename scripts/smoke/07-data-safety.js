@@ -42,7 +42,9 @@ const assertions = [
             var st = app.getState();
             var h = st.history;
             var jm0 = st.jm;
-            jm0.add_node('tcp-handshake', 'smoke-undo', 'smoke-undo', {});
+            /* 2026-11-05：原父节点 tcp-handshake 只在域 01 的夹具里，现 comnet 没有它 ⇒ add_node 静默 no-op
+             * ⇒ 快照里根本没这个节点 ⇒ undone 恒 true、redone 恒 false（断言空转）。改挂**根**：判据不变。 */
+            jm0.add_node(jm0.mind.root.id, 'smoke-undo', 'smoke-undo', {});
             h.push(JSON.stringify(app.serializeTree())); // 修改后压入快照（recordHistory 语义）
             app.save();
             app.undo();                    // 撤销 add → 重建 jsMind
@@ -85,7 +87,8 @@ const assertions = [
           var app = window.MMApp;
           var jm = app && app.getState ? app.getState().jm : null;
           if (!jm) return { ok: false, text: 'no jm' };
-          var n = jm.get_node('tcp-handshake');
+          /* 同上：tcp-handshake 已不在 comnet ⇒ 退回根节点（附件是**内存态**夹具，挂谁身上都等价） */
+          var n = jm.get_node('tcp-handshake') || jm.get_node(jm.mind.root.id);
           if (!n) return { ok: false, text: 'no node' };
           var orig = (n.data.files || []).slice();
           n.data.files = [

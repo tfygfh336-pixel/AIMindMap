@@ -1,0 +1,165 @@
+/* ============================================================
+ * renderer/theme.js —— 主题切换器（跟随系统 / 浅 / 深）+ 偏好持久化（卡 `tmw51gyg8`）
+ * ------------------------------------------------------------
+ * 口径（三条）：
+ *   ① **三档**：`auto`（跟随系统）/ `light` / `dark`；`auto` 时监听 `prefers-color-scheme` 变化。
+ *   ② **偏好存在本机**，不写进项目数据：`localStorage['aimm.theme']`（键名唯一，值为三档之一）。
+ *      选项目/换项目/导出项目都不会带上它 —— 它只影响这台机器上的这一份界面。
+ *   ③ **落地只改一个属性**：`document.documentElement.dataset.theme = 'light'|'dark'`。
+ *      块与图形靠 `renderer/tokens.css` 的 `[data-theme="dark"]` 覆盖跟随；
+ *      `renderer/embed-block.js` 的 MutationObserver 已经把 `data-theme` 变化转成"块重新贴主题"。
+ *
+ * 入口：工具栏右上角的「主题」按钮 + 弹层（三档单选）。只在渲染层，不碰项目 JSON。
+ * ============================================================ */
+(function (root) {
+  'use strict';
+  const MM = root.MM = root.MM || {};
+  const MODES = Object.freeze(['auto', 'light', 'dark']);
+  const KEY = 'aimm.theme';
+  const LABEL = Object.freeze({ auto: '跟随系统', light: '浅色', dark: '深色' });
+
+  function store() {
+    try { return root.localStorage; } catch (e) { return null; }
+  }
+  function readPref() {
+    try {
+      const v = store() && store().getItem(KEY);
+      return MODES.indexOf(v) >= 0 ? v : 'auto';
+    } catch (e) { return 'auto'; }
+  }
+  function writePref(mode) {
+    try { if (store()) store().setItem(KEY, mode); } catch (e) { /* 无痕/禁用存储：本轮生效，下次回到 auto */ }
+  }
+  function osDark() {
+    try { return !!(root.matchMedia && root.matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) { return false; }
+  }
+  /** 三档 → 实际生效的色档（auto 解析成 light/dark） */
+  function resolve(mode) {
+    if (mode === 'light' || mode === 'dark') return mode;
+    return osDark() ? 'dark' : 'light';
+  }
+  function apply(mode) {
+    const m = MODES.indexOf(mode) >= 0 ? mode : 'auto';
+    const resolved = resolve(m);
+    try {
+      const de = root.document && root.document.documentElement;
+      if (de) {
+        de.setAttribute('data-theme', resolved);
+        de.setAttribute('data-theme-mode', m);
+      }
+    } catch (e) { /* 没有 DOM（单测桩）时只返回读数 */ }
+    writePref(m);
+    refreshMenu();
+    return { mode: m, theme: resolved };
+  }
+
+  let menuEl = null;
+  function refreshMenu() {
+    if (!menuEl) return;
+    const cur = readPref();
+    menuEl.querySelectorAll('[data-mm-theme-mode]').forEach(function (b) {
+      const on = b.getAttribute('data-mm-theme-mode') === cur;
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+      b.setAttribute('data-mm-theme-on', on ? '1' : '0');
+    });
+    const label = menuEl.querySelector('[data-mm-theme-label]');
+    if (label) label.textContent = LABEL[cur];
+  }
+  function toggleMenu(force) {
+    if (!menuEl) return;
+    const open = force === undefined ? !menuEl.hasAttribute('data-mm-theme-open') : !!force;
+    if (open) menuEl.setAttribute('data-mm-theme-open', '1'); else menuEl.removeAttribute('data-mm-theme-open');
+  }
+
+  /** 造入口：工具栏右上角的「主题」按钮 + 三档弹层。幂等（重复调只造一次）。 */
+  function mountMenu(doc) {
+    const d = doc || root.document;
+    if (!d || !d.getElementById || menuEl) return menuEl;
+    const bar = d.getElementById('toolbar');
+    if (!bar) return null;
+    const wrap = d.createElement('div');
+    wrap.className = 'mm-theme-menu';
+    wrap.setAttribute('data-mm-theme-menu', '1');
+    const btn = d.createElement('button');
+    btn.type = 'button';
+    btn.id = 'btn-theme';
+    btn.className = 'mm-theme-btn';
+    btn.title = '主题：跟随系统 / 浅色 / 深色（只记在本机，不写进项目）';
+    btn.innerHTML = '主题 · <span data-mm-theme-label>' + LABEL[readPref()] + '</span>';
+    btn.setAttribute('aria-haspopup', 'true');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      toggleMenu();
+      btn.setAttribute('aria-expanded', menuEl.hasAttribute('data-mm-theme-open') ? 'true' : 'false');
+    });
+    const pop = d.createElement('div');
+    pop.className = 'mm-theme-pop';
+    pop.setAttribute('role', 'menu');
+    MODES.forEach(function (m) {
+      const b = d.createElement('button');
+      b.type = 'button';
+      b.className = 'mm-theme-opt';
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('data-mm-theme-mode', m);
+      b.textContent = LABEL[m];
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        apply(m);
+        toggleMenu(false);
+        btn.setAttribute('aria-expanded', 'false');
+      });
+      pop.appendChild(b);
+    });
+    wrap.appendChild(btn);
+    wrap.appendChild(pop);
+    bar.appendChild(wrap);
+    menuEl = wrap;
+    if (d.addEventListener) {
+      d.addEventListener('click', function () { toggleMenu(false); btn.setAttribute('aria-expanded', 'false'); });
+      d.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { toggleMenu(false); btn.setAttribute('aria-expanded', 'false'); }
+      });
+    }
+    refreshMenu();
+    return wrap;
+  }
+
+  /** 启动：读偏好 → 应用 → 挂入口 → auto 档监听系统变化。幂等。 */
+  let inited = false;
+  function init(doc) {
+    if (inited) return { mode: readPref(), theme: resolve(readPref()) };
+    inited = true;
+    const r = apply(readPref());
+    try {
+      if (root.matchMedia) {
+        const mq = root.matchMedia('(prefers-color-scheme: dark)');
+        if (mq && typeof mq.addEventListener === 'function') {
+          mq.addEventListener('change', function () { if (readPref() === 'auto') apply('auto'); });
+        }
+      }
+    } catch (e) { /* 没有 matchMedia 就不自动跟随，不影响手动三档 */ }
+    /* 【tmw90mtv8】工具栏那枚「主题 · 跟随系统」chip 已删（老板：移进「视图」菜单）⇒ 不再 mountMenu。
+     * 菜单点击由主进程发 `app:theme-mode` 过来，这里**只调既有的 apply()** —— 不另写一套实现。 */
+    try {
+      if (window.desktop && window.desktop.on) {
+        window.desktop.on('app:theme-mode', function (m) { apply(m); });
+      }
+    } catch (e) { /* 没有通道就不订阅 */ }
+    try {
+      if (window.desktop && window.desktop.themeSync) window.desktop.themeSync(readPref());
+    } catch (e) { /* 同步失败不影响主题本身 */ }
+    return r;
+  }
+
+  MM.theme = {
+    MODES: MODES,
+    KEY: KEY,
+    read: readPref,
+    resolve: resolve,
+    apply: apply,
+    init: init,
+    mountMenu: mountMenu,
+    current: function () { return { mode: readPref(), theme: resolve(readPref()) }; }
+  };
+})(typeof self !== 'undefined' ? self : this);

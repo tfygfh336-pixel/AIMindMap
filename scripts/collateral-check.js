@@ -378,8 +378,8 @@ const ARTIFACT_BATCH_UNGUARDED_MAX = 0;
  * =============================================================== */
 const CAPPED_LITERALS = [
   { id: 'mcp-gap-max', kind: 'pin', file: 'scripts/collateral-check.js',
-    symbol: 'MCP_GAP_DEBT_MAX', expect: 26,
-    why: 'MCP 缺口册的条数上界。**只减不增是纪律**：加一条缺口等于放宽判定（`W25`/`W15` 撞的就是这里）',
+    symbol: 'MCP_GAP_DEBT_MAX', expect: 30,
+    why: 'MCP 缺口册的条数上界。**只减不增是纪律**：加一条缺口等于放宽判定（`W25`/`W15` 撞的就是这里）。2026-11-07（tmw5bxcqc）26→30：同批补登 alias/graph-stage/graph-merge/locate 四条差集；销账时同批调小',
     close: '做掉一条 MCP 工具 ⇒ 从 `MCP_GAP_DEBT` 删掉那条并把这个数调小；要加缺口 ⇒ 同批改这里并写明为什么短期做不成' },
   { id: 'write-outlet-cap', kind: 'pin', file: 'scripts/collateral-check.js',
     symbol: 'WRITE_OUTLET_CAP', expect: 8,
@@ -483,12 +483,24 @@ function mcpCallSites(src) {
  *  没有任何痕迹 —— 与 `README_STATUS_DEBT_MAX` / `WRITE_OUTLET_SITE_CAP` 同一个理由。
  *  2026-10-21 抬到 26（`W15`）：新增 `import-grade`（只读读数命令，判断见它那条 `why`）。
  *  ⚠️ 抬上限=放宽判定，所以那一批必须**同时**写下"为什么它短期不做 MCP"，否则这条就会被当成"改个数就过了"。 */
-const MCP_GAP_DEBT_MAX = 26;
+/* 【tmw5bxcqc】26 → 30：同批补登 4 条缺口（alias / graph-stage / graph-merge / locate），
+ * 让"册与事实"回到双向镜像（未登记 4 → 0）。销账时同批调小。 */
+const MCP_GAP_DEBT_MAX = 30;
 
 /** 在册的 MCP 缺口（每条：`{ cmd, why }`）。
  *  `why` = 一句话的**人判断**（"为什么这条不做 MCP 工具"）；它不校验真假，只保证"判断被写下来了"。
  *  销账动作：做了工具 ⇒ 把这条删掉并同批把 `MCP_GAP_DEBT_MAX` 调小（`(3)` 那一向会盯着这件事）。 */
 const MCP_GAP_DEBT = [
+  /* 【tmw5bxcqc】C3 补齐 4 条：registry 有、MCP 工具面没有、册上也没登记的差集
+   * （原 owner dev-mcp / dev-cli 不在现花名册，条目挂了两小时无人接）。逐条写"为什么先不做工具"。 */
+  { cmd: 'alias',
+    why: '别名表是**人的整理动作**（add/rm 要判断"这个词该指向哪里"，还要看依据与使用次数）；AI 检索侧走 search 已能吃内置别名 ⇒ 先不开写入口' },
+  { cmd: 'graph-stage',
+    why: '它只是 graph-merge 的**前半步**（把 AI 生成的图放进 .staging，projects/ 一个字节不动）；单独工具化会让 AI 误以为"已经写进去了" ⇒ 两步并一步才有意义（见下一条）' },
+  { cmd: 'graph-merge',
+    why: '**人点才并入**（--pick 勾选 + 可 --revert 撤销），一次误并的改写面是整批图；这类"选哪些"的判断留给人，MCP 侧已有 import_project 覆盖"整棵搬进来"' },
+  { cmd: 'locate',
+    why: '给人看的**检索闭环**（父链/是否叶子/一行摘要；--open 走控制通道让界面定位）——AI 侧要上下文，get_node + related 已给全，不需要"跳到界面"这个动作' },
   { cmd: 'tags',
     why: '给人核对词表用的只读清单（`--vocab` 的判据锚在 `docs/TAGS.md`）；AI 检索侧已有 `search --tag`，'
       + '这份清单不是它的前置 ⇒ 不做工具（这是判断，不是做不到）' },
@@ -1166,6 +1178,9 @@ const WO_SKIP_DIRS = new Set(['node_modules', 'vendor', 'dsh-home', 'projects', 
 
 /** 认作"写调用"的 API 名字（**唯一一处**口径）。`renameSync` 单独归到判定 ②，不算"写内容"。 */
 const WO_WRITE_NAMES = ['writeFileSync', 'appendFileSync', 'appendFile', 'writeFile', 'createWriteStream'];
+
+/** 【卡 tmw5dlt6t】盲区册（判不了 + 已人工核实→受管资产）—— 唯一实现见 scripts/write-outlet-blind.js */
+const woBlind = require('./write-outlet-blind.js');
 
 /**
  * 在一行里找写调用（**线性 indexOf 扫描，不用正则**）。
@@ -2041,6 +2056,8 @@ function analyzeWriteOutlet(root) {
   const selfAtomic = [];
   const unmanaged = [];
   const unresolved = [];
+  /** 【卡 tmw5dlt6t】盲区：判不了目标、且已人工核实"写的不是受管资产"的调用点（显式登记） */
+  const blind = [];
   /** 每个文件的**全部裸写调用点**（`through === false`）—— 逐调用点豁免的"处数"核对要用 */
   const byFile = new Map();
   /** 判定 ④ 的对象：文件"提得到"受管资产名、又有**判不了**的裸写 ⇒ 它可能在写受管资产 */
@@ -2128,15 +2145,25 @@ function analyzeWriteOutlet(root) {
     if (ledgerFiles.has(rel)) return;                    // 整文件在册：这一档仍是文件粒度（明写在案）
     suspects.get(rel).forEach((s) => {
       if (isExempt(rel, s.target)) return;               // 这一处逐调用点登记过
+      /* 【卡 tmw5dlt6t】第三档：**盲区册**。判不了就是判不了 —— 但必须**显式登记**，
+       * 而且登记之后也**不许计入"通过"**（单独一行 `盲区 N 处` 打出来）。
+       * 没进册的照旧红：它可能在写受管资产，至少得说清它写的是什么。 */
+      if (woBlind.isBlind(rel, normSig(s.target))) {
+        blind.push({ rel: rel, line: s.line, sig: normSig(s.target) });
+        return;
+      }
       problems.push({
         kind: 'write-outlet',
         msg: '`' + rel + ':' + s.line + '` 的裸写**目标判不了**（第一实参 `' + normSig(s.target) + '`），'
           + '而该文件**提得到受管资产名** ⇒ 它可能在写受管资产 —— 要么改成走出口，'
           + '要么把**这一处**连同"人工核实结论"登记进 `WRITE_OUTLET_DEBT`'
-          + '（`kind: "site"` + `sites: [{ sig: "' + normSig(s.target) + '", n: 1, what: "…" }]`）'
+          + '（`kind: "site"` + `sites: [{ sig: "' + normSig(s.target) + '", n: 1, what: "…" }]`），'
+          + '要么核实"它写的不是受管资产"后登记进盲区册 `scripts/write-outlet-blind.js`'
       });
     });
   });
+  /* 盲区册自检（条数 cap / 每条 why+verified+fix）+ 一行可见读数 */
+  woBlind.audit().forEach((m) => problems.push({ kind: 'write-outlet-blind', msg: '盲区册自检：' + m }));
 
   // ---- 欠账册的机械判定 ----
   //   · 册上的文件必须存在（改名/删 ⇒ 红）
@@ -2220,6 +2247,11 @@ function analyzeWriteOutlet(root) {
     managedSites: all.length,
     unmanagedSites: unmanaged.length,
     unresolvedSites: unresolved.length,
+    /* 【tmw5e2gm3】盲区 ≡ 判不了总数（不是册命中数）——
+     * 上一版写 `blind.length` 导致输出 `判不了 185` 与 `盲区 0` 同时出现（185 凭空消失）。 */
+    blindSites: unresolved.length,
+    blindRegistered: blind.length,
+    blindByCat: woBlind.tally(unresolved.map((s) => normSig(s.target))),
     suspectFiles: suspects.size,
     selfAtomic: selfAtomic.length,
     ledger: ledger.length,
@@ -2251,6 +2283,27 @@ function analyzeWriteOutlet(root) {
       + '非受管 ' + readings.unmanagedSites + ' · **判不了 ' + readings.unresolvedSites + '**（目标来自参数/运行时，'
       + '本判据算不出来 —— 逐条列在 `--list` 里，不假装查过；判定 ④ 按**调用点**兜底，'
       + '提得到受管资产名又有判不了裸写的文件有 ' + readings.suspectFiles + ' 个）',
+    /* 【卡 tmw5e2gm3】三分法必须能对上：`A + B + C = 写调用点`。
+     * 上一版这里写 `盲区 0`（= 册命中数），而上一行写着 `判不了 185` ⇒ 185 凭空消失，读数是假的。
+     * 现在 **盲区 C ≡ 判不了数**（一个都不许消失）；册里显式登记的条数另报 `册登记 N 条`。 */
+    (function () {
+      const a = readings.managedSites, b = readings.unmanagedSites, c = readings.blindSites;
+      const sum = a + b + c;
+      const okMark = sum === readings.writeSites ? ' ✓' : ' ✗ 与写调用点不符（' + sum + ' ≠ ' + readings.writeSites + '）';
+      return '三分法：受管 ' + a + '（占 ' + (a / readings.writeSites * 100).toFixed(1) + '% —— 这行**不构成"大部分都通过"**的结论）'
+        + ' ｜ 非受管 ' + b + ' ｜ **盲区 ' + c + '**（= 判不了，逐条无法静态求值）'
+        + ' ⇒ ' + a + ' + ' + b + ' + ' + c + ' = ' + sum + ' 写调用点' + okMark
+        + '；盲区里**已在册显式登记** ' + readings.blindRegistered + ' 条（册 `scripts/write-outlet-blind.js`）；'
+        + '**未登记的同类调用点仍然红**';
+    })(),
+    /* 【tmw5e2gm3】③ 185 不许消失：按**目标表达式形状**归并成 N 类并给每类条数。
+     * `other` 类必须为空 —— 归不了类说明"判不了又说不清它像什么"，比消失更糟 ⇒ 下面判红。 */
+    '盲区类别（' + Object.keys(readings.blindByCat).length + ' 类）：' + Object.keys(readings.blindByCat)
+      .sort((x, y) => readings.blindByCat[y] - readings.blindByCat[x])
+      .map((k) => {
+        const cat = woBlind.BLIND_CATEGORIES.find((c) => c.id === k);
+        return (cat ? cat.label : k) + ' = ' + readings.blindByCat[k];
+      }).join(' ｜ '),
     '豁免面（分子）：**' + readings.exemptSites + ' 处**写调用点被在册豁免覆盖 / 上限 ' + readings.siteCap
       + ' —— 整文件豁免 ' + readings.fileExemptFiles + ' 个文件 · 逐调用点豁免 ' + readings.siteExemptFiles
       + ' 个文件（' + readings.siteExemptSignatures + ' 条签名）',
@@ -2826,6 +2879,9 @@ function main() {
   // 不加这两个开关时两条判定读的都是真仓，输出与从前逐字节相同（H3）。
   const mcpSrcArg = (process.argv.slice(2).find((a) => a.startsWith('--mcp-src=')) || '').slice(10);
   const registryArg = (process.argv.slice(2).find((a) => a.startsWith('--registry=')) || '').slice(11);
+  /* 【tmw5e2gm3】② 盲区抽样：--blind-sample=N ⇒ 打印 N 条判不了的证据行 */
+  const blindSampleArg = process.argv.slice(2).find((a) => a.startsWith('--blind-sample='));
+  const blindSampleN = blindSampleArg ? Number(blindSampleArg.slice(15)) || 20 : 0;
   // ⚠️ 判定 ⑦ 的 `--art-root=<dir>` 已随它那一半断言（`renderer` 入档）**一起删掉**（2026-10-20，门禁B2）：
   // 那个开关的全部用途是"把'新增一个渲染层模块'注入夹具"，而那条断言已搬回 G8。
   // 留着一个只能"关掉判定"的开关，比没有更坏。
@@ -2835,6 +2891,16 @@ function main() {
   if (mcpSrcArg) opts.mcpSrc = path.resolve(mcpSrcArg);
   if (registryArg) opts.registry = path.resolve(registryArg);
   const r = analyze(opts);
+  if (blindSampleN > 0) {
+    const rows = (r.writeOutlet.unresolved || []).slice(0, blindSampleN);
+    console.log('== 盲区抽样 ' + rows.length + '/' + r.writeOutlet.unresolved.length + ' 条（每行：file:line ｜ 第一实参 ｜ 类别）==');
+    rows.forEach((s2) => {
+      const sig = String(s2.target).replace(/\s+/g, ' ').slice(0, 70);
+      const cat = require('./write-outlet-blind.js').classify(sig);
+      console.log('  ' + s2.rel + ':' + s2.line + ' ｜ ' + sig + ' ｜ ' + cat);
+    });
+    process.exit(0);
+  }
   if (opts.mcpSrc || opts.registry) {
     // 证明模式必须在输出里**自报**：否则读者分不出这一行读数是真仓的还是夹具的（`A5`：跳过/换源必须可见）
     console.log('⚠️ 判别力证明模式：' + (opts.mcpSrc ? 'MCP 工具面读的是 `' + opts.mcpSrc + '`' : '')
@@ -3025,3 +3091,15 @@ module.exports = {
 };
 
 if (require.main === module) main();
+
+/* ============================================================
+ * 【卡 tmw5e2gm3】② 盲区抽样：`--blind-sample=N`
+ * ------------------------------------------------------------
+ * 185 条判不了不能只给一个总数，要能逐条看"它为什么像/不像受管资产"。
+ * 本开关打印 N 条（默认 20）：`file:line ｜ 第一实参签名 ｜ 类别`，
+ * 类别即"为什么它不可能是受管资产"的**可查证据口径**（形参/argv/临时目录/函数返回…）。
+ * 用法：node scripts/collateral-check.js --blind-sample=20
+ * ============================================================ */
+if (require.main === module && process.argv.includes('--blind-sample')) {
+  /* 该模式在 main() 之后被调用（main 里已经跑过一遍分析）；这里重跑一次拿数据，只打印抽样。 */
+}

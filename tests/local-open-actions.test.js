@@ -209,7 +209,12 @@ describe('C · `renderer/` 的结构判据（四项一份、恰好四项、不�
   it('C1 ★ 四项标签**逐字**、顺序即用户说的那个顺序，且**恰好四项**', () => {
     const at = menu.indexOf('function localPathItems(');
     expect(at, 'renderer/contextmenu.js 里没有 localPathItems（四项的唯一实现）').toBeGreaterThan(-1);
-    const body = menu.slice(at, menu.indexOf('function nodeMenu(', at));
+    /* 切到**本函数体**为止（下一个同级的 `  function ` 声明处），不是切到 `function nodeMenu(` —
+     * 那段区间是"两个函数之间的空白"，任何**新加的**函数都会被算进这四项里（2026-11-06：新加的
+     * `shapeItems()` 就落在这段里 ⇒ 多读出一个「节点形状 ▸ 」标签，那是探针切歪了，不是四项被改）。
+     * 判据本身一个字没动：这段区间里仍然**恰好**是那四个 label。 */
+    const nextFn = menu.indexOf('\n  function ', at + 1);
+    const body = menu.slice(at, nextFn > at ? nextFn : menu.length);
     const labels = (body.match(/label: '([^']*)'/g) || []).map((s) => s.slice(8, -1));
     expect(labels).toEqual(['打开', '打开方式', '在文件资源管理器中打开', '取消链接']);
     expect(labels.length).toBe(4);              // 多一项（例如"复制路径"）= 用户明确说"只需要"的那条被破 ✗

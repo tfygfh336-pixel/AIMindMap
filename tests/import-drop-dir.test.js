@@ -132,23 +132,70 @@ describe('handleFiles：目录 ≠ 不认识的格式（README 那条反例是�
     expect(h.last()).toContain('导入通道没接上');
   });
 
-  it('**文案单源**：拿到真实路径时，状态栏是 **Node 侧原话的逐字转述**（渲染层没有自己的那一句）', async () => {
-    const SENTINEL = 'NODE-SAYS::这个路径是目录，别拿单文件入口试 —— 用整库导入 <path>';
-    const h = mount(desktopWith(() => 'D:\\我的书库', () => Promise.resolve({ ok: false, error: SENTINEL })));
-    await h.MM.importHandleFiles([{ name: '我的书库' }], { dirItem: {} });
+  /* 【F-002】口径变了（2026-10-31，PM 批）：**拖目录不再只是"说一句话"** —— 有真实路径时
+   * 它**直接进同一条"选 → 预览 → 确认 → 落盘"的流**（`MM.importIntoMap({kind:'dir', dir})`）。
+   * ⇒ 下面两条原来断言"状态栏是 Node 原话转述"的用例，各自换成它们今天真正的职责：
+   *   · 有通道 ⇒ **先出报告、且一次都没落盘**（这是 F-002 的核心判据）；
+   *   · 通道不可用（或拿不到路径）⇒ 才退回"转述 Node 原话并指路"，**不假装导入**（文案仍然只有一处）。 */
+  it('**F-002 核心**：有真实路径 ⇒ 走 `importIntoMap` 同一条流，**先出预览、`importApply` 一次都没调**', async () => {
+    const cap = {};
+    const h = mount({ app: {
+      pathForFile: () => 'D:\\我的书库',
+      importPick: () => { cap.pick = true; return Promise.resolve({ ok: true, paths: [] }); },   // ← 不该被调
+      importPreview: (proj, plan) => { cap.preview = { proj: proj, plan: plan }; return Promise.resolve({ ok: true, preview: { nodes: 7, files: 3, containers: 1, resourceRefs: { total: 3, copy: 1, missing: 2, badTotal: 2 } }, project: '我的书库' }); },
+      importApply: () => { cap.apply = true; return Promise.resolve({ ok: true }); }
+    } });
+    h.MM.getState = () => ({ project: { name: 'p' } });
+    await h.MM.importHandleFiles([{ name: '我的书库' }], { dirItem: {}, dirIndex: 0 });
+    await flush(); await flush();
+    expect(h.last(), '同步那一句要说清"拖进来的是目录、正在算预览"').toContain('目录');
+    expect(cap.pick, '路径已经拿到了 ⇒ **不许**再弹一次选择器').toBeUndefined();
+    expect(cap.preview, '预览通道必须被调用（这就是"先给我看导入报告"）').toBeTruthy();
+    expect(cap.preview.plan).toEqual({ kind: 'dir', dir: 'D:\\我的书库' });
+    expect(cap.apply, '确认之前**一次都不许**真导入（盘上零写入）').toBeUndefined();
+  });
+
+  it('**F-002 取消判据**：拖目录 ⇒ 出预览 ⇒ 点「取消」⇒ `importApply` 一次都没被调（没有落盘的机会）', async () => {
+    const cap = {};
+    const h = mount({ app: {
+      pathForFile: () => 'D:\\我的书库',
+      importPick: () => { cap.pick = true; return Promise.resolve({ ok: true, paths: [] }); },
+      importPreview: (proj, plan) => { cap.preview = { proj: proj, plan: plan }; return Promise.resolve({ ok: true, preview: {}, project: 'x' }); },
+      importApply: () => { cap.apply = true; return Promise.resolve({ ok: true }); }
+    } });
+    h.MM.getState = () => ({ project: { name: 'p' } });
+    await h.MM.importHandleFiles([{ name: '我的书库' }], { dirItem: {}, dirIndex: 0 });
+    await flush(); await flush();
+    expect(cap.preview).toBeTruthy();
+    expect(typeof h.MM.importPreviewCancel, '取消入口必须存在（预览浮层的「取消」按钮就是它）').toBe('function');
+    h.MM.importPreviewCancel();
     await flush();
-    expect(h.last()).toContain(SENTINEL);        // 原样转述 ⇒ 换成别的措辞也不会漏
+    expect(cap.apply, '取消之后**一次都不许**真导入').toBeUndefined();
+    expect(cap.pick, '也不许再弹一次选择器').toBeUndefined();
+  });
+
+  it('通道不可用（`MM.importIntoMap` 缺席）⇒ 退回"转述 Node 原话 + 指路"，不假装导过', async () => {    const SENTINEL = 'NODE-SAYS::这个路径是目录，别拿单文件入口试 —— 用整库导入 <path>';
+    const h = mount(desktopWith(() => 'D:\\我的书库', () => Promise.resolve({ ok: false, error: SENTINEL })));
+    const real = h.MM.importIntoMap;
+    delete h.MM.importIntoMap;                       // 模拟"这个版本没有那条通道"
+    try {
+      await h.MM.importHandleFiles([{ name: '我的书库' }], { dirItem: {}, dirIndex: 0 });
+      await flush();
+      expect(h.last()).toContain(SENTINEL);          // 逐字转述 ⇒ 文案只有一处实现
+    } finally { h.MM.importIntoMap = real; }
   });
 
   it('同一路接上**真的** `src/doc-import.js`：那句 "这是一个**目录**，不是文件" 由它说，界面只转述', async () => {
     const P = 'D:\\我的书库';
     const h = mount(desktopWith(() => P, (p) => Promise.resolve({ ok: false, error: docImport.directoryMessage(p) })));
-    await h.MM.importHandleFiles([{ name: '我的书库' }], { dirItem: {} });
-    await flush();
-    expect(h.last()).toContain(docImport.directoryMessage(P));
-    expect(docImport.directoryMessage(P)).toContain('这是一个**目录**，不是文件');
-    // 降级说法（拿不到路径那一路）**不是** Node 那句的复制品：它不提 CLI 的 import-dir ⇒ 只有一处会漂
-    expect(h.MM.importHandleFiles.toString()).toBeTruthy();
+    const real = h.MM.importIntoMap;
+    delete h.MM.importIntoMap;                       // 同上：只在退回档里出现这句
+    try {
+      await h.MM.importHandleFiles([{ name: '我的书库' }], { dirItem: {}, dirIndex: 0 });
+      await flush();
+      expect(h.last()).toContain(docImport.directoryMessage(P));
+      expect(docImport.directoryMessage(P)).toContain('这是一个**目录**，不是文件');
+    } finally { h.MM.importIntoMap = real; }
   });
 });
 
@@ -212,11 +259,21 @@ describe('fallback（`desktop.app.pathKind` → 主进程 `fs.statSync().isDirec
     }
   });
 
-  it('`ok:true && kind:"dir"` ⇒ 走目录那一支', async () => {
-    const h = mount(withKind('dir', true));
+  it('`ok:true && kind:"dir"` ⇒ 走**同一条导入流**（开预览，不再是"只说一句话"）', async () => {
+    const cap = {};
+    const h = mount({ app: {
+      pathForFile: () => 'D:\\我的书库',
+      pathKind: () => Promise.resolve({ ok: true, kind: 'dir' }),
+      importPick: () => { cap.pick = true; return Promise.resolve({ ok: true, paths: [] }); },   // ← 不该被调
+      importPreview: (proj, plan) => { cap.preview = { proj: proj, plan: plan }; return Promise.resolve({ ok: true, preview: {}, project: 'x' }); },
+      importApply: () => { cap.apply = true; return Promise.resolve({ ok: true }); }
+    } });
+    h.MM.getState = () => ({ project: { name: 'p' } });
     await h.MM.importHandleFiles([{ name: '我的书库' }]);
-    await flush();
-    expect(h.last()).toContain('这是一个**目录**，不是文件');
+    await flush(); await flush();
+    expect(cap.preview, 'fallback 判成目录 ⇒ 也开预览').toBeTruthy();
+    expect(cap.preview.plan).toEqual({ kind: 'dir', dir: 'D:\\我的书库' });
+    expect(cap.apply, '确认之前不落盘').toBeUndefined();
   });
 
   it('`kind:"file"` ⇒ 当文件（回「暂不支持」）', async () => {

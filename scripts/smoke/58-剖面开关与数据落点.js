@@ -531,7 +531,8 @@ const assertions = [
   },
 
   {
-    name: '丙 窄剖面打开**带 graph** 的项目：画树、不画图、"带图附加层·本剖面不显示"看得见、切回全开的入口真能点；'
+    name: '丙 窄剖面打开**带 graph** 的项目：画树、不画图、"带图附加层·本剖面不显示"看得见、'
+      + '切回全开剖面**由内部 API 驱动且真生效**（界面那颗按钮已按 2026-11-06 的用户决定撤掉）；'
       + '真鼠标点一次保存（状态栏「已保存」+ isDirty 回 false）⇒ 盘上 graph 子树（键序+值）**逐字节不变**',
     run: async (ctx) => {
       if (!ctx.input) return { ok: false, text: '没有 ctx.input（不是 --smoke 路径）⇒ 真鼠标判据跑不了' };
@@ -547,21 +548,24 @@ const assertions = [
         + ' var drawn = 0;'
         + ' nodes.forEach(function (el) { var b = el.getBoundingClientRect(); if (b.width > 0 && b.height > 0) drawn++; });'
         + ' var note = document.getElementById("profile-note-text");'
-        + ' var btn = document.getElementById("profile-switch-full");'
-        + ' var bb = btn ? btn.getBoundingClientRect() : null;'
-        /* "入口看得见"的判据**必须是命中测试**，不是 rect：被父元素裁掉时 rect 读数与正常显示完全相同
-         * 而真帧 0 像素（本工程实测过的坑，见 scripts/smoke-assertions.js 的 ★ 判据纪律）。
+        /* 「切到全开剖面」那颗按钮已按 **2026-11-06 的用户决定**从界面**撤掉**（入口没了，能力还在：
+         * `MM.setCapProfile` 保留为内部 API）。⇒ 这里判它**不在**：撤掉之后它又冒出来，说明有人把
+         * 界面入口加回去了，那也不是老板要的状态（与 `tests/profile-two.test.js` 同一口径）。 */
+        + ' var btnGone = document.getElementById("profile-switch-full") === null;'
+        /* 「本剖面不显示」这句提示**看得见**必须用命中测试判，不是 rect：被父元素裁掉时 rect 读数
+         * 与正常显示完全相同而真帧 0 像素（本工程实测过的坑，见 scripts/smoke-assertions.js 的 ★ 判据纪律）。
          * 这里判 `elementFromPoint(中心)` 命中它自己（遮挡/裁切都会让它落到别人身上）。 */
-        + ' var hitSelf = false, hitTag = null;'
-        + ' if (btn && bb && bb.width > 0 && bb.height > 0) {'
-        + '   var h = document.elementFromPoint(Math.round(bb.left + bb.width / 2), Math.round(bb.top + bb.height / 2));'
-        + '   hitTag = h ? (h.tagName + (h.id ? "#" + h.id : "")) : null;'
-        + '   hitSelf = !!(h && (h === btn || btn.contains(h)));'
-        + ' }'
+        + ' var noteHitSelf = false, noteHitTag = null;'
+        + ' if (note) { var nb = note.getBoundingClientRect();'
+        + '   if (nb.width > 0 && nb.height > 0) {'
+        + '     var h2 = document.elementFromPoint(Math.round(nb.left + nb.width / 2), Math.round(nb.top + nb.height / 2));'
+        + '     noteHitTag = h2 ? (h2.tagName + (h2.id ? "#" + h2.id : "")) : null;'
+        + '     noteHitSelf = !!(h2 && (h2 === note || note.contains(h2)));'
+        + '   } }'
         + ' return { jmnodes: nodes.length, drawn: drawn,'
         + '   note: note ? note.textContent : null,'
-        + '   btnShown: !!(btn && btn.style.display !== "none" && bb && bb.width > 0 && bb.height > 0),'
-        + '   btnHitSelf: hitSelf, btnHitTag: hitTag,'
+        + '   noteHitSelf: noteHitSelf, noteHitTag: noteHitTag,'
+        + '   btnGone: btnGone,'
         + '   graphRenders: document.querySelectorAll("[data-graph-layer], .mm-graph-layer, svg[data-graph]").length,'
         + '   profile: window.MMApp.capProfile() };'
         + '})()');
@@ -570,8 +574,11 @@ const assertions = [
         && view.note.indexOf(GRAPH_FACTS.layers + ' 条层带') >= 0
         && view.note.indexOf(GRAPH_FACTS.edges + ' 条边') >= 0
         && view.note.indexOf('本剖面不显示') >= 0;
-      // 真鼠标点「切到全开剖面」⇒ 剖面真的变了（入口不是装饰）
-      await clickEl(ctx, '#profile-switch-full', '窄剖面里的「切到全开剖面」入口');
+      /* 切回全开剖面：**按钮已按 2026-11-06 的用户决定撤掉，改由内部 API 驱动**
+       * （`MM.setCapProfile`，与界面上原来那颗按钮最终调的是同一个入口）。
+       * 验的东西不变：剖面真的从"窄"变成"全开"，而不是"点了没反应"。 */
+      await setProfile(ctx, full);
+      await WAIT.frames(ctx, PAINT);
       const afterSwitch = await profileNow(ctx);
       const switchWorks = afterSwitch === full;
       // 切回窄剖面，再**真的改点东西**（展开全部 ⇒ 序列化产物变 ⇒ 保存必须真写盘）
@@ -591,15 +598,15 @@ const assertions = [
       const graphSame = gAfter === gBefore;
       const treeKept = view.jmnodes >= 6;
       return {
-        ok: !!opened && noteOk && view.btnShown && view.btnHitSelf && switchWorks
+        ok: !!opened && noteOk && view.noteHitSelf && view.btnGone && switchWorks
           && treeKept && view.drawn >= 3 && view.graphRenders === 0
           && dirtyBefore === true && savedOk && graphSame,
         text: '剖面=' + view.profile + ' · 树节点=' + view.jmnodes + '（可见的 ' + view.drawn + ' 个：打开只展开根）'
           + ' · 图渲染层=' + view.graphRenders + '（0 = 本轮的画布只画树）'
-          + ' · 提示="' + String(view.note || '').slice(0, 90) + '"（计数对=' + noteOk + '）'
-          + ' · 切回入口：可见=' + view.btnShown + ' 中心命中的是自己=' + view.btnHitSelf
-          + '（命中=' + view.btnHitTag + '）'
-          + ' · 点入口后剖面=' + afterSwitch + '（=全开 ' + switchWorks + '）'
+          + ' · 提示="' + String(view.note || '').slice(0, 90) + '"（计数对=' + noteOk
+          + ' · 中心命中的是自己=' + view.noteHitSelf + '，命中=' + view.noteHitTag + '）'
+          + ' · 已撤掉的界面入口不在=' + view.btnGone + '（#profile-switch-full 按 2026-11-06 决定撤掉）'
+          + ' · 内部 API 切回全开后剖面=' + afterSwitch + '（=全开 ' + switchWorks + '）'
           + ' · 保存前 dirty=' + dirtyBefore + ' 保存后 dirty=' + dirtyAfter + ' 状态栏="' + String(st || '').slice(0, 24) + '"'
           + ' · graph 子树逐字节不变=' + graphSame
       };

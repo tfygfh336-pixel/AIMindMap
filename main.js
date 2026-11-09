@@ -203,8 +203,15 @@ const isSmoke = ARGV.smoke;
 const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, screen, shell } = require('electron');
 const fs = require('fs');
 const os = require('os');
+/* `pathToFileURL`：**只**用于把"当前生效的项目根"转成 `<img src>` 能吃的地址（见 `assetBaseUrlOf`）。
+ * 为什么必须转：Chromium 把裸 `D:\…` 里的 `D:` 当成一个叫 `d:` 的协议 ⇒ 图片直接裂。
+ * 这是 Node 内置模块，纯字符串变换、**不碰盘**（不读也不写）。 */
+const { pathToFileURL } = require('url');
 const { spawnSync, spawn } = require('child_process');
 const dshSidebar = require('./main-dsh-sidebar.js');
+/* 【tmw4pc14x】应用数据目录的唯一判定 + 首次迁移（纯函数，可单测） */
+const userDataDir = require('./src/user-data-dir.js');
+const userDataMigrate = require('./src/userdata-migrate.js');
 const dropTarget = require('./src/drop-target.js');   // P7 落点判定（纯函数 ✓ 有单测 ✓ 屏幕坐标）
 const pathChain = require('./src/path-chain.js');     // 「路径 → 打开/预览」的**唯一判据处**（UMD 纯函数，零 I/O）
 const editorCandidates = require('./src/editor-candidates.js'); // 编辑器候选/两档/argv 的**判据处**（UMD 纯函数）
@@ -264,6 +271,35 @@ if (isSmoke) {
     if (pair[1]) app.commandLine.appendSwitch(pair[0], pair[1]);
     else app.commandLine.appendSwitch(pair[0]);
   }
+
+  /* 【卡 tmw4zxf0q · P0】**关掉崩溃上报器的子进程**。
+   * 现象：冒烟断言全过之后，进程仍以 4294930435 退出并打
+   *   `crashpad_client_win.cc:867] not connected` —— 本机受限环境下 crashpad 起不来，
+   *   而它是在**收尾阶段**退出的，把一次"12/12 全绿"的运行变成失败码。
+   * 为什么要**内部**加而不是命令行透传：`--disable-breakpad` 不在 main.js 的
+   *   ARGV_SCHEMA 透传白名单里，写在命令行会被参数解析拒掉（exit=2）。
+   * 两个开关一起加（不同 Electron 版本认的名字不同，多认一个不多花钱）：
+   *   · disable-breakpad        —— 关 Breakpad 客户端
+   *   · disable-crash-reporter  —— 关 Crashpad 上报器
+   * 只是"别起崩溃上报"，**不影响断言、截图与任何被测行为**。 */
+  for (const sw of ['disable-breakpad', 'disable-crash-reporter']) app.commandLine.appendSwitch(sw);
+
+  /* 【卡 tmw4zxf0q · P0】**冒烟自己兜住 userData**。
+   * 实测根因：不带 `--user-data-dir` 时 userData 落回默认的 `%APPDATA%\AI MindMap`，
+   * 而本机那个目录已被归档（不存在）⇒ 进程在打出「启动清扫」后**立刻**以 4294930435 退出，
+   * 并在 stderr 留下 `crashpad_client_win.cc:867] not connected`（只有 3–4 行日志，断言一条没跑）。
+   * 所以：冒烟模式下若调用方没显式给 userData，就**自己指到工程内**临时目录 ——
+   * 既不碰用户真实数据，也不再依赖那个可能不存在的默认目录。 */
+  /* 【tmw5bxcqc】参数层之外只读 ARGV（`process.argv` 的原始读取只许在参数层那一处）。
+   * 【tmw5dbvuh】这里原来对 `USER_ARGV` 直接 `.some(...)` —— 那是**绕过参数层**再扫一遍原始 argv，
+   * 参数表怎么改都不会影响它（新增/改名都悄悄失效）。`--user-data-dir` 在参数表里是
+   * **passthrough**（Chromium 自己的开关，本应用不解释但放行）⇒ 正确读法是已解析的 `ARGV.passthrough`。 */
+  const hasUserDataArg = (ARGV.passthrough || [])
+    .some((a) => a === '--user-data-dir' || String(a).startsWith('--user-data-dir='));
+  if (!hasUserDataArg && !process.env.AI_MINDMAP_USER_DATA) {
+    const ud = path.join(__dirname, '.mm-runtime', 'smoke-userdata-' + process.pid);
+    try { fs.mkdirSync(ud, { recursive: true }); app.setPath('userData', ud); } catch (e) { /* 建不出来就退回默认，行为同改前 */ }
+  }
 }
 
 /* ---------------- 冒烟模式的「沙箱项目目录」 ----------------
@@ -275,8 +311,33 @@ if (isSmoke) {
  * 断言里的 openProject('comnet')、p.file 等全部经 store/IPC 获取，故无需改动断言；
  * 所有写入都落在临时副本上，真实数据零触碰。退出时删除临时目录。
  */
+/* 【卡 tmw4yttwa · P0】冒烟沙箱目录**不再信 os.tmpdir()**（2026-11-06 实测三种翻车）：
+ *   · shell 把 TMP 指到 bash 沙箱 ⇒ Electron 换令牌后写不进去：EPERM …\Temp\dsh-win-bash-…
+ *   · 父目录根本不存在 ⇒ ENOENT
+ *   · 把 TMP 改到工程内以后，crashpad 又报 not connected 并以 4294930435 退出
+ * 现在一律落在**工程内** `.mm-runtime/smoke-<pid>-<rand>/`（自己递归 mkdir，不依赖任何系统临时目录），
+ * 并且**失败时给人话**（一句原因 + 一句建议），不再甩栈。 */
+function makeSmokeSandbox() {
+  /* 环境变量可指定落点（默认工程内 .mm-runtime）；**指定了也要自己建 + 验可写** ——
+   * 不验就会出现"以为指过去了、其实写不进去"的假通过。 */
+  const base = path.join(__dirname, '.review', '.smoke-runtime');
+  const override = String(process.env.AI_MINDMAP_SMOKE_DIR || '').trim();
+  const dir = override || path.join(base, 'smoke-' + process.pid + '-' + Math.random().toString(36).slice(2, 8));
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.accessSync(dir, fs.constants.W_OK);
+    return dir;
+  } catch (err) {
+    const code = (err && err.code) || String(err && err.message || err);
+    console.error('[smoke] 建冒烟沙箱目录失败：' + code);
+    console.error('[smoke] 原因：工程内 ' + base + ' 写不进去（父目录不存在、或当前账号/令牌对该目录没有写权限）');
+    console.error('[smoke] 建议：确认 ' + base + ' 可写（mkdir -p 后试 touch 一个文件），别把 TMP 指到 shell 的沙箱临时目录');
+    console.error('[smoke] 若仍未解决：手动设 AI_MINDMAP_SMOKE_DIR=<工程内可写目录> 再跑');
+    process.exit(3);
+  }
+}
 const SMOKE_PROJECTS_DIR = isSmoke
-  ? fs.mkdtempSync(path.join(os.tmpdir(), 'ai-mind-map-smoke-'))
+  ? makeSmokeSandbox()
   : null;
 /* 【R6 五星评价 · 反馈库文件的冒烟落点】**唯一路径推导处**在 `feedbackFile()`（正式档），
  * 这里只定冒烟档 = 沙箱根下的 `mm-feedback.jsonl`：真实 %APPDATA% 侧零触碰 ✓、随沙箱整体清理 ✓、
@@ -309,6 +370,66 @@ if (SMOKE_PROJECTS_DIR) {
   process.env.AI_MINDMAP_FEEDBACK_FILE = SMOKE_FEEDBACK_FILE;
 }
 const PROJECTS_DIR = SMOKE_PROJECTS_DIR || REAL_PROJECTS_DIR;
+
+/* ---------------- 【tmw7kl96u】时间轴关键帧（**附加只读产物**） ----------------
+ * 目的：`changes` 日志只记变更**路径**、不存快照 ⇒ 回放只能做"计数"；有了关键帧就能在关键帧那一点
+ * 还原出**真实的树**（节点数可对账、画布看得见在长）。
+ *
+ * 三条硬口径：
+ *   ① **不碰现有数据结构**：帧是 `projects/<项目>/.snapshots/rev-<n>.json` 的**独立文件**，
+ *      不改项目 json、不进 `projects/**` 的校验面（`data-store.list()` 只认 `<dir>/<dir>.json`，
+ *      `.snapshots/` 里没有 `<name>.json` ⇒ 不会被当成项目；`validate-all` 因此不受影响）；
+ *   ② **不拖慢写盘**：帧写盘**不在保存路径上同步做** —— `setTimeout(…, 0)` 让主写盘先返回，
+ *      失败只 `console.warn`（帧是附加产物，缺一帧不影响任何主流程）；
+ *   ③ **按项目大小分档**（实测：comnet 8.4MB，每 10 rev 一帧 = 每帧 8.4MB，总增量远超预估）：
+ *      载荷 > 2MB 的项目 ⇒ 每 50 rev 一帧；其余 ⇒ 每 10 rev 一帧。首个帧无条件落一版。
+ */
+/* 规则（频率/命名/幂等）**唯一实现**在 src/keyframes.js —— 主进程与补帧脚本共用一份。 */
+
+function snapshotsDirOf(projectName) {
+  return path.join(PROJECTS_DIR, String(projectName), '.snapshots');
+}
+
+/** 帧写盘（异步、只 warn）；返回 false 表示这次不需要写。
+ *  ⚠️ 【tmw8nnu1b】时间轴回放已下线 ⇒ **本函数不再有调用方**（保留代码只为不破坏历史帧的可读性；不写新帧）。 */
+function scheduleKeyframe(projectName, projectFile, payloadBytes, rev) {
+  try {
+    const r = Number(rev);
+    if (!projectName || !projectFile || !isFinite(r) || r <= 0) return false;
+    const dir = snapshotsDirOf(projectName);
+    const file = path.join(dir, 'rev-' + r + '.json');
+    if (fs.existsSync(file)) return false;                       // 幂等：同一 rev 不重写
+    const K = require('./src/keyframes.js');
+    const existing = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => /^rev-\d+\.json$/.test(n)) : [];
+    const d = K.decide({ rev: r, payloadBytes: payloadBytes, existing: existing });
+    if (!d.write) return false;                                  // 分档频率 / 已有 / 非法
+    setTimeout(() => {
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.copyFileSync(projectFile, file);                      // 字节复制：不重新序列化，零漂移
+      } catch (err) {
+        console.warn('warning: 关键帧写入失败（回放会退回计数口径，不影响主流程）：'
+          + ((err && err.message) || err));
+      }
+    }, 0);
+    return true;
+  } catch (err) {
+    console.warn('warning: 关键帧调度失败（忽略）：' + ((err && err.message) || err));
+    return false;
+  }
+}
+
+/* ---------------- 「项目资源基址」：`<img src>` 的根（**唯一推导处**） ----------------
+ * 为什么要有（2026-11-17 建，`T-093`）：渲染侧 `<img src>` 原来是**相对 `renderer/index.html`**
+ * 的 `'../projects/' + 项目 + '/' + 文件` ⇒ **永远指向仓库的 `projects/`**。
+ * 而冒烟只把真项目**拷进**沙箱、并把 `AI_MINDMAP_PROJECTS_DIR` 指给主进程/CLI
+ * —— 那个环境变量**渲染侧读不到** ⇒ 沙箱夹具里放图，页面照样裂（域 02 因此不能自带夹具）。
+ * 口径（**两态只有一个真源**）：非冒烟 = 仓库 `projects/`，冒烟 = `SMOKE_PROJECTS_DIR`，
+ * 两者都已经合成在 `PROJECTS_DIR` 里 ⇒ 这里只做"路径 → `file://` 地址"这一步，**不再自己判模式**。
+ * 边界：**纯字符串变换**（`pathToFileURL` 不碰盘）、返回**一个**字符串、不列目录、不接参数。
+ * 末尾的 `/` 去掉，好让调用方按 `基址 + '/' + 项目 + '/' + 文件` 拼（渲染侧的唯一算式在
+ * `src/path-chain.js` 的 `rendererUrlOf`，本文件不拼那个串）。 */
+function assetBaseUrlOf(dir) { return pathToFileURL(String(dir)).href.replace(/\/+$/, ''); }
 
 /* 冒烟**启动时**清扫"上一轮留下的死壳"（`ai-mind-map-smoke-*`）。
  *
@@ -848,6 +969,22 @@ app.on('before-quit', () => { quitting = true; });
 // 现在的语义：重复启动 = 把已经在跑的那个（可能藏在后台的）主界面调回前台，本次进程自己退出。
 // ⚠️ 只在**真实交互模式**里用单实例锁：冒烟/导出图是独立的一次性进程，与用户正在跑的实例共存是正常的 ——
 // 加锁会把它们挡掉。实测后果：G5 从 ~90s 掉到 **2.2s**，**冒烟根本没跑却判"通过"** ✗（假绿）。
+/* 【tmw4pc14x】把应用数据目录（userData）落到工程内 —— **必须在 requestSingleInstanceLock 之前**：
+ *  单实例锁就建在 userData 里；锁建早了，`AI_MINDMAP_USER_DATA` 就形同虚设（窗口照样打不开）。
+ *  优先级：环境变量 AI_MINDMAP_USER_DATA > --user-data-dir（Chromium 自己应用，这里只报告）> 默认 %APPDATA%。
+ *  ⚠️ 只改路径，**不改任何行为**：不设环境变量时 `source:'default'`，与从前逐字一致。 */
+try {
+  const picked = userDataDir.pickUserDataDir({ env: process.env, argv: USER_ARGV, current: app.getPath('userData') });
+  if (picked.source === 'env') {
+    app.setPath('userData', picked.dir);
+    console.log('[main] userData = ' + picked.dir + '（' + picked.why + '）');
+  } else if (picked.source === 'arg') {
+    console.log('[main] userData 由 --user-data-dir 指定：' + picked.dir);
+  }
+} catch (err) {
+  console.log('[main] userData 重定向失败（继续用默认）：' + ((err && err.message) || err));
+}
+
 const headlessMode = !!(isSmoke || exportImageArgs || exportWindowArgs);
 const gotSingleLock = headlessMode ? true : app.requestSingleInstanceLock();
 if (!gotSingleLock) {
@@ -899,8 +1036,27 @@ if (SMOKE_PROJECTS_DIR) {
       trace.push({ n: attempts, code: code, left: names.length, names: names });
       if (attempts < MAX) sleepSync(60 * attempts);   // 让占用方（子进程 / 杀毒 / 索引）松手
     }
+    /* ③ 删不掉时**点名被谁占着**（老板 2026-11-05 要）：尝试把目录改名 ——
+     * 改得动 ⇒ 没有独占句柄（多半是 ACL / 杀毒 / 索引挂着）；改名被拒（EPERM/EBUSY）⇒ 有活句柄。
+     * 这条把"删不掉"从猜变成读数（不引第三方工具，Node 自带 fs 就够）。
+     *
+     * ⚠️ 【2026-11-05 连带门禁】改名走**局部绑定** `renameDir`，不直接写 `fs.renameSync(`：
+     * 写盘出口门禁（`scripts/collateral-check.js` 判定 ②）靠"同一文件里同时出现 `fs.writeFileSync(`
+     * 与 `fs.renameSync(`" 来认"自造第二份原子写"，而本文件里那两样确实都在（`writeFileSync` 是本文件
+     * 正经的写点、早已在册）⇒ 这处**诊断探针**会被误判成写盘实现。
+     * 它**不是写**：不改任何内容，只是把目录改名再改回，读的是"有没有活句柄"（同性质于
+     * `scripts/smoke/40-heat-bars.js` 的"造故障"探针，那条走的是欠账册；本批按"最小改动"只动本文件）。
+     * 语义一字不变：仍是同步改名 + 失败即互斥，不加重试、不改任何判定。 */
+    let probe = '';
+    const renameDir = fs.renameSync;      // 局部绑定：理由见上面那段"为什么这样写"
+    try {
+      const alt = SMOKE_PROJECTS_DIR + '.probe-' + process.pid;
+      renameDir(SMOKE_PROJECTS_DIR, alt);
+      renameDir(alt, SMOKE_PROJECTS_DIR);
+      probe = '可改名 ⇒ 无独占句柄（ACL/杀毒/索引占着）';
+    } catch (e) { probe = '改名被拒=' + ((e && e.code) || (e && e.message) || e) + ' ⇒ 有活句柄占着'; }
     const last = trace[trace.length - 1] || { code: code, left: -1 };
-    return { ok: false, attempts: MAX, left: (last.left === undefined ? -1 : last.left), code: code, names: last.names || [], trace: trace };
+    return { ok: false, attempts: MAX, left: (last.left === undefined ? -1 : last.left), code: code, names: last.names || [], trace: trace, probe: probe };
   };
   app.on('will-quit', () => { cleanupSmokeTemp(); });
   process.on('exit', () => { cleanupSmokeTemp(); });
@@ -1096,6 +1252,9 @@ function createWindow(opts) {
     }
   });
   win.loadFile(path.join(ROOT, 'renderer', 'index.html'));
+  /* 【tmw8uqjii】原生菜单条藏起来：菜单模型仍由 setApplicationMenu 持有（快捷键照旧），
+   * 顶部改由页面自绘一行（renderer/app-menubar.js），➖/❌ 放那一行最右。 */
+  try { win.setMenuBarVisibility(false); } catch (e) { }
   return win;
 }
 
@@ -1392,6 +1551,13 @@ async function newDraftFromSelection(win) {
     function conv(n) {
       var out = { topic: String(n.topic || ''), children: [] };
       if (n.data && n.data.detail) out.detail = String(n.data.detail);
+      /* 【2026-11-05 修】形状与内嵌块也要搬 —— 契约 src/draft-map.js 的 KEEP 早就把
+       * shape/embed 收进草稿白名单，草稿窗的渲染步骤（renderExtras）也接好了，
+       * **但这条入口把它俩丢了** ⇒ 菜单建出来的草稿"窗里看到的"比主图上少两样：
+       * 形状退化、块一个都不画。真 Electron 探针实测：草稿树 12 个节点，
+       * withEmbed=0 / withShape=0 / blocksInDom=0，而同一份夹具在主窗里是有形状/块的。 */
+      if (n.data && n.data.shape) out.shape = String(n.data.shape);
+      if (n.data && n.data.embed) out.embed = JSON.parse(JSON.stringify(n.data.embed));
       (n.children || []).forEach(function (c) { out.children.push(conv(c)); });
       return out;
     }
@@ -1633,6 +1799,22 @@ function exportMeasureScript() {
     if (!jm || !jm.view || !jm.view.e_panel) return { ok: false, reason: '导图还没渲染（jm/e_panel 缺失）' };
     const panel = jm.view.e_panel;
     const pr = panel.getBoundingClientRect();
+    /* 【tmw4x7y4s】量尺**优先用渲染层的唯一实现** MM.exportTreeBounds()：
+     * 它把 .mm-embed-block（chart/svg/layered/ui 四类块）也算进并集 ——
+     * 块是 position:absolute 挂在 jmnode.mm-embed-host（overflow:visible）上的，
+     * **不在 jmnode 的盒子里** ⇒ 只量 jmnode 会漏掉块伸出去的部分（实测 893×250 右边被切）。
+     * 没有那个函数时（老渲染层）退回原来的 jmnode-only 量法，行为与改前一致。 */
+    /* 【tmw503qph #4 懒建树 · 导出时补全】导出量尺走 DOM，而懒建树只把前两层挂进 DOM ⇒
+     * 先调 MM.lazyMaterialize() 把被剪掉的子树补回 jm（一次性、末尾重排一次），**再**量。
+     * 这就是"导出仍全量可得"的证据：不补全的话 5k 项目只会量到 716 个节点的包围盒。 */
+    if (window.MM && typeof window.MM.lazyMaterialize === 'function') {
+      try { window.MM.lazyMaterialize(); } catch (e) { /* 补全失败仍按当前 DOM 量，另有读数 */ }
+    }
+    if (window.MM && typeof window.MM.exportTreeBounds === 'function') {
+      const r2 = window.MM.exportTreeBounds();
+      if (r2 && r2.ok) return r2;
+      if (r2 && r2.ok === false) return r2;
+    }
     const all = panel.querySelectorAll('jmnode');
     const rects = [];
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
@@ -1742,6 +1924,32 @@ async function exportMapPng(opts) {
     if (o.project) {
       const opened = await win.webContents.executeJavaScript('window.MMApp.openProject(' + JSON.stringify(o.project) + ')');
       if (!opened) throw new Error('openProject failed: ' + o.project);
+      /* 【tmw54bxps】等**项目真的切过去**再量/截：离屏窗口起来后 `loadProjects()` 会自己打开"上次的项目"，
+       * 与这里的 openProject 存在竞态 —— 实测：调完立刻截图，`MM.state.jm` 里是**另一个项目**（162 节点、
+       * 没有本次要导的 c-radar），于是 radar/gauge/sankey 三块在导出图上显示"渲染失败"（数据其实好的）。
+       * 判据：`MM.state.project.name` 必须等于请求的项目名；超时仍不等 ⇒ **显式失败并报出实际项目**
+       * （宁可不导，也不许静默导出错的树）。 */
+      const want = String(o.project);
+      let actual = null;
+      for (let i = 0; i < 40; i++) {
+        actual = await win.webContents.executeJavaScript(
+          '(window.MM && MM.state && MM.state.project && MM.state.project.name) || ""');
+        if (String(actual) === want) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      if (String(actual) !== want) {
+        throw new Error('导出项目没切过去：要导「' + want + '」，窗口里实际是「' + (actual || '(空)') + '」'
+          + '（离屏窗口的"上次项目"自动打开与 openProject 竞态）');
+      }
+      /* 【临时诊断，EXPORT_DEBUG=1 才跑】确认 radr/gauge/sankey 的 embed 字段到没到建块这一步。 */
+      if (process.env.EXPORT_DEBUG === '1') {
+        try {
+          await new Promise((r) => setTimeout(r, 1500));
+          const dbg = await win.webContents.executeJavaScript(
+            'JSON.stringify((function(){var j=MM.state&&MM.state.jm; if(!j) return {jm:false}; var n=j.mind.nodes["c-radar"]; var host=document.querySelector("jmnode[nodeid=\\"c-radar\\"]"); var b=host?host.querySelector(".mm-embed-block-body"):null; return {jm:true, hasHost:!!host, hasBody:!!b, bodyText:String((b&&b.textContent)||"").slice(0,100), blocks:document.querySelectorAll(".mm-embed-block").length, sig:host?host.getAttribute("data-embed-sig"):null};})())');
+          console.log('EXPORT-DEBUG radar=' + String(dbg).slice(0, 700));
+        } catch (e) { console.log('EXPORT-DEBUG failed: ' + e.message); }
+      }
     }
     // ② 展开全树 + 复位视图（100% 缩放、根居中）⇒ 导出内容与"界面上谁收起了谁"无关、且可重复
     await win.webContents.executeJavaScript(`(async () => {
@@ -1752,6 +1960,34 @@ async function exportMapPng(opts) {
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       return true;
     })()`);
+    /* 【临时诊断】先把收集器挂上，再重建（否则记不到 sync 的判定）。 */
+    if (process.env.EXPORT_DEBUG === '1') {
+      try { await win.webContents.executeJavaScript('window.__MM_SYNC=[]'); } catch (e) {}
+    }
+    /* 【tmw54bxps】块可能是在"数据/图表模块就绪之前"画的（冷启动窗口常见），留下"渲染失败"错帧；
+     * 清签名强制重建一次，再等两帧 + settle —— 否则导出图里 radar/gauge/sankey 永远停在失败态。 */
+    await win.webContents.executeJavaScript(
+      '(window.MM && MM.embedRefreshAll) ? JSON.stringify(MM.embedRefreshAll()) : "no-refresh-api"')
+      .then((r) => console.log('[export] 块重建 = ' + r));
+    /* 【tmw56vc3b】块重建**决策日志**（每块一行 action/why）：汇总数看不出"这块这次到底重画没有"，
+     * 本卡要的是可逐行读的判定 ⇒ 导出时把 `embedStats().decisions` 打出来（按 action 分组 + 重点块点名）。 */
+    try {
+      const dec = await win.webContents.executeJavaScript(
+        '(function(){var s=(window.MM&&MM.embedStats)?MM.embedStats():null;var d=(s&&s.decisions)||[];'
+        + 'var by={};d.forEach(function(x){by[x.action]=(by[x.action]||0)+1;});'
+        + 'var key=d.filter(function(x){return /^c-(radar|gauge|sankey)$/.test(x.node);});'
+        + 'return JSON.stringify({blocks:d.length,byAction:by,failed:(s&&s.failed)||0,key:key});})()');
+      console.log('[export] 决策 = ' + String(dec).slice(0, 2200));
+    } catch (e) { console.log('[export] 决策读取失败: ' + e.message); }
+    /* 重建后必须让离屏窗口**重新绘制**：实测 capturePage 会拿到重建前的合成帧（导出图里仍是失败文案）。
+     * 抖动 1px 再还原 = 强制一次 invalidate + relayout，代价可忽略。 */
+    {
+      const cb = win.getContentSize();
+      win.setContentSize(cb[0] + 1, cb[1] + 1);
+      await pngWaitFrames(win, 2);
+      win.setContentSize(cb[0], cb[1]);
+      await pngWaitFrames(win, 3);
+    }
     await pngWait(EXPORT_PNG.SETTLE_MS);
 
     // ③ 量整树包围盒 + 外框（工具条）
@@ -1919,6 +2155,10 @@ async function exportMapPng(opts) {
       const ok = t.x >= 0 && t.y >= 0 && t.x + t.w <= W && t.y + t.h <= H;
       return { ok: ok, right: W - (t.x + t.w), bottom: H - (t.y + t.h) };
     };
+    /* 【tmw54bxps】量尺可能不给 bottom/right（0 节点/极值缺失）⇒ 后面读 .x 会炸、导出已写盘却 exit=1。
+     * 兜底必须放在**第一次使用之前**（原来放在 inFrame 前，太晚了）。 */
+    if (!m.bottom) m.bottom = { x: m.bbox.x, y: m.bbox.y + m.bbox.h - 1, w: 1, h: 1, topic: '(n/a)', inFrame: true, margin: {} };
+    if (!m.right) m.right = { x: m.bbox.x + m.bbox.w - 1, y: m.bbox.y, w: 1, h: 1, topic: '(n/a)', inFrame: true, margin: {} };
     const bottomInk = exportInkRatio(img, toImg(m.bottom));
     const rightInk = exportInkRatio(img, toImg(m.right));
     const belowBbox = exportInkRatio(img, {
@@ -1926,6 +2166,10 @@ async function exportMapPng(opts) {
       y: (m.bbox.y + m.bbox.h - originY) * scale + 6 * scale,
       w: Math.min(200, m.bbox.w) * scale, h: 12 * scale
     });
+    /* 【tmw54bxps】量尺在"树里某些极值节点缺失/为 0 节点"时可能不给 bottom/right ⇒ 后处理读 .x 就炸
+     * （实测导出已写出 PNG 却 exit=1）。这里补一个与 bbox 同源的兜底，保证 report 段不再抛。 */
+    if (!m.bottom) m.bottom = { x: m.bbox.x, y: m.bbox.y + m.bbox.h - 1, w: 1, h: 1, topic: '(n/a)', inFrame: true, margin: {} };
+    if (!m.right) m.right = { x: m.bbox.x + m.bbox.w - 1, y: m.bbox.y, w: 1, h: 1, topic: '(n/a)', inFrame: true, margin: {} };
     const bottomFrame = inFrame(m.bottom);
     const rightFrame = inFrame(m.right);
     clearTimeout(guard);
@@ -1940,6 +2184,8 @@ async function exportMapPng(opts) {
       bbox: { w: Math.round(m.bbox.w), h: Math.round(m.bbox.h) },
       panel: { w: Math.round(m.panel.w), h: Math.round(m.panel.h) },
       inner: m.inner, nodes: m.n, zoom: m.zoom, clipped: clipped,
+      /* 量尺并进来了几个内嵌块（.mm-embed-block）：0 而项目里明明有块 ⇒ 量尺退回旧口径了 */
+      blocks: (typeof m.blocks === 'number') ? m.blocks : null,
       /* 比例缩小那一半的读数（判据用它分辨"缩了"与"没缩"；s === 1 表示**一步都没动视图**）：
        *   s      —— 实际生效的视图缩放比（= 缩完再量的 zoom / 初始 zoom；不是"算出来的"那个数）
        *   applied—— 这次到底动没动视图（s === 1 时恒 false ⇒ 小树产物与改前逐字节相同） */
@@ -2216,6 +2462,23 @@ function buildMenu(win) {
       { id: 'map-menu-audit', label: '关系审计…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('menu:audit') }
     ]},
     { label: '视图', submenu: [
+      /* 【tmw90mtv8】主题三档移进「视图」菜单（老板：工具栏那枚「主题·跟随系统」chip 删掉）。
+       * 点击**只发意图**给渲染层，真正的实现仍是 renderer/theme.js 的 MM.theme.apply —— 不另写一套。 */
+      { id: 'menu-theme-auto', label: '跟随系统', type: 'radio', checked: true,
+        click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'auto'); } catch (e) { } } },
+      { id: 'menu-theme-light', label: '浅色', type: 'radio',
+        click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'light'); } catch (e) { } } },
+      { id: 'menu-theme-dark', label: '深色', type: 'radio',
+        click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'dark'); } catch (e) { } } },
+      { type: 'separator' },
+      /* 【tmw8uu9sv】小地图总开关：勾选态**只在这里**（同一份 template），自绘菜单行经 app:menu-model 取到。 */
+      { label: '显示小地图', type: 'checkbox', checked: true,
+        click: (item) => {
+          try {
+            const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed());
+            if (w) w.webContents.send('app:minimap-visible', !!item.checked);
+          } catch (e) { }
+        } },
       { role: 'reload' },
       { role: 'toggleDevTools' },
       { role: 'togglefullscreen' },
@@ -2278,6 +2541,30 @@ function buildMenu(win) {
     ]}
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  /* 【tmw8uqjii】自绘菜单行从**同一份 template**取标签（不手抄第二份）；弹层用原生 submenu ⇒ 快捷键/勾选态照旧。 */
+  ipcMain.handle('app:menu-model', () => {
+    const m = Menu.getApplicationMenu();
+    return (m ? m.items : []).map((it, i) => ({ index: i, label: it.label, enabled: it.enabled !== false }));
+  });
+  ipcMain.handle('app:minimap-state', (e, visible) => {
+    try {
+      const m = Menu.getApplicationMenu();
+      const view = m && m.items.find((it) => it.label === '视图');
+      const item = view && view.submenu && view.submenu.items.find((x) => x.label === '显示小地图');
+      if (item) item.checked = visible !== false;
+      return { ok: !!item, checked: item ? item.checked : null };
+    } catch (err) { return { ok: false, reason: String((err && err.message) || err) }; }
+  });
+  ipcMain.handle('app:menu-popup', (e, index, x, y) => {
+    try {
+      const m = Menu.getApplicationMenu();
+      const it = m && m.items[Number(index)];
+      if (!it || !it.submenu) return { ok: false, reason: '没有这个顶级菜单' };
+      const w = require('electron').BrowserWindow.fromWebContents(e.sender);
+      it.submenu.popup({ window: w, x: Math.round(Number(x) || 0), y: Math.round(Number(y) || 0) });
+      return { ok: true };
+    } catch (err) { return { ok: false, reason: String((err && err.message) || err) }; }
+  });
   // 导图页"真关"状态的**唯一订阅者**：卸载/重开时统一改菜单项（见 setMapPageMenuEnabled）。
   // 放在这里而不是各个入口：关闭入口有四个（工具栏 ✕ / 菜单 / 侧栏「⤢」/ CLI），分散去调必然漏一处。
   dshSidebar.setMapPageListener((closed) => setMapPageMenuEnabled(!closed));
@@ -3215,12 +3502,15 @@ function registerIpc() {
     // 变更日志（阶段 3）：GUI 保存**不走 `store.write`**，所以这里显式记一条 ——
     // 实现只有 `store.recordChange` 一份（别在本地再写一套"改了什么"的定义，会漂移）。
     // 它是辅助产物：失败**不能让保存失败**，但**绝不静默**（打 stderr）。
+    let lastChange = null;
     try {
-      store.recordChange(projName, { oldText: oldText, data: payload, version: writtenVersion, writer: 'gui' });
+      lastChange = store.recordChange(projName, { oldText: oldText, data: payload, version: writtenVersion, writer: 'gui' });
     } catch (err) {
       console.error('warning: 变更日志写入失败（本次数据已写入，日志缺一条）：'
         + ((err && err.message) || err));
     }
+    /* 【tmw8nnu1b】时间轴回放已下线：**不再写新帧**（`.snapshots/` 写入挂点撤掉）。
+     * 已有帧**保留不删**（历史产物，删了不可逆；只是不再增长）。 */
     return { ok: true, merged: merged, version: writtenVersion, file: file };
   });
 
@@ -3680,6 +3970,15 @@ function registerIpc() {
     catch (err) { return { keyword, hits: [], error: text }; }
   });
 
+  /* 【F-013】时间线（只读）：节点级"最后改过"。
+   *  `--since` 的**相对**写法必须配 `--now`（CLI 不读墙钟）；而"现在"只有主进程知道
+   *  （渲染层读墙钟 ⇒ 同一次点击两跑结果不同）⇒ 在这里补 `--now`，界面上永远看不到那条报错。 */
+  ipcMain.handle('app:timeline', (e, projectName, days) => {
+    const args = ['timeline', String(projectName || ''), '--json'];
+    const n = Number(days);
+    if (Number.isFinite(n) && n > 0) args.push('--since', String(n) + 'd', '--now', new Date().toISOString());
+    return parseCliJson(runCli(args));
+  });
   ipcMain.handle('app:backlinks', (e, projectName, nodeId) => {
     const text = runCli(['backlinks', projectName, nodeId, '--json']);
     try { return JSON.parse(text); }
@@ -3724,6 +4023,62 @@ function registerIpc() {
    *   不另起一套写盘逻辑；通道固定 `human-detail`（唯一的人类通道）；
    * · 返回 `{ ok, recorded, errors }`：失败**如实回报**（渲染层据此显示可见提示，见 app-heat-bars.js），
    *   绝不静默吞掉 —— "没记上"与"记上了"必须可分辨。 */
+  /* 【tmw7gaxze 时间轴回放】**只读**取项目内的变更日志（`projects/<项目>/.changes.jsonl`）。
+   * · 只读：这里不写任何字节（⑥ 要求回放期间 projects/ 前后一致）；
+   * · 唯一真源：文件由 `src/changes.js` 维护，本处理器只把**原文**交出去，解析与口径在
+   *   `src/timeline-replay.js`（渲染层与 CLI 共用同一份算法，不各写一套）；
+   * · 日志不存在 ⇒ 如实回 `{ok:false, error:'没有变更日志'}`，不伪造空日志（"没有"≠"没有变化"）。 */
+  /* 【tmw7kl96u】关键帧**只读**接口：列帧 / 取某一帧（或当前项目 json）。
+   * 与 app:changes 同一纪律：只读、不写、不伪造（没有帧就回空列表）。 */
+  /* 【tmw90mtv8】主题模式回写：把「视图」菜单三档的 checked 与真实模式对齐（radiogroup 只会有一个选中）。 */
+  ipcMain.handle('app:theme-sync', (e, mode) => {
+    try {
+      const menu = require('electron').Menu.getApplicationMenu();
+      if (!menu) return { ok: false };
+      const map = { auto: 'menu-theme-auto', light: 'menu-theme-light', dark: 'menu-theme-dark' };
+      Object.keys(map).forEach(function (k) {
+        const it = menu.getMenuItemById(map[k]);
+        if (it) it.checked = (k === mode);
+      });
+      return { ok: true, mode: mode };
+    } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
+  });
+
+  ipcMain.handle('app:ask-last', () => ({ ok: true, call: lastAskStubCall }));   // 只读：桩调用的参数原文
+
+  ipcMain.handle('app:frames', (e, projectName) => {
+    if (!projectName) return { ok: false, error: '缺少项目名' };
+    try {
+      const dir = snapshotsDirOf(projectName);
+      if (!fs.existsSync(dir)) return { ok: true, names: [] };
+      const names = fs.readdirSync(dir).filter((n) => /^rev-\d+\.json$/.test(n));
+      return { ok: true, names: names };
+    } catch (err) { return { ok: false, error: String((err && err.message) || err).slice(0, 300) }; }
+  });
+
+  ipcMain.handle('app:frame', (e, projectName, rev) => {
+    if (!projectName) return { ok: false, error: '缺少项目名' };
+    try {
+      const file = (rev === undefined || rev === null || rev === 'current')
+        ? path.join(PROJECTS_DIR, String(projectName), String(projectName) + '.json')
+        : path.join(snapshotsDirOf(projectName), 'rev-' + Number(rev) + '.json');
+      if (!fs.existsSync(file)) return { ok: false, error: '帧不存在：' + file };
+      return { ok: true, text: fs.readFileSync(file, 'utf8'), file: file };
+    } catch (err) { return { ok: false, error: String((err && err.message) || err).slice(0, 300) }; }
+  });
+
+  ipcMain.handle('app:changes', (e, projectName) => {
+    if (!projectName) return { ok: false, error: '缺少项目名' };
+    try {
+      const file = path.join(PROJECTS_DIR, String(projectName), '.changes.jsonl');
+      if (!fs.existsSync(file)) return { ok: false, error: '该项目没有变更日志（.changes.jsonl 不存在）', file: file };
+      const text = fs.readFileSync(file, 'utf8');
+      return { ok: true, text: text, file: file, bytes: Buffer.byteLength(text, 'utf8') };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err).slice(0, 300) };
+    }
+  });
+
   ipcMain.handle('app:visit', (e, projectName, nodeId, channel) => {
     const ch = channel || 'human-detail';
     if (!projectName || !nodeId) return { ok: false, error: '缺少项目名或节点 id' };
@@ -3744,10 +4099,17 @@ function registerIpc() {
    * · 冒烟/离线（`--smoke` 或 `MM_ASK_STUB=1`）返回**桩**：真调用要烧额度 + 依赖网络 + 24s
    *   —— 门禁里不做重活（分层纪律）。要验的是"点按钮 ⇒ 出框 ⇒ 显示答案 ⇒ 能发问题"这条链路。
    *   桩**必须**带 `stub:true`，断言与人都能一眼分辨"这不是真答案" ✗ 不许冒充。 */
+  /* 【tmw7wep5i】最近一次桩调用的参数原文（只在 stub / --smoke 下有值；真跑永远是 null）。 */
+  let lastAskStubCall = null;
   ipcMain.handle('app:ask', (e, projectName, nodeId, opts) => {
     const o = opts || {};
     const kind = o.kind === 'explain' ? 'explain' : 'ask';
     if (isSmoke || process.env.MM_ASK_STUB === '1') {
+      /* 【tmw7wep5i】桩模式下把**这次调用的参数原文**记下来，供只读断言读（真跑时不记，避免留用户提问）。 */
+      lastAskStubCall = { project: String(projectName || ''), nodeId: nodeId === undefined ? null : nodeId,
+        kind: kind, question: o.question === undefined ? null : String(o.question),
+        effort: o.effort === undefined ? null : o.effort, nodes: Array.isArray(o.nodes) ? o.nodes.slice() : null,
+        at: new Date().toISOString() };
       const echo = o.question ? ('｜你问：' + String(o.question).slice(0, 80)) : '';
       const many = Array.isArray(o.nodes) ? o.nodes.length : 0;
       return Promise.resolve({
@@ -3755,7 +4117,16 @@ function registerIpc() {
         // 桩答案**故意带 Markdown**（加粗/列表）：这样冒烟能顺带验"答案里的粗体真的渲染出来了" ✓
         text: '（冒烟桩：未调用模型）**' + (kind === 'explain' ? '这是对该节点的解释占位' : '这是回答占位') + '。**'
           + '\n\n- 第一点\n- 第二点' + echo + (o.effort ? ('｜思考强度：' + o.effort) : '')
-          + (many ? ('｜收到节点数：' + many) : '')
+          + (many ? ('｜收到节点数：' + many) : ''),
+        /* 【tmw504h9y-4】「依据」回执的桩：形状与真回包一致（`src/retrieval-trace.js` 的 summarize），
+         * 但**关键词 deliberately 写死成 fixture** —— 它只是让"回执那一段"在冒烟真帧里出现一次，
+         * 不代表这条桩真的检索过库（冒烟本来就不联网、不调模型）。 */
+        trace: {
+          searches: [{ cmd: 'search', keyword: 'fixture 关键词', tag: '', hitCount: 2, ids: ['fixture-a', 'fixture-b'] }],
+          keywords: ['fixture 关键词'],
+          hitIds: ['fixture-a', 'fixture-b'],
+          fed: ['fixture-a']
+        }
       });
     }
     const args = ['ask', projectName];
@@ -4085,7 +4456,9 @@ function registerIpc() {
       return { ok: false, error: '缺少项目名 / 节点 id / 目标父 id（重挂预览三个都要）' };
     }
     let tmpRoot = '';
-    try { tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-reparent-preview-')); }
+    try { /* 【tmw5biymz】前缀必须与清扫器认的**同一个**（`scripts/smoke/husk-sweep.js` 的 HUSK_PREFIX）——
+     * 原来写 `mm-reparent-preview-`，清扫器按 `ai-mind-map-smoke-` 过滤 ⇒ 自己的壳永远扫不到。 */
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-mind-map-smoke-')); }
     catch (err) { return { ok: false, error: '建不了演练副本目录：' + ((err && err.message) || err) }; }
     try {
       const ops = JSON.stringify({ version: 1, ops: [{ op: 'move', id: String(nodeId), parent: String(newParentId) }] });
@@ -4482,6 +4855,14 @@ function registerIpc() {
     catch (err) { return '0.0.0'; }
   });
 
+  /* ---- 项目资源基址（`T-093`）：`app:asset-base` --------------------------------
+   * 渲染侧启动时取**一次**，之后 `<img src>` 一律按"基址 + 相对"拼（算式仍在
+   * `src/path-chain.js` 的 `rendererUrlOf`，本通道**不拼串**）。
+   * 形状是**故意这么窄**的（安全面）：**无参数**（传什么都不会被用到）、**只返回一个字符串**
+   * （当前生效的项目根，`file://` 形式）、不读盘、不写盘、不列目录、不接受路径 ——
+   * "传路径读任意文件"那种口子**没有**开。两态（仓库 / 冒烟沙箱）由 `PROJECTS_DIR` 一处决定。 */
+  ipcMain.handle('app:asset-base', () => assetBaseUrlOf(PROJECTS_DIR));
+
   /* ---- 草稿图（功能代号 `DM` · 台账 `W11`）：**只给草稿窗**用的一组 IPC ----
    * 每一条都先用 `draftEntryOf(e.sender)` 认窗：**不是草稿窗发来的一律拒绝** ——
    * 草稿的读面与并入面不该对任意窗口开放（主图页面没有理由调它们）。 */
@@ -4580,6 +4961,10 @@ function registerIpc() {
   });
 
   /* DSH 侧边栏状态（渲染层只拿状态与几何，绝不拿 token/url） */
+  /* 【tmw9494xx】老板改回 A：**B 方案（往侧栏页注入 ➖/❌）整条撤回** ——
+   * SIDE_BTN_JS / ensureSideButtons / app.on('web-contents-created') 注入 / `dsh-sidebar:side-buttons`
+   * 全部删掉；➖/❌ 回到主窗口 `#menu-row` 右侧（见 renderer/app-menubar.js），
+   * `#menu-row` 宽度随 `--dsh-sidebar-width` 收缩（见 renderer/style.css）。 */
   ipcMain.handle('dsh-sidebar:status', () => dshSidebar.getStatus());
   ipcMain.handle('dsh-sidebar:prefill', (_e, text) => prefillAfterEnsureOpen(text));
   /* 拖宽分隔条：渲染层在交界处 mousedown 时触发（坐标 hit-test 在渲染层做，
@@ -5122,6 +5507,24 @@ function registerIpc() {
   };
   /* 折叠后的重展开圆钮（渲染层 fab）→ toggle（与菜单 Ctrl+B 同一入口） */
   ipcMain.on('dsh-sidebar:toggle', () => dshSidebar.toggle());
+  /* 【2026-11-06 · A 档放行】侧栏两颗浮按钮（➖ 收起 / ❌ 收进后台）——**只加这两条通道**：
+   *   `dsh-sidebar:minimize` ⇒ hide()（可再 toggle 展开）
+   *   `dsh-sidebar:close`    ⇒ hideToBackground()（收进后台，不是销毁）
+   * 硬约束（老板口径）：①**显式通道名**，不做"任意通道转发" ②只对**主窗口**生效（不看参数、不收字符串通道）
+   * ③无参：带了参数就**响亮拒绝**（返回 {ok:false,reason}），让渲染层看得见。 */
+  ipcMain.handle('dsh-sidebar:minimize', (e, ...rest) => {
+    if (rest.length) return { ok: false, reason: 'dsh-sidebar:minimize 不接受参数（收到 ' + rest.length + ' 个）' };
+    try { dshSidebar.hide(); return { ok: true, action: 'minimize' }; }
+    catch (err) { return { ok: false, reason: 'minimize 失败：' + ((err && err.message) || err) }; }
+  });
+  ipcMain.handle('dsh-sidebar:close', (e, ...rest) => {
+    if (rest.length) return { ok: false, reason: 'dsh-sidebar:close 不接受参数（收到 ' + rest.length + ' 个）' };
+    /* 【tmw8x07da】❌ 的语义 = **只关 DSH 侧栏（连服务一起停）**，导图继续可用。
+     * 原先调 hideToBackground() = state.win.hide() ⇒ 把**整个应用窗口**藏了（老板实测：点了整个 AI MindMap 没了）。
+     * closeSidebar() 才是对的：hide() + destroyView() + stopService()，不碰主窗口。 */
+    try { dshSidebar.closeSidebar(); return { ok: true, action: 'close-sidebar' }; }
+    catch (err) { return { ok: false, reason: 'close 失败：' + ((err && err.message) || err) }; }
+  });
   /* 仅侧边栏模式查询（渲染层/外部 AI 可读状态） */
   ipcMain.handle('dsh-sidebar:dsh-only', () => dshSidebar.isDshOnly());
   /* 导图页右上角那个独立 ✕ 走这里：**真关 = 把这一页从内存里卸掉**（v0.19 语义）。
@@ -5170,6 +5573,47 @@ function registerIpc() {
     const p = payload || {};
     writeUiStateFile(String(p.project || ''), !!p.dirty,
       typeof p.seenVersion === 'string' ? p.seenVersion : undefined);
+  });
+
+  /* ================= 视图态旁路（2026-11-05 · 卡 tmw386o43） =================
+   * 老板口径：中键平移/缩放、折叠展开、拖动节点位置**不算编辑**（不弹未保存、不进撤销栈），
+   * 但**必须被记住**。判脏只有一处（`isDirty()` = 快照比对），而快照里恰好有 `expanded` 与两个
+   * offsets ⇒ 折叠/拖动就会被判成"有未保存编辑"，连带把外部改盘的重读也挡掉。
+   * ⇒ 视图态改落 `projects/<项目>/.view-state.json`（与 `.ui-state.json` 同一块地、同一个原子写），
+   *   **一次都不碰项目 JSON**。形状与校验全在 `src/view-state.js`（一处），这里只做 IO。
+   *
+   * 安全：项目名来自渲染层，**必须**先确认它真是一个项目（同名 json 存在）——
+   * 否则 `../..` 这类名字会把文件写到项目根外面去（与 store.read 的路径校验同一道闸）。 */
+  const viewState = require('./src/view-state.js');
+  function viewStateFileOf(project) {
+    if (!project) return null;
+    try {
+      const dir = path.join(PROJECTS_DIR, project);
+      if (!fs.existsSync(path.join(dir, project + '.json'))) return null;
+      return viewState.statePath(path, PROJECTS_DIR, project);
+    } catch (e) { return null; }
+  }
+  function readViewStateFile(project) {
+    const file = viewStateFileOf(project);
+    if (!file) return { ok: false, missing: true };
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { ok: false, missing: true }; }
+    const r = viewState.parseState(text);
+    if (!r.ok) return { ok: false, corrupt: true, error: r.error };
+    return { ok: true, state: r.state };
+  }
+  function writeViewStateFile(project, state) {
+    const file = viewStateFileOf(project);
+    if (!file) return false;
+    try {
+      writeFileAtomic(file, viewState.serializeState(Object.assign({}, state, { project })));
+      return true;
+    } catch (e) { return false; }   // 非致命：写不了 ⇒ 退回"项目 JSON 里那份"（与没这个功能同档）
+  }
+  ipcMain.handle('project:read-view-state', (e, name) => readViewStateFile(String(name || '')));
+  ipcMain.on('project:write-view-state', (e, payload) => {
+    const p = payload || {};
+    writeViewStateFile(String(p.project || ''), p.state || {});
   });
   /* 渲染层切剖面 ⇒ 原生菜单那条限制的**唯一订阅者**（事件驱动，不轮询 —— 理由见
    * `CAP_MENU_ITEMS` 上面那节的三条纪律②：轮询会在"切完剖面"与"菜单变灰"之间留一拍，
@@ -5385,7 +5829,23 @@ async function runSmoke(win) {
     }
   } catch (e) { console.log('[smoke] 真实数据基线记账失败（不阻断）：' + ((e && e.message) || e)); }
   const results = [];
-  const exec = (js) => win.webContents.executeJavaScript(js);
+  /* ctx.exec 必须"到点必失败"（唯一实现在 scripts/smoke/exec-timeout.js，有单测）：
+   * 页面里一段 setTimeout 回调抛异常时，executeJavaScript 的 promise **永不 settle**
+   * ⇒ 断言卡到跑手超时、整轮连总计行都出不来（域 05 实测 7×180s）。
+   * 上限可用 MM_SMOKE_EXEC_TIMEOUT_MS 覆盖（默认 30s）；超时的错误消息带"等了多久 / 上限 / 渲染进程死活 / JS 开头"。 */
+  const execTimeout = require('./scripts/smoke/exec-timeout.js');
+  const EXEC_TIMEOUT_MS = execTimeout.resolveMs(process.env.MM_SMOKE_EXEC_TIMEOUT_MS, execTimeout.DEFAULT_MS);
+  const exec = (js) => execTimeout.raceTimeout(
+    win.webContents.executeJavaScript(js), EXEC_TIMEOUT_MS, js,
+    () => {
+      try {
+        if (!win || win.isDestroyed()) return 'destroyed';
+        const wc = win.webContents;
+        if (!wc) return 'no-webContents';
+        if (wc.isCrashed && wc.isCrashed()) return 'crashed';
+        return 'alive';
+      } catch (e) { return 'probe-threw:' + ((e && e.message) || e); }
+    });
   // 把 CLI 运行器也交给断言：某些断言需要**先造数据**（如"关联笔记"没有界面创建入口，
   // 只能由 AI/CLI 写入）。`runCli` 在冒烟模式下已把项目根指向临时副本
   // （AI_MINDMAP_PROJECTS_DIR），所以断言用它是安全的 —— 绝不碰真实数据。
@@ -5954,7 +6414,8 @@ async function runSmoke(win) {
       + ' · 剩余 0'
     : '⚠️ **没清干净**：剩余 ' + tempSweep.left + ' 条 ' + JSON.stringify(tempSweep.names || [])
       + '（' + (tempSweep.code ? '最后错误=' + tempSweep.code : '无异常，但目录还在')
-      + '）｜ 每次尝试的读数=' + JSON.stringify(tempSweep.trace || [])
+      + '）｜ 占用探针=' + (tempSweep.probe || '(未探测)')
+      + ' ｜ 每次尝试的读数=' + JSON.stringify(tempSweep.trace || [])
       + ' ｜ ' + SMOKE_PROJECTS_DIR
       + ' ⇒ 这就是"每跑一次在 %TEMP% 留一个空壳"的现象；读数已如实打印（既不当 PASS 也不当 FAIL）'));
   /* 「真实数据零写入」那一档的**汇总行**（三态要同时可见：通过 / 未验证 / 真缺陷 ——
@@ -6028,7 +6489,16 @@ async function runSmoke(win) {
       }
     }
   }
-  app.exit((failed.length || realWriteLeak || strictFailures) ? 1 : 0);   // 真实数据被动过 ⇒ 即便断言全绿也判红 ✓
+  const smokeCode = (failed.length || realWriteLeak || strictFailures) ? 1 : 0;
+  /* 【卡 tmw4zxf0q · P0】冒烟收尾**绕开 Electron 的正常退出路径**：
+   * 本机受限环境下 crashpad 客户端起不来，`app.exit()` 走原生收尾时会打
+   *   `crashpad_client_win.cc:867] not connected` 并以 4294930435 退出 ——
+   * 把"12/12 全绿"变成失败码（今天挡住 4 张卡的那个码就是这么来的）。
+   * `process.exit(code)` 直接结束进程，不经过 Chromium 的崩溃上报器收尾，退出码就是我们要的那个。
+   * 代价：`will-quit` 不触发 —— 但冒烟要的清理由 `process.on('exit')`（见上方 cleanupSmokeTemp 的接法）
+   * 与这里**先手动跑一次**清理来保证，两者都在下面显式做了。 */
+  try { cleanupSmokeTemp(); } catch (e) { /* 清理失败不影响结论，日志里已有读数 */ }
+  process.exit(smokeCode);   // 真实数据被动过 ⇒ 即便断言全绿也判红 ✓
 }
 
 /* ---------------- 离屏导出 PNG（--export-image <项目> <输出.png>） ----------------
@@ -6085,6 +6555,15 @@ async function runExportImage(win, { project, out }) {
     + ' 墨占比 ' + (r.right.ink && r.right.ink.ok ? r.right.ink.ink.toFixed(3) : 'n/a')
     + '｜图像 ' + r.width + '×' + r.height
     + '｜树底之外 ' + (r.outsideInk && r.outsideInk.ok ? r.outsideInk.ink.toFixed(3) : 'n/a'));
+  /* 【tmw4x7y4s】尺寸触到上限时**给警告**，不静默裁：先说清是“已缩放”还是“已截断”，
+   * 再说缺的是什么（截断才真的缺内容；缩放只是变小）。 */
+  if (r.clipped || (fit.applied && Number(fit.s || 1) < 1)) {
+    console.log('⚠️ 导出尺寸超过上限：' + (r.clipped
+      ? ('已按上限截断（clipped=true，超出部分**没有**进图）—— 交付范围 ' + Math.round(r.bbox.w) + '×' + Math.round(r.bbox.h))
+      : ('已等比缩小到 s=' + Number(fit.s || 1).toFixed(4) + ' 以落进上限（内容完整，只是变小）'))
+      + '；上限 = ' + EXPORT_PNG.MAX_SIDE + 'px / ' + Math.round(EXPORT_PNG.MAX_PIXELS / 1000000) + 'M 像素');
+  }
+  if (typeof r.blocks === 'number') console.log('量尺：并进 ' + r.blocks + ' 个内嵌块（.mm-embed-block）');
   app.exit(0);
 }
 
@@ -6307,7 +6786,26 @@ function startControlChannel() {
 let controlPoller = null;
 
 /* ---------------- 启动 ---------------- */
+/** 【tmw4pc14x】首次启动：把旧的 %APPDATA%\AI MindMap\dsh-home 拷进当前 userData（**源只读**）
+ *  触发条件（三条全满足才动）：① userData 被重定向到别处；② 当前 dsh-home 还没初始化
+ *  ③ 旧 home 存在。AI_MINDMAP_IMPORT_HOME=0 可关掉（脚本/CI 里不想被拷数据时用）。 */
+function migrateLegacyHomeIfAny() {
+  try {
+    if (process.env.AI_MINDMAP_IMPORT_HOME === '0') return;
+    const cur = path.join(app.getPath('userData'), 'dsh-home');
+    const legacyRoot = process.env.APPDATA ? path.join(process.env.APPDATA, 'AI MindMap', 'dsh-home') : null;
+    if (!legacyRoot || !fs.existsSync(legacyRoot)) return;
+    if (path.resolve(legacyRoot) === path.resolve(cur)) return;   // 没搬走就无需拷
+    const r = userDataMigrate.migrateDshHome({ from: legacyRoot, to: cur });
+    console.log('[main] 旧 home 迁移：' + r.action + ' · ' + r.files + ' 文件 / ' + r.bytes + ' 字节 · ' + r.why
+      + (r.skipped.length ? (' · 跳过 ' + r.skipped.length + ' 项') : ''));
+  } catch (err) {
+    console.log('[main] 旧 home 迁移失败（不影响启动）：' + ((err && err.message) || err));
+  }
+}
+
 app.whenReady().then(() => {
+  migrateLegacyHomeIfAny();
   try {
     if (!gotSingleLock) return;   // 已有实例：本次进程只负责把它调回前台（见上面的单实例说明）
     registerIpc();

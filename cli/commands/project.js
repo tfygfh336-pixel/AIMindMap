@@ -10,6 +10,32 @@
 'use strict';
 
 const fs = require('fs');
+/* 【tmw5e1l7x】复制/同步前先体检源文件（sync-guard），拒绝时抛出 ⇒ 非零退出。 */
+const SG = require('../../scripts/sync-guard.js');
+const tagCandidates = require('../../src/tag-candidates.js');
+/* 【别名表】只扩查询：`网堵` ⇒ 同时用库内词 `TCP拥塞` 再搜一遍（命中逻辑一个字没动） */
+const aliases = require('../../src/aliases.js');
+/* 【T-080】检索说明（文本一行 + `--json` 的 trace）：唯一实现在此 */
+const searchTrace = require('../../src/search-trace.js');
+/* 【ai-retr-trace】检索记录：只有 ask 拉起的内嵌 AI 会打开它（环境变量），默认零成本 */
+const retrievalTrace = require('../../src/retrieval-trace.js');
+/* 【tmw4vda6j】检索结果可读性：命中定位 / 上下文截断 / 高亮（纯字符串，可单测） */
+const hitContext = require('../../src/hit-context.js');
+/* 【tmw4w5ds6】同名命中消歧：项目 › 祖先 › 自己（纯计算）+ 同名稳定次序 */
+const hitPath = require('../../src/hit-path.js');
+/* 【tmw4zxtnq】零结果兜底：只在命中 0 条时算相近词（不编、不引模型） */
+const searchSuggest = require('../../src/search-suggest.js');
+/* 【tmw88rg1z】中文长问句的汉字窗口兜底：**算法唯一实现在 src/recall-window.js**，
+ * `search` / `search-all` / `ask` 三处共用；命令层只提供"语料 + 怎么搜一个词"。 */
+const recallWindow = require('../../src/recall-window.js');
+/** 一条命中行的文本：标题高亮 + 命中上下文截断（与标题内容重复时不重复贴） */
+function hitTextOf(h, terms) {
+  const topicMarked = hitContext.mark(h.nodeTopic, terms);
+  const ex = hitContext.excerpt(String(h.snippet || ""), terms);
+  const same = ex.text.replace(/[\s…]/g, "") === topicMarked.replace(/[\s…]/g, "");
+  return topicMarked + (same || !h.snippet ? "" : "  " + ex.text);
+}
+
 const path = require('path');
 const markdown = require('../../src/markdown.js');
 const tree = require('../../src/tree-utils.js');    // 树遍历单源（本文件不再自写 walk）
@@ -22,6 +48,7 @@ const MMConfig = require('../../src/config.js');   // 版本号单源（APP_VERS
 const schema = require('../../src/schema.js');     // 契约取值表 + 绑定迁移（`bind-sync` 取用，别抄字面量）
 const uiState = require('../../src/ui-state.js');  // 界面脏信号（`bind-sync` 的纪律①：脏就不写）
 const docImport = require('../../src/doc-import.js');  // 功能 5a：md/txt/docx → 提纲（三种前端、一个建树入口）
+const pdfReport = require('../../src/pdf-report.js');   // 覆盖率体检（PDF 切分够不够，三条阈值唯一来源）
 /* 【W5】`cli/core.js`：本文件只用它两样东西 —— `readTagVocabulary`（读 `docs/TAGS.md` §4 的唯一入口）
  * 与 `TAG_FLOOR` / `TAG_FLOOR_FACADE`（§8 判据① 的两个下限）。为什么走 core 而不是自己拼路径：
  * 见下方 `mergeTagCounts` 上面那段"为什么 `docs/TAGS.md` 的读取不放在本文件"。
@@ -204,6 +231,30 @@ function refResolveOpts(ctx, name, file) {
   return refResolveOptsAt(ctx, name, path.dirname(path.resolve(file)));
 }
 
+/* ---------------- 【F-025】前导区（第一个标题之前）的资源引用 ----------------
+ * 为什么要单独过一趟：`markdownToTree` 只把前导区的引用**交出来**（`preambleRefs`），而它们的落点是
+ * **父 / 根节点** —— 不在 `resolveImportRefs(added | themes)` 的入参里。不单独过这一趟，
+ * 它们就永远不会被复制，而正文里那条 `<img src="源相对路径">` 就永远指不到项目内的文件（裂图）。
+ * 两条硬口径（与 W19 完全一致，不另立一套）：
+ *   · **复制在 `ctx.mutate` 之外**（那个 fn 会被并发重放 ⇒ 放里面会复制出孤儿文件）；
+ *   · **计数必须并进同一份报告**：盘上多复制了一份、报告只说一半 = **报告说谎**，比裂图更坏。
+ */
+/** 把 `preambleRefs` 包成一个**一次性占位节点**，好让它走**同一条** `resolveImportRefs` 流水线
+ *  （解析/改名/格式白名单/坏引用口径全复用，不写第二份）。没有引用 ⇒ `null`（默认档零影响）。
+ *  ⚠️ 用法是 `[占位节点].concat(roots)` —— **不新增调用点**：报告只有一份、计数天然一致，
+ *  "两次调用再合并"那种写法既多一处 count 口径，也容易改成"盘上复制了、报告只说一半"。
+ *  ⚠️ 占位节点只能建**一个**：`resolveImportRefs` 是**就地改写**它的 `images/files`，
+ *  建两个就等于"复制到 A、挂上去的是 B（还是源相对路径）"。 */
+function preambleWrapNode(refs, topic) {
+  const list = Array.isArray(refs) ? refs : [];
+  if (!list.length) return null;
+  return {
+    id: '__preamble__', topic: topic || '（前导正文）',
+    images: list.filter((x) => x.kind === 'image').map((x) => ({ file: x.file, caption: x.caption })),
+    files: list.filter((x) => x.kind === 'file').map((x) => ({ file: x.file, caption: x.caption }))
+  };
+}
+
 /** 【批6】整库导入的资源引用口径（`dirRefReportJson` 的报告字段与 `resolveDirImportRefs` 的实参
  *  **共用这一个字面量** —— 否则会出现"报告说按正文保留、实际传的却是拒绝"这种两头各说一套 ✗）。
  *  为什么整库选 `detail` 而单文件命令选 `refuse`：见 `src/doc-import.js` 的 ⓪⁗ 契约段（唯一权威）。 */
@@ -274,6 +325,25 @@ function refBlockedError(report, file) {
   return lines.join('\n');
 }
 
+/** "复制了没有"的**唯一判据** —— 只看**事实**（这条引用到底有没有落成新文件），不看调用方传的开关。
+ *
+ *  为什么必须这样（本批修的缺陷形态）：从前这里的措辞是 `(dry ? '将复制 ' : '已复制 ')`，
+ *  也就是**由参数决定**。参数是"调用方以为的"，不是"实际发生的"：任何一处调用点把 `dry` 传错
+ *  （少传 / 传了字面量 false / 新加一条调用点忘了穿），报告就会在**一个字节都没复制**的情况下说
+ *  "已复制 N 个文件进项目" —— 而 `--dry-run` 的承诺恰恰是"我说没写就是没写"。
+ *  ⇒ 判据换成**产物**：`resolveImportRefs` 只有在**真复制成功之后**才会给那条引用写 `dest`
+ *  （见 `src/markdown.js` 的 `r.dest = RESOURCE_DIR[r.kind] + '/' + basename(dest)`）。
+ *  `dest` 齐 = 已复制；没有 `dest` = 还没复制（预告）⇒ **传错开关也骗不了人**。
+ *  ⚠️ 边界（如实标注）：它判的是"这条路有没有复制"，判不了"盘上那个文件后来被删了"——
+ *  那是运行期的事，由 `validate` / 详情框的"图片引用不可用"兜（`src/path-chain.js`）。
+ *  @param {Array} entries `rep.copied` 那些条目
+ *  @returns {'已复制 '|'将复制 '} 只返回**动词**，数量由调用方拼（口径仍只有一处） */
+function copiedWording(entries) {
+  const list = entries || [];
+  const done = list.filter((x) => x && x.dest).length;
+  return (list.length > 0 && done === list.length) ? '已复制 ' : '将复制 ';
+}
+
 /** 成功导入时的资源回显（**如实报告**）：数字汇总 + 逐条（复制成了什么 / 哪条去了详情）。 */
 function printRefReport(out, rep, dry) {
   if (!rep) return;
@@ -282,10 +352,13 @@ function printRefReport(out, rep, dry) {
     return;
   }
   const parts = [];
-  if (rep.copied.length) parts.push((dry ? '将复制 ' : '已复制 ') + rep.copied.length + ' 个文件进项目');
+  if (rep.copied.length) parts.push(copiedWording(rep.copied) + rep.copied.length + ' 个文件进项目');
   if (rep.inProject.length) parts.push('已在项目内 ' + rep.inProject.length + ' 条（未复制）');
   if (rep.remote.length) parts.push('非本地引用 ' + rep.remote.length + ' 条（按正文保留）');
-  if (rep.dropped.length) parts.push('坏引用 ' + rep.dropped.length + ' 条（按正文保留）');
+  /* 【F-025】`dropped` 在这两条单文件命令上只可能是**前导区通道**（正文通道的坏引用走 `blocked`，
+   * 那一档是"整份拒绝"）。前导区的坏引用**不阻断导入**、也**不往正文里留字**
+   * （B1 的剥壳②钉着"图片行不给正文贡献文本"）⇒ 措辞必须说清它去哪了：**只在报告/JSON 里点名**。 */
+  if (rep.dropped.length) parts.push('坏引用 ' + rep.dropped.length + ' 条（前导区：未落地、不阻断导入，逐条点名）');
   if (rep.blocked.length) {
     parts.push('坏引用 ' + rep.blocked.length + ' 条'
       + (rep.onMissing === 'detail' ? '（按正文保留）' : '（**会拒绝整份导入**）'));
@@ -300,6 +373,9 @@ function printRefReport(out, rep, dry) {
     } else if (r.status === 'remote') {
       out(head + ' —— ' + r.reason
         + (dry ? '；真导时**按正文**并入该节点详情' : '；**已按正文**并入该节点详情（未挂进 images/files）'));
+    } else if (r.channel === 'preamble') {
+      // 前导区通道：坏引用**不复制、不进 images/files、不留在正文里**，只有这一行 + `--json` 记账
+      out('  · [前导区] ' + refIssueLine(r) + '；**没有复制、没有挂进 images/files**（导入继续，未阻断）');
     } else {
       out('  · ' + refIssueLine(r) + (dry ? '（真导会被拒绝）' : '；已按正文并入该节点详情'));
     }
@@ -392,7 +468,12 @@ function printDirRefReport(out, reps, dry) {
   }
   const nOf = (k) => list.reduce((n, r) => n + r.rep[k].length, 0);
   const parts = [];
-  if (nOf('copied')) parts.push((dry ? '将复制 ' : '已复制 ') + nOf('copied') + ' 个文件进项目');
+  if (nOf('copied')) {
+    // 措辞由**事实**决定（`dest` 齐没齐），不由 `dry` 参数决定 —— 理由见 `copiedWording` 的注释：
+    // 参数传错就会在"一个字节都没复制"的情况下说"已复制"（本批修的正是这个形态）。
+    const allCopied = list.reduce((acc, r) => acc.concat(r.rep.copied || []), []);
+    parts.push(copiedWording(allCopied) + nOf('copied') + ' 个文件进项目');
+  }
   if (nOf('inProject')) parts.push('已在项目内 ' + nOf('inProject') + ' 条（未复制）');
   if (nOf('remote')) parts.push('非本地引用 ' + nOf('remote') + ' 条（按正文保留）');
   if (nOf('dropped')) parts.push('坏引用 ' + nOf('dropped') + ' 条（**不阻断**，按正文保留）');
@@ -632,7 +713,9 @@ function scanAll(ctx, opts) {
       // 【W4b】`--recall` 同一条路各算各的：扩召回的邻域是**项目内**的（nodeId 只在项目内唯一、
       // 跨项目节点也不在候选集里）⇒ 每个项目接回来的候选与单项目档逐条相同。
       mode: o.hybridMode, weights: o.weights, explain: o.explain, recall: o.recall,
-      selfProject: name, assoc: root && root.assoc
+      selfProject: name, assoc: root && root.assoc,
+      /* 【tmw88rg1z】窗口救援专用：命中必须**字面连续**（`src/item-index.js` 的 `literal` 档；默认关） */
+      literal: !!o.literal
     });
     // 参数错（缺关键词 / --verified 写错 / --topic-only 与条目级过滤同给…）在这一层按项目重复出现，
     // 报文本身就点名了问题 ⇒ 点名项目后一起抛出（第一条就停，不会刷屏）
@@ -735,7 +818,8 @@ function printExplain(ctx, ex) {
     : '混合检索**未启用**（不给 --mode / --weights 时它就是关的，顺序与从前逐字相同）：'
       + '下面只有"字面匹配"这一路的读数');
   ex.routes.forEach((r) => {
-    ctx.out('  · 路 `' + r.id + '`（' + r.label + '）权重 ' + num(r.weight)
+    const engineOf = (r.engine === 'lexical') ? '词法向量' : (r.engine === 'model' ? '模型向量' : '');
+    ctx.out('  · 路 `' + r.id + '`（' + r.label + (engineOf ? ' · ' + engineOf : '') + '）权重 ' + num(r.weight)
       + '｜有名次 ' + r.ranked + ' 条' + (r.note ? '｜' + r.note : ''));
   });
   const idle = ex.routes.filter((r) => !r.installed || (r.weight > 0 && r.ranked === 0));
@@ -819,6 +903,62 @@ function mergeExplain(ofEach, shown) {
     enabled: first.enabled, mode: first.mode, k: first.k, weights: first.weights,
     routes: routes, recall: rec, hits: hits.slice(0, shown)
   };
+}
+
+
+/** 给命中补 `path`（项目 › 祖先 › 自己）并按同名组稳定排序；`path` 是**新增键**，既有 12 键一个不动。 */
+/** 给命中补 `path`（项目 › 祖先 › 自己）并按同名组稳定排序；`path` 是**新增键**，既有 12 键一个不动。 */
+function decorateHitPaths(hits, projectsDir, singleProjectName) {
+  const cache = new Map();
+  const mapFor = (proj) => {
+    if (cache.has(proj)) return cache.get(proj);
+    let m = new Map();
+    try {
+      const f = path.join(projectsDir, proj, proj + ".json");
+      const doc = JSON.parse(fs.readFileSync(f, "utf8"));
+      m = hitPath.buildMap(doc.data, proj);
+    } catch (e) { m = new Map(); }
+    cache.set(proj, m);
+    return m;
+  };
+  const metaOf = (hit) => {
+    const proj = singleProjectName || hit.project;
+    return mapFor(proj).get(String(hit.nodeId)) || null;
+  };
+  hits.forEach((hit) => {
+    const info = metaOf(hit);
+    const proj = singleProjectName || hit.project;
+    hit.path = info ? info.path : ((proj ? proj + " › " : "") + String(hit.nodeTopic || ""));
+  });
+  return hitPath.stableSameName(hits, metaOf);
+}
+
+
+/** 零结果时的相近词候选：别名表 / 库里用过的标签 / TAGS 词表 / 库内标题（只读，现扫） */
+function suggestionsFor(ctx, word) {
+  const titles = [];
+  const tags = [];
+  try {
+    fs.readdirSync(ctx.PROJECTS_DIR, { withFileTypes: true }).forEach((e) => {
+      if (!e.isDirectory()) return;
+      const f = path.join(ctx.PROJECTS_DIR, e.name, e.name + ".json");
+      if (!fs.existsSync(f)) return;
+      try {
+        const doc = JSON.parse(fs.readFileSync(f, "utf8"));
+        (function walk(x) {
+          titles.push(String(x.topic || ""));
+          (Array.isArray(x.tags) ? x.tags : []).forEach((t) => tags.push(String(t)));
+          (x.children || []).forEach(walk);
+        })(doc.data);
+      } catch (e) { /* 坏项目跳过 */ }
+    });
+  } catch (e) { /* 没有库就只给别名/词表 */ }
+  return searchSuggest.suggest(word, {
+    aliases: aliases.list(),
+    vocab: require("../../src/vocab-terms.js").loadLabels(),
+    tags: tags,
+    titles: titles
+  }, 3);
 }
 
 module.exports = {
@@ -929,6 +1069,15 @@ module.exports = {
   },
 
   search(ctx) {
+    /* 【n-mvyw1vaqvnr4】全库模式：**只给一个位置参数、且它不是项目名** ⇒ 当成关键词做跨项目检索，
+     * 每条命中带 `project`。判定放在最前面（在读任何项目之前），因为 core 已经把 `_[0]` 当项目名了。
+     * 实现**委托给 searchAll**（跨库扫描的唯一实现），不另写第二套。 */
+    const firstArg = ctx.args._[0];
+    if (firstArg && !ctx.args._[1]) {
+      let names = [];
+      try { names = storeProjectNames(ctx); } catch (e) { names = []; }
+      if (names.indexOf(firstArg) < 0) return module.exports.searchAll(ctx);
+    }
     // 整数形态的合法性由 core 的统一实现挡（含允许范围），**取值范围**来自 src/item-index.js 的常量
     const limit = ctx.intOption('limit', { min: 1, max: itemIndex.LIMIT_MAX, def: itemIndex.DEFAULT_LIMIT });
     const maxBytes = ctx.intOption('maxBytes', { min: itemIndex.MIN_MAX_BYTES, max: itemIndex.MAX_BYTES_MAX, def: itemIndex.DEFAULT_MAX_BYTES });
@@ -965,6 +1114,7 @@ module.exports = {
      *    路由表、融合都在 `src/palette-rank.js` / `src/item-index.js` 那两处，命令层不复制一份条件表
      *    （所以 `--weights` 写错的报文与 `--verified` 写错同源）。 */
     const { data } = ctx.read();
+    const t0Hr = process.hrtime.bigint();        // 【T-080】计时用 hrtime（**不碰 Date.now**：假时钟归闸门所有）
     const r = query.searchNodes(data.data, {
       keyword: ctx.args._[1], tag: ctx.args.tag, full: !!ctx.args.full, topicOnly: !!ctx.args.topicOnly,
       src: ctx.args.src, verified: ctx.args.verified, type: ctx.args.type, since: ctx.args.since,
@@ -981,6 +1131,86 @@ module.exports = {
     });
     // 缺关键词 / 非法 --verified,--type,--since / --topic-only 与条目级过滤同给 ⇒ 都由纯逻辑层给出完整报文
     if (!r.ok) ctx.error(r.message);
+
+    /* ---- 【别名表】**只扩查询**：用户词命中别名 ⇒ 用**库内词**再搜一遍，结果**追加**在原结果之后。
+     *  三条不许动的：① 原命中的**顺序与名次不变**（追加，不重排）；② 命中判定/热度/预算逻辑不碰；
+     *  ③ **不许静默改词** —— 每条别名命中带 `viaAlias`，文本档说清"经别名命中：X → Y"。
+     *  `AI_MINDMAP_NO_ALIASES=1` ⇒ 整表停用（判别力自检用）。 */
+    const aliasExpanded = aliases.expand(ctx.args._[1]);
+    /* 【tmw4v30cg】`--expand`：词表扩召回（docs/TAGS.md §4）+ 别名表一起用，**只追加、不重排**
+     * ⇒ 原来的精确命中仍排第一（扩回来的条目带 viaAlias，排在原命中之后）。默认关。 */
+    if (ctx.args.expandQuery) {
+      const vocabTerms = require('../../src/vocab-terms.js').termsFor(ctx.args._[1]);
+      vocabTerms.forEach((t) => {
+        if (aliasExpanded.terms.indexOf(t) < 0) {
+          aliasExpanded.terms.push(t);
+          aliasExpanded.hits.push({ alias: ctx.args._[1], term: t, via: 'vocab' });
+          aliasExpanded.matched = true;
+        }
+      });
+    }
+    const aliasAdded = [];
+    if (aliasExpanded.matched) {
+      const seen = new Set(r.hits.map((h) => String(h.nodeId) + '#' + String(h.itemId || '')));
+      aliasExpanded.terms.forEach((term) => {
+        const rr = query.searchNodes(data.data, {
+          keyword: term, tag: ctx.args.tag, full: !!ctx.args.full, topicOnly: !!ctx.args.topicOnly,
+          src: ctx.args.src, verified: ctx.args.verified, type: ctx.args.type, since: ctx.args.since,
+          now: ctx.args.now, limit: limit, maxBytes: maxBytes, heat: boost,
+          mode: ctx.args.mode, weights: ctx.args.weights, explain: false, recall: ctx.args.recall,
+          selfProject: ctx.projectName, assoc: data.assoc
+        });
+        if (!rr || !rr.ok) return;                  // 展开失败**不许**拖垮原查询（原结果照常返回）
+        const via = aliasExpanded.hits.filter((x) => x.term === term).map((x) => x.alias).join('/');
+        rr.hits.forEach((h) => {
+          const key = String(h.nodeId) + '#' + String(h.itemId || '');
+          if (seen.has(key)) return;
+          seen.add(key);
+          aliasAdded.push(Object.assign({}, h, { viaAlias: via + ' → ' + term }));
+        });
+      });
+      if (aliasAdded.length) {
+        const merged = r.hits.concat(aliasAdded);
+        r.hits = (merged.length > limit) ? merged.slice(0, limit) : merged;
+        r.hitCount = r.hitCount + aliasAdded.length;
+        r.truncated = r.truncated || (merged.length > limit);
+      }
+    }
+    /* 【tmw88rg1z】中文长问句兜底：**第一层 0 命中**才启用（算法本体在 `src/recall-window.js`，
+     * 与 `search-all` / `ask` 是**同一份**）。为什么需要：中文没有分词器，用户拿一整句话来搜时，
+     * 整句在"非连续子序列"谓词下几乎必然 0 命中（实测 6 条长问句改前 6/6 全 0）——
+     * 不是库里没有，是查询没被切成词。
+     * 口径三条：① 只在 0 命中时启用（有结果时排序/顺序/预算一个字节都不动）；
+     * ② 窗口必须**字面连续**出现在标题/正文（`literal:true`，不许拿子序列硬凑）；
+     * ③ 命中层最多确认 `DEFAULT_MAX_CALLS` 个窗口（顺序固定 ⇒ 可复跑）。
+     * 输出：`recallFallback` **只在真救回东西时出现**（既有消费者的 JSON 面一个键都不多）。 */
+    let recallFallback = null;
+    const kwRaw = ctx.args._[1];
+    if (!r.hitCount && kwRaw) {
+      const res = recallWindow.rescue(kwRaw, {
+        corpus: recallWindow.treeCorpus(data.data),
+        maxCalls: recallWindow.DEFAULT_MAX_CALLS,
+        search: (w) => {
+          const rr = query.searchNodes(data.data, {
+            keyword: w, tag: ctx.args.tag, full: !!ctx.args.full, topicOnly: !!ctx.args.topicOnly,
+            src: ctx.args.src, verified: ctx.args.verified, type: ctx.args.type, since: ctx.args.since,
+            now: ctx.args.now, limit: limit, maxBytes: maxBytes, heat: boost, literal: true
+          });
+          return (rr && rr.ok) ? (rr.hits || []) : [];
+        }
+      });
+      if (res.used && res.hits.length) {
+        const bb = itemIndex.budgeted(res.hits, limit, maxBytes);
+        r.hits = bb.hits; r.hitCount = res.hits.length; r.truncated = bb.truncated; r.budget = bb.budget;
+        recallFallback = { windowLen: res.windowLen, windows: res.windows, hitCount: res.hitCount, calls: res.calls };
+      }
+    }
+    const traceOf = searchTrace.build({
+      withTime: !!ctx.args.explainTime,
+      axis: '字面',
+      aliases: (typeof aliasExpanded !== 'undefined' && aliasExpanded.matched) ? aliasExpanded.terms : [],
+      hitCount: r.hitCount, ms: Number(process.hrtime.bigint() - t0Hr) / 1e6, ids: r.hits.map((h) => h.nodeId)
+    });
     /* ---- 埋点（热度条第三件 · C）：搜索**命中并返回**的节点 ⇒ 通道 `ai-search-hit`。
      * 口径三条（写在这里，因为"哪一刻算一次访问"只有本命令知道）：
      *   ① 记的是**本次真的返回了的**命中（`r.hits`，已过 --limit / --max-bytes 预算），
@@ -1007,20 +1237,57 @@ module.exports = {
         windowComplete: heatRead.log.complete
       } : null
     };
+    /* 【ai-retr-trace】只记**返回的**命中（已过预算）——"返回了"才叫被查了。
+     * 默认（ask 之外）没有 AI_MINDMAP_TRACE_FILE ⇒ `enabled()` 为假 ⇒ 这一支整段不执行。 */
+    if (retrievalTrace.enabled()) {
+      const mi = {};
+      r.hits.forEach((h) => { const k = h.matchIn || "?"; mi[k] = (mi[k] || 0) + 1; });
+      retrievalTrace.record({ cmd: "search", keyword: ctx.args._[1] || null, tag: ctx.args.tag || "",
+        hitCount: r.hitCount, ids: r.hits.map((h) => h.nodeId), matchIn: mi,
+        routes: (r.explain && r.explain.routes) ? r.explain.routes.map((x) => ({ id: x.id, ranked: x.ranked })) : null });
+    }
+    /* 【tmw4w5ds6】同名消歧：补 path + 同名稳定次序（既有键不改） */
+    r.hits = decorateHitPaths(r.hits, ctx.PROJECTS_DIR, ctx.projectName);
+
     if (ctx.args.json) {
       const payload = { project: ctx.projectName, keyword: ctx.args._[1] || null, hits: r.hits,
         hitCount: r.hitCount, truncated: r.truncated, mode: r.mode, budget: r.budget, heat: heatInfo };
       // 【W4】`explain` **只在要的时候出现**（既有消费者的 JSON 面一个键都不多）
       if (r.explain) payload.explain = r.explain;
+      /* 【别名表】只在真展开时出现（既有消费者的 JSON 面一个键都不多） */
+      if (aliasExpanded.matched) payload.alias = { input: aliasExpanded.input, terms: aliasExpanded.terms, added: aliasAdded.length };
+      /* 【tmw88rg1z】只在真救回东西时出现 */
+      if (recallFallback) payload.recallFallback = recallFallback;
+      payload.trace = traceOf;                    // 【T-080】两跑除 elapsedMs 外逐字段相同
       ctx.outJson(payload);
       return;
     }
-    r.hits.forEach((h) => ctx.out(h.nodeId + (h.itemId ? '#' + h.itemId : '') + '  ' + h.nodeTopic
-      + (h.matchIn && h.matchIn !== 'topic' ? '  [' + h.matchIn + ']' : '')
-      + (h.snippet ? '  …' + h.snippet + '…' : '')));
+    const kwTerms = hitContext.termsOf(ctx.args._[1] || '');
+    const dupTopics = new Set();
+    r.hits.forEach((h) => { if (r.hits.filter((x) => x.topic === h.topic).length > 1) dupTopics.add(h.topic); });
+    r.hits.forEach((h) => {
+      ctx.out(h.nodeId + (h.itemId ? '#' + h.itemId : '') + '  ' + hitTextOf(h, kwTerms)
+        + (dupTopics.has(h.topic) && h.path ? '  ‹' + h.path + '›' : '')
+        + (h.viaAlias ? '  【经别名命中：' + h.viaAlias + '】' : '')
+        + (h.viaAlias ? '  【经别名命中：' + h.viaAlias + '】' : '')
+        + (h.matchIn && h.matchIn !== 'topic' ? '  [' + h.matchIn + ']' : ''));
+    });
+    /* 【别名表】只在真展开时多说这一行 —— 用户必须看得见"你的词库里没有、是别名替你换了词" */
+    if (typeof aliasExpanded !== 'undefined' && aliasExpanded.matched) {
+      ctx.out('经别名命中：' + aliasExpanded.hits.map((x) => x.alias + ' → ' + x.term).join(' / ')
+        + (aliasAdded.length ? '（追加 ' + aliasAdded.length + ' 条）' : '（原词已覆盖，未追加）')
+        + ' —— 命中判定、排序、热度、预算一个字节都没动，只是**同时**用了库内词再搜一遍');
+    }
+    ctx.out(searchTrace.line(Object.assign({}, traceOf, { withTime: !!ctx.args.explainTime })));
     ctx.out('命中 ' + r.hitCount + ' 条' + (r.truncated ? '（本次返回 ' + r.hits.length + ' 条，已截断）' : '')
       + '｜预算 ' + r.budget.bytes + ' B ≈ ' + r.budget.estTokens + ' token（--limit ' + r.budget.limit
       + ' / --max-bytes ' + r.budget.maxBytes + '，口径 ' + r.mode + '）');
+    /* 【tmw88rg1z】兜底必须**说出来**：否则用户看到的是一串"没搜过"的结果，却不知道查询被重切过 */
+    if (recallFallback) {
+      ctx.out('中文长问句兜底：整句 0 命中 ⇒ 按 ' + recallFallback.windowLen + ' 字窗口「'
+        + recallFallback.windows.join('」「') + '」接回 ' + recallFallback.hitCount + ' 条'
+        + '（窗口必须在标题/正文里**字面连续**出现；扩召回本次未启用）');
+    }
     // 用了热度才多说一行（没有日志时本命令的输出与从前逐字相同）—— 有日志就**必须**说，
     // 否则"排序为什么是这个顺序"在文本档里看不出来。
     if (boost && boost.rankedNodes) {
@@ -1086,6 +1353,7 @@ module.exports = {
     const sc = scopeList(ctx.args.scope, names);
     if (!sc.ok) ctx.error(sc.message);
 
+    const t0AllHr = process.hrtime.bigint();      // 【T-080】同上：hrtime
     const scan = scanAll(ctx, {
       names: sc.names, keyword: ctx.args._[0],
       tag: ctx.args.tag, full: !!ctx.args.full, topicOnly: !!ctx.args.topicOnly,
@@ -1097,8 +1365,88 @@ module.exports = {
       hybridMode: ctx.args.mode, weights: ctx.args.weights, recall: ctx.args.recall, explain: !!ctx.args.explain
     });
 
+    /* ---- 【别名表】与 `search` 同一套：用户词命中别名 ⇒ 用**库内词**跨库再扫一遍，结果**追加**在后。
+     *  ① 原命中的顺序与名次不变；② 命中判定/排序/热度/预算逻辑不碰；③ 每条带 `viaAlias`，文本档说清。 */
+    const aliasExpandedAll = aliases.expand(ctx.args._[0]);
+    /* 【tmw4qsuqj】词表扩召回（--vocab 才开）：docs/TAGS.md 的 39 个标签里，与本查询双向子串命中的那几个，
+     * 当成额外的检索词（复用下面的别名追加通道）——**不装模型**的同义词兜底。默认关 ⇒ 不给参数时逐字节不变。 */
+    if (ctx.args.vocab || ctx.args.expandQuery) {
+      const vocabTerms = require('../../src/vocab-terms.js').termsFor(ctx.args._[0]);
+      vocabTerms.forEach((t) => {
+        if (aliasExpandedAll.terms.indexOf(t) < 0) {
+          aliasExpandedAll.terms.push(t);
+          aliasExpandedAll.hits.push({ alias: ctx.args._[0], term: t, via: 'vocab' });
+          aliasExpandedAll.matched = true;
+        }
+      });
+    }
+    const aliasAddedAll = [];
+    if (aliasExpandedAll.matched) {
+      const seen = new Set(scan.hits.map((h) => String(h.project) + '/' + String(h.nodeId) + '#' + String(h.itemId || '')));
+      aliasExpandedAll.terms.forEach((term) => {
+        const s2 = scanAll(ctx, {
+          names: sc.names, keyword: term,
+          tag: ctx.args.tag, full: !!ctx.args.full, topicOnly: !!ctx.args.topicOnly,
+          src: ctx.args.src, verified: ctx.args.verified, type: ctx.args.type, since: ctx.args.since,
+          now: ctx.args.now, noHeat: nh.value, mode: probe.mode,
+          hybridMode: ctx.args.mode, weights: ctx.args.weights, recall: ctx.args.recall, explain: false
+        });
+        /* ⚠️ `scanAll` 的返回**没有 `ok` 字段**（它的失败面是 `ctx.error` 抛出；
+         *    判"有没有结果"只能看 `hits` 是不是数组 —— 第一版写成 `!s2.ok` 就把每次都当成失败了） */
+        if (!s2 || !Array.isArray(s2.hits)) return;   // 展开失败不拖垮原查询
+        const via = aliasExpandedAll.hits.filter((x) => x.term === term).map((x) => x.alias).join('/');
+        s2.hits.forEach((h) => {
+          const key = String(h.project) + '/' + String(h.nodeId) + '#' + String(h.itemId || '');
+          if (seen.has(key)) return;
+          seen.add(key);
+          aliasAddedAll.push(Object.assign({}, h, { viaAlias: via + ' → ' + term }));
+        });
+      });
+    }
+
+    /* 【tmw88rg1z】中文长问句兜底（跨库）：**第一层 0 命中且别名也没追加**才启用；
+     * 算法本体在 `src/recall-window.js`（与 `search` / `ask` 同一份），这里只给
+     * "扫全库拼出来的语料 + 怎么搜一个词"。语料只在真要救援时才建（0 命中是少数派，别给常态加成本）。
+     * ⚠️ 救援走 `literal:true`（窗口必须字面连续），且**不带** `--mode/--weights/--recall`
+     *   —— 那是"猜候选"的路，与"正文里真有这个词"不是一件事（混在一起就分不清救回的还是编的）。 */
+    let recallFallbackAll = null;
+    const kwAll = ctx.args._[0];
+    if (kwAll && !scan.hitCount && !aliasAddedAll.length) {
+      const res = recallWindow.rescue(kwAll, {
+        corpus: () => {
+          const all = [];
+          sc.names.forEach((name) => {
+            let root = null;
+            try { root = ctx.store.read(name).data; } catch (e) { return; }   // 读不动就跳过（与 scanAll 同一纪律）
+            /* ⚠️ `read(name).data` 外面还包着一层（`{data: 树, ...}`），树在 `.data` 上 ——
+             * 与 `scanAll` 里 `searchItems(root && root.data)` 同一个取法（第一版漏了这一层，
+             * 语料全是空的 ⇒ 兜底永远 0 命中，症状与"没修"一模一样）。 */
+            all.push.apply(all, recallWindow.treeCorpus(root && root.data, name));
+          });
+          return all;
+        },
+        maxCalls: recallWindow.DEFAULT_MAX_CALLS,
+        keyOf: (h) => String(h.project) + '/' + String(h.nodeId) + '#' + String(h.itemId || ''),
+        search: (w) => {
+          const s2 = scanAll(ctx, {
+            names: sc.names, keyword: w,
+            tag: ctx.args.tag, full: !!ctx.args.full, topicOnly: !!ctx.args.topicOnly,
+            src: ctx.args.src, verified: ctx.args.verified, type: ctx.args.type, since: ctx.args.since,
+            now: ctx.args.now, noHeat: nh.value, mode: probe.mode, literal: true
+          });
+          return (s2 && Array.isArray(s2.hits)) ? s2.hits : [];
+        }
+      });
+      if (res.used && res.hits.length) {
+        scan.hits = res.hits;
+        scan.hitCount = res.hits.length;
+        recallFallbackAll = { windowLen: res.windowLen, windows: res.windows, hitCount: res.hitCount, calls: res.calls };
+      }
+    }
+
     // ---- 卡预算（**合并之后**一次算；实现与 `searchItems` 共用同一个 `budgeted`）----
-    const b = itemIndex.budgeted(scan.hits, limit, maxBytes);
+    const b = itemIndex.budgeted(scan.hits.concat(aliasAddedAll), limit, maxBytes);
+    if (aliasAddedAll.length) scan.hitCount = scan.hitCount + aliasAddedAll.length;
 
     /* ---- 埋点（热度条第三件 · C）：按**项目**分组记 `ai-search-hit`。
      * 口径与 `search` 一致且只有这一处：记的是**本次真的返回了的**命中（已过 --limit/--max-bytes），
@@ -1115,10 +1463,25 @@ module.exports = {
       byProject.forEach((ids, pname) => ctx.recordVisit('ai-search-hit', ids, { project: pname }));
     }
 
+    const traceAll = searchTrace.build({
+      withTime: !!ctx.args.explainTime,
+      axis: '字面（跨库）',
+      aliases: aliasExpandedAll.matched ? aliasExpandedAll.terms : [],
+      hitCount: scan.hitCount, ms: Number(process.hrtime.bigint() - t0AllHr) / 1e6, ids: b.hits.map((h) => h.project + '/' + h.nodeId)
+    });
     const heatInfo = scan.heatInfo;
     const scopeShown = sc.names;
     // 【W4】`--explain`：逐项目读数合一（`hits` 截到与预算后的命中**逐条对齐**）
     const ex = ctx.args.explain ? mergeExplain(scan.explainOf, b.hits.length) : null;
+    if (retrievalTrace.enabled()) {
+      const mi = {};
+      b.hits.forEach((h) => { const k = h.matchIn || "?"; mi[k] = (mi[k] || 0) + 1; });
+      retrievalTrace.record({ cmd: "search-all", keyword: ctx.args._[0], tag: ctx.args.tag || "",
+        hitCount: scan.hitCount, ids: b.hits.map((h) => (h.project ? h.project + "/" : "") + h.nodeId), matchIn: mi, routes: null });
+    }
+    /* 【tmw4w5ds6】同名消歧：补 path + 同名稳定次序（跨项目用 项目+nodeId 查） */
+    b.hits = decorateHitPaths(b.hits, ctx.PROJECTS_DIR, null);
+
     if (js) {
       const payload = {
         keyword: ctx.args._[0] === undefined ? null : ctx.args._[0], tag: ctx.args.tag || null,
@@ -1126,15 +1489,38 @@ module.exports = {
         hits: b.hits, hitCount: scan.hitCount, truncated: b.truncated, mode: scan.mode,
         budget: b.budget, heat: heatInfo
       };
+      if (aliasExpandedAll.matched) payload.alias = { input: aliasExpandedAll.input, terms: aliasExpandedAll.terms, added: aliasAddedAll.length };
+      /* 【tmw88rg1z】只在真救回东西时出现 */
+      if (recallFallbackAll) payload.recallFallback = recallFallbackAll;
+      payload.trace = traceAll;                   // 【T-080】
       if (ex) payload.explain = ex;             // 只在要的时候出现（既有 JSON 面一个键都不多）
       ctx.outJson(payload);
       return;
     }
 
-    b.hits.forEach((h) => ctx.out(h.project + '/' + h.nodeId + (h.itemId ? '#' + h.itemId : '')
-      + '  ' + h.nodeTopic
-      + (h.matchIn && h.matchIn !== 'topic' ? '  [' + h.matchIn + ']' : '')
-      + (h.snippet ? '  …' + h.snippet + '…' : '')));
+    if (aliasExpandedAll.matched) {
+      ctx.out('经别名命中：' + aliasExpandedAll.hits.map((x) => x.alias + ' → ' + x.term).join(' / ')
+        + (aliasAddedAll.length ? '（追加 ' + aliasAddedAll.length + ' 条）' : '（原词已覆盖，未追加）')
+        + ' —— 跨库检索里同样只**扩查询**，命中与排序没动');
+    }
+    /* 【tmw4vda6j】按项目分组（同名节点跨项目一眼分清）+ 命中高亮 + 命中上下文截断（前后各 20 字） */
+    const kwTermsAll = hitContext.termsOf(ctx.args._[0] || '');
+    const dupTopicsAll = new Set();
+    b.hits.forEach((h) => { if (b.hits.filter((x) => x.topic === h.topic).length > 1) dupTopicsAll.add(h.topic); });
+    const perProject = new Map();
+    b.hits.forEach((h) => { perProject.set(h.project, (perProject.get(h.project) || 0) + 1); });
+    let lastProject = null;
+    b.hits.forEach((h) => {
+      if (h.project !== lastProject) {
+        lastProject = h.project;
+        ctx.out('── ' + h.project + '（' + perProject.get(h.project) + ' 条）');
+      }
+      ctx.out('  ' + h.nodeId + (h.itemId ? '#' + h.itemId : '')
+        + ((dupTopicsAll.has(h.topic) && h.path) ? '  ‹' + h.path + '›' : '')
+        + '  ' + hitTextOf(h, kwTermsAll)
+        + (h.viaAlias ? '  【经别名命中：' + h.viaAlias + '】' : '')
+        + (h.matchIn && h.matchIn !== 'topic' ? '  [' + h.matchIn + ']' : ''));
+    });
     // ---- 汇总行：**零结果也必须有一行**（判据②：不是空输出）----
     // 一页里最多列 12 个项目名（库很大时那行会长到看不清）；更多就明说全名单在 --json 里 —— 列表被省掉这件事本身可见 ✓
     const shown = scan.scanned.length > 12
@@ -1148,11 +1534,26 @@ module.exports = {
         + '在扫过的 ' + scan.scanned.length + ' 个项目里都没有命中' + skipNote
         + (scan.scanned.length ? '（' + shown + '）' : '——**库里一个项目都没有**（`projects/` 下还没有 `<项目>/<项目>.json`）')
         + '。换个关键词 / 去掉 --tag / 用 `search <项目> <关键词>` 到单个项目里再确认一次。');
+      /* 【tmw4zxtnq】零结果兜底：给「相近词建议」（来自别名表 / 历史标签 / TAGS 词表 / 库内标题，不编） */
+      const sug = suggestionsFor(ctx, ctx.args._[0] || '');
+      if (sug.length) {
+        ctx.out('相近词建议（' + sug.length + ' 条，来自库内历史）：');
+        sug.forEach((x, i) => ctx.out('  ' + (i + 1) + '. ' + x.term + '  —— ' + x.why));
+      } else {
+        ctx.out('没有相近词建议：别名表、历史标签、TAGS 词表与库内标题里都没有含「' + (ctx.args._[0] || '') + '」的条目。');
+      }
     } else {
-      ctx.out('命中 ' + scan.hitCount + ' 条' + (b.truncated ? '（本次返回 ' + b.hits.length + ' 条，已截断）' : '')
+      ctx.out(searchTrace.line(Object.assign({}, traceAll, { withTime: !!ctx.args.explainTime })));
+    ctx.out('命中 ' + scan.hitCount + ' 条' + (b.truncated ? '（本次返回 ' + b.hits.length + ' 条，已截断）' : '')
         + '｜扫了 ' + scan.scanned.length + ' 个项目' + skipNote + '：' + shown
         + '｜预算 ' + b.budget.bytes + ' B ≈ ' + b.budget.estTokens + ' token（--limit ' + b.budget.limit
         + ' / --max-bytes ' + b.budget.maxBytes + '，口径 ' + scan.mode + '，顺序 = 项目名升序 × 项目内既有顺序）');
+    }
+    /* 【tmw88rg1z】兜底必须**说出来**（与 `search` 同一句口径）：用户得知道查询被重切成词过 */
+    if (recallFallbackAll) {
+      ctx.out('中文长问句兜底：整句 0 命中 ⇒ 按 ' + recallFallbackAll.windowLen + ' 字窗口「'
+        + recallFallbackAll.windows.join('」「') + '」跨库接回 ' + recallFallbackAll.hitCount + ' 条'
+        + '（窗口必须在标题/正文里**字面连续**出现；扩召回本次未启用）');
     }
     scan.skipped.forEach((s) => ctx.out('⚠ 跳过项目「' + s.project + '」：' + s.reason
       + ' —— 它的内容**不在**上面的命中里；修它（`node cli/mm-cli.js validate ' + s.project + '`）'
@@ -1231,6 +1632,68 @@ module.exports = {
         + '去掉值即可：`tags <项目…> --vocab`。');
     }
     const wantVocab = !!ctx.args.vocab;
+    /* 【F-009 后半】`--candidates`：正文 `#词` 的**候选提示**（裁定②：永不自动进词表、也没有 --apply）。
+     *  形态闸门与 `--vocab` 同一条口径（纯布尔，带 `=` 一律拒绝）。 */
+    if (typeof ctx.args.candidates === 'string') {
+      ctx.error('`--candidates` 是**纯布尔**开关，不接受 `=` 赋值（收到 `--candidates=' + ctx.args.candidates + '`）。去掉值即可：`tags <项目> --candidates`。');
+    }
+    const wantCandidates = !!ctx.args.candidates;
+    /* 【tmw4mnl8e】`--overbroad`：**过泛标签候选清单**（只读、永不写盘、不改数据）。
+     *  形态闸门与 `--vocab` / `--candidates` 同一条口径（纯布尔，带 `=` 一律拒绝）。 */
+    if (typeof ctx.args.overbroad === 'string') {
+      ctx.error('`--overbroad` 是**纯布尔**开关，不接受 `=` 赋值（收到 `--overbroad=' + ctx.args.overbroad + '`）。去掉值即可：`tags <项目> --overbroad`。');
+    }
+    /* 【tmw78u9la】：标签治理汇总（只读）：②变体合并建议 ③过泛拆分建议；
+     * ① 推荐走 tag-suggest、④ 不存在标签走 tag-page 的零结果路径（本命令不重复它们）。 */
+    const wantGovernance = !!ctx.args.governance;
+
+    if (wantGovernance) {
+      const tg = require('../../src/tag-governance.js');
+      const g = tg.scanTree(ctx.store);
+      const allMerges = tg.mergeCandidates(g.byTag, g.nodeInfo, 20);
+      const merges = allMerges.filter((m) => m.kind === 'merge').slice(0, 5);
+      const subtopics = allMerges.filter((m) => m.kind === 'subtopic').slice(0, 3);
+      const over = Array.from(g.byTag.entries()).map(([tag, r]) => ({ tag: tag, nodes: r.nodes }))
+        .sort((a, b) => b.nodes - a.nodes).slice(0, 3);
+      const splits = over.map((x) => tg.splitSuggestions(x.tag, g.byTag, g.nodeInfo, 3)).filter(Boolean);
+      if (ctx.args.json) { ctx.outJson({ ok: true, merges: merges, splits: splits, projects: g.projects, tags: g.byTag.size }); return; }
+      ctx.out('标签治理汇总（只读；扫了 ' + g.projects + ' 个项目 / ' + g.byTag.size + ' 个标签）');
+      ctx.out('');
+      ctx.out('② 变体合并建议（前缀关系；短的用得更多 ⇒ 长的多半是同一件事的另一种写法）');
+      if (!merges.length) ctx.out('  没有前缀变体');
+      subtopics.forEach((m) => ctx.out('  · （子主题，不建议合并）' + m.keep + ' ⊂ ' + m.mergeIn));
+      merges.forEach((m) => ctx.out('  · 保留「' + m.keep + '」（' + m.aNodes + ' 节点，最近 ' + (m.aLastAt ? m.aLastAt.slice(0,10) : '无日志')
+        + '）／并入「' + m.mergeIn + '」（' + m.bNodes + ' 节点，最近 ' + (m.bLastAt ? m.bLastAt.slice(0,10) : '无日志') + '）'));
+      ctx.out('');
+      ctx.out('③ 过泛拆分建议（按父主题分组，给出 top 3 组）');
+      splits.forEach((sp) => {
+        ctx.out('  · ' + sp.tag + '：' + sp.total + ' 个节点 → 按父主题分 ' + sp.groups.length + ' 组' );
+        sp.groups.forEach((x) => ctx.out('      - ' + x.parent.slice(0, 30) + '：' + x.nodes + ' 节点，最近 ' + (x.lastAt ? x.lastAt.slice(0,10) : '无日志')));
+      });
+      return;
+    }
+
+    const wantOverbroad = !!ctx.args.overbroad;
+    /* 【tmw4mnl98】正文 `#词` 自动成标签的**实现方案与开关**（本件**只出计划、不写盘**）：
+     *   · `--promote-plan`：算出「如果把正文里的 #词 收编成标签，会给哪些节点加什么标签」；
+     *   · `--only-vocab`：**只收词表内**的词（老板待定的那条口径 —— 实现好了但**不默认**）；
+     *   · `--any`：词表内**和**词表外都收（会把 `#include`/`#define` 这类代码噪声也收进来）。
+     *   ⚠️ 两个 scope 必须**显式选一个**：本命令**不替你选口径**，也不给默认值。
+     *   ⚠️ **写的那一步本件故意没有**（没有 `--apply`）：等老板定「只收词表内」之后再单独做，
+     *      走「报告 → dry-run → 生效」三步；那时本命令要登记进 WRITE_COMMANDS / DRY_RUN_COMMANDS。 */
+    if (typeof ctx.args.promotePlan === 'string') {
+      ctx.error('`--promote-plan` 是**纯布尔**开关，不接受 `=` 赋值（收到 `--promote-plan=' + ctx.args.promotePlan + '`）。');
+    }
+    const wantPromotePlan = !!ctx.args.promotePlan;
+    const scopeOnlyVocab = !!ctx.args.onlyVocab;
+    const scopeAny = !!ctx.args.any;
+    /* `--min`：过泛候选的**绝对量门槛**（缺省取 `src/tag-overbroad.js` 的那一份，别在这里抄数字） */
+    let overMin = null;
+    if (ctx.args.min !== undefined) {
+      const n = Number(ctx.args.min);
+      if (!Number.isInteger(n) || n < 1) ctx.error('`--min` 必须是正整数（收到 ' + JSON.stringify(ctx.args.min) + '）');
+      overMin = n;
+    }
 
     // ---- ② 扫描面：点名 ⇒ 只扫这些；不点名 ⇒ 全库（项目名升序 = 确定序）----
     const all = storeProjectNames(ctx);
@@ -1287,6 +1750,87 @@ module.exports = {
       vocab = { source: 'docs/TAGS.md §4', count: v.items.length, unused: unused, belowFloor: belowFloor };
     }
 
+    /* ---- ⑤a `--overbroad`：过泛标签**候选**（只读、永不写盘、不改数据）----
+     * 判据在 `src/tag-overbroad.js`（唯一一处）：绝对量（用了多少节点）**或**相对量（占带标签节点比例）。
+     * ⚠️ 输出叫**候选**不叫判决："该拆还是该留"要人定 —— 本命令一条数据都不改。 */
+    let overbroad = null;
+    if (wantOverbroad) {
+      const tagOverbroad = require('../../src/tag-overbroad.js');
+      const list = scan.tags.map((t) => ({
+        tag: t.tag, nodes: t.nodes,
+        /* mergeTagCounts 里 byProject 是 **Map**（项目 → 节点数），不是普通对象 —— 用错会得到空数组，
+         * 于是每一条都显示"0 个项目"（那种错看起来像数据问题，其实是类型问题）。 */
+        /* `mergeTagCounts` 已经把每个标签的项目分布拍成了 `projects: [{project, nodes}]` ⇒ 直接用，
+         * 别再去猜 byProject 是 Map 还是对象（猜错的后果是每行都显示"0 个项目"，像数据坏了）。 */
+        projects: Array.isArray(t.projects) ? t.projects.slice() : [],
+        inVocab: vocabSet ? vocabSet.has(t.tag) : null
+      }));
+      overbroad = tagOverbroad.candidatesOf({
+        tags: list, taggedNodes: scan.taggedNodes,
+        minNodes: overMin === null ? undefined : overMin
+      });
+      /* 【口径必须跟着数一起给】同一个命令**点不点名项目**结果不同（comnet 7 个 vs 全库 12 个）⇒
+       * 把扫描面写进返回值与回显，免得这个数被跨口径引用（link-why 的 baseline 踩过一次）。 */
+      overbroad.scope = named.length
+        ? ('点名 ' + scan.projects.length + ' 个项目：' + names.join(', '))
+        : ('全库 ' + scan.projects.length + ' 个项目');
+    }
+
+    /* ---- ⑤b `--candidates`（**只读、永不写盘**）：正文 `#词` 的两组清单 ----
+     * 裁定②：词表是**治理对象**，内容不许绕过它 ⇒ 本功能**没有** `--apply`，只做候选提示。 */
+    let candidates = null;
+    if (wantCandidates || wantPromotePlan) {
+      const v2 = core.readTagVocabulary();
+      if (!v2.ok) ctx.error(v2.message);
+      /* 与 `--vocab` 同一条适用范围闸门：词表有适用范围，"正文里的 #词 在不在词表内"也是词表判断 */
+      if (!named.length) {
+        ctx.error('`--candidates` 必须**点名项目**（例：`tags ' + all[0] + ' --candidates`）：'
+          + '词表（`docs/TAGS.md` §4）**有适用范围**，而"哪几个项目适用"在盘上没有机器可读的声明 ⇒ '
+          + '不给项目名时本命令不替你认定"词表内/外"。');
+      }
+      /* ⚠️ `store.read().data` 是**整份文件对象**，树根在 `.data.data`（与 timeline.js 同一读法） */
+      const fileObj = ctx.store.read(names[0]).data;
+      const scanned = tagCandidates.scanHashtags(fileObj && fileObj.data);
+      candidates = tagCandidates.classify(scanned, v2.items.map((it) => it.tag), scan.tags.map((t) => t.tag));
+    }
+
+    /* 【tmw4mnl98】`--promote-plan`：把候选**折成一份可执行计划**（只出计划，不写盘） */
+    let promotePlan = null;
+    if (wantPromotePlan) {
+      /* 【口径已拍板 2026-11-06】老板定：**只收词表内**（docs/TAGS.md §4 里已有的词才自动成标签），
+       * 不在词表里的**不建标签**，但计划里要给一句「这不在词表里」的提示。
+       * ⇒ 默认就是 only-vocab；--any 保留但降级为诊断用（看'不限词表会收进来什么'）。
+       * 两个都给仍然是错（口径要唯一）；都不给就是拍板后的那一条。 */
+      if (scopeOnlyVocab && scopeAny) {
+        ctx.error('`--only-vocab` 与 `--any` 不能同时给：口径只能是一条（默认已是 `--only-vocab`）。');
+      }
+      const effectiveOnlyVocab = !scopeAny;   // 拍板后的默认：只收词表内
+      const rows = effectiveOnlyVocab ? (candidates.insideUsed || []) : (candidates.outside || []).concat(candidates.insideUsed || []);
+      const plan = rows.map((r) => {
+        const tagName = effectiveOnlyVocab ? r.tag : (r.hashtag || r.tag);
+        const nodes = Array.isArray(r.nodes) ? r.nodes.slice() : [];
+        return { word: r.hashtag || r.tag, tag: tagName, nodes: nodes, nodesCount: nodes.length, occurrences: r.count };
+      }).filter((p) => p.nodesCount > 0);
+      const touched = new Set();
+      plan.forEach((p) => p.nodes.forEach((id) => touched.add(id)));
+      promotePlan = {
+        scope: effectiveOnlyVocab ? 'only-vocab' : 'any',
+        wouldAddTags: plan.reduce((n, p) => n + p.nodesCount, 0),
+        wouldTouchNodes: touched.size,
+        words: plan.length,
+        plan: plan.slice(0, 20),
+        truncated: plan.length > 20,
+        /* 【口径】词表外的词**不建标签**，但要给界面一句提示（老板点名的行为） */
+        notInVocab: (candidates.outside || []).slice(0, 50).map((o) => ({
+          word: o.hashtag, occurrences: o.count, nodes: o.nodeCount,
+          message: '这不在词表里（docs/TAGS.md §4）⇒ 不自动建标签'
+        })),
+        notInVocabTotal: (candidates.outside || []).length,
+        apply: '**本件没有 --apply**：写的那一步还没做（先看计划，报告 → dry-run → 生效）',
+        note: '这是**计划**，不是已发生的事：本命令一个字节都没写'
+      };
+    }
+
     // ---- ⑥ 输出（JSON 键序写死；`inVocab`/`unreadable`/`vocab` 只在真有内容时出现）----
     const tagsOut = scan.tags.map((t) => {
       const o = { tag: t.tag, nodes: t.nodes, projects: t.projects };
@@ -1306,6 +1850,19 @@ module.exports = {
       };
       if (scan.unreadable.length) payload.unreadable = scan.unreadable;
       if (vocab) payload.vocab = vocab;
+      if (overbroad) payload.overbroad = overbroad;
+      if (promotePlan) payload.promotePlan = promotePlan;
+      /* 【F-009 后半】只增字段：两组清单 + 扫描读数（本功能**永不写盘**，故没有 plan/dryRun 字段） */
+      if (candidates) {
+        payload.candidates = {
+          source: 'docs/TAGS.md §4',
+          rule: '正文（详情 + 条目）里 `#词`：先剥标签再抽，词 = 2..24 个字母/数字/下划线/连字符；'
+            + '两组 = 词表外（真候选）/ 词表内但本项目 0 落点。**只提示，不收编**（没有 --apply）。',
+          outside: candidates.outside,
+          insideUnused: candidates.insideUnused,
+          scanned: candidates.scanned
+        };
+      }
       ctx.outJson(payload);
       return;
     }
@@ -1321,6 +1878,46 @@ module.exports = {
       : '全库 ' + scan.projects.length + ' 个项目')
       + ' / ' + scan.nodes + ' 个节点（带标签 ' + scan.taggedNodes
       + ' · 无标签 ' + scan.untaggedNodes + '）｜ 不同标签 ' + scan.tagCount + ' 个');
+    if (promotePlan) {
+      ctx.out('');
+      ctx.out('正文 `#词` 收编成标签的**计划**（scope = ' + promotePlan.scope + '）—— **一个字节都没写**');
+      ctx.out('  会给 ' + promotePlan.wouldTouchNodes + ' 个节点加 ' + promotePlan.wouldAddTags + ' 条标签（涉及 '
+        + promotePlan.words + ' 个词）');
+      promotePlan.plan.forEach((p, i) => {
+        ctx.out('  ' + (i + 1) + '. #' + p.word + ' ⇒ 标签「' + p.tag + '」：' + p.nodesCount + ' 个节点，正文出现 ' + p.occurrences + ' 次');
+        ctx.out('     节点：' + p.nodes.slice(0, 6).join(', ') + (p.nodes.length > 6 ? ' …' : ''));
+      });
+      if (promotePlan.truncated) ctx.out('  …还有 ' + (promotePlan.words - promotePlan.plan.length) + ' 个词没显示（`--json` 也只给前 20 个）');
+      if (promotePlan.notInVocabTotal) {
+        ctx.out('  另外 ' + promotePlan.notInVocabTotal + ' 个 #词 **不在词表里 ⇒ 不建标签**，界面给一句提示：');
+        promotePlan.notInVocab.slice(0, 8).forEach((h) => {
+          ctx.out('    · #' + h.word + '（正文 ' + h.occurrences + ' 次 / ' + h.nodes + ' 个节点）：' + h.message);
+        });
+        if (promotePlan.notInVocabTotal > 8) ctx.out('    …还有 ' + (promotePlan.notInVocabTotal - 8) + ' 个');
+      }
+      ctx.out('  ⚠️ ' + promotePlan.apply);
+    }
+
+    if (overbroad) {
+      ctx.out('');
+      ctx.out('过泛标签**候选**（判据：用了 ≥ ' + overbroad.minNodes + ' 个节点，或占带标签节点 ≥ '
+        + (overbroad.minShare * 100) + '% —— 命中任一即入表）：' + overbroad.candidates.length + ' 个'
+        + (overbroad.total ? ' / 标签共 ' + overbroad.total + ' 个' : '')
+        + ' ｜ **口径：' + overbroad.scope + '**（同一个命令点不点名项目，数不一样）');
+      if (!overbroad.candidates.length) {
+        ctx.out('  （没有候选：本扫描面里没有标签大到"几乎不区分东西"的程度）');
+      }
+      overbroad.candidates.forEach((c, i) => {
+        ctx.out('  ' + (i + 1) + '. ' + c.tag + '：' + c.nodes + ' 个节点 / ' + c.projects + ' 个项目'
+          + '（占带标签节点的 ' + c.sharePct + '%）'
+          + (c.inVocab === null ? '' : (c.inVocab ? ' · 在词表' : ' · **不在词表**')));
+        ctx.out('     凭什么入表：' + c.reasons.join('；'));
+        if (c.projectNames.length > 1) ctx.out('     分布：' + c.projectNames.join(' · '));
+      });
+      ctx.out('  ⚠️ 这是**候选**，不是判决：机械只说"用了多少/跨几个项目/占比/在不在词表"，');
+      ctx.out('     "该拆还是该留"要人定（例：协议 在 comnet 里可能本来就该这么大）。本命令**不改数据**。');
+    }
+
     if (!scan.tagCount) {
       ctx.out('  （这批项目里一个标签都没有 —— 不是命令坏了：本命令数的是 `node.tags`，空就是空。'
         + '要打标签见 `edit --tags` / `item-add --tags`，词表见 `docs/TAGS.md`。）');
@@ -1343,6 +1940,25 @@ module.exports = {
         ? vocab.unused.length + ' 个 — ' + vocab.unused.join(' / ') : '0 个'));
       ctx.out('  ⚠ 「不在词表内」只对你**点名的那几个项目**成立：`docs/TAGS.md` 的标题是'
         + '「7 本书共用词表」，别把不受它约束的项目（如 `comnet`）一起点进来再报违规。');
+    }
+
+    if (candidates) {
+      ctx.out('');
+      ctx.out('正文里的 `#词` · 候选提示（来源词表 docs/TAGS.md §4 ｜ 扫 ' + candidates.scanned.nodes
+        + ' 个节点 / ' + candidates.scanned.hashtagOccurrences + ' 处 `#词`）');
+      ctx.out('  ⚠ **只提示、不收编**：本命令**永远不写盘**，也没有 `--apply` —— 收不收编由人决定'
+        + '（词表是治理对象，内容不许绕过它）。');
+      ctx.out('  (a) 词表**外**（真候选）：' + (candidates.outside.length ? candidates.outside.length + ' 个' : '0 个'));
+      candidates.outside.forEach((r) => {
+        ctx.out('      ' + r.count + ' 次 · #' + r.hashtag + '  （出现在 ' + r.nodeCount + ' 个节点：'
+          + r.nodes.join(' / ') + '）');
+      });
+      ctx.out('  (b) 词表**内**但本项目没用过：' + (candidates.insideUnused.length ? candidates.insideUnused.length + ' 个' : '0 个'));
+      candidates.insideUnused.forEach((r) => {
+        ctx.out('      #' + r.tag + (r.mentionedInBody
+          ? '（正文里出现 ' + r.mentionedInBody + ' 次 / ' + r.mentionedInNodes + ' 个节点，却没落成标签）'
+          : ''));
+      });
     }
   },
 
@@ -1387,6 +2003,20 @@ module.exports = {
     try { conv = docImport.docToOutline(file); }
     catch (e) { ctx.error(e.message); return; }
 
+    /* 【覆盖率体检】PDF 导入后立刻量"切得够不够"（三条一起，阈值唯一来源 src/pdf-report.js）。
+     * 为什么必须在**导入**这一侧也报：只在 pdf-info 里报，等于只有主动去查的人才知道自己切漏了；
+     * 而真实场景是"我导了，看着有树，就以为 OK"。判红不是拦导入（照建），是让他知道该换档。 */
+    const pdfCov = conv.pdfParsed ? pdfReport.coverageOf(conv.pdfParsed, 2, file) : null;
+    const printCoverage = () => {
+      if (!pdfCov) return;
+      ctx.out('覆盖率体检：' + (pdfCov.ok ? '✓ 三档全过' : '✗ 不达标 → ' + pdfCov.fails.join('；'))
+        + ' ｜ ①页码可得率 ' + pdfCov.pageFromRate + '% ②页覆盖 ' + pdfCov.coverRate
+        + '% ③标题密度 ' + pdfCov.density + '（第 ' + pdfCov.level + ' 层 ' + pdfCov.sections + ' 段）');
+      if (!pdfCov.ok) {
+        ctx.out('  ⇒ 这次切分会很浅：建议改走文字层；若本来就无文字层，先 OCR 再导入');
+      }
+    };
+
     // 【W20】用**唯一性有保障**的 id 生成器（不是裸 `idGen`）：中文标题经 `idGen` 会被压成同一个 base，
     // 只靠短随机后缀区分 ⇒ 中文标题多时**概率性撞号**，一撞就"以 id 重复整体导入失败"且人看不出原因。
     // `uniqueIdGen()`（`src/doc-import.js`）是"见过就再摇一次"的兜底 —— `import-dir` 早已用它，
@@ -1410,9 +2040,13 @@ module.exports = {
 
     /* 【W19】资源引用：dry-run **只规划**（不复制、不建目录、不改树），真导才落地 ——
      * 两侧是同一个函数、同一个 `ok` ⇒ 不会出现"预览说能导、真导被拒"（见 registry 里 import-dir 的
-     * 同类约定：预览与真导必须同一份判据）。 */
+     * 同类约定：预览与真导必须同一份判据）。
+     * 【F-025】前导区那条以 `preambleNode` 交给**同一个函数**（一次调用 ⇒ 一份报告 ⇒ 计数与盘上
+     * 不可能分叉），但它在函数内部走**恒 `detail` 档**：前导区一张图找不到**不许**让整篇进不去。 */
+    const preWrap = preambleWrapNode(built.preambleRefs, title);
     const refPlan = ctx.dryRun
-      ? markdown.resolveImportRefs(themes, Object.assign({ dryRun: true }, refResolveOpts(ctx, name, file)))
+      ? markdown.resolveImportRefs(themes, Object.assign({ dryRun: true, preambleNode: preWrap },
+        refResolveOpts(ctx, name, file)))
       : null;
     const refBlocked = !!(refPlan && !refPlan.ok);
 
@@ -1439,6 +2073,7 @@ module.exports = {
       ctx.out('（--dry-run：只预览，**没有写盘** ✓）');
       ctx.out('格式: ' + srcLabel + ' ｜ 提纲 ' + conv.stats.lines + ' 行 / ' + conv.stats.headings + ' 个标题'
         + ' ｜ 层级分布 ' + JSON.stringify(conv.stats.levelCounts));
+      printCoverage();
       ctx.out('将创建项目「' + name + '」（标题：' + title + '）：' + themes.length + ' 个顶层主题 / '
         + (built.addedCount || 0) + ' 个节点');
       if (conv.source) ctx.out('来源: ' + (conv.source === 'text' ? '文字层（这份 PDF 没有书签 ✓ 已自动回退）' : 'PDF 书签'));
@@ -1459,9 +2094,16 @@ module.exports = {
 
     /* 【W19】资源引用落地：解析 → 规划 → 复制 → 把 `images[].file` / `files[].file` 改写成
      * **项目内相对路径**（复制这一步的命名/格式规则与 `add-image` 同一条，见 src/markdown.js）。
-     * 坏引用 ⇒ **拒绝整份导入**且此时**一个文件都还没复制、一个目录都还没建**（规划先行）✓。 */
-    const refs = markdown.resolveImportRefs(themes, refResolveOpts(ctx, name, file));
+     * 坏引用 ⇒ **拒绝整份导入**且此时**一个文件都还没复制、一个目录都还没建**（规划先行）✓。
+     * 【F-025】前导区那条并进**同一个 roots 数组**（`preWrap` 的 `images/files` 被就地改写成
+     * 项目内相对路径）：一次调用 ⇒ 一份报告 ⇒ 计数与盘上天然一致，且**不新增调用点**。 */
+    const refs = markdown.resolveImportRefs(themes, Object.assign({ preambleNode: preWrap },
+      refResolveOpts(ctx, name, file)));
     if (!refs.ok) ctx.error(refBlockedError(refs, file));
+    /* 【F-025】前导区"落不了地"的那几行：`resolveImportRefs` 按正文写进了 `preWrap.detail`，
+     * 必须并到**真正的落点**（根节点 detail 开头），否则就是静默丢内容 ✗。 */
+    const preDetail = preWrap && preWrap.detail ? String(preWrap.detail) : '';
+    const rootDetail = [built.preamble, preDetail].filter(Boolean).join('\n');
 
     const data = {
       meta: { name: title, author: '', version: MMConfig.APP_VERSION, formatVersion: 2 },
@@ -1472,7 +2114,11 @@ module.exports = {
         { id: 'root', topic: title, expanded: true, origin: origin, children: themes },
         // 【W14】第一个标题**之前**的正文（前导正文）落到**项目根节点**的 detail —— 不再静默丢；
         // 落点选根节点：它就是"这份文档"在这棵树里的代表（与 import-dir 落"文件节点"同一条规则）。
-        built.preamble ? { detail: built.preamble } : {}
+        built.preamble || preDetail ? { detail: rootDetail } : {},
+        /* 【F-025】前导区的资源引用落地后挂到**同一个根节点**（与 detail 同一条落点规则）：
+         * `preWrap` 的 `images/files` 已经被 `resolveImportRefs` **就地改写**成项目内相对路径。 */
+        preWrap && preWrap.images && preWrap.images.length ? { images: preWrap.images } : {},
+        preWrap && preWrap.files && preWrap.files.length ? { files: preWrap.files } : {}
       )
     };
     ctx.write(data);   // 一次写入（原子）⇒ 不会留下半个项目 ✓
@@ -1563,6 +2209,13 @@ module.exports = {
     /* 【W12】vault 那一路走 `applyVault`（**同一个 `buildDirImportTree`**，只是带了正文转换与 wiki 解析）：
      * 资源引用的落点也一并交给它 —— 它内部调的是**同一个** `resolveDirImportRefs`（唯一实现），
      * 只是位置挪到"wiki 解析之后"（`![[图]]` 是 wiki 语法，得先变成资源行才轮到既有那一步）✓ */
+    /* 【T-055】vault 那一路的资源**落地必须晚于幂等闸门**：
+     * 从前 `resolveRefs` 直接带 `!!ctx.dryRun` ⇒ 真导时在建树阶段就把资源复制了，而闸门（下面的
+     * `refused` / `limitMsg`）是建树之后才判 ⇒ **被拒的导入照样往盘上写** `<新项目>/attachments/*`
+     * （实测：拒绝后留下"没人引用的孤儿副本"，违反单文件命令那条"拒绝是干净的"底线）。
+     * 现在：建树那一遍**只规划**（不复制/不建目录/不改名），落点记进 `vaultRefTargets`；
+     * 闸门通过之后（真导分支）再真落地一次（`landVaultRefs`）⇒ 拒绝是干净的 ✓ */
+    const vaultRefTargets = [];
     const vaultRes = (limitMsg || !vault) ? null : docImport.applyVault(scan, {
       project: name,
       tool: 'import-dir',
@@ -1570,8 +2223,9 @@ module.exports = {
       /* ⚠️ `resolveDirImportRefs` 收的是 `{refTargets:[…]}`、回的是**按文件分组的数组**；这里只要
        * "这一个文件的那一份"（`rows[0].rep`）—— 交回数组会让下游把 `rep.refs` 读成 undefined（实测踩到）。 */
       resolveRefs: (baseDir, node) => {
+        vaultRefTargets.push({ baseDir: baseDir, node: node });   // 【T-055】落点登记（闸门通过后才真落地）
         const rows = resolveDirImportRefs(ctx, name,
-          { refTargets: [{ rel: '', baseDir: baseDir, node: node }] }, !!ctx.dryRun);
+          { refTargets: [{ rel: '', baseDir: baseDir, node: node }] }, true);   // ← 【T-055】这一遍只规划
         return rows.length ? rows[0].rep : null;
       }
     });
@@ -1887,9 +2541,26 @@ module.exports = {
      * `src/doc-import.js` 的 ⓪⁗ 契约段）。位置在**闸门之后** —— 被拒（超限/重复导入）时
      * **一个资源文件都不复制**，与单文件命令"拒绝是干净的"同一条底线 ✓。
      * 坏引用（`onMissing:'detail'`）不阻断：摘出 `images/files` + 按正文并入详情 + 逐条点名（见 `printDirRefReport`）。
-     * ⚠️【W12】vault 那一路的引用**已经在 `applyVault` 里真的落过地**（复制 + 改写成项目内相对路径，
-     *   同一个 `resolveImportRefs`）⇒ 这里取那份读数，**不重复复制一遍**（复制两遍会多出一份乱名文件 ✗）。 */
-    const dirRefs = vaultRes ? vaultDirRefs()
+     * ⚠️【W12 **已按 T-055 修订**】vault 那一路从前是"**在 `applyVault` 里就真的落过地**、这里只取读数"，
+     *   那会让**被拒**的导入也留下资源副本（拒绝发生在复制之后）⇒ 现在改成：建树那一遍**只规划**、
+     *   闸门之后由下面的 `landVaultRefs()` 真落地**一次**（同一个 `resolveImportRefs`，不重复复制）。 */
+    /* 【T-055】闸门已经过了（`limitMsg` / `refused` 都在上面 return 掉了）⇒ **现在才**落地 vault 的资源：
+     * 逐文件调**同一个** `resolveImportRefs`（唯一实现），`rel` 取 `built.entries` 里的真实相对路径
+     * （`applyVault` 的回调只给 `baseDir + node`，没有 `rel` ⇒ 按 node 认回来，顺序与 entries 一致）。
+     * 为什么不复用建树那一遍的读数：那一遍是**规划**（`dest:null`），报告要给的是**真落点**。 */
+    const landVaultRefs = () => {
+      const byNode = new Map(vaultRefTargets.map((t) => [t.node, t]));
+      const out = [];
+      (built.entries || []).forEach((e) => {
+        const t = byNode.get(e.node);
+        if (!t) return;
+        const rows = resolveDirImportRefs(ctx, name,
+          { refTargets: [{ rel: e.rel, baseDir: t.baseDir, node: e.node }] }, false);
+        if (rows.length) out.push(rows[0]);
+      });
+      return out;
+    };
+    const dirRefs = vaultRes ? landVaultRefs()
       : resolveDirImportRefs(ctx, name, built, false);
     report.resourceRefs = dirRefReportJson(dirRefs);
 
@@ -1972,9 +2643,18 @@ module.exports = {
      * 【W8】`--dry-run`：**资源复制也要一起关掉**（`dryRun` 传进同一个解析函数 —— 它内部
      *   `if (o.dryRun) return` 那条路就是"规划齐全、一个文件都不复制"，与 import-project 预览同一份实现）。
      *   不关的后果：`import-md … --dry-run` 会往 assets/ 里真复制，而报告说着"一个字节都没写" ✗。 */
+    /* 【F-025】前导区那条的落点是**父节点**（不在 `added` 里）⇒ 以 `preambleNode` 走**同一趟**：
+     * 一次调用 ⇒ 一份报告 ⇒ 计数与盘上天然一致；且它在函数内部走**恒 `detail` 档**
+     * （前导区一张图找不到**不许**让整篇进不去 —— 那是实测回归买来的一条）。
+     * ⚠️ 占位节点只建**一个**：`resolveImportRefs` 是**就地改写**它的 `images/files`。 */
+    const preWrapMd = preambleWrapNode(r.preambleRefs, parent);
     const refs = markdown.resolveImportRefs(added, Object.assign(
-      { dryRun: ctx.dryRun }, refResolveOpts(ctx, ctx.projectName, file)));
+      { dryRun: ctx.dryRun, preambleNode: preWrapMd }, refResolveOpts(ctx, ctx.projectName, file)));
     if (!refs.ok) ctx.error(refBlockedError(refs, file));
+    /* 前导区"落不了地"的那几行（函数按正文写进了 `preWrapMd.detail`）：与正文一起落到父节点，
+     * 否则它就是**静默丢内容**。条目化父节点走 items ⇒ 这一段并进 `preamble` 一起交出去。 */
+    const preDetailMd = preWrapMd && preWrapMd.detail ? String(preWrapMd.detail) : '';
+    const preambleHtml = [r.preamble, preDetailMd].filter(Boolean).join('\n');
     // 【W14】前导正文的落点（判据见 `landPreambleIntoParent` 上方的"落点规则"整段）：
     // 条目化父节点 ⇒ 落成**首条条目**；非条目化父节点 ⇒ **逐字节沿用既有行为**（前置进 detail）。
     // 同一批 mutate 内完成 ⇒ 与节点树的那批改动同版本、同一条日志 ✓
@@ -1984,14 +2664,21 @@ module.exports = {
       const parentNode = ctx.tree.find(cur.data, parent);
       // 读之后父节点被别人删了（罕见）⇒ 报错而不是凭空造一个父节点出来
       if (!parentNode) throw new Error('父节点在并发改动后已不存在: ' + parent);
-      if (r.preamble) {
+      if (preambleHtml) {
         if (parentNode.items === undefined) {
-          parentNode.detail = parentNode.detail ? r.preamble + '\n' + parentNode.detail : r.preamble;
+          parentNode.detail = parentNode.detail ? preambleHtml + '\n' + parentNode.detail : preambleHtml;
           preambleLanded = 'detail';
         } else {
-          landPreambleIntoParent(ctx, cur.data, parentNode, r.preamble, parent);
+          landPreambleIntoParent(ctx, cur.data, parentNode, preambleHtml, parent);
           preambleLanded = 'items';
         }
+      }
+      /* 【F-025】前导区引用落地后挂到**父节点**（与上面 detail 的落点是同一个节点；
+       * `preWrapMd.images/files` 已被 `resolveImportRefs` 就地改写成项目内相对路径）。
+       * 重放安全：每次 mutate 都从**重新读到的** `parentNode` 起算 ⇒ 不会越叠越多。 */
+      if (preWrapMd) {
+        if (preWrapMd.images && preWrapMd.images.length) parentNode.images = (parentNode.images || []).concat(preWrapMd.images);
+        if (preWrapMd.files && preWrapMd.files.length) parentNode.files = (parentNode.files || []).concat(preWrapMd.files);
       }
       parentNode.children = (parentNode.children || []).concat(added);
       return cur;
@@ -2012,7 +2699,7 @@ module.exports = {
         parent: parent,
         nodes: r.addedCount,
         themes: added.length,
-        preamble: { landed: preambleLanded, chars: r.preamble ? r.preamble.length : 0 },
+        preamble: { landed: preambleLanded, chars: preambleHtml ? preambleHtml.length : 0 },
         // 来源指纹：`name` 是文件名（不含目录 ⇒ 不含绝对路径），`sha256` 是**规范化后的提纲**内容指纹
         source: { name: path.basename(String(file)), sha256: origin.sha256, tool: origin.tool },
         resourceRefs: refReportStable(refs)
@@ -2023,12 +2710,12 @@ module.exports = {
       + (ctx.args.force && dup ? '（--force：这是同一个来源的第 2 份）' : ''));
     // 落点如实报告（前导正文去哪了）—— 静默落盘与静默丢弃一样不可查。
     // ⚠️ 非条目化那条**一个字都不许改**（跨版本逐字节不变是承重性质）。
-    if (r.preamble) {
+    if (preambleHtml) {
       if (preambleLanded === 'items') {
-        ctx.out('前导正文（第一个标题之前的正文，' + r.preamble.length + ' 字符 HTML）已作为**首条条目**'
+        ctx.out('前导正文（第一个标题之前的正文，' + preambleHtml.length + ' 字符 HTML）已作为**首条条目**'
           + '并入父节点 ' + parent + ' 的 items（`detail` 已按 renderDetail(items) 重建）');
       } else {
-        ctx.out('前导正文（第一个标题之前的正文，' + r.preamble.length + ' 字符 HTML）已并入父节点 '
+        ctx.out('前导正文（第一个标题之前的正文，' + preambleHtml.length + ' 字符 HTML）已并入父节点 '
           + parent + ' 的**详情开头**');
       }
     }
@@ -2653,7 +3340,7 @@ module.exports = {
       fs.readdirSync(src, { withFileTypes: true }).forEach((e) => {
         const s = path.join(src, e.name), d = path.join(dst, e.name);
         if (e.isDirectory()) copyTree(s, d);
-        else fs.copyFileSync(s, d);
+        else SG.copyGuarded(s, d);
       });
     };
     copyTree(path.join(ctx.PROJECTS_DIR, ctx.projectName, 'assets'), path.join(outDir, 'assets'));
@@ -2710,7 +3397,7 @@ module.exports = {
       if (!fs.existsSync(src)) { missing.push(rel); return; }
       const dst = path.join(outDir, rel);
       fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.copyFileSync(src, dst);
+      SG.copyGuarded(src, dst);
       copied++;
     });
 
@@ -2940,8 +3627,13 @@ module.exports = {
     const caps = plan.caps;
     ctx.out('视频摘要 · ' + (sum.level === 'detailed' ? 'detailed（详细档）' : 'coarse（粗档）'));
     ctx.out('目标：' + facts.target);
+    /* "0 份播放列表"最容易被读成"这里没有视频"——所以**有没读成的就在同一行点名数量**。
+     * 为什么非加不可：pm 2026-11-07 就因为这个数被截断，把一份 too-big 的播放列表误判成
+     * "工具静默给 0"（详见 .review/20261106-P4输入通道/M3-a字幕档实测.md 的更正段）。 */
+    const unread = Array.isArray(facts.gaps) ? facts.gaps.length : 0;
     ctx.out('视频：' + sum.playlistCount + ' 份播放列表 · 合计 ' + sum.durationText
       + ' · 分片 ' + sum.segments + ' 个' + (sum.encrypted ? ' · AES 加密（EXT-X-KEY）' : ' · 未加密')
+      + (unread ? '　⚠️ 另有 ' + unread + ' 份**没读成**（下面逐条点名）' : '')
       + '（时长 = `#EXTINF` 之和，**不需要 ffmpeg** 就算得出）');
     ctx.out('字幕：' + caps.subtitleCount + ' 份'
       + (caps.subtitleFiles && caps.subtitleFiles.length ? '（' + caps.subtitleFiles.slice(0, 3).join('、') + '）' : '（.vtt / .srt）'));
@@ -3000,9 +3692,10 @@ module.exports = {
     // 项目名 或 文件路径（含 .tmp 等任意扩展名 —— 历史上主进程保存前的校验临时文件就长这样，
     // 现在那条路改成了进程内校验，但"任意扩展名的文件路径"这个容忍度照旧：别人递一个临时文件进来
     // 也必须能验，别因为扩展名把它当成项目名）。
-    const file = fs.existsSync(target)
-      ? target
-      : path.join(ctx.PROJECTS_DIR, target, target + '.json');
+    /* 【T-091】并进唯一入口：路径形态已由 `cli/core.js` 解析成 `ctx.projectFile`；
+     * 这里只再兜一次"任意存在的文件"（`validate` 的历史容忍：`.tmp`/`.validate` 这类临时文件也要能验）。 */
+    const file = ctx.projectFile
+      || (fs.existsSync(target) ? target : path.join(ctx.PROJECTS_DIR, target, target + '.json'));
     if (!fs.existsSync(file)) ctx.error('找不到项目: ' + target);
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     // 自项目推断：**项目根内**的文件按"父目录名就是项目名"推断（例如有人手工递一份

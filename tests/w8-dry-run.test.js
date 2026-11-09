@@ -273,7 +273,9 @@ describe('W8-A 判据①：--dry-run 之后盘上逐字节零变化', () => {
     ['apply', SRC, '--ops-file', '不存在的 ops.json'],       // ④ 已有自备预览：失败也不许写盘
     ['import-project', IMP, '不存在的.md'],                   //    同上（预览/拒绝都不许建项目）
     ['import-dir', IMP, '不存在的目录'],                      //    同上
-    ['ask', SRC, 'n-a', '--kind', 'explain']                  //    ask 的 dry-run 不调模型、不写盘
+    ['ask', SRC, 'n-a', '--kind', 'explain'],                 //    ask 的 dry-run 不调模型、不写盘
+    ['shape-set', SRC, 'n-a', '--shape', 'diamond'],          // 块的两条写入口（2026-11-05）
+    ['embed-set', SRC, 'n-a', '--kind', 'svg', '--src', '<svg/>']
   ];
 
   it('A1 覆盖清单里每一条命令：dry-run 前后**整棵沙箱逐字节相同**（含 .changes.jsonl、assets/、mtime）',
@@ -461,10 +463,12 @@ describe('W8-C 判据③：报告与真跑结果一致（dry-run 说的 = 真跑
     ['remove-file', SRC, 'n-img', 'attachments/a.md'],
     ['add', SRC, 'root', '--id', 'n-pinned', '--topic', '钉住 id 的新增'],
     ['add-root', SRC, '--id', 'n-pinned-top', '--topic', '钉住 id 的顶层'],
-    ['ask-apply', SRC, 'n-a', '--answer', '答案一', '--question', '问题一']
+    ['ask-apply', SRC, 'n-a', '--answer', '答案一', '--question', '问题一'],
+    ['shape-set', SRC, 'n-a', '--shape', 'diamond'],
+    ['embed-set', SRC, 'n-a', '--kind', 'svg', '--src', '<svg/>']
   ];
 
-  it('C1 逐字一致：**22 条命令**的报告清单 == 真跑后 `.changes.jsonl` 末条的 `changed`（个数也相等）', () => {
+  it('C1 逐字一致：**24 条命令**的报告清单 == 真跑后 `.changes.jsonl` 末条的 `changed`（个数也相等）', () => {
     const bad = [];
     VERBATIM.forEach((argv) => {
       const r = dryThenReal(argv, SRC);
@@ -672,16 +676,21 @@ describe('W8-F 与既有机制的关系', () => {
     expect(after.version).toBe(before.version);
   });
 
-  it('F3 MCP 面：工具数 54、`dry_run` 只挂在写类工具上（30 个）且 `import_json` 没有它', () => {
+  it('F3 MCP 面：工具数 67、`dry_run` 只挂在写类工具上（35 个）且 `import_json` 没有它', () => {
     // 2026-10-20（W21）：51 → 52 是 `ask_apply`（`ask-apply` 的透传），29 → 30 是它挂上了 `dry_run`
     // —— 它**是写类**（一次 `ctx.mutate`），不挂就等于把"先审再写"那条出路从 MCP 侧抽掉。
     // 2026-10-20（`I-1`）：52 → 53 是 `features`（只读名册查询，**不挂** `dry_run` ⇒ 带 flag 的仍是 30 个）。
     // 2026-10-26（`20261048` 视频摘要）：53 → 54 是 `video_summary`（只读、**不写 projects/**，
     // 所以同样**不挂** `dry_run` ⇒ 带 flag 的仍是 30 个）。
-    expect(mcp.TOOLS.length).toBe(54);
-    expect(new Set(mcp.TOOLS.map((t) => t.name)).size).toBe(54);
+    // 2026-11-08（画布连线 + 时间窗检索 + 别名清单）：54 → 59 —— 新增 edge_add / edge_rm / edge_list /
+//   recent / alias_list 五个工具（这五条命令原本落在 MCP 缺口里，S2 的 mcp-gap 点名要求补）。
+    // 2026-11-05（块的两条写入口）：59 → 61 是 set_shape / set_embed（shape-set / embed-set 的透传），
+    //   两条都是**写类**（ctx.mutate）⇒ 都挂 dry_run，带 flag 的 32 → 34 个。
+    // 2026-11-05（树偏移的写入口）：61 → 62 是 set_node_offset（node-offset 的透传，写类）⇒ 带 flag 的 34 → 35 个。
+    expect(mcp.TOOLS.length).toBe(67);
+    expect(new Set(mcp.TOOLS.map((t) => t.name)).size).toBe(67);
     const withFlag = mcp.TOOLS.filter((t) => t.inputSchema.properties && t.inputSchema.properties.dry_run);
-    expect(withFlag.length).toBe(30);
+    expect(withFlag.length).toBe(36);   // 2026-11-08：edge_add / edge_rm 各挂一个；2026-11-05：set_shape / set_embed 各挂一个
     const importJson = mcp.TOOLS.filter((t) => t.name === 'import_json')[0];
     expect(importJson.inputSchema.properties.dry_run).toBe(undefined);
     // 每个带 dry_run 的工具都必须在 CLI 侧**真的**认这个开关（映射不许漂移：schema ⇄ 转发 ⇄ CLI 三处同源）

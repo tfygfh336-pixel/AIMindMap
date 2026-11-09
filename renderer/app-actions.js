@@ -300,18 +300,29 @@
       order: (res.children || []).slice(), topic: topic };
   }
 
-  /** 只展开目标节点的**祖先链**，而不是整棵树。
+  /** 只展开目标节点的**祖先链**，而不是整棵树；**链上每一层也只展开一级**。
    *  原先这里用 `expand_to_depth(20)` 把所有节点一次性展开：跳到一个搜索结果后，
    *  整张图的折叠状态就没了（用户 2026-09-29 反馈"子节点应该是折叠状态"）。
    *  折叠状态是**存在数据里**的（`expanded`），导航动作不该越权把它全改掉。
-   *  注：展开祖先链本身会把这条链的 expanded 置为 true（jsMind 的语义）——这是必要的，
-   *  否则目标节点在视图里看不见；但它只影响这条链，不再是"全树"。 */
+   *
+   *  ⚠️ **2026-11-05 修的是这一条的另一半**：上一版只把"整棵树"改成了"祖先链"，但链上每个
+   *  祖先走的仍是裸 `expandNode` ⇒ `set_visible(children, true)` 会**递归穿过所有 `expanded`
+   *  的后代**（vendor/jsmind.js @20618）。于是"跳到课程笔记里的某个节点"会把课程笔记那 4861 个
+   *  节点里所有预展开过的部分**整片亮出来**（离线读数：9 → 721）。这正是老板报的
+   *  「打开 comnet/课程笔记 一下子全部展开了」的形状。
+   *  ⇒ 现在链上每个祖先都走 `expandOneLevelCore`（与双击/右键/圆钮**同一个实现**）：
+   *    每层只多出一层，**更深层的 `expanded` 一个字节都不动**；目标节点自身**不展开**
+   *    （跳过去是要看见它，要往下看再点一下）。
+   *  注：展开祖先链必然把**链上那些祖先**的 `expanded` 置 true（jsMind 的语义）——这是必要的，
+   *  否则目标节点在视图里看不见；但它只影响这条链，不再是"全树"。
+   *  @returns {boolean} 认下这次展开（节点不存在 ⇒ false） */
   function expandAncestors(jm, id) {
     const n = jm && MM.adapter.getNode(jm, id);
     if (!n) return false;
     const chain = [];
     for (let p = n.parent; p; p = p.parent) chain.push(p);
-    chain.reverse().forEach((a) => { try { MM.adapter.expandNode(jm, a.id); } catch (e) { /* 容器根不支持展开 */ } });
+    // 根在前（逐层往下）⇒ 每层展开时它的直接子节点都还"关着"，正好只多出一层
+    chain.reverse().forEach((a) => { try { expandOneLevelCore(jm, a.id); } catch (e) { /* 容器根不支持展开 */ } });
     return true;
   }
 
@@ -370,12 +381,15 @@
    * 「未保存改动」用**快照比对**判定，而不是到处埋 dirty 标记：
    * 只要当前序列化结果与上次落盘/载入时不同，就是有未保存改动。
    * 这样增删改、编辑详情、补链接……任何路径都自动被覆盖，不会漏挂标记点。
-   */
-  let lastSavedSnapshot = null;
+   *
+   * ⚠️ 2026-11-05（卡 tmw386o43）：比对的是**内容快照**（`contentSnapshot()`，已剔除
+   * `expanded` / 两个 offsets / `meta.view` 这些视图键）—— 视图动作不算编辑。
+   * 变量名跟着改成 `lastSavedContent`，免得下一个人以为它还是"整棵树"。 */
+  let lastSavedContent = null;
 
   function isDirty() {
-    if (!state.jm || lastSavedSnapshot === null) return false;
-    return snapshot() !== lastSavedSnapshot;
+    if (!state.jm || lastSavedContent === null) return false;
+    return contentSnapshot() !== lastSavedContent;
   }
 
   /** 「界面已与盘上内容对齐」——把"未保存改动"的基线推进到**当前内存**。
@@ -396,8 +410,8 @@
    *  用户的未保存改动一旦被这一步说成"已保存"，随后的重读就会拿盘上那份盖掉人的编辑 ——
    *  那比"少合并一次"坏得多 ✗。 */
   function markAlignedBaseline() {
-    if (!state.jm || lastSavedSnapshot === null) return false;
-    lastSavedSnapshot = snapshot();
+    if (!state.jm || lastSavedContent === null) return false;
+    lastSavedContent = contentSnapshot();
     reportUiState();   // dirty 归零要立刻让侧栏 AI 看到（与 save() 同一口径）
     return true;
   }
@@ -451,20 +465,22 @@
         // 内存必须跟上**实际落盘的那份**（合并后，冲突对象上取的是盘上版本）
         if (res.data && epoch0 === projectEpoch) rebuildFromJson(res.data);
         if (res.version && epoch0 === projectEpoch && state.project) state.project.version = res.version;
-        lastSavedSnapshot = snapshot();
+        lastSavedContent = contentSnapshot();
         /* 合并结果是**主进程合成的**，而回执不带 `data` ⇒ 内存**不一定**等于盘上（外部那几个对象
          * 还没进内存）⇒ 清掉"自己写的"收据：随后那条 `project:disk-changed` 必须照旧走采纳路径，
          * 否则外部的新节点不会出现在导图上，而下一次保存会把盘上那份**静默抹掉** ✗✗
          * （见 `selfWrittenVersion` 头顶那一段）。 */
         selfWrittenVersion = '';
+        if (MM.scheduleViewStateSave) MM.scheduleViewStateSave(0);   // 版本变了 ⇒ 视图态旁路的 baseVersion 跟着走
         setStatus('已保存 ' + new Date().toLocaleTimeString() + '（已与外部改动自动合并）');
       } else {
         if (res && res.version && state.project) state.project.version = res.version;
-        lastSavedSnapshot = JSON.stringify(data);
+        lastSavedContent = contentSnapshotOf(data);
         /* 【保存后不再折回】落盘的就是**这份内存**（`data` 就是上面 `serializeTree()` 出来的那份）
          * ⇒ 记下收据：随后那条 `project:disk-changed` 若报的就是这个指纹，说明"盘上 = 内存"，
          * 没有任何东西要采纳 ⇒ 不重渲染（视图归一）⇒ 展开态/偏移/位置留在原处 ✓ */
         selfWrittenVersion = (res && res.version) || '';
+        if (MM.scheduleViewStateSave) MM.scheduleViewStateSave(0);   // 同上：让旁路的 baseVersion = 刚落盘的这一版
         setStatus('已保存 ' + new Date().toLocaleTimeString());
       }
       closeConcBanner();                   // 保存把两边都落盘了 ⇒ 外部改动提示也该消失
@@ -515,6 +531,9 @@
   function setConfirmStub(fn) { confirmFn = (typeof fn === 'function') ? fn : ((msg) => window.confirm(msg)); }
 
   async function closeMapPage() {
+    /* 关页前把视图态落一次（卡 tmw386o43）：视图不是编辑 ⇒ 不弹框、不拦关；
+     * 但它必须被记住，所以这一跳是"保存"的替身，且**不阻塞**关页（写失败也不拦）。 */
+    if (MM.flushViewState) { try { MM.flushViewState(); } catch (e) { /* 落不下不拦关页 */ } }
     if (isDirty()) {
       const saveFirst = confirmFn(
         '有未保存的编辑：关闭导图页会把这一页从内存里卸掉。\n\n'
@@ -547,6 +566,68 @@
    * undo() 弹出栈顶返回"上一个状态"，redo() 从重做栈恢复。
    */
   function snapshot() { return JSON.stringify(serializeTree()); }
+
+  /* ================= 「编辑」与「视图」的分界（2026-11-05 · 卡 tmw386o43） =================
+   *
+   * 老板口径：中键平移/缩放、折叠展开、拖动节点位置**不算编辑**（不弹未保存、不进撤销栈），
+   * 但**必须被记住**；只有真改内容才算编辑。
+   *
+   * 判脏只有一处（见上面 isDirty 的说明：快照比对），而快照里恰好混着三类**视图键**：
+   *   · 每个节点的 `expanded`（折叠/展开的落点）；
+   *   · `meta.themeOffsets` / `meta.nodeOffsets`（拖动位置/子树的落点）；
+   *   · `meta.view`（平移/缩放的落点，本批新增）。
+   * ⇒ 这里把**内容键**单独摘出来做基线：判脏只比内容，视图态另走旁路文件
+   *   `projects/<项目>/.view-state.json`（见 app-core 的 viewStateNow / applyViewStateToData）。
+   *
+   * ⚠️ 三条边界：
+   *   ① `snapshot()`（**全量**）一个字没改 —— 撤销栈装的仍是完整快照 ⇒ 撤销/重做恢复的树与
+   *      改动前逐字节相同（少任何一个键都会让 undo 丢字段，历史上栽过五次）。
+   *   ② 视图键**不删**、只从"判脏面"里剔除：`serializeTree()` 的产物照旧带 `expanded`/offsets
+   *      ⇒ 保存写盘的项目文件形状不变（外部工具/AI 读到的仍是完整数据）。
+   *   ③ `contentOf` 是**纯函数**（深拷贝后删键），不改输入 —— 输入可能是主进程回执里那份
+   *      `res.data`，改它会污染并发合并的基线。 */
+  const VIEW_META_KEYS = ['themeOffsets', 'nodeOffsets', 'view'];
+  /** **就地**剥掉视图键（`expanded` / 两个 offsets / `meta.view`）。
+   *  ⚠️ 只许喂 `serializeTree()` **刚产出**的那份对象（每次调用都是新建的，不与内存树共享引用）；
+   *  绝不许喂 IPC 回执里的 `res.data` —— 那是主进程并发合并的基线，改它会污染三方合并。
+   *  为什么就地而不深拷贝：comnet 5429 节点上 `JSON.parse(JSON.stringify())` 要多花一份
+   *  几十毫秒，而 `isDirty()` 在一次用户动作里会被调好几次。 */
+  function stripViewKeys(data) {
+    if (!data || typeof data !== 'object') return data;
+    const strip = (n) => { if (!n || typeof n !== 'object') return; delete n.expanded; (n.children || []).forEach(strip); };
+    strip(data.data);
+    if (data.meta && typeof data.meta === 'object') VIEW_META_KEYS.forEach((k) => { delete data.meta[k]; });
+    return data;
+  }
+  /** 当前内存的**内容**快照（判脏唯一口径） */
+  function contentSnapshot() {
+    const data = serializeTree();
+    return data ? JSON.stringify(stripViewKeys(data)) : null;
+  }
+  /** 一份**刚序列化**的数据的内容快照（保存回执那条路用；见 stripViewKeys 的 ⚠️） */
+  function contentSnapshotOf(data) { return JSON.stringify(stripViewKeys(data)); }
+
+  /** 只读读数（判据/真帧用）：把"为什么脏"拆开，别让人靠猜。
+   *  `contentDirty` 与 `dirty` 现在是**同一个值**（判脏只比内容）；留两个字段是为了让判据能
+   *  明确写"我判的是内容"，而不是某天有人把视图键塞回快照里、读数却看不出来。
+   *  @returns {{project:string, dirty:boolean, contentDirty:boolean, undoDepth:number,
+   *             view:{x:number,y:number,s:number}, expandedCount:number,
+   *             nodeOffsetCount:number, themeOffsetCount:number}} */
+  function editModelReport() {
+    const vs = (MM.viewStateNow && MM.viewStateNow()) || { view: { x: 0, y: 0, s: 1 }, expanded: {}, themeOffsets: {}, nodeOffsets: {} };
+    const stack = (state.history && state.history._undo) ? state.history._undo.length : 0;
+    const dirty = isDirty();
+    return {
+      project: (state.project && state.project.name) || '',
+      dirty: dirty,
+      contentDirty: dirty,
+      undoDepth: stack,
+      view: vs.view,
+      expandedCount: Object.keys(vs.expanded || {}).length,
+      nodeOffsetCount: Object.keys(vs.nodeOffsets || {}).length,
+      themeOffsetCount: Object.keys(vs.themeOffsets || {}).length
+    };
+  }
 
   function recordHistory() { state.history.push(snapshot()); updateHistoryButtons(); }
 
@@ -831,9 +912,19 @@
        * 只复位那一个内存读数（app-view.js 的 resetStructureMode）—— 不写盘、不碰关系层状态。 */
       if (MM.resetStructureMode) MM.resetStructureMode();
       state.history = new UndoStack(50);
+      /* 视图态旁路（卡 tmw386o43）：把上次的折叠/偏移/视野**铺进这次要渲染的数据**。
+       * 读不到 / 坏文件 / 外部改过盘（baseVersion 规则）⇒ 铺不上的那些键直接缺席，
+       * 渲染层照旧走"只展开根"的既有归一（老项目与首次打开的行为一个字没变）。 */
+      let vs = null;
+      try {
+        const vr = (window.desktop.project.readViewState)
+          ? await window.desktop.project.readViewState(name) : null;
+        vs = (vr && vr.ok && vr.state) ? vr.state : null;
+      } catch (e) { vs = null; }
+      if (vs && MM.applyViewStateToData) MM.applyViewStateToData(r.data, vs);
       renderMind(r.data);
       state.history.push(snapshot()); // 初始状态入栈（撤销栈基座）
-      lastSavedSnapshot = snapshot();  // 刚载入 = 与磁盘一致（未保存改动基线）
+      lastSavedContent = contentSnapshot();  // 刚载入 = 与磁盘一致（未保存改动基线）
       updateHistoryButtons();
       // 命令面板缓存的是「上一个项目的节点清单」，切项目必须失效，
       // 否则会搜到已关闭项目的节点、点了也定位不到（跨项目缓存错配）。
@@ -1215,10 +1306,17 @@
         noteDiskChange(filename, 'own-write', pr.version);
         return;
       }
+      /* 采纳外部这一版时**保留用户当下的视野与折叠**（卡 tmw386o43 的 P6）：
+       * 外部改的是内容，不是"用户看到哪、展开了什么"。用当前内存的视图态铺一遍再渲染 ——
+       * 这里传的 baseVersion 是**改盘前**那一版 ⇒ `applyViewStateToData` 会按"没换版本"处理、
+       * 把展开与偏移照铺（正是想要的）；外部删掉的节点由它逐 id 忽略。 */
+      if (MM.viewStateNow && MM.applyViewStateToData) {
+        try { MM.applyViewStateToData(pr.data, MM.viewStateNow()); } catch (e) { /* 铺不上就按既有归一 */ }
+      }
       renderMind(pr.data);
       state.history = new UndoStack(50);
       state.history.push(snapshot());
-      lastSavedSnapshot = snapshot();
+      lastSavedContent = contentSnapshot();
       state.project.version = pr.version;   // 界面所见内容 = 盘上这一版（→ 上报 seenVersion）
       closeConcBanner();                   // 已经采纳盘上这一版 ⇒ 那条提示该消失了
       diskDiff = null;
@@ -1251,11 +1349,50 @@
   const applyRootModeVisual = (jm, themed) => MM.applyRootModeVisual(jm, themed);
   const showDetail = (node) => MM.showDetail(node);
 
+  /** 【只展开一层】的**唯一实现**（无状态提示版）：把直接子节点的 `expanded` 关掉，再 expandNode。
+   *  为什么必须有这一层：`layout.expand_node` 走的是 `set_visible(children, true)`，而该函数
+   *  **递归穿过所有 `expanded` 的后代**（vendor/jsmind.js @20618）⇒ 一棵"预展开"过的子树会整片亮出来。
+   *  关掉**直接子节点**的 `expanded`（不递归、更深层一个字节不碰）后，这一次展开正好只多出一层。
+   *  调用者：双击 / 右键（`expandOneLevel`，带状态提示）、**圆钮**（app-core.js 里被接管的
+   *  `jm.toggle_node`）、**跳转展开祖先链**（`expandAncestors`）—— 三条入口共用本函数，
+   *  语义不分叉。
+   *  @returns {boolean} 真的展开了一层（根 / 没子节点 / 节点不存在 ⇒ false，调用者自己说原因） */
+  function expandOneLevelCore(jm, id) {
+    const n = MM.adapter.available(jm) ? MM.adapter.getNode(jm, id) : null;
+    if (!n || n.isroot) return false;
+    if (!(n.children && n.children.length)) return false;
+    (n.children || []).forEach((c) => { c.expanded = false; });
+    MM.adapter.expandNode(jm, id);
+    if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();   // 展开不是编辑，但要被记住（旁路）
+    return true;
+  }
+
+  /** 【2026-11-02 用户裁定】**展开 = 只展开一级**（双击 / 右键「展开」都是这个语义）。
+   *  为什么不能直接 `expand_node`：渲染**以数据为准**（`expanded` 字段），深层节点若还留着
+   *  `expanded=true`（导入来的、历史手展开过的），一展开就把整棵"预展开"的子树全露出来 ——
+   *  用户看到的是"展开就全炸开"，而不是"展开一层"。
+   *  ⇒ 本函数：先把**直接子节点**的 `expanded` 关掉（**不递归、不碰更深层**，那些值原样保留），
+   *    再调一次 `expandNode`（= 一次重排）⇒ 画面上正好多出一层。
+   *  边界：更深层的 `expanded` 不改写 —— 用户点开某一层时那一层自己再走本函数，语义仍是一层。 */
+  function expandOneLevel(id) {
+    const jm = state.jm;
+    const n = MM.adapter.available(jm) ? MM.adapter.getNode(jm, id) : null;
+    if (!n) { setStatus('节点不存在：' + id, true); return false; }
+    if (n.isroot) { setStatus('根节点没有可展开的子层'); return false; }
+    if (!(n.children && n.children.length)) { setStatus('「' + n.topic + '」没有子节点'); return false; }
+    expandOneLevelCore(jm, id);
+    setStatus('已展开一级：' + n.topic);
+    return true;
+  }
+  MM.expandOneLevel = expandOneLevel;
+  MM.expandOneLevelCore = expandOneLevelCore;
+
   /* —— 本文件定义的东西挂到共享命名空间 —— */
   MM.runSearch = runSearch;
   MM.renderSearchResults = renderSearchResults;
   /** 双击节点的语义（用户 2026-10-08 定）：**展开 / 收起**子层 ✓（不再弹编辑框 ✗）。
    *  编辑走右键菜单「编辑（F2）」✓ —— 能力没丢，只是入口换了 ✓。
+   *  2026-11-02 追加：展开那一支**只展开一级**（见上面 `expandOneLevel`）。
    *  边界如实说：根节点没有可展开子层、叶子节点没有子节点 ⇒ 给一句状态说明（不静默 ✗）。 */
   function toggleNodeExpanded(id) {
     const jm = state.jm;
@@ -1263,8 +1400,12 @@
     if (!n) { setStatus('节点不存在：' + id, true); return false; }
     if (n.isroot) { setStatus('根节点没有可展开的子层'); return false; }
     if (!(n.children && n.children.length)) { setStatus('「' + n.topic + '」没有子节点'); return false; }
-    if (n.expanded) { MM.adapter.collapseNode(jm, id); setStatus('已收起：' + n.topic); }
-    else { MM.adapter.expandNode(jm, id); setStatus('已展开：' + n.topic); }
+    if (n.expanded) {
+      MM.adapter.collapseNode(jm, id);
+      if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();
+      setStatus('已收起：' + n.topic);
+    }
+    else { expandOneLevel(id); }
     return true;
   }
   MM.toggleNodeExpanded = toggleNodeExpanded;
@@ -1277,6 +1418,8 @@
   MM.hasPendingConflict = hasPendingConflict;
   MM.snapshot = snapshot;
   MM.recordHistory = recordHistory;
+  /* 「编辑 / 视图」分界的只读读数（判据与真帧读它，见本文件 contentOf 上面那一节） */
+  MM.editModelReport = editModelReport;
   MM.undo = undo;
   MM.redo = redo;
   MM.updateHistoryButtons = updateHistoryButtons;

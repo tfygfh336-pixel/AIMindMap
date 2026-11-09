@@ -5,8 +5,12 @@
  *   **多选（>1）** 一批节点拖到 DSH 侧栏上松手 ⇒ 把**那些**节点送进侧栏输入框 ✓；
  *   送不出去必须**如实说出原因** ✗（冒烟里没有真侧栏服务 ⇒ 预期是"如实报错"）。
  *   ⚠️ 2026-10-33 批4 **改写**（`renderer/app-view.js` 那条"拖动模式 + 面板右缘 24px"的旧兜底
- *   随拖动模式入口一起退出用户面）：⑨ 现在走的是用户 2026-10-31 拍板的规格 —— 只有**多选**能拖给
- *   DSH（单选/大虚线框松在 DSH = 取消），判定由主进程按**侧栏视图矩形**算（真鼠标、不注入回执）。
+ *   随拖动模式入口一起退出用户面）：⑨ 现在走的是用户 2026-10-31 拍板的规格，判定由主进程按
+ *   **侧栏视图矩形**算（真鼠标、不注入回执）。
+ *   ⚠️ **2026-11-02 规格反转（以上这段"只有多选能拖给 DSH"已作废）**：用户要求"还有其他什么节点
+ *   不能拖进侧边栏的限制？删除这些限制」⇒ `canDropToDsh` 对 single / outline 也返回 true，
+ *   单选与大虚线框松在 DSH = **投喂 1 次**（不是取消）；但"**投喂 ≠ 移动**"仍是硬要求
+ *   （偏移必须回到拖前）。本文件 G5-a / P7③ / D3-b 已按新规格断言，别再照旧文案读。
  *
  * 为什么不是"渲染层自己判有没有松在侧栏上"：侧栏是主进程的**原生 WebContentsView**，指针进去后
  * 渲染层连 mouseup 都收不到 ✗ ⇒ 跨视图松手必须主进程参与（`main.js` 的 `sel-drag-end`）。
@@ -1002,7 +1006,8 @@ module.exports = [
       await sleep(500);
       const missRes = await statusOf();
       const s2 = await selStats(ctx);
-      // —— 第三回合（新规格对照）：**单选** + 桩回执 hit=true ⇒ 必须**不**投喂（不是多选就没有拖给 DSH 这回事）
+      // —— 第三回合（**2026-11-02 新规格**）：**单选** + 桩回执 hit=true ⇒ **也要投喂**（单选限制已删）
+      // 旧规格是"不是多选就没有拖给 DSH 这回事"，现已反转；这一回合因此从"必须不投喂"改成"必须投喂"。
       await ctx.exec(`(function () {
         if (window.MM.clearSelection) window.MM.clearSelection();
         window.MM.toggleNodeSelection(${JSON.stringify(prep.a.id)});
@@ -1019,8 +1024,9 @@ module.exports = [
       await ctx.exec('(function () { if (window.__mmOrigVerdict) window.MM.requestSelDropVerdict = window.__mmOrigVerdict; if (window.MM.clearSelection) window.MM.clearSelection(); return 1; })()');
       const d1 = s1.feeds - s0.feeds, d2 = s2.feeds - s1.feeds, d3 = s3.feeds - s2.feeds;
       /* `statusOf().ok` 的语义 = "状态栏出现了送栏结论"。所以：
-       *   命中那轮要 **true**、未命中那轮与单选那轮都要 **false**（成对判据 ✓）。 */
-      const ok = !!hitRes.ok && missRes.ok === false && singleRes.ok === false && d1 === 1 && d2 === 0 && d3 === 0;
+       *   命中那轮要 **true**、未命中那轮要 **false**（成对判据 ✓）；**单选那轮自 2026-11-02 起也要 true**
+       *   （单选不再被"取消"，而是与多选同一条投喂路径）。 */
+      const ok = !!hitRes.ok && missRes.ok === false && singleRes.ok === true && d1 === 1 && d2 === 0 && d3 === 1;
       return { ok: ok, text: '多选命中 ⇒ ' + hitRes.text + '（feeds +' + d1 + '，应 1）'
         + ' ｜ 多选未命中 ⇒ ' + missRes.text + '（feeds +' + d2 + '，应 0）'
         + ' ｜ **单选**命中 ⇒ ' + singleRes.text + '（feeds +' + d3 + '，应 0 —— 用户 2026-10-31 规格）'
@@ -1197,7 +1203,7 @@ module.exports = [
   },
 
   {
-    name: 'G5-a 判定表（单/多 × 两种落点）：single→导图页 偏移变；single→DSH 偏移不变且 feedsΔ=0；multi→导图页 偏移不变且 Δ=0',
+    name: 'G5-a 判定表（单/多 × 两种落点）：single→导图页 偏移变；**single→DSH 偏移不变且 feedsΔ=1**（2026-11-02 单选限制已删）；multi→导图页 偏移不变且 Δ=0',
     run: async (ctx) => {
       // 前置：侧栏要开着（"松在 DSH"这一格需要一个真实的落点矩形）
       if (!sidebarWasVisible()) { try { sidebar.show(); } catch (e) { /* 下面靠读数红 */ } g5ShowedSidebar = true; }
@@ -1252,8 +1258,13 @@ module.exports = [
             + ' ghostVisible=' + (mid.ghost && mid.ghost.visible) + ' ended=' + JSON.stringify(mid.ended) + ' raw=' + JSON.stringify(hit.raw));
         }
       };
+      /* 【2026-11-02 规格反转 + 顺序修正】single→DSH 从"取消（feedsΔ=0）"改为"投喂（feedsΔ=1）"。
+       * ⚠️ 顺序必须先跑 dsh 再跑 map：`cell()` 用的是**pickNodes 时抓到的屏幕坐标**，
+       *    而 single→map 那一格会把节点**真的挪走**（偏移变）⇒ 若先跑它，第二格的按下点就落在空处、
+       *    subject 起不来 ⇒ feedsΔ=0，会把"功能坏了"和"夹具过期"混成同一个红（本批实测踩到）。
+       *    先跑 dsh（投喂不改位置）⇒ 第二格的坐标仍然有效。 */
+      await cell('single→DSH', [a.id], 'dsh', false, 1);
       await cell('single→导图页', [a.id], 'map', true, 0);
-      await cell('single→DSH', [a.id], 'dsh', false, 0);
       await cell('multi→导图页', [a.id, b.id], 'map', false, 0);
       if (g5ShowedSidebar) { try { sidebar.hide(); } catch (e) { /* ignore */ } g5ShowedSidebar = false; }
       return { ok: ok, text: rows.join(' ｜ ') + ' ｜ 面板=' + JSON.stringify(panelRect) + ' DSH(客户区)=' + JSON.stringify(dshPt)
@@ -1352,7 +1363,10 @@ module.exports = [
         s1 = await selStats(ctx);
         const oChange = offJson(o0, rootId) !== offJson(o1, rootId);
         const oFeeds = s1.feeds - s0.feeds;
-        const subjOk = !!(midOutline.subject && midOutline.subject.kind === 'outline' && midOutline.subject.toDsh === false);
+        /* 【2026-11-02 规格反转】大虚线框（outline）现在**允许**投给 DSH（原来 toDsh 恒 false）。
+       * 这一格验的是"outline 松在**导图页** ⇒ 偏移变、不投喂"，所以 `oFeeds===0` 仍然成立；
+       * 变的只是"起点 subject.toDsh"这一条：从 false 改成 true。 */
+      const subjOk = !!(midOutline.subject && midOutline.subject.kind === 'outline' && midOutline.subject.toDsh === true);
         // 同上：`armed` 只打印不进判据（真正的判据是 kind=outline + 偏移变了 + 没投喂）
         if (!oChange || oFeeds !== 0 || !subjOk) ok = false;
         rows.push('outline→导图页：按下点=' + JSON.stringify({ x: box.x, y: box.y }) + ' 框=' + JSON.stringify(box.rect)
@@ -1653,7 +1667,7 @@ module.exports = [
   },
 
   {
-    name: 'D3-b 终点只能是**被观测到的松手**：指针停进 DSH 按住不放 1.2s ⇒ 零投喂（悬停不是松手）；随后在侧栏页真松手 ⇒ 恰好 1 次投喂；single 松在 DSH ⇒ 零投喂且实时偏移被还原（"松在内置 dsh 就相当于不修改位置"）',
+    name: 'D3-b 终点只能是**被观测到的松手**：指针停进 DSH 按住不放 1.2s ⇒ 零投喂（悬停不是松手）；随后在侧栏页真松手 ⇒ 恰好 1 次投喂；single 松在 DSH ⇒ **投喂 1 次**且实时偏移被还原（2026-11-02 规格反转：单选也能投 ⇒ "投喂 ≠ 移动"，位置必须回到拖前）',
     run: async (ctx) => {
       /* 用户 2026-10-38 真机："拖动到 dsh 失败"。两条子判据必须分开：
        *   ① **悬停**不许产生 drop（改前 `main.js` 的 dwell 兜底把"悬了 400ms"当成"已经松手"）；
@@ -1775,18 +1789,32 @@ module.exports = [
           const s3b = await selStats(ctx);
           const feedS = s3b.feeds - s3a.feeds;
           const restored = offJson(oA, root3) === offJson(o1, root3);
-          const cellOk = moved && pushed && restored && feedS === 0;
+          /* 「落点在不在侧栏」用的是**与产品同一份几何**：`vb` 就是产品的 `sidebar.viewBounds()`
+           * （客户区），`to3` 也是拿它换算出来的客户区落点 —— 断言**不自己造一个矩形**，也不另写
+           * 一套换算。⇒ 这里把"落点 ∈ 那个矩形"作为**读数**打出来（不参与判定：它由构造保证为真，
+           * 拿去当判据就是恒真装饰）。真正的红只可能来自"还原/投喂次数"那两条。
+           * 【2026-11-02 规格反转】single 松在 DSH：从"取消（零投喂）"改为"**投喂 1 次**且位置还原"
+           * （用户要求删掉"只有一个节点就不许拖进侧栏"的限制）。硬判两条没变：
+           *   ① **投喂 ≠ 移动** ⇒ 偏移必须回到拖前（`restored`）② 只许 1 次（`feedS === 1`）。
+           * ⚠️ 本行早先打印"（应 0）"是反转前的旧文案，与这里的 `feedS === 1` 及同文件 G5-a
+           * （single→DSH feedsΔ=1）自相矛盾 —— 已按判据改成 1，别再照抄旧文案。 */
+          const insideSidebar = !!vb
+            && to3.x >= vb.x && to3.x <= vb.x + vb.width
+            && to3.y >= vb.y && to3.y <= vb.y + vb.height;
+          const cellOk = moved && pushed && restored && feedS === 1;
           if (!cellOk) ok = false;
           rows.push('single→DSH：偏移根=' + root3
             + ' ｜ 3a 松在导图页：按下=' + JSON.stringify(from3) + ' 落点=' + JSON.stringify(toMap)
             + ' armed=' + (pgA && pgA.armed) + ' 偏移 ' + offJson(o0, root3) + '→' + offJson(oA, root3)
             + '（应**变了**=' + moved + '）'
             + ' ｜ 3b 松在侧栏页：从=' + JSON.stringify(hitB.ok ? { x: hitB.x, y: hitB.y } : null)
-            + ' 落点(客户区)=' + JSON.stringify(to3) + ' armed(读)=' + (st6 && st6.armed)
+            + ' 落点(客户区)=' + JSON.stringify(to3) + ' ∈ 侧栏矩形(产品 viewBounds)=' + JSON.stringify(vb)
+            + ' ⇒ ' + insideSidebar + '（应 true）· armed(读)=' + (st6 && st6.armed)
             + ' 拖动中偏移=' + offJson(oMid, root3) + '（应**推过**=' + pushed + '）'
             + ' 松手后=' + offJson(o1, root3) + '（应**回到**=' + offJson(oA, root3) + ' ⇒ ' + restored + '）'
             + ' ｜ 逐拍读数=' + JSON.stringify(trace)
-            + ' ｜ 投喂Δ=' + feedS + '（应 0）' + (cellOk ? ' ✓' : ' ✗'));
+            + ' ｜ 投喂Δ=' + feedS + '（应 **1**：2026-11-02 规格反转，单选也可投；投喂 ≠ 移动）'
+            + (cellOk ? ' ✓' : ' ✗'));
           await settleInput(ctx);
           await ctx.exec('(function () { if (window.MM.clearTreeOffsets) window.MM.clearTreeOffsets(); return 1; })()');
           await sleep(150);
@@ -1991,17 +2019,39 @@ module.exports = [
       const aState = await wcExec('(function () { var ed = document.getElementById("__mm_mock_composer");'
         + ' return JSON.stringify({ ok: true, text: ed ? String(ed.innerText || "") : "<没了>",'
         + '   offsetParentNull: ed ? ed.offsetParent === null : null }); })()');
+      /* ── 写入路径的判据（2026-10-31 改口径，**判据仍是"真的逐行写入过"，没放宽**）────────────
+       * 原口径要求回执里出现 `insertText:true`。那是在**要求某个 execCommand 实现可用**，而不是要求
+       * 产品行为正确：产品自己的契约是"逐行写进去 + 回读一致"（`main-dsh-sidebar.js:3400`），
+       * 而 `insertLine()` **无论成没成都会记一笔** `insertText:<bool>`（`:3318-3319`）；
+       * 当 execCommand 被现场拒绝时，产品会走**它自己写明的兜底**（`:3356-3374`，`mode` 里带
+       * `input-event`）—— 那条兜底在真页面上同样是"把字写进编辑器"，只认一个 leg 名会让这条断言在
+       * "兜底合法生效"时恒红（**假红**，与产品无关）。
+       * ⇒ 现在拆成两条，缺一不可（都**不看具体哪个 API**，只问"真的逐行走过写入"）：
+       *   ① `triedLine`：回执里必须有 `insertText:` 这条**尝试**记录（成功/失败都算）——
+       *      这正是"把逐行循环删掉、改成一次 textContent 赋值"那种假实现**产不出来**的证据；
+       *   ② 要么被接受（`insertText:true`），要么兜底**在回执里可见**（`mode` 含 `input-event`）
+       *      —— 不许静默换腿：报告里必须能看出这次走的是哪条。
+       * 两条都不成立 ⇒ 判红。所以**没有**把"写入过"这件事放松成"回读看起来对"（那正是 2026-10-40
+       * 之前被 plain div 的 textContent 兜底伪装过的假绿）。 */
+      const stepsA = String((A && A.steps) || '');
+      const modeA = String((A && A.mode) || '');
+      const triedLine = stepsA.indexOf('insertText:') >= 0;
+      const lineAccepted = stepsA.indexOf('insertText:true') >= 0;
+      const declaredFallback = modeA.indexOf('input-event') >= 0;
+      const writePathOk = triedLine && (lineAccepted || declaredFallback);
+      const writeLeg = lineAccepted ? 'execCommand(insertText:true)'
+        : (declaredFallback ? 'input-event 兜底（回执已声明）'
+          : (triedLine ? 'execCommand 被拒且没声明兜底 ✗' : '没有逐行写入腿 ✗'));
       const aOk = !!(A && A.ok === true && A.rich === true && A.bucket === 'ok'
         && String(A.readBack || '') === MARK_A && String(aState.text || '') === MARK_A
-        /* 2026-10-40：行数也是判据（1 行文本 ⇒ 回读必须 **1 行**；换行有没有成分段靠这个读数）
-         * 且回执里必须能看见"真的逐行 insertText 了"（`steps` 是调用序列） */
-        && A.lines === 1 && A.wantLines === 1
-        && String(A.steps || '').indexOf('insertText:true') >= 0);
+        /* 2026-10-40：行数也是判据（1 行文本 ⇒ 回读必须 **1 行**；换行有没有成分段靠这个读数） */
+        && A.lines === 1 && A.wantLines === 1 && writePathOk);
       if (!aOk) ok = false;
       rows.push('A·只有目标（' + mkA.w + '×' + mkA.h + ' 比例=' + mkA.ratio + '，offsetParent=null=' + mkA.offsetParentNull
         + '）⇒ 回执=' + JSON.stringify({ ok: A && A.ok, bucket: A && A.bucket, mode: A && A.mode, tag: A && A.tag, rich: A && A.rich, score: A && A.score })
         + ' · 回读一致=' + (String(A && A.readBack) === MARK_A)
         + ' · 行数=' + (A && A.lines) + '/' + (A && A.wantLines) + '（应 1/1）'
+        + ' · 写入腿=' + writeLeg
         + ' · 调用序列=' + JSON.stringify((A && A.steps) || [])
         + ' · 现场 innerText 一致=' + (String(aState.text) === MARK_A) + (aOk ? ' ✓' : ' ✗'));
       // ── B：目标 + 无关 plain textarea（DOM 里排前面；挑走它就红）

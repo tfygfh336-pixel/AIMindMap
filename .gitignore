@@ -90,3 +90,24 @@ projects/.writers/
 #（全量档一份可达数百 KB），需要一条**可 grep、可单测**的"它确实被忽略"的判据 —— 见
 # `tests/verify-g5-evidence.test.js` 的同名用例（判据不许只写在注释里）
 .review/g5-*.log
+
+# ---------------------------------------------------------------
+# 【20261109】AI 调试过程留下的运行时产物（老板点名要清的那一类）
+#  · `.realframe/`：真帧测试每次都新建一个运行目录（userdata + 截图），跑 N 次就 N 份
+#  · `.mm-runtime/fixture-shot-userdata-*`：观感夹具每次跑完留下的 Chromium 用户目录
+#  · `.mm-runtime/*.log` / `*.bat`：调试日志与我临时写的启动脚本（`*.log` 上面已覆盖）
+#  这些都是**可再生的**，不该进版本库，也不该被当成"工程文件"。
+.realframe/
+.mm-runtime/fixture-shot-userdata-*/
+.mm-runtime/smoke/
+.mm-runtime/ask-tmp/
+.mm-runtime/*.bat
+
+# ---------------------------------------------------------------
+# 【20261109 补】同步/回滚时留下的临时件，和工程内数据目录
+#  · `.appdata/`：`npm run start:personal` 用的**个人数据目录**（会被写满项目与缓存）
+#  · `*.bak-*`：我同步/恢复时逐个文件留的备份（已集中到 _sync-backup-* 目录）
+.appdata/
+*.bak-*
+.git-*.lock
+.mm-runtime/

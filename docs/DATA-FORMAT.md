@@ -94,11 +94,12 @@
 | meta.name | ✓ | 项目显示名（界面/导出用） |
 | meta.author | - | 作者（**保留字段**：契约里有它、当前**没有任何写入入口** —— 四条建项目的路都只写空串；解析方必须容忍空串与缺省两种形状（导出侧等价）。**有值时**导出站点会显示「作者」一段。见 §2.1 的 `background` 行：那是同一档「仅契约、不校验」的字段） |
 | meta.version | - | **写入时的应用版本**，仅供追溯；解析方**不应**据此判断格式（格式看 `formatVersion`） |
-| meta.formatVersion | ✓ | 数据格式版本（当前 **2**） |
+| meta.formatVersion | ✓ | 数据格式版本：**`2` 与 `3` 都合法**（`2` = v2 数据；`3` = 已迁到条目层，见 `docs/ITEM-MODEL.md`；缺省视为合法）。两个值**都必须接受** —— 只认一个就把"迁移回退"的路堵死（回退 = 恢复那份 `formatVersion: 2` 的备份）。v1 从未存在过，**没有** v1 迁移分支；判据在 `src/schema.js` |
 | meta.rootMode | - | `"themes"` 时启用**主题模式**：根节点被当作容器（隐藏其方框与连线），各顶层子节点互相独立。缺省 = 单中心模式 |
 | meta.layout | - | **主题左右分侧**：`{ "left": [主题id], "right": [主题id] }`（`left`/`right` 可各自缺省）。由 CLI `theme-layout <项目> --left a,b --right c,d` 写入，界面保存不丢；id 必须是**顶层主题**的 id。缺省 = 全部按树序排布。校验见 `src/schema.js`（`meta.layout` 必须是对象、两侧必须是数组、元素必须合法 id） |
 | meta.themeOffsets | - | **顶层主题的拖拽偏移**：`{ "<顶层主题id>": { "x": 数, "y": 数 } }`。界面上「框选 → 拖动所选（整棵所属树）」的结果**就存在这里**（此前只活在渲染层，保存即丢 —— 用户报的"移动无法保存"）。坐标为**逻辑画布像素**、**相对该主题的自动布局位置**（不是绝对坐标：增删节点不会让旧偏移失效）。**只写非零项**；缺省 = 全部按自动布局。它只影响**呈现**，不改父子关系、不改分侧（分侧仍看 `meta.layout`）。校验见 `src/schema.js`（必须是对象、键是合法**顶层主题**id、值是 `{x,y}` 有限数字且绝对值 ≤ 20000） |
 | meta.nodeOffsets | - | **节点/子树级的手工位置**：`{ "<子树根id>": { "x": 数, "y": 数 } }`（R2 期 1，2026-10-14 新增）。界面上「右键节点 → 拖动此子树」的结果**存在这里**；语义与 `meta.themeOffsets` **逐条相同**（逻辑画布像素、相对该根的自动布局位置、只写非零项、只影响呈现、不改父子关系），差别**只在键域**：`themeOffsets` 记**顶层主题**（root 的直接子节点），`nodeOffsets` 记**更深的节点 / 子树根**。同一 id 只住在**一个**键里（由渲染层按遍历现树分桶写回，见 `renderer/app-view.js` 的 `collectOffsets`）。**边界（写清免得误用）**：① 渲染时是**累加**的 —— 一个节点的屏幕位置 = 自动布局 + 它到根这条路上所有偏移根的和（深层子树与它所在主题的手工位置互不吞掉）；② **缺省 = 未偏移** ⇒ 老项目**零迁移**、`formatVersion` **不升**、`serializeTree()` 在没拖过时**一个键都不写**（与旧文件逐字节相同）；③ 校验与 `themeOffsets` **共用一处实现与同一张取值表**（`src/schema.js` 的 `validateOffsetMap` / `OFFSET_LIMIT`：对象、键合法 id、值 `{x,y}` 有限数字、绝对值 ≤ 20000） |
+| meta.view | - | **视野（平移 + 缩放）的兜底副本**：`{ "x": 数, "y": 数, "s": 数 }`（卡 `tmw386o43`，2026-11-05 新增）。三种动作 —— 中键平移/滚轮缩放、折叠展开、拖动节点位置 —— 按老板口径**不算编辑**（不弹未保存、不进撤销栈），它们的**界面真源是旁路文件** `projects/<项目>/.view-state.json`（契约与校验在 `src/view-state.js`：`{view, expanded, themeOffsets, nodeOffsets, baseVersion}`，读的时候旁路优先、缺失/坏文件退回本文件）。`meta.view` 只是"换台机器 / 旁路被删"时的兜底，**只在非初始档时写**（`x=0 && y=0 && s=1` ⇒ 不写这个键，缺省档逐字节不变），`s` 的取值区间与渲染层缩放一致（0.15–4）。旁路的 `baseVersion` ≠ 盘上版本 ⇒ 判定"外部改过盘"：展开态与偏移**以本文件为准**重新播种（`expand-depth` / `node-offset` 由 CLI 写在本文件里，必须能生效），只保留 `view` |
 | format | ✓ | 固定 `"node_tree"` |
 | data | ✓ | 根节点（id 固定 `root`） |
 | assoc | - | **关联笔记**（N 元关联实体）集合，与 `data` 平级、**不属于节点树**。缺省 = 该项目没有任何关联（合法）。见 §2.6 |
@@ -141,7 +142,8 @@
 | gap | - | **布局可选字段**（MS2）：`{ node, rank }` 两个数——层内节点间距（0–400，缺省 24）与层间距（0–800，缺省 48）。只影响自动布局（`renderAuto`）的排布，**不影响数据的其它部分**；缺省值写在 `src/diagram/tokens.js`（`NODE_GAP_DEFAULT` / `RANK_GAP_DEFAULT`）。未知子字段判**红** |
 | layers | - | 层带（**背景分区**，画在节点之下）：`id`（唯一）/ `label` / `labelSide`（`left` 竖排 = 缺省，`top` 横排）/ `rect`（`[x,y,w,h]`，宽高 > 0）/ `fill` / `watermark`（`{text, rotate, opacity}`，`opacity` 在 0–1）。层带之间**不许重叠**；水印必须落在**留白区**（与任何节点/容器零相交），放不下就**报错**而不是叠上去 |
 | containers | - | 容器框：`id`（唯一）/ `label` / `rect` / `layout`（**必填**：`stack` 或 `free`）/ `children`（节点 id 数组，非空、不重复）/ `padding` / `gap`。`stack` 的高度**由子项算出**（子项高之和 + padding×2 + gap×(n−1)），`free` 的子项坐标就是声明值、容器高取子项包围盒 + padding |
-| edges | - | 边：`id`（唯一）/ `from` 与 `to`（`{node, port}`，`port` ∈ `n/e/s/w`，可省 = 自动选代价最小的端口）/ `route` / `style`（`solid`/`dashed`/`dotted`）/ `color`（十个语义类 token 之一，如 `link`/`security`，或字面色值 `#rrggbb`；**未知语义类 ⇒ 报错**，不静默退化成默认色）/ `arrow`（`{start, end}` **两端独立布尔**）/ `label`。**`route` 的取值**：`straight` / `orthogonal` / `curve` 三档**都合法且都已实现**（`straight` = 缺省；`curve` 的控制点由两端端口法向导出，可从产物的 `data-c1`/`data-c2` 复算）。三档之外的取值是**数据非法**（`E_GRAPH`，报错文案列出这三个）；"规范里有、这批没实现"那一档由渲染层守门（`E_ROUTE_UNSUPPORTED`）—— **任何情况下都不会被静默画成直线** |
+| edges | - | 边：`id`（唯一）/ `from` 与 `to`（`{node, port}`，`port` ∈ `n/e/s/w`，可省 = 自动选代价最小的端口）/ `route` / `style`（`solid`/`dashed`/`dotted`）/ `color`（十个语义类 token 之一，如 `link`/`security`，或字面色值 `#rrggbb`；**未知语义类 ⇒ 报错**，不静默退化成默认色）/ `arrow`（`{start, end}` **两端独立布尔**）/ `label` / `kind`（**边的语义类型**，见下一行）。**`route` 的取值**：`straight` / `orthogonal` / `curve` 三档**都合法且都已实现**（`straight` = 缺省；`curve` 的控制点由两端端口法向导出，可从产物的 `data-c1`/`data-c2` 复算）。三档之外的取值是**数据非法**（`E_GRAPH`，报错文案列出这三个）；"规范里有、这批没实现"那一档由渲染层守门（`E_ROUTE_UNSUPPORTED`）—— **任何情况下都不会被静默画成直线** |
+| edges[].kind | - | **边的语义类型**（2026-11-06，卡 `tmw4f0pv6`）：`support` 支持 / `refute` 反驳 / `relate` 关联 / `custom` 自定义说明。**缺省不写这个键** ⇒ 老数据逐字节不变、`formatVersion` 不升。`custom` 的说明文字放**同一个边的 `label`** 上（不新开第二个文本字段）；界面把类型画在线段中点（`custom` 显示「自定义说明：<label>」）。闭集：四档之外的取值 `validate` **判红并列出合法值**（`src/diagram/schema.js` 的 `EDGE_KINDS`；取值与中文名的唯一源是 `src/edges.js` 的 `KINDS`/`KIND_LABELS`，界面侧同一份由 `renderer/edge-store.js` 导出）。⚠️ 与「学习路径」的 `kind` **同名但作用域不交**：那是 `src/learn-path.js` 的**分析产物**字段（`spine`/`explicit`…），从不落进 `graph.edges` |
 | annotations | - | 文字注释（画在**最上层**）：`text` / `at`（`[x,y]`）/ `style`（样式 token）/ `id`（可选） |
 | pinned | - | 重排时**不许覆盖其偏移**的节点 id（偏移本身仍在 `meta.nodeOffsets`；设计 §6.3） |
 
@@ -150,7 +152,8 @@
 1. **引用只按 id**：`containers[].children[]` / `edges[].from.node` / `edges[].to.node` / `pinned[]` 指向不存在的节点 ⇒ `validate` **判红并点名**（与 `links[]` 的悬挂检测同型）。
 2. **未知键分两档**：`graph` **内部**的未知字段 ⇒ **错误**（它是新造的一层、盘上零存量，判红零成本；坏形态正是"写了个没人渲染的键"）；**顶层**与**节点上的**未知键 ⇒ **警告**（`validate --json` 的 `warnings[]` 里看得见，`ok` 不变 —— 老数据里可能有别人的历史键，判红会让昨天合法的项目今天不可写）。
 3. **窄模式保存不许抹掉整张图**：GUI 保存（`project:save`）在载荷**没带** `graph` 键时会**从磁盘取回**（唯一实现 = `src/data-store.js` 的 `prepareSavePayload`；据此实现的是 `main.js` 的 `project:save`）。载荷**带了** `graph`（全模式）就以载荷为准。
-4. **z-order 固定**（渲染内核逐字实现）：`layers` → `containers` → `nodes` → `edges` → `edgeLabels` → `annotations`。
+4. **z-order 固定**（渲染内核逐字实现）：`layers` → `containers` → `nodes` → `edges` → `edgeLabels` → `annotations`（逐字清单的唯一实现是 `src/diagram/render-svg.js` 的 `Z_ORDER`，别在别处再写一份）。
+5. **数值上限只挡"明显异常数据"**：`rect` 分量绝对值、宽高、`grid`、`container.padding` / `container.gap`、`gap.node` / `gap.rank`，以及**逐类条数**（`layers` / `containers` / `edges` / `annotations` / `pinned`）都有上界，**超限判红而不是截断**（静默截断 = 内容悄悄少了）。取值不写在这里（F2：易腐数字不抄第二份）—— 真值是 `src/diagram/schema.js` 导出的 `LIMITS`，`node -e "console.log(require('./src/diagram/schema.js').LIMITS)"` 现场取。
 
 > **MS1 没做的 / MS2 与后续批次补上的**，写在这里免得被读成"已支持"：MS1 只做手写坐标（节点带 `rect`）→ SVG；
 > **MS2 补上**自动布局（`C-F4-01`…`04`：去环 / 分层 / 层内排序 / 坐标）与正交布线（`C-F3-06`、
@@ -213,6 +216,15 @@
 | localPath | - | string | **本机绝对路径 —— 文件或目录**（目录 `E:\markdown\M1`；文件 `E:\markdown\M1\index.m3u8`）。**同一字段两种形态都合法**，是文件还是目录**不写进数据**：打开的那一刻用 `statSync` 现判（见下方说明） |
 | qa | - | array | 「AI 问答记录」；**每项 `a`/`at` 必填**（`q` 可为空串、`model` 可选）。见 §2.7 |
 | origin | - | object | 「来源指纹」：这棵树/这棵子树是从哪一份文档、哪一次导入来的（`kind`/`src`/`sha256`/`at` 必填、`tool` 可选）。见 §2.8 |
+| shape | - | string | 节点**形状**，取值 `rect` / `diamond` / `round`。**缺省 `rect`，且缺省不写键** —— 界面整树保存只在非 `rect` 时写它（`renderer/app-core.js` 的 `serializeTree`），故"保存一次就多出 `shape:"rect"`"不会发生；写 `rect` 与不写**语义完全相同**（= 没设过形状）。取值表与几何口径见 `renderer/render-receipt.js`（`SHAPES`），契约侧校验见 `src/schema.js`（`SHAPE_VALUES`）。**未知取值判红**（界面会把不认识的形状静默归成 `rect` ⇒ 不判红就没人知道它没生效） |
+| embed | - | object | 节点**内嵌块**：`{kind, src?, w, h, layers?, chart?, data?}`。`kind` 必填，**本版支持 `'svg'` / `'mermaid'` / `'layered'` / `'chart'` / `'ui'` / `'sandbox'`**（`html` 写进来即非法：这一版画不了）。`w`/`h` 必填且**必须是正数**（块的显示尺寸，逻辑画布像素，跟节点同一坐标系）。**无 `embed` 时不写这个键**（缺省档逐字节不变）；块**不新开** `blocks[]` 之类顶层结构 —— 它是这个节点的视觉替身 | 界面侧：`w`/`h` 也可能由**块右下角把手**在松手时经唯一写入口写入（最小 120×80）；块的**位置偏移不属于 `embed`**，它记在 `meta.nodeOffsets` / `meta.themeOffsets`（既有树偏移表，同一格只写一处）。
+| ↳ `kind:'svg'` | - | - | `src` 是 SVG 片段（渲染前按白名单消毒、不执行 JS，见 `renderer/embed-block.js` 头注释）；**不需要** `layers` |
+| ↳ `kind:'mermaid'` | - | - | `src` 是 **Mermaid 图源文本**（如 `flowchart LR\nA-->B`），必填且非空；渲染器复用正文那套懒加载（`MM.mdLoadMermaid` → 内置 `mermaid@12.2.0`，`securityLevel:'strict'`）。**块内渲染是异步的**：先显「渲染中…」占位、完成后**按实际 SVG 尺寸改块的画布尺寸，只改一次**；失败 ⇒ 块里写「渲染失败：原因」（不静默）。盘上的 `w`/`h` 仍是**契约尺寸**（渲染层无写盘权）⇒ 打开项目时块可能跳一次尺寸；收纳态**不渲染**（不触发那个图源库的加载）。**不需要** `layers` |
+| ↳ `kind:'layered'` | - | - | `layers` 必填、非空数组，**每项** `{id?, title, items:[{label, slots?, kind?}]}`：`title` 必填（层名，写进块里的横条）；**`id` 可选 = 层别名**（小写字母/数字/连字符；给这一层一个**稳定名字**，改 `title` 不换身份 —— 2026-11-06 卡 `tmw4la6jz`；缺省不写键 ⇒ 老数据逐字节不变）；`items[].label` 必填（条目文字，过长按估算宽度截断、全文进 `<title>`）；**`items[].slots` 可选 = 多文字槽**（1–3 行非空字符串，格子里主标签下面的几行小字 —— "设备框"里 型号/端口 那种；条目盒高随行数长；超限 ⇒ 渲染失败 + 原因）；`items[].kind` 可选 ∈ `{box(缺省), pill, diamond}`，**只改画法、不改块包围盒**（菱形内切在条目盒里）。上限 **12 层 / 每层 40 条 / 每格 3 行小字**，超限 ⇒ **渲染失败并写明原因**（不截断、不画半成品）；**不需要** `src`。块的四锚点 `n/e/s/w` 落在块的边上，可被连线连到、参与收据判定。**块参与布局**：块的渲染尺寸会写成宿主节点的足迹（`min-width/min-height`）并触发一次重排 ⇒ 邻居为块让位（2026-11-06） |
+| ↳ `kind:'ui'` | - | - | **交互组件块**（2026-11-06）：`ui` 必填 ∈ `{buttons, checkbox, radio, slider, tabs}`；`buttons/checkbox/radio/tabs` 要 `items:[{id,label,body?,checked?}]`（≤12 项、id 唯一、label ≤24 字），`tabs` 的 `body` 是该页正文、`radio/tabs` 用 `value:<某项 id>` 声明初值；`slider` 要 `min`/`max`（`max>min`）+ 可选 `value/step/label`，不吃 `items`。**安全面是硬约束**：交互由声明 + 原生 DOM 事件实现，**从不 innerHTML / eval / 执行脚本**（标签一律 `textContent`）；**禁网**（零外部资源）；**交互状态只在内存**（勾选/切页/拖滑块**不写盘**，刷新回声明初值）；块外框恒为 `w×h`，内容超出在**块内滚动**（不撑破画布）；坏声明 ⇒「渲染失败：原因」，不白屏。渲染与状态机的唯一实现在 `renderer/embed-ui.js` |
+| ↳ `kind:'sandbox'` | - | - | **沙箱 HTML 块**（2026-11-06，口径＝安全评审 TM-4TXV3E 的 A 方案）：`html` 必填（自包含 HTML 字符串），渲染进 `<iframe sandbox="allow-scripts">`（**opaque origin**：拿不到 `window.desktop` / Node / `file://`）。帧级 CSP：`default-src none` + `connect-src none`（**禁网**）+ `script-src/style-src unsafe-inline`（控件要能跑，但**无 unsafe-eval**；脚本在 opaque origin 里跑，不触宿主 IPC）；**页面级 CSP 不动**。写盘前闸门判：非空、**体积 ≤ 65536 字节**（UTF-8 按字节，超了不写不截断）、禁外部与本地引用（`<script src=`、`<iframe`、`<object>/<embed>`、`javascript:`、`file://`、`http(s)://`）—— 命中即拒并给原因。外框恒为 `w×h`，内容超出**在帧内滚**；渲染失败 ⇒ 块里写「渲染失败：原因」。唯一实现在 `renderer/embed-sandbox.js`。⚠️ **写入口还没有**：`embed-set --kind` 只收 `svg\|mermaid\|layered\|chart\|ui` 五档 ⇒ 今天只能手写 JSON 过写盘闸门；判据 = `npx vitest run tests/embed-sandbox.test.js`（13 passed，钉住四条边界） |
+| ↳ `kind:'chart'` | - | - | 数据图表：`chart` 必填 ∈ `{bar, line, area, pie, scatter, radar, gauge, sankey}`；点图（前五种）`data` 必填且非空数组 —— `bar/line/area/pie` 每项 `{label?（≤24 字，超了截断）, value（有限数，饼图不许为负）}`，`scatter` 每项 `{x, y（都是有限数）, label?}`；`title` 可选（≤60 字）。**上限 40 个数据点**，超限或坏数据 ⇒ **渲染失败并写明原因**（不截断、不画成空图）；**不需要** `src`/`layers`。**2026-11-06 新增三种（原生 SVG 自绘，不引 ECharts、不执行脚本）**：`radar` 要 `axes:[轴名…]`（2–12 条）+ `series:[{name?, values:[数…]}]`（每组 `values` 与轴**等长**，≤4 组）；`gauge` 要 `min`/`max`（`max>min`）+ `value`（超出量程**夹住画并明说超出**）+ 可选 `label`；`sankey` 要 `nodes:[{id,label?}]`（≤20，id 唯一）+ `links:[{source,target,value>0}]`（≤40，端点必须在 nodes 里、禁自环；**有环由渲染层拒绝**并写明原因）。几何与 SVG 的唯一实现在 `renderer/chart.js`（纯函数、零第三方引擎、调色板走 token），契约侧只判结构（`src/schema.js`） |
+| ↳ `collapsed` | - | boolean | **可选**，`layered` / `mermaid` / `chart` 用：`true` ⇒ 块只显示一条摘要（分层块为「N 层 · M 条（层名 / 层名）」、Mermaid 为「🔷 Mermaid · N 行（图类型）」、图表为「📊 柱状图 · N 点（标题）」——均 +「展开」），**渲染高 = min(h, 44)**，数据里的 `w`/`h` 不变；点「展开」= **删这个键**（不写 `false`）。**缺省不写键**（未折叠时 `embed` 逐字节等于手写基准）。注意：任何要按块画外框的地方必须用**渲染尺寸**（`MM.embedRenderSizeOf`），不能用 `embed.h` |
 | children | - | array | 子节点（递归同构） |
 
 > **`localPath` 是本格式里唯一的绝对路径**（与 §5「禁止绝对路径」的关系，别混淆）：
@@ -407,7 +419,9 @@ Markdown 语法占比 **0%**。
 |---|---|---|
 | 工程内**相对路径**（如 `assets/x.txt`） | 用系统默认程序打开 | 判据 = `src/path-chain.js` 的 **`kind:'inline'`**（详情渲染批的正文路径档）；出口 = 既有 IPC `app:open-file`（**不新造通道**） |
 | 本机**绝对路径**（如 `E:\x\y.txt`） | 同上 | 同一判据模块的 `kind:'localPath'`（**只校验形状**：它天然在项目外） |
-| **站内链接** `aimm://<项目>/<节点id>[#<条目id>]` | 同项目 ⇒ 选中 + 展开祖先链 + **把目标带进视野**（不切项目）；跨项目 ⇒ 切项目；带 `#条目` ⇒ 额外高亮那一条 | 唯一实现 `MM.followNodeRef`（`renderer/app-actions.js`）+ `MM.fdSelectItem` |
+| **站内链接** `aimm://<项目>/<节点id>[#<条目id>]` | 同项目 ⇒ 选中 + 展开祖先链 + **把目标带进视野**（不切项目）；跨项目 ⇒ 切项目；带 `#条目` ⇒ 额外高亮那一条；**并且同一下点击再开一次节点浮层**（B+C 步3：浮层收到的就是这次点击的目标；浮层只开容器/遮罩/焦点，**内容归步2 的沙箱块**） | 唯一实现 `MM.followNodeRef`（`renderer/app-actions.js`）+ `MM.fdSelectItem`；浮层 `MM.overlayView.open({nodeId,kind:'ref'})`（`renderer/overlay-view.js`，**一个应用只一个根**：连开是换内容不是叠层）；接线判据 `tests/aimm-overlay.test.js` + 真帧 `scripts/smoke/52-详情渲染.js` |
+| **站内链接失效**（目标节点/项目读不到） | 链接**点击前就**带 `.is-dangling`（灰）+ `title` 给原因（"目标节点不在当前树里 / 目标项目读不到 / 节点不存在"）；点它 ⇒ 状态栏点名该原因，**不开浮层**（不拿空框假装打开） | 坏引用态 `renderer/app-md.js#markRefStates`；点击分支同一处 `MM.mdFollowAim`（判据 `tests/aimm-overlay.test.js` 的"失效目标"两条） |
+| **站内链接（笔记形态）** `aimm://note/<assocId>` | 打开那篇**关联笔记**（与正文里 `assoc.anchors[]` 命中走同一个浮窗，不新开窗口） | 解析与白名单同 `src/html-whitelist.js`（`aimm://` 的**唯一**解析处）；渲染层入口 `renderer/app-md.js` 的 `aimm://note/` 分支 |
 | **笔记锚点**（`assoc.anchors[]` 声明的关键词） | 用**同一个浮窗**打开那篇笔记（`createFdBox()`，不是新窗口） | 锚点声明在**笔记侧**；正文 `detail` **逐字节不动**（匹配的是渲染后的 DOM 文本节点，跳过 `code`/`pre`/`a` 与属性值） |
 | `http(s)` 链接 | **交系统默认浏览器打开**（`shell.openExternal`；主窗口 URL 不变，应用不会变成浏览器） | 判据 = `src/path-chain.js` 的 **`kind:'externalUrl'`**（`new URL()` 解析 → 协议白名单只放 `http:`/`https:` → 拒带凭据；其余 scheme 与畸形串 reject）；出口 = **同一条** IPC `app:open-file`（`opts.kind` 分流，**不新造通道**） |
 | 其他 scheme（`mailto:` 等） | **不导航**：同一判据判成 reject ⇒ 拦下并在状态栏点名 URL 与该档的 `reason` | 绝不静默跳走（也绝不把渲染进程导航成浏览器）；`reason` 文案单源 = `src/path-chain.js` 的 `REASONS` |
@@ -793,7 +807,7 @@ Markdown 语法占比 **0%**。
 9. `assoc`（缺省合法）必须是数组；每项 id 规范且集合内唯一、members 是数组且 ≥2 个不重复成员、
    成员每项 project + id 非空；每个成员指向的节点存在（**悬挂关联成员检测**，与悬挂链接同处逻辑；
    修好悬挂成员用 `assoc-prune`）。见 §2.6。
-10. meta.formatVersion 为 2（缺省视为合法；**无 v1 迁移分支**）。
+10. meta.formatVersion 为 `2` **或** `3`（缺省视为合法；**无 v1 迁移分支**）。见 §4。
 11. 整树无环（**迭代式检测**，不用递归，避免深树爆栈）。
 12. **detail 内容不做 HTML/Markdown 校验**：任何字符串都合法（含义见 §2.5）。
 13. `qa`（缺省合法）必须是数组；每项 `a` 为非空字符串、`at` 为非空字符串（ISO 时间），
@@ -801,17 +815,37 @@ Markdown 语法占比 **0%**。
 14. `origin`（缺省合法）必须是对象；`kind` 必须为 `"import"`、`src` 为非空字符串、
     `sha256` 为 64 位小写十六进制、`at` 为非空字符串，`tool` 若存在必须是字符串。
     **不校验 src 指向的文件是否存在**（同 §2.1 的 localPath：那是环境问题）。见 §2.8。
+15. **条目层三档**（`items` / `detailMode` / `detail`，缺省合法）：判定表与每条报错文案的唯一权威是
+    `docs/ITEM-MODEL.md` §2，实现是 `src/schema.js` 的 `validateNode`（条目化节点那一段）。三条要能背下来：
+    ① 有 `items`（**含空数组**）⇒ 它是真源，`detail` 必须**逐字节**等于 `renderDetail(items)`，且**禁止**同时出现
+    `detailMode` 或 `qa[]`（两处表达必漂移）；② 无 `items` 且有 `detailMode:'rich'` ⇒ 整节点是富文本，不得出现 `items`；
+    ③ 两者都没有 ⇒ v2 节点，语义与从前完全一致。**这是本契约里唯一"派生值也必须一致"的字段对**。
+16. `graph`（缺省合法）：**形状**按 §1.6 逐字段判（唯一实现 = `src/diagram/schema.js` 的 `validateGraph`），
+    **引用存在性**单独判（`validateGraphRefs`：`containers[].children[]` / `edges[].from/to.node` / `pinned[]`
+    指向不存在的节点 ⇒ 判红并点名）。两者都由 `src/schema.js` 在整树 id 集合算好之后调用 ——
+    **渲染内核与校验闸门用的是同一个函数**，所以"渲染能画、校验说非法"这种分叉不可能出现。
+17. **未知键分两档**（这条决定"能不能拿 `validate` 当字段被支持的证明"）：
+    · **顶层 / 节点上的未知键 ⇒ 警告**（`warnings[]`，`ok` 不变）。它们**不会**被判红（老数据里可能有别人的历史键，
+      判红会让昨天合法的项目今天不可写），但**没有任何写盘路径会保留它们**。
+    · **`graph` 内部的未知键 ⇒ 错误**（新造的一层、盘上零存量，判红零成本；坏形态正是"写了个没人渲染的键"）。
+    · 判据怎么读：`validate --json` 的输出是 `{ok, errors, warnings}`，**`ok:true` 不等于"字段被支持"** ——
+      必须同时看 `warnings[]` 是否为空。
+18. **有一档"契约里有、形状不校验"要如实知道**：`expanded` 与 `background` 都在字段表里，但 `validateNode`
+    不校验它们的类型（`"expanded": "yes"` 能过闸门）。别把 `validate` 当成这两者的防线 —— 它们是"能容忍"
+    的字段，不是"被守护"的字段。谁真的需要形状判据，先按 §7 走一次契约变更。
 
 ## 4. 版本演进
 
 | 版本 | 说明 | 兼容性 |
 |------|------|--------|
-| 2（当前） | 现行格式 | — |
+| 2 | v2 格式（本文件全部内容；`assoc` / `bindings` / `graph` 都是它的**可选**扩展，任一缺省都合法） | 现行；`validate` 接受 |
+| 3 | **v3 = 条目层**：节点可带 `items`（真源）+ 派生缓存 `detail`，`qa[]` 在条目化节点上退役 | 现行；`validate` **同时接受 2 与 3** —— 否则迁移回退（恢复那份 `formatVersion: 2` 的备份）走不通。契约全文见 `docs/ITEM-MODEL.md` |
 
-> **纠正**：旧版本文档称"v1→v2 时 detail 由 HTML 改为 Markdown 语义、旧数据读取时懒转换"。
-> **代码中不存在该迁移**：`src/schema.js` 只校验 `formatVersion === 2`（缺省视为合法），
-> 没有任何 v1 分支或 `htmlToMarkdown` 懒转换；且 detail 至今仍是 HTML（见 §2.5）。
-> `convert.js` 的 HTML⇄Markdown 只服务于 `import-md`/`export-md` 与附件预览。
+> **纠正（保留，因为它防的是同一类误读）**：旧版本文档称"v1→v2 时 detail 由 HTML 改为 Markdown 语义、
+> 旧数据读取时懒转换"。**代码里从来没有这段迁移**：没有 v1 分支、没有 `htmlToMarkdown` 懒转换，
+> 且 detail 至今仍是 HTML（见 §2.5）。`convert.js` 的 HTML⇄Markdown 只服务于 `import-md`/`export-md`
+> 与附件预览。⚠️ 这段文字原先写的是"`src/schema.js` 只校验 `formatVersion === 2`"—— 那句**已过期**
+> （v3 落地后它同时接受 2 与 3）；留着旧说法会让下一个人以为"3 是不合法的"。
 
 **兼容承诺**：
 - **只增不改**。新增可选字段不递增 `formatVersion`——旧解析器忽略未知字段即可正常工作。
@@ -866,3 +900,32 @@ projects/
 
 > **不含 `assoc`**：`export-md` 导出的是**节点树**，`assoc` 是项目级集合、不在树里，故不进入
 > Markdown 导出。需要连关联笔记一起迁移/备份请用 **`export-json`**（aimap v1，见 §2.6）。
+
+## 7. 契约字段覆盖怎么自查（"这张表会不会漏"的判据）
+
+> 这一节回答**④ 我怎么判断契约还全**。加字段的**动作步骤**在 `docs/EXTENSIONS.md` §4；这里只说判据与已登记缺口。
+
+**判据只有一条命令**：`node scripts/docs-registry-check.js`（G8 的第 ⑪ 条）。它按两级判：
+
+1. **清单 → 代码**：`scripts/docs-registry-check.js` 的 `SCHEMA_FIELDS` 是"哪些字段必须被契约覆盖"的**人工清单**
+   （第二列 = `src/schema.js` 是否真的校验它；第三列 = 它该在哪份文档的**表行**里）。清单里标了"校验"却在
+   `src/schema.js` 找不到 ⇒ 红（清单过期）。
+2. **代码 → 清单**：`src/schema.js` 里出现的每一个 `node.<标识符>` 都必须在清单里，否则红 ——
+   没有这条反向判据，"新字段只要不写进清单就完全不被检查"。
+3. **契约位置**：只在**表行第一列**里找（`docs/DATA-FORMAT.md` 的项目级表 / §2.1 字段表 /
+   `docs/ITEM-MODEL.md` §7 的冻结表），**散文里提到不算**（否则删掉表行仍然绿）。
+
+**已登记的三处未覆盖**（同型缺口，闭合要动 `scripts/**`，本批只登记）：
+
+> ⚠️ 下表第一列**故意不写成裸字段名**（`expanded` 写作 `expanded`（节点级）这种形态）：契约覆盖判据是
+> "表格第一列逐字等于字段名"，而这张表是**缺口登记**、不是契约行 —— 写成裸名会让"补进清单后它自己满足自己"
+> 变成一个假绿通道。
+
+| 字段 | 现状 | 缺什么 |
+|---|---|---|
+| `expanded`（节点级必填档） | 在 `src/schema.js` 的 `NODE_FIELD_NAMES` 里（且是"每个节点都该有"那一档）、§2.1 有表行；但**不在** `SCHEMA_FIELDS`，源码里也从不出现 `node.expanded` | 反向判据扫不到它，且 `validateNode` **根本不校验它** ⇒ 删掉 §2.1 那一行不会红。闭合 = 清单补一条（要不要顺带加形状校验是**契约变更**，先查盘上有没有 `expanded` 非布尔的存量数据） |
+| 顶层主题偏移（`meta.themeOffsets`） | 被 `src/schema.js` 的 `validateOffsetMap` 校验、§1 有表行 | 不在 `SCHEMA_FIELDS`（清单的 `meta.*` 只列了 name/author/version/formatVersion/rootMode/layout），而反向判据只扫 `node.<标识符>` ⇒ 删表行不会红 |
+| 子树偏移（`meta.nodeOffsets`） | 同上（与 `themeOffsets` 共用同一个校验实现与同一张取值表） | 同上 |
+
+⇒ 在清单补齐之前，**这三行的存在只靠人守**，不靠门禁。这是本契约当前**已知的**判别力缺口，
+不是"应该已经覆盖"（口径：采不到真值/判不到就要说出来，不许假装判过）。

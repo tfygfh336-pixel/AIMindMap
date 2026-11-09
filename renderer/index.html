@@ -10,6 +10,18 @@
 <title>AI MindMap — 智能笔记工具</title>
 <link rel="stylesheet" href="vendor/jsmind.css">
 <link rel="stylesheet" href="style.css">
+<!-- 节点的「形状」画法：**与草稿图窗共用这一份**（`renderer/node-visual.css`）。
+     为什么排在 `style.css` 之后：抽出去之前这些规则就在 `style.css` 中段，排到它后面只会更"晚"
+     —— 而 `style.css` 里排在它们之后**没有任何 `jmnode` 规则**（抽取时逐行核过）。
+     为什么不直接留在 `style.css`：草稿页**不引用** `style.css`（那张表全是主图的布局前提），
+     但它要画同一套形状 ⇒ 留在这里就只能抄第二份（`tests/node-visual-css.test.js` 钉着）。 -->
+<link rel="stylesheet" href="node-visual.css">
+<!-- 内嵌块（`node.data.embed`）的画法：**与草稿窗共用同一份**（`renderer/embed-block.css`）。
+     为什么从 `node-visual.css` 再单独拆出来：块与形状**变化的原因不同** —— 形状是"节点盒子长什么样"，
+     块是"节点里挂了一个带尺寸的替身"（定位 / 收纳态 / 展开按钮 / 选中描边）；分开之后各改各的表。
+     顺序：排在 `node-visual.css` 之后（`node-visual.css` 里那行 `@import` 是给"本步不动草稿页"用的，
+     主窗这里显式引一次，两边拿到的是同一份文件 —— 判据见 `tests/node-visual-css.test.js`）。 -->
+<link rel="stylesheet" href="embed-block.css">
 </head>
 <body>
   <!-- 顶部工具栏（flex-wrap：拖宽侧栏压缩空间时按钮自动换行，不被遮挡） -->
@@ -26,8 +38,6 @@
     <span class="spacer"></span>
     <button id="btn-undo" title="撤销（Ctrl+Z）">↶</button>
     <button id="btn-redo" title="重做（Ctrl+Y）">↷</button>
-    <button id="btn-expand" title="展开全部">展开</button>
-    <button id="btn-collapse" title="收起全部">收起</button>
     <button id="btn-reset-view" title="还原视图：把导图移回初始位置（根节点居中），防止把画布挪丢后找不到">还原视图</button>
     <button id="btn-palette" title="命令面板（Ctrl+P）：一个框里搜节点与命令">⌘ 命令</button>
     <!-- 【R4】绑定工作区文件夹的**入口不在这里**（不在工具栏）：这一段工具栏在"侧栏开着"时可用宽度
@@ -199,6 +209,17 @@
   <div id="main">
     <div id="mindmap-container">
       <div id="jsmind_container"></div>
+      <!-- 自由画布·**边层**（`#mm-edge-layer`）：**声明在这里，活在那层带 translate+scale 的节点层里**。
+           画布的平移缩放只有一次变换（`app-view.js` 的 `fdApplyView`），作用对象由 `fdViewEls()` 定义 ——
+           其中就包含 jsMind 的 `<jmnodes>`。所以边层必须挂进 `jmnodes` 才"跟着平移缩放走"
+           （复用同一次坐标变换，不另算第二套）；`renderer/app-core.js` 的 `edgeDraw` 与
+           `renderer/edge-draw.js` 的 `edgeEnsureLayer()` 会把这个元素**搬**进去，并插成第一个子元素
+           ⇒ DOM 顺序在全部 jmnode 之前（线在节点之下，不靠 z-index 赌）。
+           `pointer-events: none` ⇒ 节点点击 / 拖动 / 右上角把手一个都不挡。
+           ⚠️ 别把它写进 `#jsmind_container`：`renderMind` 每次先 `innerHTML = ''`（app-core.js），会被清掉；
+           也别在这里写坐标 —— 点是 `edge-interact` 现量的（面板内像素），由 `edgeToLogical` 换算成画布逻辑坐标。 -->
+      <svg id="mm-edge-layer" aria-hidden="true" data-role="edge-layer"
+           style="position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:0"></svg>
       <!-- 图渲染层（MS3）：**图形剖面**（把"边端点"那条能力判为支持的那几档）**不用 jsMind** ——
            同一份树数据交给 `src/diagram/` 的 SVG 内核画（层带 / 容器 / 六种形状 / 正交绕线 /
            逐点 overpass）。哪几档算"图形剖面"由 `src/diagram/profiles.js` 的能力矩阵**现算**
@@ -330,17 +351,16 @@
        ⇒ 下拉选项由 `PROFILES` **现生成**，文字就是剖面标识符本身，本文件里不写死任何一个。
        ============================================================ -->
   <div id="profile-bar">
-    <span id="profile-label" title="当前剖面决定界面上出现哪些控件（能力矩阵见 docs/DIAGRAM-MODES.md §3.2）">剖面</span>
-    <!-- 选项由 app.js 从 `MMDiagramProfiles.PROFILES` 现生成（本文件不写剖面名） -->
-    <select id="profile-select" title="选当前剖面：每个剖面开哪些能力由 docs/DIAGRAM-MODES.md §3.2 的矩阵决定；切剖面**不写盘**"></select>
+    <!-- 【2026-11-06 用户决定】"切换剖面（模式）"这个界面已**撤除**：从此只有"一块画布"，
+         不再有"切到另一个模式"这条路。能力矩阵（`src/diagram/profiles.js`）仍在，它决定
+         "某块该开什么能力"，只是**界面上没有切换入口**（内部 API `MM.setCapProfile` 保留，
+         冒烟与测试用它驱动）。本文件里不许再出现下拉/切换按钮。 -->
     <!-- 剖面生成的控件挂载点（`renderer/app-core.js` 的 applyCapSurface 往这里 append/remove） -->
     <span id="cap-bar"></span>
     <!-- 图附加层提示（§6.5 判据①：窄剖面打开带 graph 的项目要**看得见**地说清"本剖面不显示"）
          —— 文字由 app-core.js 按盘上数据现算；没有 graph 时这一个元素是空的（零噪声） -->
     <span id="profile-note">
       <span id="profile-note-text"></span>
-      <button id="profile-switch-full" type="button" style="display:none"
-              title="切到全开剖面（零 ✗ 的那个剖面）看它的图附加层">切到全开剖面</button>
     </span>
   </div>
 
@@ -352,7 +372,6 @@
        （旧位置：`#mindmap-container` 的绝对定位子元素 + `z-index:30` ⇒ 永久盖住面板底部 ~60px，
        落在那一带的连线端点用户真的看不见 ✗） -->
   <div id="msg-bar">
-    <div id="msg-hint">或者你可以直接向我描述要导入什么</div>
     <div id="msg-row">
       <input id="msg-input" type="text" autocomplete="off"
              placeholder="描述要导入什么，或问内置 AI 一句…（Enter 发送）">
@@ -476,6 +495,9 @@
   <script src="../src/convert.js"></script>
   <script src="../src/config.js"></script>
   <script src="../src/palette-rank.js"></script>
+  <script src="../src/heat-badge.js"></script>
+  <script src="../src/palette-modes.js"></script>
+  <script src="app-heat-badges.js"></script>
   <!-- 路径判据（⭐「路径 → 打开 / 预览」的**唯一实现**）：`renderer/app-media.js`（附件 / 图片地址 /
        唯一出口）与 `renderer/app-detail-content.js`（localPath / 图片区）都**只调它**，不许再拼一次路径、
        也不许再判一次"能不能开"。UMD 纯函数：零 Electron、零 I/O（**不做存在性探测**）、可 headless 单测。
@@ -488,6 +510,7 @@
        ⚠️ 必须在 app-ask.js 之前加载：那个文件在**加载期**做"模块存在性"守卫（缺了它响亮抛错）。 -->
   <script src="../src/feedback-candidates.js"></script>
   <script src="../src/related-model.js"></script>
+  <script src="../src/highlight-model.js"></script>
   <script src="../src/sidebar-context.js"></script>
   <!-- 并发核心（v0.20）：差异指纹 / 对象名 / 差异行只有**这一份实现** —— 渲染层的
        「外部改动预览」与「冲突面板」都从这里取内容，界面里**不许**另写一套"哪里不一样"的判定
@@ -525,13 +548,56 @@
   <script src="../src/diagram/index.js"></script>
   <!-- 适配层：对渲染库（jsMind）**公共 API** 的调用全走这里 —— 换库只改这一个文件 -->
   <script src="mindmap-adapter.js"></script>
-  <script src="app-core.js"></script>
+  <!-- 径向/向日葵纯函数（C-F4-09）：零 DOM、零 I/O，只被 app-core.js 的 `radial-sunflower` 控件调用 -->
+  <script src="radial-layout.js"></script>
+  <!-- 自由画布·拖拽连线四件套（顺序有依赖：落盘 → 路由 → 交互 → 画，顺序反了 MM.addEdge / MM.routeEdges / MM.edgeDrawInto 就取不到）。
+       必须在 app-core.js **之前**：app-core 的 renderMind() 末尾直接调 installEdgeLayer()（用 MM.installEdgeInteract）
+       与 edgeSyncLayer()（用 MM.edgeEnsureLayer / MM.edgeDrawInto / MM.edgeClearInto）。 -->
+  <script src="edge-store.js"></script>
+  <script src="edge-router.js"></script>
+  <script src="edge-interact.js"></script>
+  <script src="edge-draw.js"></script>
+  <!-- 内嵌块（`node.data.embed` → 画布上一个可被连线连起来的块）：只管画与消毒，不写盘。
+       必须在 app-core 之前（app-core 的 renderMind / setNodeEmbed 会调 MM.embedSyncBlocks），
+       也必须在 ../src/html-whitelist.js 之后（消毒判据借它的表，不抄第二份）。 -->
+  <!-- 图表块（`embed.kind='chart'`）的几何与 SVG：**必须在 embed-block.js 之前**
+       （embed-block 画块时同步取 `MMChart`；它不做异步加载）。纯函数、无第三方引擎。 -->
+  <script src="chart.js"></script>
+  <!-- 交互组件块（`embed.kind='ui'`）：声明式渲染，零脚本执行 / 零网络 / 零落盘；
+       **必须先于 embed-block.js**（画块时同步取 `MMEmbedUI`，不做异步加载）。 -->
+  <!-- 沙箱 HTML 块（embed.kind=sandbox）：iframe sandbox + 帧级 CSP；必须先于 embed-block.js -->
+  <script src="embed-sandbox.js"></script>
+  <script src="embed-ui.js"></script>
+  <script src="embed-block.js"></script>
+  <!-- 节点形状「贴到 DOM」（类 + `data-mm-shape`）：**主窗与草稿窗共用的一份**，所以独立成文件
+       （草稿页 draft-map.html 按设计不加载 app-core.js，却也贴形状）。
+       必须在 app-core.js **之前**：app-core 加载时要向它注册一次缺省实例
+       （`MM.nodeShape.setDefaultMind(() => state.jm)`），否则 `MM.applyNodeShapes()` 不带参数
+       （app-view.js 每次布局之后就是这么调）会拿不到当前导图。
+       形状清单/类名的单源仍是 `render-receipt.js`（本文件不拼类名字符串）。 -->
+  <!-- 【2026-11-05 修既有缺陷】形状功能一直点了没反应：`node-shape.js` 里读的 `MM.shapeOf` / `MM.NODE_SHAPES`
+       只由本文件提供，而**此前没有任何页面加载它** ⇒ 一律按 rect 处理、类名与 data-mm-shape 一个都不写，还不报错。
+       必须在 node-shape.js **之前**加载。 -->
+  <script src="render-receipt.js"></script>
+  <script src="node-shape.js"></script>
+  <script src="app-menubar.js"></script>
+<script src="app-core.js"></script>
+  <script src="view-bounds.js"></script>
+  <script src="wheel-routing.js"></script>
   <script src="app-view.js"></script>
+  <!-- 【F-032】视口裁剪（大图只挂看得见的部分）：必须在 app-view.js **之后**（要用它的
+       MM.getPanState / MM.treeOffsetOf / MM.applyTreeOffsetTo / MM.cullBorderRect 的消费方），
+       且必须在 app-core.js 之后（renderMind 末尾会调 MM.cullInstall）。
+       它**不改布局、不改数据**：只决定"这个 jmnode 挂不挂在 jmnodes 里"。 -->
+  <script src="viewport-cull.js"></script>
   <script src="app-detail.js"></script>
   <script src="app-detail-drag.js"></script>
   <!-- 正文消毒（R7）：白名单表在 `../src/html-whitelist.js`，本文件只做"解析成 DOM 再遍历删"。
        正文的**唯一渲染点**仍是 `app-detail-content.js` 的那一行 —— 消毒是它的前置步骤，不是第二个渲染器。 -->
   <script src="sanitize.js"></script>
+  <!-- 节点浮层（B+C 步1）：**只管容器/遮罩/开关/焦点/Z 序**，内容渲染不在它这里（归步2 的沙箱块）。
+       必须在 app-md.js **之前**：正文里 `aimm://` 的点击分支要调 `MM.overlayView.open(...)`。 -->
+  <script src="overlay-view.js"></script>
   <!-- 正文增强（R7）：mermaid 懒加载 + 三类链接的点击分支 + 笔记锚点（关键词链接）。
        ⚠️ 必须在 app-detail-content.js 之前加载（那里在渲染时调 `MM.Sanitize` / `MM.mdEnhance`）。 -->
   <script src="app-md.js"></script>
@@ -545,13 +611,18 @@
   <script src="app-audit.js"></script>
   <script src="app-palette.js"></script>
   <script src="app-assoc.js"></script>
+  <script src="highlight.js"></script>
   <script src="app-related.js"></script>
 <script src="app-tag-view.js"></script>
   <script src="app-heat-bars.js"></script>
   <script src="app-ask.js"></script>
   <script src="app-import.js"></script>
+  <!-- 主题系统（三档切换 + 本机偏好；块跟随走 tokens.css 的 [data-theme=dark]） -->
+  <script src="theme.js"></script>
+  <script src="minimap.js"></script>
   <script src="app.js"></script>
+  <script src="paste-fold.js"></script>
+  <script src="embed-menu.js"></script>
   <script src="editor.js"></script>
-  <script src="contextmenu.js"></script>
-</body>
+  <script src="contextmenu.js"></script></body>
 </html>

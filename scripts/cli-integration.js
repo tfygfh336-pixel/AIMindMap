@@ -27,6 +27,7 @@
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const SG = require('./sync-guard.js');
 const path = require('path');
 const os = require('os');
 
@@ -343,6 +344,24 @@ function run(args) {
   return { code: r.code, out };
 }
 const ok = (text) => !/^error:/.test(text.trim());
+
+/* ask 的"思考强度"两条断言要读 `--dump-config` 的输出，而它内部会起 **vendor 那个 node 子进程**。
+ * 实测（2026-11-02）：受限沙箱下那个子进程**只能写工作区内**（写 `%APPDATA%` 报 EPERM ⇒ 拿不到
+ * 配置 ⇒ `effortPatch` 为空 ⇒ 两条断言假红）。更糟的是：不隔离就会**写用户真实数据目录**。
+ * ⇒ 只在跑这两条时把 `APPDATA` 临时指到**工作区内、仓库外**的目录（仓库内会触发 G8「工作目录无状态」），
+ *    跑完立刻还原并删除；断言本身一个字不改。 */
+const ASK_APPDATA = path.join(path.resolve(__dirname, '..', '..'), '.mm-runtime',
+  path.basename(path.resolve(__dirname, '..')), 'ask-appdata');
+function withAskAppData(fn) {
+  const prev = process.env.APPDATA;
+  try {
+    fs.mkdirSync(path.join(ASK_APPDATA, 'AI MindMap', 'dsh-home'), { recursive: true });
+    process.env.APPDATA = ASK_APPDATA;
+    return fn();
+  } finally {
+    if (prev === undefined) delete process.env.APPDATA; else process.env.APPDATA = prev;
+  }
+}
 
 let passed = 0, failed = 0;
 function check(name, cond, detail) {
@@ -1252,12 +1271,12 @@ check('ask 多节点：其中有不存在的节点 ⇒ 非 0 且点名（不静�
 /* 9.1.2 思考强度（用户反馈③"太慢"）：解释默认 low；显式 --effort 生效；patch 必须**三项写全**
  *（实测教训：patch 是整行替换，只写 reasoningEffort 会把 provider/model 抹掉 ✗）。
  * 这一段**全离线**（--dry-run + dump-config），不烧额度 ✓ */
-const effLo = (() => { try { return JSON.parse(run(['ask', PROJ, 'a', '--kind', 'explain', '--dry-run', '--json']).out); } catch (e) { return null; } })();
+const effLo = (() => { try { return withAskAppData(() => JSON.parse(run(['ask', PROJ, 'a', '--kind', 'explain', '--dry-run', '--json']).out)); } catch (e) { return null; } })();
 check('ask 思考强度：解释**默认 low**（自动提速 ✓），且 patch 里 provider/model/reasoningEffort 三项齐全',
   !!(effLo && effLo.effort === 'low' && /provider:\s*\S/.test(effLo.effortPatch || '')
     && /model:\s*\S/.test(effLo.effortPatch || '') && /reasoningEffort:\s*low/.test(effLo.effortPatch || '')),
   effLo ? ('effort=' + effLo.effort + ' patch=' + String(effLo.effortPatch).split('\n').filter((l) => /provider:|model:|reasoningEffort:/.test(l)).join(' / ')) : '—');
-const effHi = (() => { try { return JSON.parse(run(['ask', PROJ, 'a', '--kind', 'ask', '--question', 'x', '--effort', 'xhigh', '--dry-run', '--json']).out); } catch (e) { return null; } })();
+const effHi = (() => { try { return withAskAppData(() => JSON.parse(run(['ask', PROJ, 'a', '--kind', 'ask', '--question', 'x', '--effort', 'xhigh', '--dry-run', '--json']).out)); } catch (e) { return null; } })();
 check('ask 思考强度：显式 --effort xhigh 生效（对话栏那个下拉发的就是这个 ✓）',
   !!(effHi && effHi.effort === 'xhigh' && /reasoningEffort:\s*xhigh/.test(effHi.effortPatch || '')),
   effHi ? ('effort=' + effHi.effort) : '—');
@@ -1972,8 +1991,12 @@ check('import-project 项目名已存在 ⇒ 非 0 且点名（不许覆盖已�
   try { fs.rmSync(SBJ && SBJ.work ? SBJ.work : SANDBOX, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   try { fs.rmSync(SBJ && SBJ.dir ? SBJ.dir : SANDBOX, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   try { fs.rmSync(SANDBOX, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  // 思考强度那两条断言用的 APPDATA 隔离目录（仓库外、工作区内）：跑完一样不留
+  try { fs.rmSync(ASK_APPDATA, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   check('沙箱收尾：%TEMP% 里的沙箱项目根已删除（不给下次运行留"这份导过了"的假红）',
     !fs.existsSync(SANDBOX), SANDBOX);
+  check('沙箱收尾：思考强度的 APPDATA 隔离目录也删掉（不碰用户真实数据目录）',
+    !fs.existsSync(ASK_APPDATA), ASK_APPDATA);
 }
 
 // 10. add-file 附件 → export-md 文件夹导出（md + 附件复制 + 相对链接）
@@ -5259,8 +5282,11 @@ K8B = 'it-k8-dst-' + Date.now().toString(36);   // 同上
    *  **反向**断言第一次跑就点到它，而同一天 `W18` 量出"CLI 有而 MCP 无"是 25 条真缺口 ⇒ 补工具而不是加进缺口册。
    *  【2026-10-26 `20261048`】53 → **54**：`video_summary`（`video-summary` 的只读透传）——
    *  同一批给 registry 加了 1 条命令，而缺口册 `MCP_GAP_DEBT` 只减不增 ⇒ 工具**必须**补一个（不是往册上记一条）。
-   *  本段的判据仍是"**全库档没有新增工具**"（54 是现值的写死真值，不是"W1 当时那一版的工具数"）。 */
-  const W1_TOOLS = 54;
+   *  【2026-11-06 边带含义】61 → **65**：`edge_set`（`edge-set` 的透传；同批 `edge_add` 增 `kind`、MCP 工具 +1）；
+   *  【2026-11-05 块的两条写入口】54 → **61**：`set_shape` / `set_embed`（`shape-set` / `embed-set` 的透传）；
+   *  同批还补了 `edge_*` / `recent` / `alias_list` 五个工具 ⇒ 写死真值跟着事实走）。
+   *  本段的判据仍是"**全库档没有新增工具**"（61 是现值的写死真值，不是"W1 当时那一版的工具数"）。 */
+  const W1_TOOLS = 67;
   const W1TAG = Date.now().toString(36);
   const W1A = 'it-probe-w1-a-' + W1TAG;
   const W1B = 'it-probe-w1-b-' + W1TAG;
@@ -8881,9 +8907,9 @@ K8B = 'it-k8-dst-' + Date.now().toString(36);   // 同上
     const w21ask = w21mcp.TOOLS.filter((t) => t.name === 'ask_apply')[0];
     /* 【2026-10-26 `20261048`】53 → 54：`video_summary`（`video-summary` 的只读透传）。
      * 写死工具数在这里是**故意的**（"本批没新增工具"是那几批的判据）；本批**新增了**一个，所以同批改这一格。 */
-    check('W21·E MCP 侧：工具数 = 54（写死真值；`I-1` 的 `features` + `20261048` 的 `video_summary`）+ `ask_apply` 存在、必填只有 project·id、挂了 dry_run'
+    check('W21·E MCP 侧：工具数 = 67（写死真值；`I-1` 的 `features` + `20261048` 的 `video_summary` + 2026-11-05 的 `set_shape`/`set_embed`/`set_node_offset`）+ `ask_apply` 存在、必填只有 project·id、挂了 dry_run'
       + '（它是**写类**，不挂就等于把"先审再写"从 MCP 侧抽掉）',
-      w21mcp.TOOLS.length === 54 && !!w21ask
+      w21mcp.TOOLS.length === 67 && !!w21ask
         && JSON.stringify(w21ask.inputSchema.required) === JSON.stringify(['project', 'id'])
         && !!w21ask.inputSchema.properties.dry_run
         && w21mcp.DRY_RUN_TOOL_CMD.ask_apply === 'ask-apply',
@@ -9041,10 +9067,10 @@ K8B = 'it-k8-dst-' + Date.now().toString(36);   // 同上
     const dgHome = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-i5-mirror-'));
     try {
       const dgMirror = path.join(dgHome, 'repo');
-      ['cli', 'src'].forEach((d) => fs.cpSync(path.join(ROOT, d), path.join(dgMirror, d), { recursive: true }));
+      ['cli', 'src'].forEach((d) => SG.copyTreeGuarded(path.join(ROOT, d), path.join(dgMirror, d), { recursive: true }));
       fs.mkdirSync(path.join(dgMirror, 'docs'), { recursive: true });
-      fs.copyFileSync(path.join(ROOT, 'docs', 'CLI.md'), path.join(dgMirror, 'docs', 'CLI.md'));
-      fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(dgMirror, 'package.json'));
+      SG.copyGuarded(path.join(ROOT, 'docs', 'CLI.md'), path.join(dgMirror, 'docs', 'CLI.md'));
+      SG.copyGuarded(path.join(ROOT, 'package.json'), path.join(dgMirror, 'package.json'));
       const dgMirrorMd = path.join(dgMirror, 'docs', 'CLI.md');
       /* 改镜像里的生成物时**走唯一写盘出口**（`src/data-store.js` 的 `writeManagedText`：原子写 + 版本闸门），
        * 不用裸 `fs.writeFileSync`。两条理由，都不是风格问题：
@@ -9093,6 +9119,343 @@ K8B = 'it-k8-dst-' + Date.now().toString(36);   // 同上
     check('I-5 本段全程未动真仓生成物（镜像注入前后 sha256 仍相同）',
       dgSha() === dgShaBefore, dgShaBefore.slice(0, 16) + ' → ' + dgSha().slice(0, 16));
   }
+
+  /* ---------------- 8.12 块的两条写入口：`shape-set` / `embed-set`（2026-11-05）----------------
+   * 它守的那件事：`shape` / `embed` 这两个字段**界面右键菜单早就能造、CLI 一条入口都没有**
+   * ⇒ AI 只能看别人造的块。本段在**真 CLI 上端到端**判"补上的这条路真的通"，且与界面**同一份语义**：
+   *   (a) 三档 kind 都能造、`get --json` 读得回来（写进去必须读得回来，否则改块只能盲写）；
+   *   (b) 两条"少写一个字节"的契约：`--shape rect` = **删键**、`--collapsed false` = **删键**；
+   *   (c) 幂等：同一目标再设一次 ⇒ 报「未变化」且项目文件 sha256 不变、变更日志不增条；
+   *   (d) `--dry-run` 盘上零变化，且报告清单 == 真跑后日志那条 `changed`（同一个 `planWrite`）；
+   *   (e) 非法取值 / `html` 档 / 组合错法**响亮拒绝**（不是"静默写进去一块画不出来的"）。
+   * ⚠️ 探针项目建在真 `projects/` 下（本脚本的既有形态），`finally` 里按名字删干净并**自证**清干净了。
+   * ⚠️ 本段不引入圈号枚举（那是 G9 的判定标记，重复即判红）。 */
+  {
+    const bkCrypto = require('crypto');
+    const bkDir = path.join(ROOT, 'projects', PROJ + '-blk');
+    const bkFile = path.join(bkDir, PROJ + '-blk.json');
+    const bkLog = path.join(bkDir, '.changes.jsonl');
+    const bkRun = (args) => run(args);
+    const bkSha = () => bkCrypto.createHash('sha256').update(fs.readFileSync(bkFile)).digest('hex');
+    const bkLogLines = () => fs.existsSync(bkLog)
+      ? fs.readFileSync(bkLog, 'utf8').split('\n').filter((l) => l.trim()).length : 0;
+    const bkNode = () => {
+      const d = JSON.parse(fs.readFileSync(bkFile, 'utf8'));
+      const walk = (n) => {
+        if (n.id === 'bn1') return n;
+        for (const c of (n.children || [])) { const hit = walk(c); if (hit) return hit; }
+        return null;
+      };
+      return walk(d.data);
+    };
+    const bkJson = (r) => { try { return JSON.parse(r.out); } catch (e) { return null; } };
+    const BK = PROJ + '-blk';
+
+    try {
+      fs.rmSync(bkDir, { recursive: true, force: true });
+      const rInit = bkRun(['init', BK, '--title', '块探针']);
+      const rAdd = bkRun(['add', BK, 'root', '--id', 'bn1', '--topic', '块节点']);
+      check('BLK·A 探针项目建得起来（`init` + `add`）', rInit.code === 0 && rAdd.code === 0,
+        'exit=' + rInit.code + '/' + rAdd.code);
+
+      // (a) 三档 kind + 读回
+      const rMmd = bkRun(['embed-set', BK, 'bn1', '--kind', 'mermaid', '--src', 'graph LR;A-->B']);
+      const jMmd = bkJson(bkRun(['get', BK, 'bn1', '--json']));
+      const rLayer = bkRun(['embed-set', BK, 'bn1', '--kind', 'layered',
+        '--layers', '[{"title":"接入层","items":[{"label":"STA"}]}]', '--w', '480', '--h', '260']);
+      const rSvg = bkRun(['embed-set', BK, 'bn1', '--kind', 'svg', '--src', '<svg/>']);
+      check('BLK·A 三档 kind（mermaid / layered / svg）都造得出来，且 `get --json` 读得回 kind 与尺寸'
+        + '（缺省 w/h 来自渲染层那份 DEFAULT_SIZE）',
+        rMmd.code === 0 && !!jMmd && !!jMmd.embed && jMmd.embed.kind === 'mermaid'
+          && jMmd.embed.w === 320 && jMmd.embed.h === 200
+          && rLayer.code === 0 && rSvg.code === 0 && bkNode().embed.kind === 'svg',
+        'mermaid get=' + (jMmd && jMmd.embed ? jMmd.embed.kind + ' ' + jMmd.embed.w + '×' + jMmd.embed.h : '无')
+          + ' ｜ 末次 kind=' + (bkNode().embed || {}).kind);
+
+      // (b) 两档"少写一个字节"
+      const rDia = bkRun(['shape-set', BK, 'bn1', '--shape', 'diamond']);
+      const rRect = bkRun(['shape-set', BK, 'bn1', '--shape', 'rect']);
+      const hasShapeAfterRect = Object.prototype.hasOwnProperty.call(bkNode(), 'shape');
+      const rCol = bkRun(['embed-set', BK, 'bn1', '--kind', 'svg', '--src', '<svg/>', '--collapsed']);
+      const hadCollapsed = bkNode().embed.collapsed === true;
+      const rExp = bkRun(['embed-set', BK, 'bn1', '--kind', 'svg', '--src', '<svg/>', '--collapsed', 'false']);
+      const stillCollapsed = Object.prototype.hasOwnProperty.call(bkNode().embed, 'collapsed');
+      check('BLK·B `--shape rect` = **删键**（不是写 `shape:"rect"`）、`--collapsed false` = **删键**'
+        + '（不写 `false`）—— 缺省档必须与"从没设过"逐字节相同',
+        rDia.code === 0 && rRect.code === 0 && hasShapeAfterRect === false
+          && rCol.code === 0 && hadCollapsed === true && rExp.code === 0 && stillCollapsed === false,
+        'rect 后还有 shape 键=' + hasShapeAfterRect + ' ｜ collapsed true→' + hadCollapsed
+          + ' ｜ false 后仍有键=' + stillCollapsed);
+
+      // (c) 幂等：不写盘、不记空变更
+      const bkShaBeforeIdem = bkSha();
+      const bkLogBeforeIdem = bkLogLines();
+      const rIdem = bkRun(['shape-set', BK, 'bn1', '--shape', 'rect']);
+      check('BLK·C 幂等：同一目标再设一次 ⇒ 报「未变化」，项目文件 sha256 与变更日志条数都不变'
+        + '（空写入会让别的会话在 `changes` 里看到假信号）',
+        rIdem.code === 0 && rIdem.out.indexOf('未变化') >= 0 && bkSha() === bkShaBeforeIdem
+          && bkLogLines() === bkLogBeforeIdem,
+        'exit=' + rIdem.code + ' ｜ sha 相同=' + (bkSha() === bkShaBeforeIdem)
+          + ' ｜ 日志 ' + bkLogBeforeIdem + ' → ' + bkLogLines());
+
+      // (d) dry-run：零写盘 + 报告清单 == 真跑后日志那条 changed
+      const bkShaBeforeDry = bkSha();
+      const rDry = bkRun(['shape-set', BK, 'bn1', '--shape', 'round', '--dry-run']);
+      const dryKept = bkSha() === bkShaBeforeDry;
+      const rReal = bkRun(['shape-set', BK, 'bn1', '--shape', 'round']);
+      const lastEntry = JSON.parse(fs.readFileSync(bkLog, 'utf8').trim().split('\n').pop());
+      check('BLK·D `--dry-run` 盘上零变化，且报告说"将改 node:bn1" == 真跑后日志那条 `changed`'
+        + '（两处同一个 `planWrite`）',
+        rDry.code === 0 && dryKept && rReal.code === 0
+          && rDry.out.indexOf('node:bn1') >= 0
+          && JSON.stringify(lastEntry.changed) === JSON.stringify(['node:bn1']),
+        'dry exit=' + rDry.code + ' ｜ 零写盘=' + dryKept
+          + ' ｜ 日志 changed=' + JSON.stringify(lastEntry.changed));
+
+      // (e) 四条响亮拒绝
+      const rHtml = bkRun(['embed-set', BK, 'bn1', '--kind', 'html', '--src', '<b>x</b>']);
+      const rNoSrc = bkRun(['embed-set', BK, 'bn1', '--kind', 'svg']);
+      const rBadShape = bkRun(['shape-set', BK, 'bn1', '--shape', 'star']);
+      const rBadNode = bkRun(['shape-set', BK, 'nope', '--shape', 'diamond']);
+      check('BLK·E 四条**响亮拒绝**：`html` 档（渲染层画不了，故意不放行）/ 缺正文 / 不认识的形状 / 节点不存在 '
+        + '⇒ 各自 exit 非 0 且以 `error:` 开头 —— 宁可当场拒，也不静默写进去一块画不出来的',
+        rHtml.code !== 0 && /^error:/m.test(rHtml.out.trim())
+          && rNoSrc.code !== 0 && /^error:/m.test(rNoSrc.out.trim())
+          && rBadShape.code !== 0 && /^error:/m.test(rBadShape.out.trim())
+          && rBadNode.code !== 0 && /^error:/m.test(rBadNode.out.trim()),
+        'exit=' + [rHtml.code, rNoSrc.code, rBadShape.code, rBadNode.code].join('/'));
+
+      // (f) 读视图：`read --json` 带出、`--skeleton` 最窄档省掉
+      const jRead = bkJson(bkRun(['read', BK, '--json']));
+      const jSkel = bkJson(bkRun(['read', BK, '--json', '--skeleton']));
+      const rowOf = (j) => ((j && j.nodes) || []).filter((n) => n.id === 'bn1')[0] || {};
+      const fullRow = rowOf(jRead);
+      const skelRow = rowOf(jSkel);
+      check('BLK·F `read --json` 的节点行带出 `shape`/`embed`；`--skeleton`（最窄档）省掉它们'
+        + '（写进去必须读得回来 —— 改一块之前得先看清现状）',
+        !!jRead && fullRow.shape === 'round' && !!fullRow.embed && fullRow.embed.kind === 'svg'
+          && !!jSkel && skelRow.shape === undefined && skelRow.embed === undefined,
+        'full: shape=' + fullRow.shape + ' embed=' + (fullRow.embed || {}).kind
+          + ' ｜ skeleton: shape=' + skelRow.shape);
+
+      // 登记口径：两条命令必须是**写命令**（`--idem` / `--dry-run` 的归属守门靠这两份清单）
+      const bkCore = require(path.join(ROOT, 'cli', 'core.js'));
+      check('BLK·G 两条命令同时登记在 `WRITE_COMMANDS` 与 `DRY_RUN_COMMANDS` 里'
+        + '（漏登记 ⇒ 带 `--idem` 被当成只读命令拒、带 `--dry-run` 被当成"不写盘"）',
+        ['shape-set', 'embed-set'].every((n) => bkCore.WRITE_COMMANDS.indexOf(n) >= 0
+          && bkCore.DRY_RUN_COMMANDS.indexOf(n) >= 0),
+        ['shape-set', 'embed-set'].map((n) => n + ':' + (bkCore.WRITE_COMMANDS.indexOf(n) >= 0 ? 'W' : '-')
+          + (bkCore.DRY_RUN_COMMANDS.indexOf(n) >= 0 ? 'D' : '-')).join(' '));
+    } finally {
+      try { fs.rmSync(bkDir, { recursive: true, force: true }); } catch (e) { /* 收尾失败不判红 */ }
+      check('BLK·收尾 探针项目清干净（残留 = ' + (fs.existsSync(bkDir) ? 1 : 0) + ' —— 现算）',
+        fs.existsSync(bkDir) === false, bkDir);
+    }
+  }
+
+  /* ---------------- 8.13 树偏移的写入口：`node-offset`（2026-11-05）----------------
+   * 它守的那件事：节点被拖到哪里（`meta.themeOffsets` / `meta.nodeOffsets`）**只有界面能写**
+   * ⇒ 侧栏 AI 说"把这个节点挪到右边"落不了地。这一段在真 CLI 上端到端判四件事：
+   *   (a) 两张表**自动分流**（顶层主题 ⇒ themeOffsets；更深的节点 ⇒ nodeOffsets）；
+   *   (b) **零偏移 = 删键**（不是写 `{x:0,y:0}`），表空 ⇒ 连表键一起删（老项目逐字节不变）；
+   *   (c) `--dry-run` 零写盘；真跑的变更账记的是 `["meta"]`（偏移属 meta，不是节点字段）；
+   *   (d) `root` / 超限 / 缺参数**响亮拒绝**。
+   * ⚠️ 探针项目建在真 `projects/` 下（本脚本既有形态），`finally` 里删干净并自证。
+   * ⚠️ 本段不引入圈号枚举（那是 G9 的判定标记，重复即判红）。 */
+  {
+    const ofDir = path.join(ROOT, 'projects', PROJ + '-off');
+    const ofFile = path.join(ofDir, PROJ + '-off.json');
+    const ofRun = (args) => run(args);
+    const ofJson = (r) => { try { return JSON.parse(r.out); } catch (e) { return null; } };
+    const ofOF = PROJ + '-off';
+    try {
+      fs.rmSync(ofDir, { recursive: true, force: true });
+      ofRun(['init', ofOF, '--title', '偏移探针']);
+      ofRun(['add', ofOF, 'root', '--id', 'ot1', '--topic', '顶层主题']);
+      ofRun(['add', ofOF, 'ot1', '--id', 'on1', '--topic', '子节点']);
+
+      const rHelp = ofRun(['node-offset', '--help']);
+      check('OFF·A `node-offset --help` 打得出 `--x` / `--y` / `--clear`（选项声明是唯一处）',
+        rHelp.code === 0 && rHelp.out.indexOf('--x') >= 0 && rHelp.out.indexOf('--y') >= 0
+          && rHelp.out.indexOf('--clear') >= 0, 'exit=' + rHelp.code);
+
+      const rT = ofRun(['node-offset', ofOF, 'ot1', '--x', '120']);
+      const rN = ofRun(['node-offset', ofOF, 'on1', '--x', '40', '--y=-30']);
+      const jRead = ofJson(ofRun(['read', ofOF, '--json']));
+      const meta = (jRead && jRead.meta) || {};
+      check('OFF·B 两张表**自动分流**：顶层主题落 `themeOffsets`、更深的节点落 `nodeOffsets`'
+        + '（判据本体在 `src/schema.js` 的 `offsetTableOf`，命令只是调用它）',
+        rT.code === 0 && rN.code === 0
+          && JSON.stringify(meta.themeOffsets) === JSON.stringify({ ot1: { x: 120, y: 0 } })
+          && JSON.stringify(meta.nodeOffsets) === JSON.stringify({ on1: { x: 40, y: -30 } }),
+        'theme=' + JSON.stringify(meta.themeOffsets) + ' node=' + JSON.stringify(meta.nodeOffsets));
+
+      /* (c) dry-run：前后整文件 sha256 相同；真跑后日志 changed = ["meta"] */
+      const ofCrypto = require('crypto');
+      const ofSha = () => ofCrypto.createHash('sha256').update(fs.readFileSync(ofFile)).digest('hex');
+      const shaBefore = ofSha();
+      const rDry = ofRun(['node-offset', ofOF, 'on1', '--y', '77', '--dry-run']);
+      const dryKept = ofSha() === shaBefore;
+      const rReal = ofRun(['node-offset', ofOF, 'on1', '--y', '77']);
+      const ofLast = JSON.parse(fs.readFileSync(path.join(ofDir, '.changes.jsonl'), 'utf8').trim().split('\n').pop());
+      check('OFF·C `--dry-run` 盘上零变化；真跑后变更账的 `changed` 是 `["meta"]`'
+        + '（偏移属 meta，不是节点字段 —— 回显里也这么写，别让调用方去日志里找 `node:…`）',
+        rDry.code === 0 && dryKept && rReal.code === 0
+          && JSON.stringify(ofLast.changed) === JSON.stringify(['meta']),
+        'dry exit=' + rDry.code + ' ｜ 零写盘=' + dryKept + ' ｜ changed=' + JSON.stringify(ofLast.changed));
+
+      /* (b) 零偏移 = 删键；表空 ⇒ 连表键一起删 */
+      ofRun(['node-offset', ofOF, 'on1', '--x', '0', '--y', '0']);
+      ofRun(['node-offset', ofOF, 'ot1', '--clear']);
+      const jAfter = ofJson(ofRun(['read', ofOF, '--json']));
+      const metaAfter = (jAfter && jAfter.meta) || {};
+      const leftKeys = Object.keys(metaAfter).filter((k) => /Offsets$/.test(k));
+      check('OFF·D 零偏移 / `--clear` ⇒ **删键**，表空 ⇒ **连表键一起删**（不残留 `{x:0,y:0}` 或空表）',
+        leftKeys.length === 0, '残留偏移键=' + (leftKeys.join(',') || '无'));
+
+      /* (d) 三条响亮拒绝 */
+      const rRoot = ofRun(['node-offset', ofOF, 'root', '--x', '10']);
+      const rBig = ofRun(['node-offset', ofOF, 'on1', '--x', '30000']);
+      const rNone = ofRun(['node-offset', ofOF, 'on1']);
+      check('OFF·E 三条**响亮拒绝**：root 没有偏移 / 分量超 ±20000 / 既没给 x-y 也没 `--clear`',
+        rRoot.code !== 0 && /^error:/m.test(rRoot.out.trim())
+          && rBig.code !== 0 && /^error:/m.test(rBig.out.trim())
+          && rNone.code !== 0 && /^error:/m.test(rNone.out.trim()),
+        'exit=' + [rRoot.code, rBig.code, rNone.code].join('/'));
+
+      const ofCore = require(path.join(ROOT, 'cli', 'core.js'));
+      check('OFF·F 登记口径：`node-offset` 同时在 `WRITE_COMMANDS` 与 `DRY_RUN_COMMANDS` 里',
+        ofCore.WRITE_COMMANDS.indexOf('node-offset') >= 0
+          && ofCore.DRY_RUN_COMMANDS.indexOf('node-offset') >= 0,
+        'W=' + (ofCore.WRITE_COMMANDS.indexOf('node-offset') >= 0)
+          + ' D=' + (ofCore.DRY_RUN_COMMANDS.indexOf('node-offset') >= 0));
+    } finally {
+      try { fs.rmSync(ofDir, { recursive: true, force: true }); } catch (e) { /* 收尾失败不判红 */ }
+      check('OFF·收尾 探针项目清干净（残留 = ' + (fs.existsSync(ofDir) ? 1 : 0) + ' —— 现算）',
+        fs.existsSync(ofDir) === false, ofDir);
+    }
+  }
+
+  /* ---------------- 8.14 打标签时的历史建议：`tag-suggest`（F-011 第一步，2026-11-05）----------------
+   * 它守的那件事：同一件事被叫成「无线优化 / WiFi 排障 / wifi优化」，标签越攒越多近义词
+   * （`docs/BACKLOG.md` F-011）。这一段在**真库（只读）**上端到端判四件事：
+   *   (a) 正例：能给出建议，且每条带**两样证据**（节点数 / 最近使用）；
+   *   (b) **池子只来自历史**：词表里有、库里没人用过的词**不进建议**（`vocabNotUsed` 只是参考读数）；
+   *   (c) 负例：**零命中是明确的零结果**（原文说清"库里没有相近的历史标签"+ 扫了多少）；
+   *   (d) 只读：跑前跑后项目文件 sha256 不变，且不在 `WRITE_COMMANDS` / `DRY_RUN_COMMANDS` 里。
+   * ⚠️ 本段**不建探针项目**（读的是真库，零写盘）—— 也就不需要 finally 清理。
+   * ⚠️ 本段不引入圈号枚举（那是 G9 的判定标记，重复即判红）。 */
+  {
+    const tsReg = require(path.join(ROOT, 'cli', 'registry.js'));
+    const tsCore = require(path.join(ROOT, 'cli', 'core.js'));
+    const tsCrypto = require('crypto');
+    const tsJson = (r) => { try { return JSON.parse(r.out); } catch (e) { return null; } };
+
+    /* 挑一个**真有标签**的项目当靶子（不写死项目名：库里项目会变） */
+    const tsTags = tsJson(run(['tags', '--json']));
+    const tsTop = tsTags && (tsTags.tags || [])[0];
+    const tsProj = tsTop && tsTop.projects && tsTop.projects[0] ? tsTop.projects[0].project : '';
+    const tsTag = tsTop && tsTop.tag;
+
+    const rHelp = run(['tag-suggest', '--help']);
+    check('F011·A `tag-suggest --help` 正常；正例给得出建议，且每条带 `nodes` 与 `lastAt` 两样证据',
+      rHelp.code === 0 && !!tsProj && !!tsTag && (() => {
+        const r = tsJson(run(['tag-suggest', tsProj, tsTag, '--json']));
+        return !!r && r.ok === true && r.suggestions.length > 0
+          && r.suggestions.every((s) => typeof s.nodes === 'number' && (s.lastAt === null || typeof s.lastAt === 'string'));
+      })(),
+      '靶子=' + tsProj + ' / 草稿词=' + tsTag);
+
+    check('F011·B 候选池**只来自本库历史**：词表里没被用过的词不进建议（`vocabNotUsed` 只是参考读数）',
+      !!tsProj && (() => {
+        const r = tsJson(run(['tag-suggest', tsProj, tsTag, '--json', '--limit', '50']));
+        if (!r) return false;
+        const tags = r.suggestions.map((s) => s.tag);
+        /* 每条建议都必须是库里真有的标签：拿 `tags 全库` 的清单做集合比对 */
+        const known = new Set(((tsTags && tsTags.tags) || []).map((t) => t.tag));
+        return tags.every((t) => known.has(t)) && tags.length === r.returned;
+      })(), '建议条数=' + (run(['tag-suggest', tsProj, tsTag, '--limit', '50']).out.split('\n')[1] || ''));
+
+    const rNeg = run(['tag-suggest', tsProj, 'zzz绝不相近的历史词zzz']);
+    check('F011·C 负例：库里没有相近词 ⇒ **明确的零结果**（说清"零命中"与扫了多少），不拿词表凑数',
+      rNeg.code === 0 && rNeg.out.indexOf('库里没有相近的历史标签') >= 0
+        && rNeg.out.indexOf('零命中') >= 0 && /扫了 \d+ 个项目 \/ \d+ 个节点/.test(rNeg.out)
+        && rNeg.out.indexOf('建议 1 条') < 0,
+      'exit=' + rNeg.code);
+
+    const tsFile = path.join(ROOT, 'projects', tsProj, tsProj + '.json');
+    const tsSha = () => tsCrypto.createHash('sha256').update(fs.readFileSync(tsFile)).digest('hex');
+    const tsBefore = fs.existsSync(tsFile) ? tsSha() : null;
+    run(['tag-suggest', tsProj, tsTag]);
+    const tsAfter = fs.existsSync(tsFile) ? tsSha() : null;
+    check('F011·D 只读：跑前跑后项目文件 sha256 相同；且**不在** `WRITE_COMMANDS` / `DRY_RUN_COMMANDS` 里',
+      tsBefore === tsAfter && !!tsReg.get('tag-suggest')
+        && tsCore.WRITE_COMMANDS.indexOf('tag-suggest') < 0
+        && tsCore.DRY_RUN_COMMANDS.indexOf('tag-suggest') < 0,
+      'sha 相同=' + (tsBefore === tsAfter) + ' ｜ 在册=' + !!tsReg.get('tag-suggest'));
+  }
+
+  /* ---------------- 8.15 标签自动汇总页：`tag-page`（F-010 后半，2026-11-06）----------------
+   * 它守的那件事：点一个标签只看到一堆标题，还得一条条点开才知道是什么（`docs/BACKLOG.md` F-010）。
+   * 这一段在**真库（只读）**上端到端判四件事：
+   *   (a) 一页里**四样齐**（项目名 / 节点标题 / 时间 / 来源），且能看出"带这个标签的节点清单"；
+   *   (b) **数与 `tags` 对得上**：同一标签，`tags` 报的节点数 == `tag-page` 的 `total`
+   *       （两处都只认节点级 tags —— 混进条目级就会两处数对不上）；
+   *   (c) **派生视图**：跑前跑后项目文件 sha256 相同、且不新增文件（本命令不写盘）；
+   *   (d) 不存在的标签 ⇒ **明确的零结果**（说清"库里没有这个标签"并给相近词）。
+   * ⚠️ 本段不建探针项目（读的是真库，零写盘）—— 也就不需要 finally 清理。
+   * ⚠️ 本段不引入圈号枚举（那是 G9 的判定标记，重复即判红）。 */
+  {
+    const tpReg = require(path.join(ROOT, 'cli', 'registry.js'));
+    const tpCore = require(path.join(ROOT, 'cli', 'core.js'));
+    const tpCrypto = require('crypto');
+    const tpJson = (r) => { try { return JSON.parse(r.out); } catch (e) { return null; } };
+
+    const tpTags = tpJson(run(['tags', '--json']));
+    const tpTop = tpTags && (tpTags.tags || [])[0];
+    const tpTag = tpTop && tpTop.tag;
+    const tpProj = tpTop && tpTop.projects && tpTop.projects[0] ? tpTop.projects[0].project : '';
+
+    const tpPage = tpTag ? tpJson(run(['tag-page', tpTag, '--json'])) : null;
+    check('F010·A 一页里**四样齐**（项目名 / 节点标题 / 时间 / 来源=路径+节点 id），且清单非空',
+      !!tpPage && tpPage.ok === true && tpPage.total > 0
+        && tpPage.rows.length > 0
+        && tpPage.rows.every((r) => typeof r.project === 'string'
+          && typeof r.topic === 'string'
+          && Array.isArray(r.path)
+          && typeof r.id === 'string'
+          && ('at' in r)),
+      '靶子=' + tpTag + ' ｜ total=' + (tpPage && tpPage.total) + ' ｜ 首条=' + (tpPage && tpPage.rows[0] && tpPage.rows[0].id));
+
+    check('F010·B **数与 `tags` 对得上**：同一个标签，`tags` 的节点数 == 这一页的 total（两处都只认节点级 tags）',
+      !!tpPage && !!tpTop && tpTop.nodes === tpPage.total,
+      'tags=' + (tpTop && tpTop.nodes) + ' ｜ page=' + (tpPage && tpPage.total));
+
+    const tpFile = tpProj ? path.join(ROOT, 'projects', tpProj, tpProj + '.json') : '';
+    const tpSha = () => (tpFile && fs.existsSync(tpFile)
+      ? tpCrypto.createHash('sha256').update(fs.readFileSync(tpFile)).digest('hex') : null);
+    const tpBefore = tpSha();
+    const tpDirBefore = tpProj ? fs.readdirSync(path.join(ROOT, 'projects', tpProj)).sort().join('|') : '';
+    run(['tag-page', tpTag]);
+    const tpAfter = tpSha();
+    const tpDirAfter = tpProj ? fs.readdirSync(path.join(ROOT, 'projects', tpProj)).sort().join('|') : '';
+    check('F010·C **派生视图**：跑前跑后项目文件 sha256 相同、目录里没多出文件（不写盘、不改 tags、不新增节点）',
+      tpBefore !== null && tpBefore === tpAfter && tpDirBefore === tpDirAfter,
+      'sha 相同=' + (tpBefore === tpAfter) + ' ｜ 目录未变=' + (tpDirBefore === tpDirAfter));
+
+    const tpNeg = run(['tag-page', 'zzz绝不相近的历史词zzz']);
+    check('F010·D 不存在的标签 ⇒ **明确的零结果**（说清"库里没有这个标签" + 给相近词），不是静默空页',
+      tpNeg.code === 0 && tpNeg.out.indexOf('库里没有这个标签') >= 0
+        && tpNeg.out.indexOf('明确的零结果') >= 0,
+      'exit=' + tpNeg.code);
+
+    check('F010·E 登记口径：`tag-page` 在册，且**不在** `WRITE_COMMANDS` / `DRY_RUN_COMMANDS` 里（只读）',
+      !!tpReg.get('tag-page')
+        && tpCore.WRITE_COMMANDS.indexOf('tag-page') < 0
+        && tpCore.DRY_RUN_COMMANDS.indexOf('tag-page') < 0,
+      '在册=' + !!tpReg.get('tag-page'));
+  }
+
 
   /* ---------------- 8.11 `import-grade`（产品代号 `IG`「导入分档」，台账 `W15`）：读数命令的四条 ----------------
    * 它答的是"**这一次导入，产物是不是源文的确定性函数**"——所以断言必须落在**读数**上，

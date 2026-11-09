@@ -324,9 +324,17 @@ describe('接线：verify.js 真的按计划跳过、收窄、分格记录', () 
   });
 
   it('部分验证**不覆盖** last-verify.json（那句"上次全链"不能被 4 步的记录改写）', () => {
-    // 两处收尾（失败/成功）都必须是"partial ? 另一格 : last-verify"
-    const hits = verifySrc.match(/if \(partial\) writeLastVerifyChanged\(run\); else writeLastVerify\(run\);/g) || [];
-    expect(hits.length).toBe(2);
+    // 收尾的**每一处**都必须是"partial ? 另一格 : last-verify" —— 今天三处：
+    //   ① 失败收口 ② 全绿收口 ③ 「门禁全绿但收口不是绿」（预算超线 / 改动面分叉；2026-10-30 补，
+    //      见 `scripts/verify.js` 的 `recordNotGreen` 上方那段账：它原先一句都不写）。
+    // ③ 在 helper 里用的是 `run.partial`（那个作用域没有外层的 `partial`）⇒ 正则两种写法都认，
+    // 但**形状不许变**：仍必须是"被守卫的那一对"，不许出现裸的 `writeLastVerify(run)`。
+    const hits = verifySrc.match(/if \((?:partial|run\.partial)\) writeLastVerifyChanged\(run\); else writeLastVerify\(run\);/g) || [];
+    expect(hits.length).toBe(3);
+    // 反向：裸调用一条都不许有 —— 三处 `writeLastVerify(run);` 恰好等于三处带守卫的那对，
+    // 于是任何一处被改成裸调用都会让这条变红（"部分验证会覆盖上次全链"这条纪律不许被单点破坏）
+    expect(verifySrc.match(/writeLastVerify\(run\);/g).length,
+      '每个 writeLastVerify(run) 都必须在 `if (partial) … else …` 这一对里').toBe(hits.length);
     expect(verifySrc).toContain('LAST_VERIFY_CHANGED');
   });
 

@@ -22,7 +22,8 @@
 
 ```bash
 npm install          # 安装依赖（electron / jsmind / vitest / electron-builder）
-npm start            # 启动桌面界面
+npm start            # 启动桌面界面（数据目录 = %APPDATA%\AI MindMap，行为与从前一致）
+npm run start:personal  # 启动桌面界面，但数据目录指到**工程内 `.appdata/`**（搬走 %APPDATA%，见 ARCHITECTURE §10）
 npm run verify       # 全部**门禁**（清单以 `docs/RULES.md` §2 为唯一真源），全绿才算可发版
 npm run check:encoding  # 仅编码完整性门禁（BOM / 乱码）
 npm run check:docs   # 仅文档登记门禁（表外文档 / 散落文档 / 悬挂登记）
@@ -52,11 +53,14 @@ npm run dist         # 打包安装包（build/AIMindMap-<版本>-setup.exe）
 | 滚轮缩放 | 主画布滚轮 = 以指针位置为中心的缩放（替代默认滚动），范围 **0.15×–4×**（可总览整棵树）；Ctrl+滚轮同样生效；滚动条保留 |
 | 中键平移 | **鼠标中键拖动 = 自由平移画布**（替代上下滚动），与缩放/选择互不干扰（v0.14） |
 | **拖动树模式** | 右键**树内任意节点**（如「802.11 无线网络」根节点）→ 菜单「**拖动树：移动『802.11 无线网络』**」→ 进入拖动模式后**左键按住拖动 = 只移动这棵树，其他顶层主题树原地不动**（树偏移视图机制，与中键同一套 transform 坐标系）。模式内：**虚线框框住整棵目标树**（含折叠 +/− 号，随拖动移动）、**光标恒为 grab（按住时 grabbing）**、折叠用的 **+/− 号随树一起移动**；**在任意位置（节点/背景）右键即退出且不弹菜单**，Esc 也可退出（退出时树偏移保留，不弹回）。左键单击不选节点不弹详情。「还原视图」/切换项目/撤销重做复位树偏移；**连线端直接取节点实际左右边框中点（nodeBorderRect，节点任意移动后重画即跟随，为移动所有节点奠基）；位图随树偏移动态扩展不裁切，逻辑原点经 transform 承载、缩放不错位** |
-| 浮动详情 | 选中节点后详情显示在**节点上方**（放不下时自动转到下方），点击空白处隐藏。**正文按 HTML 子集渲染**（详情渲染批）：**白名单消毒**（`src/html-whitelist.js` 是唯一一份表）—— `details/summary` 真能展开、`table` 照排、`img` 显示（`https:` 远程图**放行**）、`<style>`/`on*`/`script`/`iframe`/`form`/`meta`/`base`/`svg` 一律拦下；**没有 Markdown 图源、没有链接、没有笔记锚点的节点，正文与加消毒之前逐字节相同**（判据在冒烟域 52）。**Mermaid**：` ```mermaid ` 图源在**打开框之后异步**渲染（本地 vendored `renderer/vendor/mermaid/`，**首屏不加载**），渲染失败给**可见降级条 + 原因**且图源代码块一个字不丢；`securityLevel:'strict'` 写死 |
+| 浮动详情 | 选中节点后详情显示在**节点上方**（放不下时自动转到下方），点击空白处隐藏。**正文按 HTML 子集渲染**（详情渲染批）：**白名单消毒**（`src/html-whitelist.js` 是唯一一份表）—— `details/summary` 真能展开、`table` 照排、`img` 显示（`https:` 远程图**放行**）、`<style>`/`on*`/`script`/`iframe`/`form`/`meta`/`base`/`svg` 一律拦下；**没有 Markdown 图源、没有链接、没有笔记锚点的节点，正文与加消毒之前逐字节相同**（判据在冒烟域 52）。**Mermaid**：` ```mermaid ` 图源在**打开框之后异步**渲染（本地 vendored `renderer/vendor/mermaid/`，**首屏不加载**），渲染失败给**可见降级条 + 原因**且图源代码块一个字不丢；`securityLevel:'strict'` 写死。**公式**：正文里的 `$…$` / `$$…$$` 同样**探测到才懒加载**本地 KaTeX（`renderer/vendor-libs/katex/`，不走 CDN、`trust:false`），跳过代码块与链接，上界 40 条 / 单条 4096 字符，失败给可见降级条且原文不丢 |
 | **正文里的三类链接**（详情渲染批） | ① 工程内相对路径 / 本机绝对路径 ⇒ 判据仍是**唯一那一份**（`src/path-chain.js` 的 `inline` / `localPath` 档）、出口仍是既有 `app:open-file`（`..` 逃逸、UNC 被明确拒绝）；② 站内链接 `aimm://<项目>/<节点id>[#<条目id>]` ⇒ 同项目选中+滚到目标、跨项目切项目（复用 `MM.followNodeRef`）；③ **笔记锚点**：`assoc.anchors[]` 里声明的**关键词**在正文里变成**琥珀色、无下划线**的可点链接，点开用**同一个浮窗**打开那篇笔记（`assoc` 实体，不是新窗口）。⚠️ `http(s)` / `mailto` 链接**不导航**（本工程没有"交系统浏览器"的出口）⇒ 拦下并在状态栏点名原因，绝不静默跳走 |
 | 图片挂载 | 节点可挂图片（`assets/`），caption 必填；浮动详情展示缩略图，**双击放大预览**（灯箱内滚轮缩放，Esc/双击关闭） |
 | 文件附件 | 节点可挂任意附件文件（`attachments/`），caption 必填；**md 内联渲染预览、pdf 内嵌预览**（Chromium PDF viewer），其他类型系统打开；导出/打包随项目带走（v0.14）。**打开路径的判据统一在一处**（`src/path-chain.js`）：`..` 逃逸、UNC / 设备路径（`\\?\`、`\\.\`、`\\server\share`）会被**明确拒绝并说明原因**，打不开也一定**报错而不是没反应** |
 | 节点标签 | 节点 `tags[]`（编辑对话框/CLI `edit --tags`）；浮动详情显示标签 chips，**点击 chip 打开「标签视图」**（高亮该标签的成员、虚化其余、缩放到刚好框住成员，面板里给成员清单；面板里另有「🔍 用搜索看」保留原来的全文搜索能力）。<br>⚠️ **为什么默认不再是"点标签即搜索"**：实测 97 个「项目×标签」对里 **44 对**的搜索结果恰好等于成员集，**53 对会多命中**（累计多 **530** 个节点）—— 最坏 `comnet` 的 `802.11` 只有 **15 个成员**却命中 **110 条**。⇒「搜索」与「成员集」**不是一回事**，界面今天缺的是**精确成员入口**（搜索能力没删，只是不再是 chip 的默认动作） |
+| **节点形状 / 内嵌块（AI 也能造）** | 节点可设**形状**（矩形 / 菱形 / 圆角）与**内嵌块**（SVG 片段 / Mermaid 图源 / 分层块 / **数据图表**：柱·线·面积·饼·散点）。界面右键菜单能造，**CLI 也能造**：`shape-set <项目> <id> --shape diamond`、`embed-set <项目> <id> --kind mermaid --src '…'`、`embed-set <项目> <id> --kind chart --chart bar --data '[{"label":"1月","value":98}]'`（MCP 侧是 `set_shape` / `set_embed`）。取值与校验**只有一份**（`src/schema.js`，与写盘闸门同一处）：`--shape rect` = **删键**（缺省即"没设过"）、`--collapsed false` = **删键**（不写 `false`）；块是画布上的一员（能被连线连到、能收成一行摘要），写进去的用 `get` / `read --json` 读得回来。**块与块不许叠**（老板 2026-11-05）：只读判定 `MM.blockOverlapReport()` 给 `{ok, complete, pairs, skippedIds…}`（判据 = 任意两块外接矩形相交；**二次窗口**例外写成显式白名单，每项带理由，草稿窗另算一份 document）；`complete:false`（有块没量到）时 `ok:true` 不算"证明没叠" |
+| **AI 也能移动节点位置** | 节点被拖到哪里（`meta.themeOffsets` / `meta.nodeOffsets`）以前只有界面能存。现在 **CLI 也能写**：`node-offset <项目> <id> --x 120 [--y=-30]`、`--clear` 回自动布局（MCP 侧 `set_node_offset`）。**键域自动判定**（root 的直接子节点 → `themeOffsets`；更深的节点 → `nodeOffsets`，判据的唯一实现在 `src/schema.js` 的 `offsetTableOf`）；**零偏移 = 删键**（表空 ⇒ 连表键一起删）⇒ 没动过偏移的项目**逐字节不变**；只给一维就只改一维；幂等（同值再设不写盘） |
+| **边带含义（支持 / 反驳 / 关联 / 自定义说明）** | 老板 2026-11-06：连线的**意思**也要能写下来（「不只支持/反驳，也可以写普通有什么关联」）。⇒ 边多了一个语义类型 `graph.edges[].kind`（`support`/`refute`/`relate`/`custom`，**缺省不写键** ⇒ 老数据逐字节不变）；界面**右键一条边**就能设/改/清（菜单用 ✓ 标当前值，另有「编辑边的说明…」，`custom` 的说明就写在那句里），类型的名字画在**线段中点**；CLI 侧 `edge-add --kind …` 与 `edge-set <项目> <边id> --kind …`（`--clear-kind` 删键；MCP 侧 `edge_set`）—— 已有边补类型**不用删了重连**（那会换掉边 id）。同批修掉两处既有缺陷：连第二条边会吞掉第一条并让保存失败、类型在"路由→画"两跳里被丢掉（详见 `CHANGELOG.md`） |
 | 全文搜索 | 工具栏搜索框：标题/详情/图片备注/标签全文匹配（`search --full`），结果面板点击跳转 |
 | **草稿图（`DM`）** | **AI 的输出先进草稿窗、人看过再决定存不存** —— 独立小窗（置顶、按内容定尺寸、主窗关闭则连带关闭），**完全不落盘**（草稿树只在主进程内存里），关窗即弃。菜单「视图 → 新建草稿图（从选中节点）」是人那半入口；AI 那半是界面控制通道的第 5 条 cmd `draft-map`（把一棵树送进窗口）。<br>**并入**才落盘：两步（先选落点），走 CLI `apply --ops-file` **一次原子写 + 回读**，并**按内容指纹幂等** —— 同内容重复并入会被**拒绝并点名**「已经并入过…」，盘上零变化。也可导出 md / json 到外部改。<br>⚠️ **草稿页是只读的**：编辑一棵树的唯一实现在 `renderer/editor.js`（绑定主窗口 DOM 与状态机），搬进草稿页要么搬整套 DOM、要么写**第二份编辑器**（破"一份实现"）—— **半套编辑比没有编辑更坏**（能改标题不能改正文，会让人误以为草稿是完整编辑器）。出口：并入后主图能改、导出 md 外部能改 |
 | 相关知识点 | 浮动详情「相关知识点」区：**出边（我引用谁）+ 入边（谁引用我，含跨项目反查）合并去重**，方向以 → / ← / ↔ 标注；点击即在详情框中打开该节点（未锁定的框被复用，用 📌/🖥 锁住即可并排对比多个关联节点） |
@@ -218,6 +222,7 @@ node cli/mm-cli.js edit my-notes my-node --detail-md "新内容"
 node cli/mm-cli.js add-image my-notes my-node --file a.png --caption "图说明"
 node cli/mm-cli.js link my-notes note-a --to my-notes --id note-b
 node cli/mm-cli.js search my-notes 关键词 --full --json    # 全文搜索（detail/caption/标签）
+node cli/mm-cli.js search my-notes 近义说法 --mode semantic --recall semantic   # 换说法也能搜到（词法向量，不是模型）
 node cli/mm-cli.js backlinks my-notes my-node   # 反向链接（谁引用了我，单向）
 node cli/mm-cli.js related my-notes my-node     # 相关知识点（我引用谁 + 谁引用我，双向合并）
 node cli/mm-cli.js orphans my-notes             # 关系审计：找出"有内容却无人引用"的笔记
@@ -299,6 +304,8 @@ npm run dist:portable  # 绿色免安装 → build/AIMindMap-<版本>-portable.e
 3. **分层测试**（R3）—— 改核心加单测、加命令加集成断言、加渲染功能加冒烟断言。
 4. **编辑笔记 ≠ 功能迭代**（R3a）—— 纯笔记增删改（`add`/`edit`/`link`/`assoc-*` 等）**只跑一次 `node cli/mm-cli.js validate <项目>`**，
    **不要跑 `npm run verify`**（那是改应用代码才跑的；误跑会白等整条验证链）。
+   **新增或大改节点之后还要跑 `mentions <项目>`** —— 正文提到却没连的，要么连上、要么写明为什么不连；
+   **只跑 `validate` 就交付不算交付**（它判不了"该连的没连"）。
 5. **测试一律 headless**（R4）—— 禁止用鼠标键盘操作界面来测试。
 6. **改动即连带**（R5）—— 改变「某功能如何被使用」（数据形状/命令语义/交互模型/字段含义/默认值）时，
    同一次改动里列出受影响的**使用者可见面**（GUI 交互、断言、文档示例、渲染入口）并逐个核对，结论（含"无影响"）写进 CHANGELOG。

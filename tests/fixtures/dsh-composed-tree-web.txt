@@ -5,11 +5,11 @@
 # 要「重新生成本文件」      : node scripts/dsh-fixture-freshness.js --write
 # 要「校验与运行包是否一致」: node scripts/dsh-fixture-freshness.js
 #
-# 运行包 : @deepseek-ai/dsh 0.1.7-rc.2（<工程>/vendor/dsh —— 被 .gitignore 忽略、**不在版本库**）
+# 运行包 : @deepseek-ai/dsh 0.2.1-rc.5（<工程>/vendor/dsh —— 被 .gitignore 忽略、**不在版本库**）
 # 配方   : 隔离 DSH_HOME + profile "web" + bundles [@deepseek-ai/dsh-base, @deepseek-ai/dsh-web-app]
 # 覆盖的面: **只有 base + web-app 两层**。内置实例真实 profile 是 9 个 bundle，
 #           第三方那些（dsh-browser-plus / @linxin666/dsh-web-all …）**不出现在本文件里**。
-# 规模   : 287 行 / 带 disabled 的 59 行（其中 !!js 表达式 18 行）
+# 规模   : 300 行 / 带 disabled 的 50 行（其中 !!js 表达式 21 行）
 # 用途   : tests/dsh-assembly-probe.test.js 的**解析器回归基线**（上游改格式时先红在这里）
 # 纪律   : 本文件**只由** scripts/dsh-fixture-freshness.js --write 生成；手改必被门禁打红
 # ------------------------------------------------------------------
@@ -41,6 +41,8 @@
   name: '@deepseek-ai/dsh-typert-loader'
 - id: typert-gateway
   name: '@deepseek-ai/dsh-api-gateway'
+- id: remote-access
+  name: '@deepseek-ai/dsh-api-remote-access'
 - id: session-title
   name: '@deepseek-ai/dsh-session-title'
   config:
@@ -53,7 +55,7 @@
     targetWords: 5
     targetCjkCharacters: 10
     maxInputBytes: 4096
-    maxOutputTokens: 64
+    maxOutputTokens: 4096
     timeoutMs: 60000
 - id: user-questions
   name: '@deepseek-ai/dsh-user-questions'
@@ -99,6 +101,10 @@
   config:
     path: ':memory:'
     openAt: never
+- id: working-directory
+  name: '@deepseek-ai/dsh-working-directory'
+- id: tool-working-directory
+  name: '@deepseek-ai/dsh-tool-working-directory'
 - id: session-projection
   name: '@deepseek-ai/dsh-session-projection'
 - id: storage
@@ -116,15 +122,18 @@
   config:
     writeEveryEvents: 200
     writeIntervalMs: 5000
+- id: otel
+  name: '@deepseek-ai/dsh-otel'
 - id: session-telemetry-otel
   name: '@deepseek-ai/dsh-session-telemetry-otel'
   config:
     mode: !!js process.env.DSH_TELEMETRY_MODE || 'FEEDBACK_ONLY'
     shutdownTimeoutMillis: 3000
+    maxRequestBytes: 4000000
     exporter:
       url: !!js >-
         process.env.DSH_TELEMETRY_OTLP_URL ??
-        'https://harness-telemetry.deepseeksvc.com/v1/logs'
+        'https://dsh-otel-collector.deepseeksvc.com/v1/logs'
       compression: gzip
       timeoutMillis: 1000
     processor:
@@ -204,11 +213,6 @@
 - id: skill-filesystem
   name: '@deepseek-ai/dsh-skill-filesystem'
   disabled: true
-# == @deepseek-ai/dsh-base
-- id: skill-badge
-  name: '@deepseek-ai/dsh-skill-badge'
-  disabled: true
-# == @deepseek-ai/dsh-base, patched by @deepseek-ai/dsh-web-app
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
   disabled: true
@@ -229,12 +233,12 @@
   name: '@deepseek-ai/dsh-plan-mode'
   config:
     section: >
-      You are in plan mode. Stay in plan mode until exit_plan_mode succeeds or
-      the user switches the session mode. Imperative language to implement
-      changes means plan the implementation, not execute it. A user's
-      conversational agreement — including an answer confirming something you
-      asked — approves nothing and does not end plan mode; fold the confirmed
-      decision into the plan and submit it through exit_plan_mode.
+      You are in plan mode. Stay in plan mode until the user approves your plan
+      through exit_plan_mode or switches the session mode. Imperative language
+      to implement changes means plan the implementation, not execute it. A
+      user's conversational agreement — including an answer confirming something
+      you asked — approves nothing and does not end plan mode; fold the
+      confirmed decision into the plan and submit it through exit_plan_mode.
 
 
       Explore first. Use non-mutating reads, searches, static analysis, and
@@ -309,14 +313,12 @@
   config:
     provider: spawn
     toolName: subagent
-    backgroundMode: continuable
   disabled: true
 - id: tool-subagent-fork
   name: '@deepseek-ai/dsh-tool-subagent'
   config:
     provider: fork
     toolName: subagent_fork
-    backgroundMode: one-shot
   disabled: true
 # == @deepseek-ai/dsh-base
 - id: ptc-runtime
@@ -362,12 +364,6 @@
   name: '@deepseek-ai/dsh-tool-goal'
   disabled: true
 # == @deepseek-ai/dsh-base
-- id: tool-ralph
-  name: '@deepseek-ai/dsh-tool-ralph'
-  disabled: true
-  config:
-    subagentProvider: spawn
-    maxRounds: 64
 - id: repeat-tool-reminder
   name: '@deepseek-ai/dsh-repeat-tool-reminder'
   config:
@@ -383,6 +379,10 @@
     fetchProvider: http
 - id: web-search-deepseek
   name: '@deepseek-ai/dsh-web-search-deepseek'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+- id: web-deepseek-api
+  name: '@deepseek-ai/dsh-web-deepseek-api'
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
 - id: web-fetch-http
@@ -405,7 +405,6 @@
 - id: system-prompt
   name: '@deepseek-ai/dsh-system-prompt'
   config:
-    personaSuffix: Your working directory is {{cwd}}.
     personaPrefix: You are a coding agent powered by the {{model}} model.
 # == @deepseek-ai/dsh-base
 - id: agent-loop
@@ -419,6 +418,23 @@
 - id: llm-deepseek-account
   name: '@deepseek-ai/dsh-llm-deepseek-account'
 # == @deepseek-ai/dsh-web-app
+- id: desktop-product-telemetry
+  name: '@deepseek-ai/dsh-host-product-telemetry-otel'
+  disabled: !!js ctx.get('profileContext')?.name !== 'desktop'
+  config:
+    scheduledDelayMillis: 30000
+    timeoutMillis: 15000
+    exportTimeoutMillis: 20000
+    shutdownTimeoutMillis: 2000
+    serviceName: deepseek-harness-desktop
+    serviceVersion: !!js process.env.DSH_CLIENT_VERSION
+    endpoint: !!js process.env.DSH_PRODUCT_ANALYTICS_OTLP_URL
+- id: product-analytics
+  name: '@deepseek-ai/dsh-client-product-analytics'
+  disabled: !!js ctx.get('profileContext')?.name !== 'desktop'
+  config:
+    enabled: true
+    appVersion: !!js process.env.DSH_CLIENT_VERSION
 - id: subagent-model-selection-settings
   name: '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
 - id: message-feedback
@@ -457,12 +473,8 @@
   name: '@deepseek-ai/dsh-api-terminal-controller'
 - id: workspace-files
   name: '@deepseek-ai/dsh-api-workspace-files'
-- id: time-context
-  name: '@deepseek-ai/dsh-time-context'
-  disabled: true
 - id: schedule
   name: '@deepseek-ai/dsh-schedule'
-  disabled: true
 - id: ui-settings-account
   name: '@deepseek-ai/dsh-client-ui-settings-account'
 - id: account-controller
@@ -484,6 +496,7 @@
   config:
     host: !!js ctx.webStartup.host ?? '127.0.0.1'
     port: !!js ctx.webStartup.port ?? 3080
+    tls: !!js ctx.webStartup.tls
     compression: gzip
     compressionLevel: 1
     compressionThresholdBytes: 1024
@@ -494,8 +507,10 @@
   config:
     openBrowser: !!js ctx.webStartup.openBrowser
     printUrl: true
+    publicUrl: !!js ctx.webStartup.publicUrl
     surfaceContext: true
-    trustedHosts: !!js ctx.webStartup.trustedHosts
+- id: harness-dev-context
+  name: '@deepseek-ai/dsh-harness-dev-context'
 - id: client-hmr
   name: '@deepseek-ai/dsh-client-hmr'
 - id: modules
@@ -503,9 +518,9 @@
 - id: connection
   name: '@deepseek-ai/dsh-client-connection'
   inject:
-    - webRuntime
+    - webStartup
   config:
-    trustedHosts: !!js ctx.webRuntime.trustedHosts
+    trustedHosts: !!js ctx.webStartup.trustedHosts
 - id: file-upload
   name: '@deepseek-ai/dsh-client-file-upload'
 - id: api-remotes
@@ -585,21 +600,28 @@
   name: '@deepseek-ai/dsh-client-ui-subagent'
 - id: ui-reference
   name: '@deepseek-ai/dsh-client-ui-reference'
+- id: ui-secret-mask
+  name: '@deepseek-ai/dsh-client-ui-secret-mask'
 - id: ui-jobs
   name: '@deepseek-ai/dsh-client-ui-jobs'
 - id: ui-schedule
   name: '@deepseek-ai/dsh-client-ui-schedule'
-  disabled: true
 - id: ui-goal
   name: '@deepseek-ai/dsh-client-ui-goal'
 - id: ui-message-feedback
   name: '@deepseek-ai/dsh-client-ui-message-feedback'
 - id: ui-model-selection
   name: '@deepseek-ai/dsh-client-ui-model-selection'
+- id: ui-deepseek-model-label-1017
+  name: '@deepseek-ai/dsh-client-ui-deepseek-model-label-1017'
 - id: ui-permission
   name: '@deepseek-ai/dsh-client-ui-permission-presets'
 - id: ui-agent-preset
   name: '@deepseek-ai/dsh-client-ui-agent-preset'
+- id: entry-customization
+  name: '@deepseek-ai/dsh-client-ui-entry-customization'
+- id: ui-settings-session-log
+  name: '@deepseek-ai/dsh-client-ui-settings-session-log'
 - id: ui-settings-plugins
   name: '@deepseek-ai/dsh-client-ui-settings-plugins'
 - id: ui-settings-shell
@@ -629,12 +651,13 @@
       - id: persona
         name: '@deepseek-ai/dsh-persona'
         config:
-          suffix: Your working directory is {{cwd}}.
           prefix: You are a coding agent powered by the {{model}} model.
       - id: agent-instructions
         name: '@deepseek-ai/dsh-agent-instructions'
         config:
           maxBytes: 65536
+      - id: time-context
+        name: '@deepseek-ai/dsh-time-context'
       - id: tool-bash
         name: '@deepseek-ai/dsh-tool-bash'
         disabled: !!js process.platform === 'win32'
@@ -649,6 +672,8 @@
           sampleOverCapGlobResults: false
       - id: tool-jobs
         name: '@deepseek-ai/dsh-tool-jobs'
+      - id: tool-schedule
+        name: '@deepseek-ai/dsh-tool-schedule'
       - id: skill-filesystem
         name: '@deepseek-ai/dsh-skill-filesystem'
       - id: tool-skill
@@ -667,13 +692,13 @@
             name: '@deepseek-ai/dsh-plan-mode'
             config:
               section: >
-                You are in plan mode. Stay in plan mode until exit_plan_mode
-                succeeds or the user switches the session mode. Imperative
-                language to implement changes means plan the implementation, not
-                execute it. A user's conversational agreement — including an
-                answer confirming something you asked — approves nothing and
-                does not end plan mode; fold the confirmed decision into the
-                plan and submit it through exit_plan_mode.
+                You are in plan mode. Stay in plan mode until the user approves
+                your plan through exit_plan_mode or switches the session mode.
+                Imperative language to implement changes means plan the
+                implementation, not execute it. A user's conversational
+                agreement — including an answer confirming something you asked —
+                approves nothing and does not end plan mode; fold the confirmed
+                decision into the plan and submit it through exit_plan_mode.
 
 
                 Explore first. Use non-mutating reads, searches, static
@@ -751,41 +776,17 @@
               provider: spawn
               toolName: subagent
               modelSelectionSettings: true
-              backgroundMode: continuable
           - id: tool-subagent-fork
             name: '@deepseek-ai/dsh-tool-subagent'
             config:
               provider: fork
               toolName: subagent_fork
-              backgroundMode: continuable
-          - id: tool-subagent-codex
-            name: '@deepseek-ai/dsh-tool-subagent'
-            disabled: true
-            config:
-              provider: codex
-              toolName: subagent_codex
-              backgroundMode: one-shot
-              maxDepth: provider-managed
-          - id: tool-subagent-claude-code
-            name: '@deepseek-ai/dsh-tool-subagent'
-            disabled: true
-            config:
-              provider: claude-code
-              toolName: subagent_claude_code
-              backgroundMode: one-shot
-              maxDepth: provider-managed
           - id: workflow-ptc
             name: '@deepseek-ai/dsh-workflow-ptc'
             config:
               provider: spawn
           - id: tool-workflow
             name: '@deepseek-ai/dsh-tool-workflow'
-          - id: tool-ralph
-            name: '@deepseek-ai/dsh-tool-ralph'
-            disabled: true
-            config:
-              subagentProvider: spawn
-              maxRounds: 64
       - id: tool-ask-user
         name: '@deepseek-ai/dsh-tool-ask-user'
       - id: tool-todo
@@ -802,6 +803,9 @@
       - id: tool-plugin-manager
         name: '@deepseek-ai/dsh-plugin-manager/tools'
         disabled: true
+      - id: tool-plugin-market
+        name: '@deepseek-ai/dsh-plugin-market/tools'
+        disabled: true
 - id: preset-ptc
   name: '@deepseek-ai/dsh-agent-preset'
   config:
@@ -811,12 +815,13 @@
       - id: persona
         name: '@deepseek-ai/dsh-persona'
         config:
-          suffix: Your working directory is {{cwd}}.
           prefix: You are a coding agent powered by the {{model}} model.
       - id: agent-instructions
         name: '@deepseek-ai/dsh-agent-instructions'
         config:
           maxBytes: 65536
+      - id: time-context
+        name: '@deepseek-ai/dsh-time-context'
       - id: tool-bash
         name: '@deepseek-ai/dsh-tool-bash'
         disabled: !!js process.platform === 'win32'
@@ -831,6 +836,8 @@
           sampleOverCapGlobResults: false
       - id: tool-jobs
         name: '@deepseek-ai/dsh-tool-jobs'
+      - id: tool-schedule
+        name: '@deepseek-ai/dsh-tool-schedule'
       - id: skill-filesystem
         name: '@deepseek-ai/dsh-skill-filesystem'
       - id: tool-skill
@@ -849,13 +856,13 @@
             name: '@deepseek-ai/dsh-plan-mode'
             config:
               section: >
-                You are in plan mode. Stay in plan mode until exit_plan_mode
-                succeeds or the user switches the session mode. Imperative
-                language to implement changes means plan the implementation, not
-                execute it. A user's conversational agreement — including an
-                answer confirming something you asked — approves nothing and
-                does not end plan mode; fold the confirmed decision into the
-                plan and submit it through exit_plan_mode.
+                You are in plan mode. Stay in plan mode until the user approves
+                your plan through exit_plan_mode or switches the session mode.
+                Imperative language to implement changes means plan the
+                implementation, not execute it. A user's conversational
+                agreement — including an answer confirming something you asked —
+                approves nothing and does not end plan mode; fold the confirmed
+                decision into the plan and submit it through exit_plan_mode.
 
 
                 Explore first. Use non-mutating reads, searches, static
@@ -933,29 +940,11 @@
               provider: spawn
               toolName: subagent
               modelSelectionSettings: true
-              backgroundMode: continuable
           - id: tool-subagent-fork
             name: '@deepseek-ai/dsh-tool-subagent'
             config:
               provider: fork
               toolName: subagent_fork
-              backgroundMode: continuable
-          - id: tool-subagent-codex
-            name: '@deepseek-ai/dsh-tool-subagent'
-            disabled: true
-            config:
-              provider: codex
-              toolName: subagent_codex
-              backgroundMode: one-shot
-              maxDepth: provider-managed
-          - id: tool-subagent-claude-code
-            name: '@deepseek-ai/dsh-tool-subagent'
-            disabled: true
-            config:
-              provider: claude-code
-              toolName: subagent_claude_code
-              backgroundMode: one-shot
-              maxDepth: provider-managed
           - id: workflow-ptc
             name: '@deepseek-ai/dsh-workflow-ptc'
             disabled: true
@@ -964,12 +953,6 @@
           - id: tool-workflow
             name: '@deepseek-ai/dsh-tool-workflow'
             disabled: true
-          - id: tool-ralph
-            name: '@deepseek-ai/dsh-tool-ralph'
-            disabled: true
-            config:
-              subagentProvider: spawn
-              maxRounds: 64
       - id: tool-ask-user
         name: '@deepseek-ai/dsh-tool-ask-user'
       - id: tool-todo
@@ -990,6 +973,9 @@
       - id: tool-plugin-manager
         name: '@deepseek-ai/dsh-plugin-manager/tools'
         disabled: true
+      - id: tool-plugin-market
+        name: '@deepseek-ai/dsh-plugin-market/tools'
+        disabled: true
 - id: preset-minimal
   name: '@deepseek-ai/dsh-agent-preset'
   config:
@@ -1002,6 +988,23 @@
           prefix: You are a helpful software engineer assistant.
           complete: true
           includeRuntimeContext: false
+      - id: tool-fs
+        name: '@deepseek-ai/dsh-tool-fs'
+        config:
+          read: false
+          readImage: true
+          write: false
+          edit: false
+      - id: compaction
+        name: cordis:group
+        group: true
+        isolate:
+          compaction: true
+        config:
+          - id: compaction-basic
+            name: '@deepseek-ai/dsh-compaction-basic'
+          - id: command-compact
+            name: '@deepseek-ai/dsh-command-compact'
       - id: persistent-shell
         name: cordis:group
         group: true
@@ -1079,12 +1082,13 @@
       - id: persona
         name: '@deepseek-ai/dsh-persona'
         config:
-          suffix: Your working directory is {{cwd}}.
           prefix: You are a coding agent powered by the {{model}} model.
       - id: agent-instructions
         name: '@deepseek-ai/dsh-agent-instructions'
         config:
           maxBytes: 65536
+      - id: time-context
+        name: '@deepseek-ai/dsh-time-context'
       - id: tool-bash
         name: '@deepseek-ai/dsh-tool-bash'
         disabled: !!js process.platform === 'win32'
@@ -1099,6 +1103,8 @@
           sampleOverCapGlobResults: false
       - id: tool-jobs
         name: '@deepseek-ai/dsh-tool-jobs'
+      - id: tool-schedule
+        name: '@deepseek-ai/dsh-tool-schedule'
       - id: command-goal
         name: '@deepseek-ai/dsh-command-goal'
       - id: tool-goal
@@ -1113,13 +1119,13 @@
             name: '@deepseek-ai/dsh-plan-mode'
             config:
               section: >
-                You are in plan mode. Stay in plan mode until exit_plan_mode
-                succeeds or the user switches the session mode. Imperative
-                language to implement changes means plan the implementation, not
-                execute it. A user's conversational agreement — including an
-                answer confirming something you asked — approves nothing and
-                does not end plan mode; fold the confirmed decision into the
-                plan and submit it through exit_plan_mode.
+                You are in plan mode. Stay in plan mode until the user approves
+                your plan through exit_plan_mode or switches the session mode.
+                Imperative language to implement changes means plan the
+                implementation, not execute it. A user's conversational
+                agreement — including an answer confirming something you asked —
+                approves nothing and does not end plan mode; fold the confirmed
+                decision into the plan and submit it through exit_plan_mode.
 
 
                 Explore first. Use non-mutating reads, searches, static
@@ -1197,41 +1203,17 @@
               provider: spawn
               toolName: subagent
               modelSelectionSettings: true
-              backgroundMode: continuable
           - id: tool-subagent-fork
             name: '@deepseek-ai/dsh-tool-subagent'
             config:
               provider: fork
               toolName: subagent_fork
-              backgroundMode: continuable
-          - id: tool-subagent-codex
-            name: '@deepseek-ai/dsh-tool-subagent'
-            disabled: true
-            config:
-              provider: codex
-              toolName: subagent_codex
-              backgroundMode: one-shot
-              maxDepth: provider-managed
-          - id: tool-subagent-claude-code
-            name: '@deepseek-ai/dsh-tool-subagent'
-            disabled: true
-            config:
-              provider: claude-code
-              toolName: subagent_claude_code
-              backgroundMode: one-shot
-              maxDepth: provider-managed
           - id: workflow-ptc
             name: '@deepseek-ai/dsh-workflow-ptc'
             config:
               provider: spawn
           - id: tool-workflow
             name: '@deepseek-ai/dsh-tool-workflow'
-          - id: tool-ralph
-            name: '@deepseek-ai/dsh-tool-ralph'
-            disabled: true
-            config:
-              subagentProvider: spawn
-              maxRounds: 64
       - id: tool-ask-user
         name: '@deepseek-ai/dsh-tool-ask-user'
       - id: tool-todo
@@ -1258,4 +1240,7 @@
         name: '@deepseek-ai/dsh-tool-present'
       - id: tool-plugin-manager
         name: '@deepseek-ai/dsh-plugin-manager/tools'
+        disabled: !!js '!ctx.get(''profileContext'')'
+      - id: tool-plugin-market
+        name: '@deepseek-ai/dsh-plugin-market/tools'
         disabled: !!js '!ctx.get(''profileContext'')'

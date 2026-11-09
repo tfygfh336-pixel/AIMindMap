@@ -54,14 +54,20 @@ const path = require('path');
 // ⚠️ 注意拼接形态：`out` 的是 `md.slice(0, s)` + 新表 + `md.slice(e)` —— **§5 之外的正文全部来自我读到的那份快照**，
 //    所以"整文件指纹"正是对的粒度（只比 §5 会漏掉"§1–§4 被整份回退"这一整类丢失，见证据 README §二）。
 const { readManagedText, writeManagedText } = require(path.join(__dirname, '..', 'src', 'data-store.js'));
+// `failedGate` 的人话翻译：**唯一实现**在 `scripts/verify-labels.js` —— 两个打印点共用
+// （本文件下面那条"上次全链" + `scripts/verify.js` 的同名那两行）。
+// 为什么**不** require `./verify.js`：`scripts/verify.js` 已经 require 本文件 ⇒ 反向 require 会成环。
+const { failedGateLabel } = require('./verify-labels.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const REGISTRY_DOC = 'docs/ARCHITECTURE.md';   // §5 文档架构表 = 唯一登记处
 
 /** 遍历时跳过的目录：依赖 / 构建产物 / 第三方运行包 / 笔记数据 / 临时目录 */
+/* `.appdata` = 卡 tmw4pc14x 的"应用数据目录落在工程内"（userData/DSH home 都在这）——
+ * 那是**运行时数据**，不是文档：它里面的 .md 是插件自带的 README，不该进文档登记体系。 */
 const SKIP_DIRS = new Set([
   'node_modules', '.git', 'build', 'dist', 'dist-portable', 'vendor', 'backups',
-  'projects', '.tmp-img', '.tmp-svg'
+  'projects', '.tmp-img', '.tmp-svg', '.appdata', '.realframe', '.mm-runtime'
 ]);
 
 /** 文档家门：.md 允许的根（工程根另有白名单），.html 允许的根 */
@@ -86,19 +92,20 @@ const ROOT_FILES = [
    * 所以它必须同时在 `TOP_DIRS`（目录形态）和这里（文件形态）—— 否则在 worktree 里会被判「乱放」。
    * 2026-10-21 实测：验证沙箱（`.review/20261021-验证沙箱/`）里 G8 报 `[乱放] .git`，而它是合法 git 产物。 */
   '.git',
-  'electron-builder.yml', 'main.js', 'main-dsh-sidebar.js', 'preload.js',
+  'electron-builder.yml', 'main.js', 'main-dsh-sidebar.js', 'preload.js', 'preload-sidebar.js',
   'package.json', 'package-lock.json',
   // 测试发现范围（存在理由：`.review/` 会被 vitest 默认收集，放个备份进去就让 npm test 变红）
   'vitest.config.mjs',
   'smoke-shot.png', 'smoke-out.txt',           // 冒烟产物（.gitignore 已忽略）
   'smoke-frame.json',                          // 冒烟取景记录（分辨率/哈希/像素统计；.gitignore 已忽略）
-  '启动AI MindMap.vbs'
+  '启动AI MindMap.vbs',
+  'launch-aimm.cmd'   // 交付用启动器（清代理 + 开工前自检 + 起 electron；卡 tmw4wnhtd/tmw4zxf0q）
 ];
 
 /** 顶层目录白名单（其余任何顶层目录一律视为乱放） */
 const TOP_DIRS = [
   '.git', WORK_DIR, 'backups', 'build', 'cli', 'docs', 'node_modules',
-  'projects', 'renderer', 'scripts', 'src', 'tests', 'vendor',
+  'projects', 'renderer', 'scripts', 'src', 'tests', 'vendor', '.appdata', '.realframe', '.mm-runtime', '.staging', 'launch-aimm.cmd',
   'dist', 'dist-portable', '.tmp-img', '.tmp-svg'
 ];
 
@@ -148,11 +155,21 @@ function isRegistered(reg, rel) {
 
 /* ---------------- 文件遍历 ---------------- */
 
-/** 收集工程内全部 .md / .html（跳过 SKIP_DIRS），返回相对 `base`（默认 dir）的 POSIX 路径 */
+/** 收集工程内全部 .md / .html（跳过 SKIP_DIRS），返回相对 `base`（默认 dir）的 POSIX 路径。
+ *  ⚠️ 容错：目录可能在遍历中途被别的会话删掉/改名（`.review/` 下大量临时目录每秒都在变），
+ *  或暂时不可读（Windows 上正常）。这类**瞬时**错误跳过该目录即可 —— 崩溃会让整个门禁变成
+ *  "随机红"，比漏扫一个临时目录更糟（门外还有 `workdir` 与 §5 两条判定兜底）。 */
 function collectDocs(dir, out, base) {
   out = out || [];
   if (base === undefined) base = dir;
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+  let ents;
+  try {
+    ents = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (e) {
+    if (e && (e.code === 'ENOENT' || e.code === 'EACCES' || e.code === 'EPERM')) return out;
+    throw e;
+  }
+  for (const e of ents) {
     if (e.isDirectory()) {
       if (SKIP_DIRS.has(e.name)) continue;
       collectDocs(path.join(dir, e.name), out, base);
@@ -528,6 +545,15 @@ const SCHEMA_FIELDS = [
   //   `detailMode` 全文件只有散文（"显式二选一"），没有表行 —— 故标 prose 并在册，不拿它去撞表行判据。
   ['items', true, 'ITEM-MODEL#346'],
   ['detailMode', true, 'DATA-FORMAT:prose'],
+  /* 节点形状 / 内嵌块：**本批补进契约的两个字段**（它们早已在盘上用着，却不在 `NODE_FIELDS` 里
+   * ⇒ `validate` 只能报"未知字段"，而界面整树保存是手挑白名单 ⇒ 随时会被抹掉）。
+   * 两条都标 `DATA-FORMAT`（**不标 prose**）：`docs/DATA-FORMAT.md` §2 的字段表里各有一行，
+   * 判据必须走"表行第一列逐字相等"这一档 —— 标成 prose 就等于把强判据换成弱判据，
+   * 还会去撞 `PROSE_EXEMPT_MAX`（上界 1，只减不增）。
+   * 第二列 true：`src/schema.js` 的 `validateNode` 真的读 `node.shape` / `node.embed` 校验它们
+   * （上面那条"schema 里出现的 `node.<名>` 必须都在本清单里"的反向判据也要求这么登记）。 */
+  ['shape', true, 'DATA-FORMAT'],
+  ['embed', true, 'DATA-FORMAT'],
 ];
 
 /** 第三列的**封闭取值**（判据只认这三种；别的值一律判红，不许静默当绿 —— 拼错一个字母就等于没判）。 */
@@ -901,6 +927,15 @@ function checkArchiveBanners(root) {
  * **在册却已经声明了状态 ⇒ 判红**（修好忘销账）；条数有上界（只减不增）。 */
 const WORK_DIR_EXEMPT = new Set(['vision']);
 
+/** 「机器临时目录」前缀豁免：`_` 与 `.` 开头的目录是**跑一次就删**的产物目录
+ *  （`_rfB*` / `_tmpB*` / `.smoke-runtime` …），不是"工作目录" ⇒ 不要求 README。
+ *  否则每跑一次就产生一个"缺 README"的假红，而它下一秒就被删掉了（补不完）。
+ *  ⚠️ 这是**形状判据**（前缀），不是白名单 —— 白名单只能一个个加，赶不上它们的生成速度。
+ *  豁免个数进 `stats.exempt` 并打印出来（B8：豁免必须可见，不能悄悄放过）。 */
+function isMachineTempDir(name) {
+  return typeof name === 'string' && (name.charAt(0) === '_' || name.charAt(0) === '.');
+}
+
 /** 第⑨条认哪些状态词（**唯一来源** —— 理由见上面那段注释，别在别处再抄一份词表）。 */
 const WORKDIR_STATUS_VOCAB = ['在飞', '已收口', '已废弃', '已完成'];
 
@@ -1039,6 +1074,7 @@ function checkWorkDirStatus(root, opts) {
   fs.readdirSync(dir, { withFileTypes: true }).forEach((e) => {
     if (!e.isDirectory()) return;
     if (WORK_DIR_EXEMPT.has(e.name)) { stats.exempt++; return; }
+    if (isMachineTempDir(e.name)) { stats.exempt++; return; }
     stats.dirs++;
     seen.add(e.name);
     const rel = WORK_DIR + '/' + e.name + '/';
@@ -1480,7 +1516,45 @@ function checkRegistry(root, registryMd) {
   const dupRes = checkDuplicateRows(root, docs);
   dupRes.problems.forEach((p) => problems.push(p));
 
-  return { problems, reg, docs, dupStats: dupRes.stats, workdirStats, contractStats };
+  // ⑰ 两份台账的表结构与编号：列齐且列序固定（功能池五列 / 工程台账七列）；`F-###` / `T-###` 唯一且严格递增
+  const pools = loadPools(root);
+  pools.f.problems.forEach((p) => problems.push(p));
+  pools.t.problems.forEach((p) => problems.push(p));
+  if (!pools.bothMissing) {
+    if (!pools.f.missing) {
+      judgePoolStructure(pools.f.table, FEATURE_COLUMNS, FEATURE_ID_RE, FEATURE_POOL, '功能池')
+        .forEach((p) => problems.push(p));
+    }
+    if (!pools.t.missing) {
+      judgePoolStructure(pools.t.table, ENGINE_COLUMNS, ENGINE_ID_RE, ENGINE_LEDGER, '工程台账')
+        .forEach((p) => problems.push(p));
+    }
+  }
+  const featureTable = pools.f.table;
+  const engineTable = pools.t.table;
+
+  // 交接面（`docs/ROADMAP.md`「在飞 / 未收口」）先解析出来：⑱ 要用它判"已收口必须有证据"，⑳ 要用它判闭包。
+  let roadmapInflight = null;
+  try {
+    const rp = path.join(root, 'docs', 'ROADMAP.md');
+    if (fs.existsSync(rp)) roadmapInflight = parseRoadmapInflight(fs.readFileSync(rp, 'utf8'));
+  } catch (e) { roadmapInflight = null; }                 // 读不出来 ⇒ 与"找不到该小节"同等对待（红）
+
+  // ⑱ 取值与用词：优先级 / 状态 / 类型合法 + **功能池红线**（路径 / 门禁号 / 工程词 / 缺陷现象词 / 工程编号）
+  //    + **状态 ↔ 证据**：`已收口` 的行必须给读数或可解析指针（两份池子 + 交接面各一遍）
+  judgePoolEnums(featureTable, engineTable, root, roadmapInflight).forEach((p) => problems.push(p));
+
+  // ⑲ 功能池「目标版本」：四种写法 + 与 `package.json` 现读对拍 + P0/P1 不许只写裸 `待定`
+  const pkgVersion = readPkgVersion(root);
+  judgeFeatureVersions(featureTable, pkgVersion).forEach((p) => problems.push(p));
+
+  // ⑳ 互指闭包：只对「在飞」这一档做 功能池 ↔ 交接面 双向 + **交接面只挂功能锚** + `T` 必须挂到存在的 `F` 或写纯工程
+  judgePoolClosure(featureTable, engineTable, roadmapInflight).forEach((p) => problems.push(p));
+
+  const poolStats = summarizePools(featureTable, engineTable);
+  poolStats.pkgVersion = pkgVersion.version || '(取不到)';
+
+  return { problems, reg, docs, dupStats: dupRes.stats, workdirStats, contractStats, poolStats };
 }
 
 /** ⑭ 层取值表：`层` 必须在 `LAYER_ORDER` 内（权威在 `SKILL.md` B3）。
@@ -1767,6 +1841,496 @@ function checkDuplicateRows(root, docsIn, exemptIn, exemptMaxIn) {
 
 /* ---------------- CLI ---------------- */
 
+/* ---------------- 两份台账（`docs/BACKLOG.md` 功能池 + `docs/ENG-BACKLOG.md` 工程台账）的四项判定 ----------------
+ * 标记写在 `checkRegistry()` 的那四行里（G9 会数标记，重复即红）。
+ *
+ * **两份、两个读者**（ADR：`docs/ARCHITECTURE.md` §4b「两份台账、两个读者」）：
+ *   · **功能池** `docs/BACKLOG.md`（`F-###`，五列）= 老板/使用者看的"能做什么、让谁不再难受、多急、哪个版本"。
+ *     这一份里**不许出现**路径 / 门禁号 / 断言名 / 缺陷现象词 / 工程编号 —— 那就是"红线"那条判定。
+ *   · **工程台账** `docs/ENG-BACKLOG.md`（`T-###`，七列）= 维护者看的"改哪儿、怎么算做完"；
+ *     每条写"属于功能 = `F-xxx`"（或 `无功能归属（纯工程）`）—— 指针**单向**，`F` 里不出现 `T`。
+ *
+ * 为什么拆（实测出来的形状）：同一份池子里，门禁缺口、断言红、契约漏校验与"老板能做什么"混排 ⇒
+ *   老板读到的是技术清单，维护者又找不到"这条属于哪个功能"。而**没有任何判据**会提醒写的人"你写错读者了"。
+ *
+ * 四项判的是**这两份台账能不能被机械读**：表结构与编号 / 取值与用词（含红线）/ 目标版本与真值对拍 / 互指闭包。
+ * **判不了**：这个功能该不该做、优先级定得对不对、"谁不再难受"那句话是不是真的说清了价值（人的判断）。
+ * ⚠️ 文件不存在时**那一份的判定整体跳过**（与第 ⑥ 条"没有该小节就不判"同口径）；真工程里两份都在 §5
+ *    登记过 ⇒ 删了哪一份都由第 ③ 条「悬挂登记」判红，不会因此静默免检。 */
+const FEATURE_POOL = 'docs/BACKLOG.md';
+const ENGINE_LEDGER = 'docs/ENG-BACKLOG.md';
+/** F 池（老板视图）的列**顺序**固定：编号单独一列 + 五列内容。
+ *  ⚠️ 为什么编号要**单独一列**（而不是写在功能名开头）：判据从**第一格**取编号 ——
+ *  写在功能名里时那 21 行全都"取不到编号"（实测：51 处红同一个根因，别把编号藏进散文里）。 */
+const FEATURE_COLUMNS = ['编号', '功能名（人话）', '它让谁不再难受', '优先级', '目标版本', '状态'];
+/** 工程台账的列**顺序**固定：允许技术细节（路径 / 门禁号 / 断言名 / 读数）。 */
+const ENGINE_COLUMNS = ['编号', '主题', '属于功能', '类型', '来源', '验收判据', '状态'];
+const FEATURE_ID_RE = /^F-\d{3}$/;
+const ENGINE_ID_RE = /^T-\d{3}$/;
+
+/** 「已收口」的行必须给出**能被核对的东西**：要么读数指纹，要么一个**解析得出的证据指针**。
+ *  为什么要这条：状态词是人写的，而**没有任何一步会回去核对它** —— 2026-10-31 一天出了 6 笔假账
+ *  （2 个早交付的功能被写成待做、3 条早修好的断言、1 条"绿读数未取"），全是"照抄状态 / 修完不回写"。
+ *  ⇒ 把"我怎么说的"换成"它跑出什么"。
+ *  ⚠️ **只做单向**（`已收口` 必须有证据；`未开始` / `外部阻塞` 不判）：反向会大量误伤
+ *  "下次复核条件""等外部放行"这类**正当**写法（实测：把存量 16 条已收口行按**纯指纹**判会全红，
+ *  其中 14 条本来就带着可解析的指针 ⇒ 证据形态必须允两种，见 `evidenceOk`）。 */
+const READING_FINGERPRINT_RE = /total=\d+|copy=\d+|\d+\s*passed|exit\s*0|\d+(?:\.\d+)?\s*ms|\d+\s*\/\s*\d+/;
+
+/** 一行「已收口」行的证据是否**可核对**：① 含读数指纹；② 或含一个**仓库内真实存在**的反引号路径。
+ *  为什么允许 ②：有些行的证据是"已交付的产物"（`CHANGELOG` 段、实现文件、审计表），
+ *  那种行天生没有数字 —— 逼它编一个数字比允许指针更坏。② 是可机械判的（`fs.existsSync`），不是"看着像"。 */
+function evidenceOk(cell, root) {
+  const raw = String(cell === undefined || cell === null ? '' : cell);
+  if (READING_FINGERPRINT_RE.test(raw)) return true;
+  if (!root) return false;
+  // ⚠️ 必须在**原始格**上找反引号：`plainCell` 会把反引号连同内容一起剥掉（踩过 —— 一次把 14 条本来
+  // 有指针的行全判红了，正好是"判据自己写错也会造成假账"的现场例）。
+  const toks = raw.match(/`[^`]+`/g) || [];
+  return toks.some((t) => {
+    const p = t.slice(1, -1).trim();
+    if (!isRepoPathPointer(p)) return false;
+    try { return fs.existsSync(path.join(root, p.replace(/[\\/]+$/, ''))); } catch (e) { return false; }
+  });
+}
+const ENGINE_OWNER_PURE = '无功能归属（纯工程）';
+/** 台账「类型」词表。`功能` 是 2026-11-02 补的第五档：功能池的 `F` 行回答"能做什么"，
+ *  挂在它下面的技术项如果本身就是"把这个功能实现出来"（不是修缺陷 / 补门禁 / 工程改进），
+ *  原先四档一个都套不上 —— 写进 `工程改进` 会让读者分不清"实现功能"与"顺手改工程"。
+ *  ⚠️ 加词是**一整批活**（这份枚举 + `docs/ENG-BACKLOG.md` §1.3 的说明 + 单测用例 + 一条变异体），
+ *  见 `docs/ENG-BACKLOG.md` 的 `T-068`；**判定条数不变**（仍在 `⑱` 里）。 */
+const ENGINE_TYPE_VOCAB = ['功能', '缺陷', '门禁缺口', '工程改进', '外部阻塞'];
+/** 「优先级」四档（口径与「谁定 P0」在 `docs/BACKLOG.md` §2.2）。 */
+const BACKLOG_PRIORITY_VOCAB = ['P0', 'P1', 'P2', 'P3'];
+/** 「目标版本」只准四种写法；`待定（等老板排期）` 是**明确让人排期**的那一档。 */
+const FEATURE_VERSION_DEFERRED = '待定（等老板排期）';
+const FEATURE_VERSION_RE = /^(待定|待定（等老板排期）|next|v\d+\.\d+\.\d+)$/;
+/** F 池**红线**：老板视图里不许出现的五类东西（每条带 `why`，报错直接说清为什么）。
+ *  判的是**用词**，判不了"这句是不是真的说清了价值"（那是人的判断，见 RULES §2 的 G8 能力边界）。 */
+const FEATURE_RED_LINES = [
+  { id: '文件路径', re: /`[^`]*[\\/][^`]*`/,
+    why: '老板视图里不写文件路径（那是"改哪儿"，属于工程台账那条 `T` 行）' },
+  { id: '文件路径', re: /`[^`]*\.(?:md|markdown|m?js|cjs|json|jsonl|ya?ml|html?|txt)`/i,
+    why: '同上：带文件后缀的串一律算路径' },
+  { id: '门禁或规则编号', re: /\b(?:G|V|S|M|R)\d+[a-z]?\b/,
+    why: '门禁 / 规则编号只有维护者认得（要用就挂到工程台账那条 `T` 行）' },
+  { id: '工程词', re: /RULES|scripts|tests|renderer|\bsrc\b|\bcli\b|门禁|断言|冒烟|单测|契约|回归|脚本|测试|字段|接口|内核|渲染|fixture/i,
+    why: '这一列的话得让老板读懂；工程词会把它退回成技术清单' },
+  { id: '缺陷现象词', re: /恒红|崩溃|丢失|漏校验|静默|报错|死链/,
+    why: '老板视图描述"能做什么"，不描述"哪儿坏了"' },
+  { id: '工程编号', re: /\bT-\d{3}\b/,
+    why: '指针是单向的：`T` 指向 `F`，功能池里不许出现工程编号' }
+];
+
+/** 把一行 markdown 表格拆成单元格（去掉首尾 `|`，各自 trim）。 */
+function tableCells(line) {
+  return String(line).trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+}
+function isTableSepRow(cells) {
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+/** 剥掉单元格里的强调与行内代码标记：`**P0**` 与 `` `P0` `` 都是 `P0`，不许读成非法值。 */
+function plainCell(cell) {
+  return String(cell === undefined || cell === null ? '' : cell).replace(/[*`]/g, '').trim();
+}
+
+/** 解析一份池子：**以第一列等于 `columns[0]` 的那一行当表头**（前面的分工表、口径表都不算）。
+ *  两份池子的解析规则相同、只有列不同 —— 所以只留这一处实现，别再抄第二份解析器。 */
+function parsePoolTable(text, columns) {
+  const lines = String(text || '').split(/\r?\n/);
+  const want = columns[0];
+  let headerLine = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*\|/.test(lines[i])) continue;
+    if (plainCell(tableCells(lines[i])[0]) === want) { headerLine = i; break; }
+  }
+  if (headerLine < 0) return { found: false, header: null, rows: [], headerLine: -1 };
+  const header = tableCells(lines[headerLine]);
+  const rows = [];
+  for (let i = headerLine + 1; i < lines.length; i++) {
+    if (!/^\s*\|/.test(lines[i])) break;                 // 表格结束（空行 / 正文 / 下一个标题）
+    const cells = tableCells(lines[i]);
+    if (isTableSepRow(cells)) continue;
+    if (!cells.some((c) => c !== '')) continue;
+    rows.push({ line: i + 1, cells, id: plainCell(cells[0]) });
+  }
+  return { found: true, header, rows, headerLine: headerLine + 1 };
+}
+
+/** 从一行的**第一格**里取编号：两份池子的第一格都是编号本身（`F-002` / `T-030`）。
+ *  为什么只认第一格：编号是"按列读"的东西，藏进别的格里就没人能机械读
+ *  （实测：写在功能名开头 ⇒ 整张表 21 行全报"取不到编号"）。 */
+function poolRowId(row, idRe) {
+  const m = plainCell((row && row.cells && row.cells[0]) || '').match(idRe);
+  return m ? m[0] : '';
+}
+
+/** 一份池子的表结构与编号：列齐且列序固定；编号唯一且严格递增；空表 ⇒ 红。
+ *  两份池子共用这一处实现（只有列与编号形态不同）—— 抄第二份必然漂。 */
+function judgePoolStructure(tbl, columns, idRe, doc, label) {
+  const problems = [];
+  if (!tbl || !tbl.found) {
+    problems.push({ kind: 'backlog', rel: doc,
+      msg: '找不到' + label + '表（表头第一列必须是 `' + columns[0] + '`）—— 采不到真值＝红，不许静默跳过。'
+        + '列序固定为：' + columns.join(' | ') });
+    return problems;
+  }
+  if (tbl.header.join(' | ') !== columns.join(' | ')) {
+    problems.push({ kind: 'backlog', rel: doc + ':' + tbl.headerLine,
+      msg: label + '的列不齐或顺序不对 —— 磁盘：' + tbl.header.join(' | ') + ' ／ 应为：'
+        + columns.join(' | ') + '（列序固定：换一列的位置，所有按列读的东西都会读错）' });
+  }
+  if (!tbl.rows.length) {
+    problems.push({ kind: 'backlog', rel: doc,
+      msg: label + '里 0 行 —— 空表无法证明"编号唯一且递增"，按采不到真值处理' });
+    return problems;
+  }
+  const seen = new Map();
+  let prevN = 0;
+  let prevId = '';
+  let orderReported = false;
+  tbl.rows.forEach((r) => {
+    const id = poolRowId(r, idRe);
+    if (!id) {
+      problems.push({ kind: 'backlog', rel: doc + ':' + r.line,
+        msg: '第一格里取不到编号：`' + plainCell(r.cells[0]).slice(0, 30) + '` —— '
+          + (idRe === FEATURE_ID_RE
+            ? '功能池第一格必须是编号（`F-` + 三位数字，例如 `F-002`）'
+            : '工程台账第一格必须是编号（`T-` + 三位数字，例如 `T-030`）')
+          + '；编号单调递增、**永不复用**（删掉的行编号作废）' });
+      return;
+    }
+    if (seen.has(id)) {
+      problems.push({ kind: 'backlog', rel: doc + ':' + r.line,
+        msg: '编号 `' + id + '` 重复（上次出现在第 ' + seen.get(id) + ' 行）—— 编号永不复用：'
+          + '同一件事只在一份池子里占一行，新条目接着最大值往后发' });
+      return;
+    }
+    seen.set(id, r.line);
+    const n = Number(id.slice(2));
+    if (!orderReported && n <= prevN) {
+      orderReported = true;                              // 一个根因只报一条（报错即教程）
+      problems.push({ kind: 'backlog', rel: doc + ':' + r.line,
+        msg: '编号不是严格递增：`' + prevId + '` 之后出现 `' + id + '` —— 行必须按编号升序排'
+          + '（乱序时"下一个编号是多少"就又要靠人找）' });
+    }
+    if (n > prevN) { prevN = n; prevId = id; }
+  });
+  return problems;
+}
+
+/** 「属于功能」那一格里的编号：允许在后面写一个便于人读的括注（`F-021（热度条）`），
+ *  判据只认**开头**的 `F-###` —— 但别在别处再抄一套"编号在哪"的规则（与 `poolRowId` 同一个教训）。 */
+function poolOwnerId(cell) {
+  const m = plainCell(cell).match(/^F-\d{3}/);
+  return m ? m[0] : '';
+}
+
+/** 取值与用词（两份池子各判）：
+ *  **F 池** —— 优先级 / 状态两列取值合法 + **红线**（老板视图里不许出现的五类东西）；
+ *  **ENG 台账** —— 类型 / 状态两列取值合法 + 「属于功能」只能是 `F-###` 或 `无功能归属（纯工程）`
+ *  + **`已收口` 的行必须有证据**（读数指纹 或 解析得出的指针，见 `evidenceOk`）；
+ *  **交接面**（可选第三参）—— 同样的"已收口必须有证据"，判在「当前结论」+「证据」两列。
+ *  ⚠️ 「属于功能」指向的 `F` 行**存不存在**由互指闭包那条判（`judgePoolClosure`）—— 分工不同，别在这里判两遍。 */
+function judgePoolEnums(featureTable, engineTable, root, roadmapRows) {
+  const problems = [];
+  if (featureTable && featureTable.found) {
+    const priAt = FEATURE_COLUMNS.indexOf('优先级');
+    const stAt = FEATURE_COLUMNS.indexOf('状态');
+    featureTable.rows.forEach((r) => {
+      const where = FEATURE_POOL + ':' + r.line;
+      const pri = plainCell(r.cells[priAt]);
+      if (BACKLOG_PRIORITY_VOCAB.indexOf(pri) < 0) {
+        problems.push({ kind: 'backlog', rel: where,
+          msg: '「优先级」写了 `' + (pri || '(空)') + '` —— 只准 ' + BACKLOG_PRIORITY_VOCAB.join(' / ')
+            + '；每一档的判据与"谁定 P0"见 `docs/BACKLOG.md` §2.2' });
+      }
+      const st = plainCell(r.cells[stAt]);
+      if (HANDOVER_STATUS_VOCAB.indexOf(st) < 0) {
+        problems.push({ kind: 'backlog', rel: where,
+          msg: '「状态」写了 `' + (st || '(空)') + '` —— 状态词表复用 `docs/ROADMAP.md` 那五个（'
+            + HANDOVER_STATUS_VOCAB.join(' / ') + '），**不许新造第六个词**' });
+      }
+      // 红线：这一行的任何一格都不许把工程语言带进老板视图
+      const text = r.cells.join(' | ');
+      FEATURE_RED_LINES.forEach((rule) => {
+        const m = rule.re.exec(text);
+        if (!m) return;
+        problems.push({ kind: 'backlog', rel: where,
+          msg: '功能池里出现了' + rule.id + '：`' + String(m[0]).slice(0, 40) + '` —— ' + rule.why });
+      });
+    });
+  }
+  if (engineTable && engineTable.found) {
+    const ownerAt = ENGINE_COLUMNS.indexOf('属于功能');
+    const typeAt = ENGINE_COLUMNS.indexOf('类型');
+    const stAt = ENGINE_COLUMNS.indexOf('状态');
+    engineTable.rows.forEach((r) => {
+      const where = ENGINE_LEDGER + ':' + r.line;
+      const owner = plainCell(r.cells[ownerAt]);
+      if (owner !== ENGINE_OWNER_PURE && !poolOwnerId(owner)) {
+        problems.push({ kind: 'backlog', rel: where,
+          msg: '「属于功能」写了 `' + (owner || '(空)') + '` —— 只准两种写法：`F-###`（挂到功能池里存在的那一行，'
+            + '可在后面加一句括注）或 `' + ENGINE_OWNER_PURE + '`' });
+      }
+      const type = plainCell(r.cells[typeAt]);
+      if (ENGINE_TYPE_VOCAB.indexOf(type) < 0) {
+        problems.push({ kind: 'backlog', rel: where,
+          msg: '「类型」写了 `' + (type || '(空)') + '` —— 只准 ' + ENGINE_TYPE_VOCAB.join(' / ')
+            + '（口径见 `docs/ENG-BACKLOG.md` §1.3）' });
+      }
+      const st = plainCell(r.cells[stAt]);
+      if (HANDOVER_STATUS_VOCAB.indexOf(st) < 0) {
+        problems.push({ kind: 'backlog', rel: where,
+          msg: '「状态」写了 `' + (st || '(空)') + '` —— 与功能池同一套五个词（'
+            + HANDOVER_STATUS_VOCAB.join(' / ') + '）' });
+      }
+      // 状态 ↔ 证据：`已收口` 的行必须给出一条**能被核对**的东西（读数指纹 或 解析得出的证据指针）。
+      // 只做单向 —— 反向（`未开始` 不许有读数）会误伤"下次复核条件""等外部放行"这类正当写法。
+      if (root && st === '已收口') {
+        const evCell = r.cells[ENGINE_COLUMNS.indexOf('验收判据')];
+        if (!evidenceOk(evCell, root)) {
+          problems.push({ kind: 'backlog', rel: where,
+            msg: '「已收口」但「验收判据」里既没有**读数**也没有**解析得出的证据指针**：这一行写的是「'
+              + plainCell(evCell).slice(0, 40) + '…」—— 只写"已修好 / 已交付 / 单跑通过"不算证据。'
+              + '请写它**跑出什么**：`total=2` / `copy=2` / `17 passed` / `exit 0` / `20/20` / `1.7s`，'
+              + '或 `指针 = <仓库内真实存在的路径>`（这条判的是"你有没有去取读数"，判不了读数真不真）' });
+        }
+      }
+    });
+  }
+  // 交接面同一条：`已收口` 的行，「当前结论」要有读数指纹**或**「证据」列要给出解析得出的指针。
+  if (roadmapRows && roadmapRows.length) {
+    roadmapRows.forEach((r) => {
+      if (plainCell(r.status) !== '已收口') return;
+      const concl = (r.cells && r.cells[2]) || '';
+      const ev = (r.cells && r.cells[4]) || '';
+      if (evidenceOk(concl, root) || evidenceOk(ev, root)) return;
+      problems.push({ kind: 'backlog', rel: 'docs/ROADMAP.md:' + r.line,
+        msg: '「已收口」但「当前结论」没有读数、且「证据」列也没有解析得出的指针 —— '
+          + '这一行写的是「' + plainCell(concl).slice(0, 40) + '…」。请写读数（`total=` / `passed` / '
+          + '`exit 0` / `20/20` / `1.7s`）或补一个真实存在的证据路径' });
+    });
+  }
+  return problems;
+}
+
+/** 版本号三段比较（只吃 `X.Y.Z`；调用方已用正则保证形态）。 */
+function compareSemver(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/** 现读 `package.json` 的 `version`（**真值**，不是文档里抄来的）。取不到返回 `version: null`。 */
+function readPkgVersion(root) {
+  const p = path.join(root, 'package.json');
+  let raw;
+  try { raw = fs.readFileSync(p, 'utf8'); }
+  catch (e) { return { version: null, why: '读不到 package.json（' + (e.code || e.message) + '）' }; }
+  let j;
+  try { j = JSON.parse(raw); }
+  catch (e) { return { version: null, why: 'package.json 解析失败（' + e.message + '）' }; }
+  const v = String((j && j.version) || '').trim();
+  if (!/^\d+\.\d+\.\d+$/.test(v)) {
+    return { version: null, why: 'package.json 的 version 不是 X.Y.Z 形态（读到 `' + v + '`）' };
+  }
+  return { version: v, why: '' };
+}
+
+/** F 池「目标版本」：四种写法 + `vX.Y.Z` 必须 ≥ 当前发布版本 + **P0/P1 不许只写裸 `待定`**。
+ *  为什么最后这条要判：`待定` 与 `待定（等老板排期）` 在**人的眼里**是两件事（后者是"我知道，等排"），
+ *  而一堆 `待定` 里混着 P0 会让"最急的那几条"彻底看不见 —— 这条判的就是"最急的必须有个说法"。
+ *  **采不到真值 ⇒ 红**（不许 fail-open）。 */
+function judgeFeatureVersions(featureTable, pkg) {
+  const problems = [];
+  if (!featureTable || !featureTable.found) return problems;
+  const version = pkg && pkg.version;
+  if (!version) {
+    problems.push({ kind: 'backlog', rel: FEATURE_POOL,
+      msg: '采不到当前发布版本（' + ((pkg && pkg.why) || '未提供') + '）⇒ 「目标版本」无从对拍，'
+        + '本判定不能自称已校验（**采不到真值＝红**；不许把它当成"这一列没写"放过去）' });
+    return problems;
+  }
+  const vAt = FEATURE_COLUMNS.indexOf('目标版本');
+  const priAt = FEATURE_COLUMNS.indexOf('优先级');
+  featureTable.rows.forEach((r) => {
+    const where = FEATURE_POOL + ':' + r.line;
+    const v = plainCell(r.cells[vAt]);
+    const pri = plainCell(r.cells[priAt]);
+    if (!FEATURE_VERSION_RE.test(v)) {
+      problems.push({ kind: 'backlog', rel: where,
+        msg: '「目标版本」写了 `' + (v || '(空)') + '` —— 只准 `待定` / `' + FEATURE_VERSION_DEFERRED
+          + '` / `next` / `vX.Y.Z` 四种写法；"下个版本 / 近期 / 尽快"这类描述没有可核的真值，必然腐坏' });
+      return;
+    }
+    if (v === '待定' && (pri === 'P0' || pri === 'P1')) {
+      problems.push({ kind: 'backlog', rel: where,
+        msg: '优先级是 `' + pri + '`，而「目标版本」只写了 `待定` —— P0/P1 必须给一个具体版本，'
+          + '或明确写 `' + FEATURE_VERSION_DEFERRED + '`（"等老板排期"也是一个说法，裸 `待定` 不是）' });
+      return;
+    }
+    if (!/^v\d/.test(v)) return;
+    if (compareSemver(v.slice(1), version) < 0) {
+      problems.push({ kind: 'backlog', rel: where,
+        msg: '「目标版本」`' + v + '` 低于当前发布版本 `' + version + '`（**现读** `package.json`）—— '
+          + '一个还没做的功能不可能排在一个已经发布的版本里；要写就写 `待定` / `next` / 不小于当前版本的值' });
+    }
+  });
+  return problems;
+}
+
+/** 解析 `docs/ROADMAP.md`「在飞 / 未收口」表：每行的状态词、出现的 `F-###`（功能锚）与 `T-###`（不该出现）。
+ *  返回 null = 找不到该小节（真值采不到，由调用方判红）。 */
+function parseRoadmapInflight(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const start = lines.findIndex((l) => /^##\s.*在飞\s*\/\s*未收口/.test(l));
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^##\s/.test(lines[i])) { end = i; break; }
+  }
+  const rows = [];
+  for (let i = start; i < end; i++) {
+    if (!/^\|/.test(lines[i])) continue;
+    const cells = tableCells(lines[i]);
+    const status = plainCell(cells[0]);
+    if (!status || isTableSepRow(cells)) continue;
+    if (status === '状态') continue;                     // 表头
+    const ids = [];
+    const tIds = [];
+    let m;
+    const reF = /\bF-\d{3}\b/g;
+    while ((m = reF.exec(lines[i])) !== null) { if (ids.indexOf(m[0]) < 0) ids.push(m[0]); }
+    const reT = /\bT-\d{3}\b/g;
+    while ((m = reT.exec(lines[i])) !== null) { if (tIds.indexOf(m[0]) < 0) tIds.push(m[0]); }
+    rows.push({ line: i + 1, status, ids, tIds, cells });
+  }
+  return rows;
+}
+
+/** 互指闭包（两件事，都**只做必要档位**）：
+ *  ① **只对「在飞」这一档**：F 池 在飞 ↔ `docs/ROADMAP.md`「在飞 / 未收口」里的 `F-###`（双向）；
+ *     并且**交接面只挂功能锚** —— 那一节里出现 `T-###` 即红（工程编号不进老板视图与交接面）。
+ *  ② `T` 行的「属于功能」写 `F-###` ⇒ 功能池里必须有那一行；写 `无功能归属（纯工程）` ⇒ 不判。
+ *  **刻意不做**：其余四档两侧对齐（`ROADMAP` 记阶段、池子记功能）、`T` 在飞与交接面对齐（交接面只挂功能锚）。
+ *  扩到别档会误伤，是本判定刻意不做的。 */
+function judgePoolClosure(featureTable, engineTable, roadmapRows) {
+  const problems = [];
+  const f = featureTable && featureTable.found ? featureTable : null;
+  const t = engineTable && engineTable.found ? engineTable : null;
+  if (!f && !t) return problems;
+  // 甲：T → F（指针单向：`T` 指向 `F`，`F` 里不写 `T`）
+  if (t && f) {
+    const fIds = new Set(f.rows.map((r) => poolRowId(r, FEATURE_ID_RE)).filter(Boolean));
+    const ownerAt = ENGINE_COLUMNS.indexOf('属于功能');
+    t.rows.forEach((r) => {
+      const ownerId = poolOwnerId(r.cells[ownerAt]);
+      if (!ownerId) return;                              // 纯工程 / 形态非法：由取值那条判
+      if (!fIds.has(ownerId)) {
+        problems.push({ kind: 'backlog-closure', rel: ENGINE_LEDGER + ':' + r.line,
+          msg: '「属于功能」写了 `' + ownerId + '`，但 `docs/BACKLOG.md` 里没有这一行 —— 指针必须指向**存在**的功能；'
+            + '纯技术工作写 `' + ENGINE_OWNER_PURE + '`' });
+      }
+    });
+  }
+  if (!f) return problems;
+  if (!roadmapRows) {
+    problems.push({ kind: 'backlog-closure', rel: FEATURE_POOL,
+      msg: '读不到 `docs/ROADMAP.md` 的「在飞 / 未收口」小节（或该小节没有表）⇒ 功能池的在飞闭包无从判起，'
+        + '本判定不能自称已校验（**采不到真值＝红**）' });
+    return problems;
+  }
+  const stAt = FEATURE_COLUMNS.indexOf('状态');
+  const byId = new Map();
+  f.rows.forEach((r) => {
+    const id = poolRowId(r, FEATURE_ID_RE);
+    if (id) byId.set(id, { status: plainCell(r.cells[stAt]), line: r.line });
+  });
+  const inflight = roadmapRows.filter((r) => r.status === '在飞');
+  inflight.forEach((r) => {
+    (r.tIds || []).forEach((id) => {
+      problems.push({ kind: 'backlog-closure', rel: 'docs/ROADMAP.md:' + r.line,
+        msg: '「在飞 / 未收口」里出现了 `' + id + '` —— 这一节**只挂功能锚 `F-###`**：'
+          + '工程编号留在 `docs/ENG-BACKLOG.md`，别让老板视图与交接面都长出技术味' });
+    });
+    r.ids.forEach((id) => {
+      const hit = byId.get(id);
+      if (!hit) {
+        problems.push({ kind: 'backlog-closure', rel: 'docs/ROADMAP.md:' + r.line,
+          msg: '交接面写「在飞」，但 `docs/BACKLOG.md` 里没有 `' + id + '` —— 两处各写一半，'
+            + '等于没有一处能回答"这个功能在不在做"' });
+      } else if (hit.status !== '在飞') {
+        problems.push({ kind: 'backlog-closure', rel: 'docs/ROADMAP.md:' + r.line,
+          msg: '`' + id + '` 在交接面是「在飞」，而功能池里（第 ' + hit.line + ' 行）状态是 `' + hit.status
+            + '` —— 同一件事两个状态，接手者只会挑对自己有利的那个读' });
+      }
+    });
+  });
+  const named = new Set();
+  inflight.forEach((r) => r.ids.forEach((id) => named.add(id)));
+  f.rows.forEach((r) => {
+    if (plainCell(r.cells[stAt]) !== '在飞') return;
+    const id = poolRowId(r, FEATURE_ID_RE);
+    if (!id) return;
+    if (!named.has(id)) {
+      problems.push({ kind: 'backlog-closure', rel: FEATURE_POOL + ':' + r.line,
+        msg: '`' + id + '` 在功能池里是「在飞」，但 `docs/ROADMAP.md`「在飞 / 未收口」里找不到它 —— '
+          + '在飞的功能必须有一条下一步与证据指针，否则回程票丢了' });
+    }
+  });
+  return problems;
+}
+
+/** 读一份池子；文件不在 ⇒ 该池子的判定整体跳过（`missing`），真工程里由 §5「悬挂登记」判红。
+ *  ⚠️ `missing`（文件不存在）与 `found:false`（文件在、但表头第一列不是约定名）**必须分开**：
+ *  混成一个 `false` 曾经造成过真实误报（合成夹具被报"找不到表"，见 `.review/20261030-需求池/README.md`）。 */
+function readPool(root, rel, columns) {
+  const p = path.join(root, rel);
+  const empty = { found: false, header: null, rows: [], headerLine: -1 };
+  if (!fs.existsSync(p)) return { rel, table: empty, problems: [], missing: true };
+  let text;
+  try { text = fs.readFileSync(p, 'utf8'); }
+  catch (e) {
+    return { rel, table: empty, missing: false,
+      problems: [{ kind: 'backlog', rel,
+        msg: '读不出来（' + (e.code || '?') + '）—— **采不到真值＝红**，不许静默跳过' }] };
+  }
+  return { rel, table: parsePoolTable(text, columns), problems: [], missing: false };
+}
+
+/** 一个工程的两份池子（功能池 + 工程台账）。`bothMissing` 用来"两份都没有 ⇒ 这四项整体跳过"。 */
+function loadPools(root) {
+  const f = readPool(root, FEATURE_POOL, FEATURE_COLUMNS);
+  const t = readPool(root, ENGINE_LEDGER, ENGINE_COLUMNS);
+  return { f, t, bothMissing: f.missing && t.missing };
+}
+
+/** 通过读数用的分母：两份池子各自的行数与编号区间 + 在飞条数 + 纯工程条数。
+ *  只报一句"池子合规"会把"没判"读成"判过了"（照 skill B8：分母与跳过都要看得见）。 */
+function summarizePools(f, t) {
+  const stF = FEATURE_COLUMNS.indexOf('状态');
+  const stT = ENGINE_COLUMNS.indexOf('状态');
+  const ownerAt = ENGINE_COLUMNS.indexOf('属于功能');
+  const fRows = f && f.found ? f.rows : [];
+  const tRows = t && t.found ? t.rows : [];
+  return {
+    fRows: fRows.length,
+    tRows: tRows.length,
+    fInflight: fRows.filter((r) => plainCell(r.cells[stF]) === '在飞').length,
+    pure: tRows.filter((r) => plainCell(r.cells[ownerAt]) === ENGINE_OWNER_PURE).length,
+    firstF: (fRows[0] && poolRowId(fRows[0], FEATURE_ID_RE)) || '(空)',
+    lastF: (fRows[fRows.length - 1] && poolRowId(fRows[fRows.length - 1], FEATURE_ID_RE)) || '(空)',
+    firstT: (tRows[0] && poolRowId(tRows[0], ENGINE_ID_RE)) || '(空)',
+    lastT: (tRows[tRows.length - 1] && poolRowId(tRows[tRows.length - 1], ENGINE_ID_RE)) || '(空)'
+  };
+}
+
 function main() {
   const regPath = path.join(ROOT, REGISTRY_DOC);
   if (!fs.existsSync(regPath)) {
@@ -1782,7 +2346,7 @@ function main() {
     return;
   }
   const registryMd = fs.readFileSync(regPath, 'utf8');
-  const { problems, reg, docs, dupStats, workdirStats, contractStats } = checkRegistry(ROOT, registryMd);
+  const { problems, reg, docs, dupStats, workdirStats, contractStats, poolStats } = checkRegistry(ROOT, registryMd);
 
   // `--judgments`：把本门禁的判定清单**现场列出来**（从 `checkRegistry()` 的圈号标记与标题提取）。
   // 为什么需要：`docs/RULES.md` §2 不再逐条复制这份清单（复制过，结果"声明 13 条、只列 12 项"）——
@@ -1821,6 +2385,8 @@ function main() {
   problems.forEach((p) => {
     const tag = p.kind === 'dup-row' ? '整行重复'
       : p.kind === 'dup-exempt' ? '豁免册不成立'
+        : p.kind === 'backlog' ? '需求池'
+          : p.kind === 'backlog-closure' ? '需求池闭包'
         : p.kind === 'unregistered' ? '表外文档'
       : p.kind === 'stray' ? '家目录非法'
         : p.kind === 'dangling' ? '悬挂登记'
@@ -1910,15 +2476,29 @@ function main() {
     console.log('✓ 受管 .md 的表格数据行无逐字节重复（' + dupStats.files + ' 份 / ' + dupStats.rows
       + ' 行已判；在册豁免 ' + dupStats.exempt + ' 条 / 上界 ' + dupStats.exemptMax + '）');
   }
+  // 需求池的通过读数**必须带分母 + 编号区间 + 在飞条数 + 那两处真值**：
+  // 只说一句"需求池合规"，读者会把"没判"读成"判过了"（照 skill B8：通过 / 跳过 / 判红三档都要看得见）。
+  if (poolStats) {
+    console.log('✓ 功能池 ' + FEATURE_POOL + '（' + poolStats.firstF + '–' + poolStats.lastF + '，'
+      + poolStats.fRows + ' 行）：卡片结构 / 取值 / 红线 / 目标版本都合法（在飞 ' + poolStats.fInflight
+      + ' 行与交接面双向闭包 · 目标版本 ≥ 当前发布版本 ' + poolStats.pkgVersion + ' · 红线命中 0 处）');
+    console.log('✓ 工程台账 ' + ENGINE_LEDGER + '（' + poolStats.firstT + '–' + poolStats.lastT + '，'
+      + poolStats.tRows + ' 行）：类型 / 状态 / 属于功能都合法（其中 `' + ENGINE_OWNER_PURE + '` '
+      + poolStats.pure + ' 行；其余每条都挂到存在的 `F`）');
+  }
 
   // ---- 交接提示（不算违规，只提示） ----
   const notice = handoverNotice(ROOT);
   if (notice) console.log('ℹ️ 交接提示：' + notice);
   // ---- 上次全链结果（告知：接手者最先想知道的一件事；值只住在 .review/last-verify.json） ----
+  // ⚠️ 这一行是「失败于 X」的**第二个**打印点（第一个是 `scripts/verify.js` 的"上次全链"两行）：
+  //    翻译必须走同一个入口 `failedGateLabel()`，否则 G8 会把 `BUDGET` / `PLAN` **原值**打给人看
+  //    （2026-10-31 实测缺口 U1：同一句话两处表达，只有一处被翻译）。
+  //    判据：`tests/verify-budget.test.js` 的静态断言（两处都 require 同一入口）+ 注入（删 BUDGET 分支 ⇒ 两处同时露原值）。
   try {
     const lv = JSON.parse(fs.readFileSync(path.join(ROOT, '.review', 'last-verify.json'), 'utf8'));
     console.log('ℹ️ 上次全链：' + String(lv.finishedAt).replace('T', ' ').slice(0, 16) + '  '
-      + (lv.ok ? '✅ 通过' : '❌ 失败于 ' + (lv.failedGate || '?')) + '（v' + lv.version + '）');
+      + (lv.ok ? '✅ 通过' : '❌ 失败于 ' + failedGateLabel(lv)) + '（v' + lv.version + '）');
   } catch (e) {
     console.log('ℹ️ 上次全链：无记录（`.review/` 被清理过，或本机还没跑过 `npm run verify`）');
   }
@@ -1976,6 +2556,14 @@ module.exports = {
   checkStabilityCoverage, parseStabilityTable, stabilitySection, STABILITY_DOC,
   // 整行重复的判定与纯函数（标记在 checkRegistry 里；`tableDataRows` / `isTableSepLine` 导出给单测）
   checkDuplicateRows, tableDataRows, isTableSepLine, DUP_ROW_EXEMPT, DUP_ROW_EXEMPT_MAX,
+  // 需求池的四项判定与纯函数（标记在 checkRegistry 里；`parsePoolTable` / `judge*` 导出给单测，
+  // 因为这几条判定的判别力只能靠"喂一份坏表 ⇒ 必红"来证明，而单测不该去改真实工程的文件）
+  FEATURE_POOL, ENGINE_LEDGER, FEATURE_COLUMNS, ENGINE_COLUMNS, FEATURE_ID_RE, ENGINE_ID_RE,
+  ENGINE_OWNER_PURE, ENGINE_TYPE_VOCAB, FEATURE_VERSION_DEFERRED, FEATURE_VERSION_RE,
+  FEATURE_RED_LINES, BACKLOG_PRIORITY_VOCAB, tableCells, isTableSepRow, plainCell, poolRowId, poolOwnerId, parsePoolTable,
+  judgePoolStructure, judgePoolEnums, judgeFeatureVersions, judgePoolClosure,
+  READING_FINGERPRINT_RE, evidenceOk,
+  compareSemver, readPkgVersion, parseRoadmapInflight, readPool, loadPools, summarizePools,
   section5, ROOT_DOCS, ROOT_FILES, TOP_DIRS, WORK_DIR, BANNER_RE, SCHEMA_FIELDS, RECENT_WINDOW_MIN,
   FUTURE_TOLERANCE_MS,
   REQUIRED_HEADER_KEYS, LAYER_ORDER, REG_BEGIN, REG_END

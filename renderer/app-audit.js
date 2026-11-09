@@ -179,7 +179,17 @@
         const jm = st && st.jm;
         if (jm) {
           const node = MM.adapter.getNode(jm, li.getAttribute('data-node'));
-          if (node) { MM.adapter.selectNode(jm, node); showDetail(node); }
+          if (node) {
+            /* 【2026-11-05 修 · 选中=null】jsMind 的 `select_node` 对**不可见**节点是 no-op
+             * （vendor：`layout.is_visible(e) && (mind.selected = e, ...)`）—— 而深节点在只展开根
+             * 的默认视野里本来就不可见 ⇒ 本条断言的"选中"静默失效，详情框却照样弹出来（自相矛盾）。
+             * 断言名是"**定位**并打开详情" ⇒ 先把祖先链展开（与 jumpToNode 同一个实现），再选中、
+             * 再把它摆进视口。判据一个字没动：选中真的成立才算过。 */
+            if (MM.expandAncestors) { try { MM.expandAncestors(jm, node.id); } catch (e) { /* 展开失败仍试选中 */ } }
+            MM.adapter.selectNode(jm, node);
+            showDetail(node);
+            if (MM.centerOnNode) { try { MM.centerOnNode(node.id); } catch (e) { /* 摆不进视口不影响选中 */ } }
+          }
         }
       }
     });
@@ -187,6 +197,73 @@
     if (closeBtn) closeBtn.addEventListener('click', closeAudit);
   }
 
+  /* ================= 跨书接缝候选面板（tmw503qph #2 · 界面勾选） ================= 
+   * 口径与 CLI 完全一致（都在 `src/learn-path.js` 一处算）：面板只做三件事 ——
+   *  ① 拉候选（`desktop.learnPathProposeSeams(books)`，主进程走 `learn-path --propose-seams --json`，**只读**）；
+   *  ② 让人勾（每条一行 `<input type=checkbox>` + id + 两本书 + 命中词）；
+   *  ③ 把勾中的**变成可执行的落盘命令**（`link … --caption "前置：…"`）显示出来 ——
+   *     写盘仍然由人跑那条命令（或由 CLI 的 `--seams` 预演），**面板不直接写**：
+   *     这条把一个只读视图与一次写盘彻底分开，不给「点一下就把 AI 的意见写进书里」留口子。
+   * 面板复用的是审计面板那套壳（`#audit-panel`）：同一个只读视图 + 事件委托的形状。 */
+  async function openSeamsPanel(books) {
+    const p = panel();
+    if (!p) return { ok: false, reason: 没有审计面板的壳 };
+    const body = p.querySelector('#audit-body');
+    const title = p.querySelector('#audit-title') || p.querySelector('h3');
+    p.style.display = 'flex';
+    if (title) title.textContent = '跨书接缝候选（勾选后生成落盘命令）';
+    if (body) body.innerHTML = '<p class="rele-empty">正在算候选…</p>';
+    const api = window.desktop || {};
+    if (typeof api.learnPathProposeSeams !== 'function') {
+      if (body) body.innerHTML = '<p class="rele-empty">这个版本没有接缝通道（preload 未暴露 learnPathProposeSeams）</p>';
+      return { ok: false, reason: 'no-ipc' };
+    }
+    const r = await api.learnPathProposeSeams(books || []);
+    if (!r || !r.ok) {
+      if (body) body.innerHTML = '<p class="rele-empty">候选算不出来：' + esc(String((r && r.error) || '未知')) + '</p>';
+      return { ok: false, reason: (r && r.error) || 'failed' };
+    }
+    const all = [].concat((r.seams && r.seams.concept) || [], (r.seams && r.seams.specToImpl) || [], (r.seams && r.seams.prereq) || []);
+    if (!all.length) {
+      if (body) body.innerHTML = '<p class="rele-empty">这批书之间没有候选接缝（同概念/前置/规范→实现 三条都没命中）</p>';
+      return { ok: true, count: 0 };
+    }
+    const rows = all.map((x) => '<li data-seam="' + esc(String(x.id)) + '">'
+      + '<label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">'
+      + '<input type="checkbox" class="seam-pick" data-id="' + esc(String(x.id)) + '">'
+      + '<span><strong>' + esc(String(x.id)) + '</strong> · ' + esc(String(x.kind))
+      + ' · ' + esc(String(x.from.project)) + ' → ' + esc(String(x.to.project))
+      + '<br><span class="rele-meta">' + esc(String((x.evidence && x.evidence.term) || '')) + '</span></span>'
+      + '</label></li>').join('');
+    body.innerHTML = '<ul class="rele-list" id="seam-list">' + rows + '</ul>'
+      + '<div style="margin-top:8px"><button id="seam-cmds" type="button">生成落盘命令（只给命令，不写盘）</button></div>'
+      + '<pre id="seam-out" class="rele-meta" style="white-space:pre-wrap;margin-top:8px"></pre>';
+    const btn = document.getElementById('seam-cmds');
+    if (btn) btn.addEventListener('click', () => {
+      const picked = Array.prototype.slice.call(document.querySelectorAll('.seam-pick'))
+        .filter((el) => el.checked).map((el) => el.getAttribute('data-id'));
+      const cmds = picked.map((id) => {
+        const x = all.filter((y) => String(y.id) === id)[0];
+        if (!x) return '# 找不到 ' + id;
+        return 'node cli/mm-cli.js link ' + x.to.project + ' ' + x.to.id
+          + ' --to ' + x.from.project + ' --id ' + x.from.id
+          + ' --caption ' + JSON.stringify('前置：' + (x.from.topic || ''));
+      });
+      const out = document.getElementById('seam-out');
+      if (out) out.textContent = cmds.length ? cmds.join('\n') : '（一条都没勾）';
+    });
+    return { ok: true, count: all.length };
+  }
+
+  /** 面板默认能看到的书单：当前项目属于 `book-*` 族时取全库同名族（拿不到就返回空数组，面板会如实说"至少要两本书"）。 */
+  function seamBooks() {
+    try {
+      const names = (window.__mmProjectNames && window.__mmProjectNames.length) ? window.__mmProjectNames : [];
+      return names.filter((n) => /^book-/.test(String(n)));
+    } catch (e) { return []; }
+  }
+  MM.seamBooks = seamBooks;
+  MM.openSeamsPanel = openSeamsPanel;
   MM.openAudit = openAudit;
   MM.closeAudit = closeAudit;
   MM.addLinkFromAudit = addLinkFromAudit;

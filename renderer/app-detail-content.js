@@ -238,6 +238,91 @@
     fdNodesObserver.observe(nodesEl, { attributes: true, attributeFilter: ['style'], subtree: true });
   }
 
+  /* ================= 详情框宽度：随内容自适应（有上下限） =================
+   * **老板 2026-11-05 要的**：宽度跟着内容走，但要有上下限（原来的 380px 定死，宽表格/宽图/长代码行被挤）。
+   *
+   * 三条口径（缺一不可）：
+   *   ① **上下限只有一份**：`--fd-w-min` / `--fd-w-max`（`renderer/style.css` 的 `.float-detail`）。
+   *      这里**读**它们、不抄 380 / 560 的字面量 —— 抄两份必然漂（本工程的老病）。
+   *   ② **只放大、不缩小**：下限就是原来的默认宽 380。理由不是保守，是**域 40 判据⑧**：
+   *      它算「热度条宽 ≥ 标题框宽的 25%」，而在 380px 面板下这条阈值 ≈ 87px、正对 `.fd-heat` 的
+   *      `min-width: 88px` ⇒ 面板一旦比 380 更窄，两条就会互相打架（而且"变窄"本来也不是需求）。
+   *      于是**默认档（正文是纯文字）宽度逐像素不变** ⇒ 域 40 的全部读数一个字节都不动。
+   *   ③ **谁算"宽内容"**：只认**不可换行**的东西 —— 图片（`naturalWidth`：那张图本来就多宽）、
+   *      表格 / 代码块（`scrollWidth`：它们不折行）—— 纯段落**不参与**。
+   *      为什么段落不参与：段落的 `max-content` 是"整段排成一行"，几乎总是顶到上限 ⇒
+   *      那样得到的不是"自适应"，是"永远 560"（比定死 380 更糟）。
+   *
+   * 与既有交互的关系：
+   *   · 人**手改过大小**（`app-detail-drag.js` 的 `startFdResize`）⇒ 给这个框挂 `data-fd-auto-off="1"`，
+   *     之后本函数一律不碰它的宽度 —— 人手优先，不自作聪明把手改的宽度抢回去；
+   *   · 图片是**异步加载**的（`naturalWidth` 在 load 之前是 0）⇒ 对未加载完的图挂一次性 `load` 回调重算。
+   *
+   * @returns {number} 本轮实际设置的宽度（布局 px；未设置时返回 0，供判据读数）
+   */
+  const FD_AUTO_SEL = 'img, table, pre, iframe, video, canvas, .mm-embed-block';
+
+  function fdAutoBounds(el) {
+    const cs = window.getComputedStyle(el);
+    /* ⚠️ 这里**故意没有** `|| 380` / `|| 560` 这种兜底字面量：兜底一写，上下限就又变成两处表达
+     * （CSS 一处、JS 一处），下次有人只改 CSS 就会"改了没生效"。取不到就**当作没有口径**、
+     * 本函数直接不插手（返回 0）—— 让"没读到"这件事当场可见，而不是用旧数悄悄兜住。 */
+    const min = parseFloat(cs.getPropertyValue('--fd-w-min'));
+    const max = parseFloat(cs.getPropertyValue('--fd-w-max'));
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || max < min) return null;
+    return { min: min, max: max };
+  }
+
+  /** 内容"不能被压缩"的那部分宽度（CSS px）。段落/行内元素不参与（见 ③）。 */
+  function fdContentNeed(body, max) {
+    let need = 0;
+    const nodes = body.querySelectorAll(FD_AUTO_SEL);
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      /* 【2026-11-05 · 图片自由位置 P1 的同批复核】自由区里的图尺寸由**区**决定（`max-width:45%`），
+       * 不由它自己的 naturalWidth 决定 ⇒ 跳过去。否则一张 1200px 的图会把详情框强行顶到上限 560，
+       * 而它在框里其实只占 45% —— 那是"宽度被一张图绑架"，不是"内容需要更宽"。 */
+      if (n.closest && n.closest('.fd-img-free')) continue;
+      let w = 0;
+      if (n.tagName === 'IMG') w = n.naturalWidth || n.scrollWidth || 0;
+      else w = n.scrollWidth || 0;
+      if (w > max) w = max;                 // 再宽也就到上限，别让一张 4000px 的图把算式撑爆
+      if (w > need) need = w;
+    }
+    return need;
+  }
+
+  function fitFdWidth(box) {
+    if (!box || !box.el) return 0;
+    const el = box.el;
+    if (el.dataset && el.dataset.fdAutoOff === '1') return 0;   // 人手改过大小 ⇒ 本函数不碰
+    const body = el.querySelector('.fd-scroll');
+    if (!body) return 0;
+    const b = fdAutoBounds(el);
+    if (!b) return 0;                       // 上下限读不到 ⇒ 不插手（见 fdAutoBounds 的注释）
+    const cs = window.getComputedStyle(body);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const border = (parseFloat(cs.getPropertyValue('border-left-width')) || 0)
+      + (parseFloat(cs.getPropertyValue('border-right-width')) || 0);
+    const need = fdContentNeed(body, b.max) + padX + border;
+    const w = Math.max(b.min, Math.min(b.max, Math.ceil(need)));
+    if (el.style.width !== w + 'px') el.style.width = w + 'px';
+    el.dataset.fdAutoW = String(w);        // 读数：判据读它，不靠"看起来变宽了"
+    return w;
+  }
+
+  /** 异步图（还没 load 的 `<img>`）load 完重算一次宽度 —— 只挂一次，不重复挂。 */
+  function fdAutoBindImageLoad(box) {
+    const body = box && box.el ? box.el.querySelector('.fd-scroll') : null;
+    if (!body) return;
+    body.querySelectorAll('img').forEach((img) => {
+      if (img.dataset && img.dataset.fdAutoBound === '1') return;
+      if (img.complete) return;
+      if (img.dataset) img.dataset.fdAutoBound = '1';
+      img.addEventListener('load', () => { fitFdWidth(box); }, { once: true });
+    });
+  }
+
   /** 渲染某个框的内容（标题/标签/详情/图片/引用关系/附件） */
   function renderFdBox(box, node) {
     const detail = node.detail || (node.data && node.data.detail) || '';
@@ -259,7 +344,11 @@
      *   · **R7 起多了一层消毒**（`renderer/sanitize.js`）：白名单见 `src/html-whitelist.js`。
      *     消毒**不改数据**、也不"一律重写"：它只在**真的动了字节**时才换掉注入串
      *     （`changed === false` ⇒ 注入原始 `detail`）⇒ **默认档逐字节不变**这条判据仍然成立 ✓。 */
-    if (detail && MM.Sanitize) MM.Sanitize.inject(dc, detail, { project: state.project });
+    /* ⚠️ **`state.assetBase` 必须递进去**（`T-096`）：正文里手写的相对 `<img src>` 与图片区
+     *   走**同一个** `rendererUrlOf`。不传 ⇒ 那支回落 `../projects/…`（相对 renderer/index.html）
+     *   ⇒ 冒烟沙箱里正文图仍指仓库。基址为空串（取不到）时 `rendererUrlOf` 自己回落，
+     *   所以这里**原样传**、不在调用点判空（判两次就是两份口径）。 */
+    if (detail && MM.Sanitize) MM.Sanitize.inject(dc, detail, { project: state.project, assetBase: state.assetBase });
     else dc.innerHTML = detail || '<span class="placeholder">（该节点无详情）</span>';
     // 条目层（v3）：条目化节点额外给出「逐条」呈现（清单 + 正文归属）。
     // ⚠️ 正文的渲染路径**就在这里结束**：上面那一行 `dc.innerHTML = detail` 仍是**唯一**的正文来源
@@ -273,6 +362,53 @@
      *   · mermaid / 笔记锚点是**异步**的（打开框之后），照热度条那句「异步刷新，不拖慢打开」；
      *   · 默认档（无链接、无图源、无锚点）走完这一句**一个字节都不加** ⇒ 域 47 的字节判据照旧绿 ✓。 */
     if (MM.mdEnhance) MM.mdEnhance(box);
+    /* 【F-022 · 2026-11-06】折叠块的**详情工具条**：`展开/收起` + `撤销折叠`。
+     * 只在"这一节点被折叠过"时出现（判据 = `MM.pasteFoldUndo[id]` 有快照，那份快照由
+     * `renderer/editor.js` 在保存折叠时写进内存）—— 没有折叠过的节点，这里**一个 DOM 都不加**
+     * （所以默认档的字节判据不受影响）。
+     * 「撤销一次」= 用快照把 detail/embed 还原并**删掉快照**：再点一次就没有效了，语义正好是"撤销一次"。
+     * 「展开/收起」= 翻 `embed.collapsed` 再让 `embedSyncBlocks` 重画 —— 复用块自己的收纳态，
+     * 不新造第二套折叠机制。 */
+    try {
+      /* 先清掉上一次渲染留下的工具条：本函数会被重复调用（展开/撤销都会重渲染），
+       * 只 append 不清理 ⇒ 撤销之后按钮还在（实测：200 字不折叠的节点上仍挂着两颗按钮）。 */
+      const staleBar = dc.parentElement.querySelector('.fd-fold-bar');
+      if (staleBar) staleBar.parentElement.removeChild(staleBar);
+      const fid = String(node.id);
+      const undo = window.MM.pasteFoldUndo && window.MM.pasteFoldUndo[fid];
+      if (undo) {
+        const bar = document.createElement('div');
+        bar.className = 'fd-fold-bar';
+        const mk = (label, fn) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'fd-fold-btn';
+          b.textContent = label;
+          b.addEventListener('click', fn);
+          return b;
+        };
+        bar.appendChild(mk('展开/收起', () => {
+          node.data = node.data || {};
+          if (node.data.embed) {
+            if (node.data.embed.collapsed === true) delete node.data.embed.collapsed;
+            else node.data.embed.collapsed = true;
+            const jm = (window.MMApp && window.MMApp.getState) ? window.MMApp.getState().jm : null;
+            if (jm && MM.embedSyncBlocks) MM.embedSyncBlocks(jm);
+            renderFdBox(box, node);
+          }
+        }));
+        bar.appendChild(mk('撤销折叠', () => {
+          node.data = node.data || {};
+          if (undo.detail) node.data.detail = undo.detail; else delete node.data.detail;
+          if (undo.embed) node.data.embed = JSON.parse(JSON.stringify(undo.embed)); else delete node.data.embed;
+          delete window.MM.pasteFoldUndo[fid];          // 只用一次
+          const jm = (window.MMApp && window.MMApp.getState) ? window.MMApp.getState().jm : null;
+          if (jm && MM.embedSyncBlocks) MM.embedSyncBlocks(jm);
+          renderFdBox(box, node);
+        }));
+        dc.parentElement.appendChild(bar);
+      }
+    } catch (e) { /* 工具条坏了不影响正文渲染 */ }
     // 热度条（第三件·A）：**展示**两条热度（人 / AI），数据来自主进程 `app:heat`（= CLI `heat --json`）。
     // ⚠️ 它写在**另一个容器**（`.fd-heat`）里，与上面那行 `dc.innerHTML = detail` **无关** ——
     //   "正文只有一份"这条铁律不受影响（正文的字节一个都没变）；它**异步**刷新，不拖慢打开。
@@ -340,29 +476,83 @@
     if (!imgs.length) {
       ic.innerHTML = '<span class="placeholder">该节点暂无图片</span>';
     } else {
-      let html = '';
-      imgs.forEach((img, i) => {
-        // 相对路径基于 renderer/ 目录解析（index.html 所在目录）—— 但**串不在这里拼**：
-        // 判据与页面相对地址都由 `MM.imageLinkOf` 给（唯一实现在 `src/path-chain.js`）。
+      /* 【2026-11-05 · 图片自由位置 P1】两区混排 —— 口径只写在这一处：
+       *   · **有 `x/y` 的** ⇒ 进 `.fd-img-free`（相对图片区的百分比定位，可拖动摆放）；
+       *   · **没有 `x/y` 的** ⇒ 仍走原来的纵向流式列表，顺序与从前逐项相同。
+       * 老项目一个像素都不挪 —— 这正是"缺省 = 不写这两个键"的用意（契约见 `src/schema.js` 的 images 段）。
+       * 为什么坐标是百分比：框宽会自适应（`fitFdWidth`，380–560）、导图还会缩放，px 会漂。 */
+      const imgHasPos = (img) => !!img && typeof img.x === 'number' && typeof img.y === 'number';
+      const clampPct = (v) => Math.max(0, Math.min(100, Math.round(Number(v) * 10) / 10));
+      const blockHtml = (img, i, free) => {
+        // 图片地址 =「项目资源基址 + 项目名 + 文件」——**串不在这里拼**：判据与地址都由
+        // `MM.imageLinkOf` 给（唯一实现在 `src/path-chain.js` 的 `rendererUrlOf`）。
         const link = MM.imageLinkOf(state.project, img.file);
+        const style = free ? ' style="left:' + clampPct(img.x) + '%;top:' + clampPct(img.y) + '%"' : '';
+        const cls = 'img-block' + (free ? ' is-free' : '');
         if (!link.ok) {
           // 判据 3「打不开必须显式报错」：改前这里是一颗**静默的裂图**（`<img src>` 指向项目外/不存在）。
           // ⚠️ 「移除该图」按钮**照旧留着** —— 坏引用恰恰是最需要能被移除的那种。
-          html += '<div class="img-block"><span class="placeholder">图片引用不可用：'
+          return '<div class="' + cls + '" data-i="' + i + '"' + style + '><span class="placeholder">图片引用不可用：'
             + escHtml(link.reason) + '｜' + escHtml(img.file) + '</span>'
             + '<button class="img-remove" data-i="' + i + '">移除该图</button></div>';
-        } else {
-          const full = link.url;
-          html += '<div class="img-block">'
-            + '<img data-full="' + escHtml(full) + '" data-file="' + escHtml(img.file) + '" src="' + escHtml(full) + '" alt="' + escHtml(img.caption || '') + '">'
-            + (img.caption ? '<div class="img-caption">' + escHtml(img.caption) + '</div>' : '')
-            + (img.source ? '<div class="img-src">来源：' + escHtml(img.source) + '</div>' : '')
-            + '<button class="img-remove" data-i="' + i + '">移除该图</button>'
-            + '</div>';
         }
-      });
+        const full = link.url;
+        return '<div class="' + cls + '" data-i="' + i + '"' + style + '>'
+          + '<img data-full="' + escHtml(full) + '" data-file="' + escHtml(img.file) + '" src="' + escHtml(full)
+          + '" alt="' + escHtml(img.caption || '') + '" draggable="false">'
+          + (img.caption ? '<div class="img-caption">' + escHtml(img.caption) + '</div>' : '')
+          + (img.source ? '<div class="img-src">来源：' + escHtml(img.source) + '</div>' : '')
+          + '<button class="img-remove" data-i="' + i + '">移除该图</button>'
+          + '</div>';
+      };
+      const freeIdx = [];
+      const flowIdx = [];
+      imgs.forEach((img, i) => { (imgHasPos(img) ? freeIdx : flowIdx).push(i); });
+      let html = '';
+      if (freeIdx.length) {
+        html += '<div class="fd-img-free" data-free-zone="1">';
+        freeIdx.forEach((i) => { html += blockHtml(imgs[i], i, true); });
+        html += '<div class="fd-hint fd-free-hint">拖动图片可摆放位置（点「保存」后生效）</div></div>';
+      }
+      flowIdx.forEach((i) => { html += blockHtml(imgs[i], i, false); });
       html += '<div class="fd-hint">双击图片可放大预览（预览中滚轮缩放）</div>';
       ic.innerHTML = html;
+      /* 拖动 = 写回 `node.data.images[i].x/y`（与「移除该图」**同一条**保存通道：内存改 + 提示保存）。
+       * 三条边界：① 只有自由区里的块可拖；② 按在「移除该图」按钮上不拖；
+       * ③ 没真的移动过（只是点/双击）⇒ **一个字节都不写**（灯箱双击照旧）。 */
+      ic.querySelectorAll('.fd-img-free .img-block.is-free[data-i]').forEach((blk) => {
+        blk.addEventListener('pointerdown', (ev) => {
+          if (ev.button !== 0) return;
+          if (ev.target.closest && ev.target.closest('button')) return;
+          const zone = blk.parentElement;
+          const zr = zone.getBoundingClientRect();
+          if (!zr.width || !zr.height) return;
+          const idx = Number(blk.dataset.i);
+          let moved = false;
+          const place = (e) => {
+            const x = clampPct(((e.clientX - zr.left) / zr.width) * 100);
+            const y = clampPct(((e.clientY - zr.top) / zr.height) * 100);
+            blk.style.left = x + '%';
+            blk.style.top = y + '%';
+            blk.dataset.x = String(x);
+            blk.dataset.y = String(y);
+            moved = true;
+          };
+          const up = () => {
+            window.removeEventListener('pointermove', place);
+            window.removeEventListener('pointerup', up);
+            if (!moved) return;
+            const arr = nodeImages(node).slice();
+            if (!arr[idx]) return;
+            arr[idx] = Object.assign({}, arr[idx], { x: Number(blk.dataset.x), y: Number(blk.dataset.y) });
+            const d = node.data || (node.data = {});
+            d.images = arr;
+            setStatus('图片位置已改，点击保存生效');
+          };
+          window.addEventListener('pointermove', place);
+          window.addEventListener('pointerup', up);
+        });
+      });
     }
     // 移除图片
     ic.querySelectorAll('.img-remove').forEach((btn) => {
@@ -465,6 +655,11 @@
         });
       });
     }
+    /* 宽度自适应（2026-11-05）：**放在最后**——此刻正文/图片区/条目清单/附件都已落 DOM，
+     * 于是"内容需不需要更宽"是一次量完的（不必分阶段各量一次）。只放大不缩小，
+     * 默认档（纯文字）宽度逐像素不变 ⇒ 域 40 读数不动（口径见 `fitFdWidth` 的注释）。 */
+    fitFdWidth(box);
+    fdAutoBindImageLoad(box);
 
   }
 
@@ -1040,6 +1235,7 @@
   MM.clickJudgeState = clickJudgeState;      // 单击/双击判别读数（冒烟域 03 的判据读它）
   MM.observeNodeLayer = observeNodeLayer;
   MM.renderFdBox = renderFdBox;
+  MM.fitFdWidth = fitFdWidth;              // 宽度读数/重算入口（判据读 `el.dataset.fdAutoW`）
   MM.openLocalPath = openLocalPath;
   MM.clearLocalPath = clearLocalPath;      // 「取消链接」（右键盘第 ④ 项）：删字段 + 走既有保存通道
   // 条目层（v3）：清单/归属/选中/复制的对外入口（冒烟断言与关联视图跳转都用这四个）

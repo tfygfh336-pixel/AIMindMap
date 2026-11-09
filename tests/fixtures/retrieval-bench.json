@@ -1,0 +1,319 @@
+{
+  "_note": "检索尺子（T-086 口径）：30 题 × 两条路由（默认档 / 语义档）。题目与真值随语料钉过；T-079 原题已不在仓里，本套是唯一存活的一份，两套不可比。",
+  "scope": [
+    "book-80211-guide",
+    "book-linux-kernel-net",
+    "book-linux-net",
+    "book-linux-proc-mem",
+    "book-linux-src-fun",
+    "book-net-topdown",
+    "book-wifi7",
+    "comnet"
+  ],
+  "limit": 1000,
+  "maxBytes": 4194304,
+  "pin": {
+    "T1-06": {
+      "targets": [
+        "5-5-mw36jowy7hmi",
+        "wg-ch08-powersave"
+      ],
+      "note": "原 wlan-06 已不存在；现语料里同概念：comnet「5.5 电源管理接口」、802.11 权威指南「节省电力：…电源管理」"
+    }
+  },
+  "queries": [
+    {
+      "id": "T1-01",
+      "tier": "T1",
+      "q": "拥塞控制",
+      "targets": [
+        "td-ch3-cc"
+      ],
+      "why": "书里就叫这个标题（自顶向下 3.6–3.7），是全书最标准的一个词"
+    },
+    {
+      "id": "T1-02",
+      "tier": "T1",
+      "q": "隐藏节点",
+      "targets": [
+        "wg-ch03-hidden"
+      ],
+      "why": "802.11 权威指南第三章的小节名，无线排障最常被问的一个词"
+    },
+    {
+      "id": "T1-03",
+      "tier": "T1",
+      "q": "零拷贝",
+      "targets": [
+        "n-mv9by5nd1t2r"
+      ],
+      "why": "性能观测章的小节名，Linux 性能优化最常搜的词之一"
+    },
+    {
+      "id": "T1-04",
+      "tier": "T1",
+      "q": "伙伴系统",
+      "targets": [
+        "n-mv9by56hx9fm"
+      ],
+      "why": "物理内存章的节点名，内核内存管理的第一课"
+    },
+    {
+      "id": "T1-05",
+      "tier": "T1",
+      "q": "四次握手",
+      "targets": [
+        "wg-ch07-rsn"
+      ],
+      "why": "RSN 那一节的标题原文，Wi-Fi 安全入门必问"
+    },
+    {
+      "id": "T1-06",
+      "tier": "T1",
+      "q": "电源管理",
+      "targets": [
+        "5-5-mw36jowy7hmi",
+        "wg-ch08-powersave"
+      ],
+      "why": "comnet 里就是一个节点标题；也是 802.11 三大功能之一"
+    },
+    {
+      "id": "T1-07",
+      "tier": "T1",
+      "q": "BGP",
+      "targets": [
+        "td-ch5-bgp"
+      ],
+      "why": "自顶向下 5.4 标题里的协议名，网络工程师的高频词"
+    },
+    {
+      "id": "T1-08",
+      "tier": "T1",
+      "q": "NAPI",
+      "targets": [
+        "napi-mv9d1vc0awsr"
+      ],
+      "why": "Linux 网络收包的第一个缩写，AI 一定会原样打出来"
+    },
+    {
+      "id": "T1-09",
+      "tier": "T1",
+      "q": "缺页中断",
+      "targets": [
+        "n-mv9by56h7qmh"
+      ],
+      "why": "进程内存章 6.1.2 的标题原文"
+    },
+    {
+      "id": "T1-10",
+      "tier": "T1",
+      "q": "分段与重组",
+      "targets": [
+        "wlan-frag",
+        "wg-ch03-frag"
+      ],
+      "why": "两本书各有一个同名小节 —— 正好测\"同一词散在多个项目\"能否被找回"
+    },
+    {
+      "id": "T2-01",
+      "tier": "T2",
+      "q": "慢启动",
+      "targets": [
+        "td-ch3-cc",
+        "tcp-mv9d1vc0tox6",
+        "s-3-6",
+        "n-mv9d1vc0v2a5",
+        "tcp-congestion"
+      ],
+      "why": "慢启动是拥塞控制的核心机制；7 本书里只有 book-linux-net 有一个小节标题带它（\"拥塞控制框架：慢启动、拥塞避免与快速恢复\"），自顶向下与 comnet 的标题里一个字都没有（W10 也量到同一件事：慢启动↔拥塞控制 零字符重叠）"
+    },
+    {
+      "id": "T2-02",
+      "tier": "T2",
+      "q": "中断下半部",
+      "targets": [
+        "napi-mv9d1vc0awsr"
+      ],
+      "why": "\"下半部\"是 Linux 中断处理的另一半（软中断/tasklet），书里标题写的是\"硬中断、软中断与 NAPI\""
+    },
+    {
+      "id": "T2-03",
+      "tier": "T2",
+      "q": "内存映射",
+      "targets": [
+        "mmap-mv9by56h04f2",
+        "mmap-mumupmkvls0p",
+        "9-07-mmap-mumupmmdnuhs",
+        "4-file-backed-mmap-mumupmo0edi7",
+        "md-m1-week2-day3-07-mmap",
+        "mmap-mv9by56hm0hk"
+      ],
+      "why": "mmap 的中文说法；book-linux-proc-mem 的标题只有\"mmap：万能的映射\"（没有\"内存\"二字），comnet 有 4 个标题带它"
+    },
+    {
+      "id": "T2-04",
+      "tier": "T2",
+      "q": "页面回收",
+      "targets": [
+        "lru-kswapd-mv9by5ncqhms",
+        "oom-mv9by5ncmi0q"
+      ],
+      "why": "page reclaim 的直译；库里叫\"LRU 与 kswapd\"/\"内存回收、交换与 OOM\"，用\"页面\"而不是\"内存\""
+    },
+    {
+      "id": "T2-05",
+      "tier": "T2",
+      "q": "内存不够用",
+      "targets": [
+        "oom-mv9by5ncmi0q"
+      ],
+      "why": "人话问法；书里叫\"内存回收、交换与 OOM\""
+    },
+    {
+      "id": "T2-06",
+      "tier": "T2",
+      "q": "进程卡住",
+      "targets": [
+        "hui-44",
+        "socket-api-io-mv9d1vc00tyw"
+      ],
+      "why": "人话；书里叫\"进程的阻塞与唤醒\"（阻塞=卡住，但字面不同）；另一处\"阻塞方式与 epoll\"也算对口"
+    },
+    {
+      "id": "T2-07",
+      "tier": "T2",
+      "q": "MMU",
+      "targets": [
+        "n-mv9by56h8k1z"
+      ],
+      "why": "做地址翻译的那块硬件叫 MMU，标题写的是\"页表与地址翻译\""
+    },
+    {
+      "id": "T2-08",
+      "tier": "T2",
+      "q": "父子进程共享内存",
+      "targets": [
+        "fork-mv9by4q4o7j5",
+        "cow-mv9by56hctcf"
+      ],
+      "why": "fork 之后内存到底共不共享 —— 答案就是 COW 那两节，但用户不会先知道\"写时复制\"这个词"
+    },
+    {
+      "id": "T2-09",
+      "tier": "T2",
+      "q": "哪些进程在吃内存",
+      "targets": [
+        "n-mv9by5ndawlp",
+        "n-mv9by5ndo0ou"
+      ],
+      "why": "排障第一问；书里叫\"观测工具速查\"/\"内存泄漏与越界定位\""
+    },
+    {
+      "id": "T2-10",
+      "tier": "T2",
+      "q": "交换机怎么学习地址",
+      "targets": [
+        "td-ch6-eth"
+      ],
+      "why": "以太网交换机的自学习；标题是\"以太网与链路层交换机\""
+    },
+    {
+      "id": "T2-11",
+      "tier": "T2",
+      "q": "路由器转发流程",
+      "targets": [
+        "td-ch4-router"
+      ],
+      "why": "用户说\"转发流程\"，书叫\"路由器工作原理\""
+    },
+    {
+      "id": "T2-12",
+      "tier": "T2",
+      "q": "握手过程",
+      "targets": [
+        "wg-ch07-rsn",
+        "td-ch8-tls",
+        "tcp-mv9d1vc0yuq1"
+      ],
+      "why": "不点名是 TCP 还是四次握手 —— 用户只知道\"握手\""
+    },
+    {
+      "id": "T2-13",
+      "tier": "T2",
+      "q": "链路层差错校验",
+      "targets": [
+        "td-ch6-err"
+      ],
+      "why": "用户说\"校验\"，书叫\"差错检测和纠正技术\""
+    },
+    {
+      "id": "T2-14",
+      "tier": "T2",
+      "q": "漫游切换",
+      "targets": [
+        "n-mv9d1s9bq3c1",
+        "wlan-roam",
+        "n-mv9d1s9aedoq"
+      ],
+      "why": "用户说\"切换\"，Wi-Fi 书一律说\"漫游\""
+    },
+    {
+      "id": "T2-15",
+      "tier": "T2",
+      "q": "公网私网地址转换",
+      "targets": [
+        "td-ch4-nat",
+        "nat-mv9d1vc1f64b"
+      ],
+      "why": "人话解释 NAT；标题里只有 \"NAT\" 三个字母"
+    },
+    {
+      "id": "T2-16",
+      "tier": "T2",
+      "q": "大页内存",
+      "targets": [
+        "numa-mv9by5nd06rf"
+      ],
+      "why": "HugePages 的中文说法；标题是\"大页与 NUMA 亲和\""
+    },
+    {
+      "id": "T3-01",
+      "tier": "T3",
+      "q": "内存泄漏怎么查",
+      "targets": [
+        "n-mv9by5ndo0ou"
+      ],
+      "why": "AI 被要求\"用户这么问，你去库里找\"时的原样输入 —— 关键词 + 一句疑问尾巴"
+    },
+    {
+      "id": "T3-02",
+      "tier": "T3",
+      "q": "为什么程序内存越跑越大",
+      "targets": [
+        "oom-mv9by5ncmi0q",
+        "n-mv9by5ndo0ou"
+      ],
+      "why": "同一个问题的口语版，一个关键词都不在标题里"
+    },
+    {
+      "id": "T3-03",
+      "tier": "T3",
+      "q": "网络包从网卡到应用经过哪些步骤",
+      "targets": [
+        "n-mv9d1vbzz287",
+        "n-mv9d1vc0ue17"
+      ],
+      "why": "整条收包路径的人话问法；书里叫\"一条网络包的一生\"/\"收包路径源码地图\""
+    },
+    {
+      "id": "T3-04",
+      "tier": "T3",
+      "q": "开机之后 CPU 执行的第一条指令在哪",
+      "targets": [
+        "cpu-mv9d18v9jret",
+        "bios-0x7c00-mv9d18vapjkz"
+      ],
+      "why": "整句提问；书里叫\"按下电源后 CPU 在跑谁的代码\""
+    }
+  ]
+}

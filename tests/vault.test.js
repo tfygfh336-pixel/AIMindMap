@@ -17,11 +17,13 @@
  *   · **围栏代码块里**的 `[[…]]` 一律不解析（那是代码，不是链接）；
  *   · **默认档**（不传 transform）与从前**逐字节相同** —— 用同一个目录跑两遍对拍字段。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { makeTmp, cleanupAll } from './_tmp-cleanup.js';
 
 const require = createRequire(import.meta.url);
 const docImport = require('../src/doc-import.js');
@@ -408,5 +410,156 @@ describe('【W12】库识别与目录边界', () => {
     expect(p.skipped.map((s) => s.rel + ':' + s.reason).sort().join(' | '))
       .toBe(['.obsidian:hidden', 'assets:no-importable', 'assets/x.png:unsupported-ext',
         'attachments:no-importable', 'attachments/y.bin:unsupported-ext'].sort().join(' | '));
+  });
+});
+
+/* ============================================================================
+ * 【W12 收口】T-053 / T-054（2026-10-31）
+ * ----------------------------------------------------------------------------
+ * 为什么要在单测层补（而不是继续只靠冒烟 `scripts/smoke/44-obsidian-vault.js`）：
+ *   · **T-053**：`--dry-run` 的"盘上零变化"在冒烟里只靠**间接前提**（"丙 的 dry-run 没动盘"
+ *     这句话是后一条用例能跑的前提），**没有一条断言真的比过盘** ⇒ 谁把预览改成"先建项目"，
+ *     盘上就会多出东西而**没有东西会红**。
+ *   · **T-054**：幂等（同库重复导 ⇒ 拒绝并指名）只在冒烟里；它是**最容易被重构碰到**的一处
+ *     （`origin` 指纹 / 目录清单指纹），必须有单测层判据。
+ *
+ * 判据面（都只看**可观测后果**，不看返回值形状）：
+ *   · T-053：沙箱项目根的**逐文件**快照（相对路径 + 字节数 + sha256）跑前跑后逐字节相同；
+ *     项目目录**没有**被建出来；＋**负例对照**（真导必须建出项目 json 与节点 —— 否则
+ *     "零写盘"可能只是"这条命令什么都没做"的空转绿）。
+ *   · T-054：第二次导**退出码非 0** 且报文**点名**"已经导入过" + 第一次的项目名；
+ *     项目 json 的 sha256、节点/条目/图片/附件计数、以及"有没有第二个项目 json"全不变。
+ *
+ * ⚠️ 两个**口径**必须先说清（否则下一个人会以为是漏判）：
+ *   ① 快照只收**文件**：任何一次 CLI 调用都会在项目根建一个空的 `.visits/`（既有的 visits
+ *      记账目录，`list` 也会建）—— 它**不是** W12 写出来的东西，故不计入字节面；
+ *   ② **已知缺陷 T-055**（不在本单修，`cli/` 与 `src/` 都在本单边界外）：**被拒的第二次导入
+ *      仍会把 `![[…]]` 的资源复制进 `<新项目>/attachments/`** —— 因为 `applyVault` 在
+ *      `cli/commands/project.js:1566` 就落地了资源，而幂等闸门在 `:1621-1635` 才判，
+ *      于是拒绝发生在**复制之后**，留下**孤儿目录 + 资源副本**。本单只钉"节点/条目/资源
+ *      计数与项目 json 不变"（T-054 的定义面）；"整个项目根一个字节都不多"这条更强的判据
+ *      要等 T-055 修完再加，**现在加会让整条链红**。
+ *
+ * 为什么端到端用进程内 `invokeSync`（不起子进程）：本工程既有惯例（见
+ * `tests/import-dir-refs.test.js:33`）—— 受限环境里管道 stdio 会 `EPERM` 假失败；
+ * `invokeSync` 走的是**同一条 CLI 命令体**，判据不降级。
+ * ========================================================================= */
+const SANDBOX = makeTmp('mm-w12-sbx-');      // 项目根沙箱（`AI_MINDMAP_PROJECTS_DIR`）
+const WORK = makeTmp('mm-w12-work-');        // vault 夹具目录
+process.env.AI_MINDMAP_PROJECTS_DIR = SANDBOX;   // ← 必须在 require cli/main.js **之前**
+const { invokeSync } = require('../cli/main.js');
+const cliCore = require('../cli/core.js');
+if (path.resolve(cliCore.PROJECTS_DIR) !== path.resolve(SANDBOX)) {
+  throw new Error('项目根重定向未生效（cli/core.js 已被更早加载）：PROJECTS_DIR='
+    + cliCore.PROJECTS_DIR + ' 期望=' + SANDBOX + ' —— 本文件拒绝运行，以免写进真实 projects/');
+}
+
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x57, 0x31, 0x32]);
+/** 真目录形式的 Obsidian 库：`.obsidian/` 是库标记；两篇 md（三条 wiki 变体）+ 一张根级图 */
+function mkVaultDir(label) {
+  const dir = path.join(WORK, label);
+  fs.mkdirSync(path.join(dir, '.obsidian'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.obsidian', 'app.json'), '{ "legacyEditor": false }\n', 'utf8');
+  fs.writeFileSync(path.join(dir, 'pic.png'), PNG_BYTES);
+  fs.writeFileSync(path.join(dir, '甲.md'), [
+    '# 甲', '', '指向乙：[[乙]]', '带别名：[[乙|别名乙]]', '带片段：[[乙#小节]]', '', '嵌入图：![[pic.png]]', ''
+  ].join('\n'), 'utf8');
+  fs.writeFileSync(path.join(dir, '乙.md'), ['# 乙', '', '## 小节', '', '正文', ''].join('\n'), 'utf8');
+  return dir;
+}
+const w12ProjDir = (name) => path.join(SANDBOX, name);
+const w12ProjFile = (name) => path.join(w12ProjDir(name), name + '.json');
+const w12Sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+/** 沙箱项目根的**逐文件**快照（相对路径 + 字节数 + sha256；空目录不收，口径见上面 ①） */
+function snapshotProjectFiles() {
+  const out = [];
+  (function walk(dir) {
+    let ents = [];
+    try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    ents.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of ents) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(p); continue; }
+      const b = fs.readFileSync(p);
+      out.push(path.relative(SANDBOX, p) + ' ' + b.length + ' ' + w12Sha256(b));
+    }
+  })(SANDBOX);
+  return out;
+}
+/** 项目内的可观测计数（节点 / 图片 / 附件 / 关联 / 合计资源） */
+function projectCounts(name) {
+  const data = JSON.parse(fs.readFileSync(w12ProjFile(name), 'utf8')).data;
+  const c = { nodes: 0, images: 0, files: 0, links: 0 };
+  (function walk(n) {
+    if (!n) return;
+    c.nodes++;
+    c.images += (n.images || []).length;
+    c.files += (n.files || []).length;
+    c.links += (n.links || []).length;
+    (n.children || []).forEach(walk);
+  })(data);
+  return c;
+}
+const w12Run = (argv) => invokeSync(argv);
+
+describe('【W12 收口】T-053 dry-run 零写盘 / T-054 幂等进单测', () => {
+  afterAll(cleanupAll);
+
+  it('T-053 · `import-dir --vault --dry-run` ⇒ 盘上逐文件字节不变、项目不建；但真导必须建（负例对照）', () => {
+    const lib = mkVaultDir('dry');
+    const before = snapshotProjectFiles();
+    const r = w12Run(['import-dir', 'vault-dry', lib, '--vault', '--dry-run', '--json']);
+    const after = snapshotProjectFiles();
+
+    expect(r.code).toBe(0);
+    const rep = JSON.parse(r.stdout);
+    expect(rep.dryRun).toBe(true);
+    expect(rep.vault && rep.vault.enabled).toBe(true);
+    expect(rep.vault.files).toBe(2);                       // 两篇笔记都被扫到（预览的读数不是空的）
+    expect(rep.vault.linked).toBe(3);                      // 三种 wiki 变体在预览里都接上了
+    /* ⚠️ 这里**不**断言 stdout 里那句"只预览"：`--json` 的 stdout **只有那份 JSON**（多一行就解析不了）。
+     * 那句话属于人读的档，判据不靠它 —— 零写盘靠下面两条**盘上**的断言。 */
+
+    // ① 核心判据：盘上**逐文件**字节不变（多一个文件、改一个字节都会红）
+    expect(after).toEqual(before);
+    // ② 项目目录都没建出来（比"文件没变"更硬的一条）
+    expect(fs.existsSync(w12ProjDir('vault-dry'))).toBe(false);
+
+    /* ③ 负例对照（判别力的一半）：真导**必须**写盘。
+     * 没有这一条，上两条可能只是"这条命令什么都没做"的空转绿。 */
+    const r2 = w12Run(['import-dir', 'vault-real', lib, '--vault', '--json']);
+    expect(r2.code).toBe(0);
+    expect(fs.existsSync(w12ProjFile('vault-real'))).toBe(true);
+    expect(projectCounts('vault-real').nodes).toBeGreaterThan(0);
+  });
+
+  it('T-054 · 同一份库连导两次 ⇒ 第二次被拒并指名；项目 json sha256 与节点/资源计数全不变', () => {
+    const lib = mkVaultDir('idem');
+    const r1 = w12Run(['import-dir', 'vault-idem', lib, '--vault', '--json']);
+    expect(r1.code).toBe(0);
+    const firstBytes = fs.readFileSync(w12ProjFile('vault-idem'));
+    const firstCounts = projectCounts('vault-idem');
+    expect(firstCounts.nodes).toBeGreaterThan(0);           // 第一次真导了东西（不是空项目）
+    const afterFirst = snapshotProjectFiles();              // ← 第一次真导之后的**整盘**快照（T-055 的判据面）
+
+    // 换个项目名再导同一个库：拦的必须是**指纹**，不是"名字撞了"
+    const r2 = w12Run(['import-dir', 'vault-idem-2', lib, '--vault', '--json']);
+    const said = (r2.stdout || '') + (r2.stderr || '');
+    expect(r2.code).not.toBe(0);
+    expect(said).toContain('已经导入过');                    // 点名"导过了"
+    expect(said).toContain('vault-idem');                   // 且指名第一次落到哪个项目
+
+    // 可观测后果：一个字节都不许变
+    expect(w12Sha256(fs.readFileSync(w12ProjFile('vault-idem')))).toBe(w12Sha256(firstBytes));
+    expect(projectCounts('vault-idem')).toEqual(firstCounts);
+    // 也没有第二个项目 json（`--json` 的 stdout 之外，盘上同样不许有）
+    expect(fs.existsSync(w12ProjFile('vault-idem-2'))).toBe(false);
+
+    /* 【T-055】**拒绝是干净的**：整个项目根逐文件快照一个字节都不许多。
+     * 修之前这条会红 —— 实测拒绝之后仍留下 `vault-idem-2/attachments/*.png`（孤儿资源副本），
+     * 根因是 vault 的资源落地（`applyVault` 内）跑在幂等闸门之前。
+     * 判别力：把闸门挪回建树之前/之后错位（即 `resolveRefs` 又带 `!!ctx.dryRun`）⇒ 这条必红，
+     * 红在"新增 vault-idem-2/attachments/*.png"，而不是红在计数上。 */
+    expect(snapshotProjectFiles()).toEqual(afterFirst);
   });
 });

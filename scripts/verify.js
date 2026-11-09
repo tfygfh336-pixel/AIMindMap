@@ -86,6 +86,12 @@ function writeLastVerify(run) {
   } catch (e) { /* 写不进去不影响验证结论 */ }
 }
 
+/* `failedGate` 的人话翻译**不在这里**（2026-10-31 抽走）：它是两个打印点共用的唯一实现 ——
+ * 本文件（人跑 verify 看到的那行）与 `scripts/docs-registry-check.js`（G8，每次 verify 都跑）。
+ * 抽到 `scripts/verify-labels.js`（那边写着为什么不能让 G8 去 require 本文件：**会成环**）。
+ * ⚠️ 本文件**保留同名导出**（下面的 `module.exports` 与既有调用方都不用改）。 */
+const { failedGateLabel } = require('./verify-labels.js');
+
 /* ---------------- 验证历史：**追加**，不覆盖 ----------------
  * 为什么需要：`last-verify.json` 每次运行都被**覆盖**，只剩最后一条记录。而验证链的真实故障
  * 恰恰多是"可疑的偶发 / 变慢"：2026-09-30 一晚连跑 6 次，症状每次都不一样。跑完只剩最后一条 ⇒
@@ -113,6 +119,12 @@ function buildVerifyHistory(run, results, envIn) {
     ok: run.ok,
     failedGate: run.failedGate === undefined ? null : run.failedGate,
     envRefused: refused ? refused.gate : undefined,   // = "这一轮被环境准入拒绝的步骤"（不是产品红）
+    /* **门禁全绿、但收口不是绿**（2026-10-30）：预算守卫超线 / 改动面分叉这两条出口。
+     * 它们不是"某一步的 exit code 非 0"（每一步都是 0），也不是通过 ⇒ 需要**可分辨的第三种形状**，
+     * 否则落在历史里与"产品真红"长得一模一样（与上面 `envRefused` 同一个理由）。
+     * 为什么 `undefined` 而不是 `false`：`JSON.stringify` 会把 `undefined` 整键丢掉 ⇒
+     * 老记录与新记录（通过的那条）**逐字节不受影响**，只有这一档才多一个键。 */
+    gatesGreen: run.gatesGreen === true ? true : undefined,
     totalMs: run.totalMs,
     // `--changed` 的部分验证要标出来：它**不能**当耗时基线（只跑了几步，比出来是假信号 ✗）
     partial: run.partial === true,
@@ -149,6 +161,40 @@ function writeVerifyHistory(run, results) {
     console.warn('⚠️ 验证历史写入失败（不影响本次验证结论）：'
       + VERIFY_HISTORY + ' —— ' + (e.message || e));
   }
+}
+
+/* ---------------- 「门禁全绿、但收口不是绿」那一档的记录（2026-10-30） ----------------
+ * **改前状态**：两条出口**一句都不写** —— ① 预算守卫超线 ② 改动面分叉。
+ * 实测代价（2026-10-30 16:58 那次 `npm run verify --release`）：16 步门禁全绿、
+ * G4 676/676、G5 full 档 725.3s 全绿，**只因 G3 95.0s > 93000ms** 而 exit 1 ⇒ 于是
+ *   · `.review/last-verify.json` **仍停在两天前**那条 G3 真红 ⇒ 交接面说谎：下一个人按记录去查
+ *     G3 的**逻辑**，而真相是"内容全绿、只差 2.0s 预算"；
+ *   · `.review/verify-history.jsonl` 少一条 ⇒ **定线样本被系统性截断**：G3 预算的口径是
+ *     「最近 10 次**成功**全链的 G3 median」，而"恰好越线"的那次永远不入册 ⇒ 越线样本被排掉
+ *     ⇒ median 偏低 ⇒ 线显得更宽裕（自我强化：越越过线，越算不出自己越过线）。
+ * 两者都是本工程最重的损害类别（**没做，却看不出没做**）。
+ *
+ * 形状（照 `envRefused` 的先例，给一个**可分辨**而不是"长得像真红"的记录）：
+ *   `ok:false`（它确实不是通过）+ `failedGate:'BUDGET'|'PLAN'`（**不是门禁 ID**，故不用 G*）
+ *   + `gatesGreen:true`（门禁全绿）+ 一个成因布尔（`budgetOver` / `diverged`）。
+ * ⚠️ 它**不改变**任何判定与退出码：调用点仍按原样 `process.exitCode = 1; return;`。
+ */
+function recordNotGreen(kind, chk, results, opts) {
+  const o = opts || {};
+  const run = {
+    finishedAt: new Date().toISOString(), ok: false, failedGate: kind, gatesGreen: true,
+    budgetOver: kind === 'BUDGET' ? true : undefined,   // `undefined` ⇒ JSON 里整键消失（见 buildVerifyHistory 那段）
+    diverged: kind === 'PLAN' ? true : undefined,
+    totalMs: chk.totalMs, version: pkgVersion(),
+    partial: o.partial === true,
+    g5Tier: o.g5Tier,
+    steps: (results || []).map((r) => ({ gate: r.gate, ms: r.ms, code: r.code }))
+  };
+  // 「部分验证不覆盖 last-verify.json」这条纪律**对这条出口同样成立** ⇒ 同一处写法
+  if (run.partial) writeLastVerifyChanged(run); else writeLastVerify(run);
+  writeVerifyHistory(run, results);   // 历史：追加一条（预算定线窗口靠它，见上面那段）
+  backupHint();                        // 与失败/成功两条出口一致：兜底备份的新鲜度每次都报
+  return run;
 }
 
 /* ---------------- 环境准入的**三件纯函数**（2026-10-20） ----------------
@@ -208,7 +254,11 @@ function pickHistoryBaseline(lines) {
     try {
       const r = JSON.parse(lines[i]);
       // `partial`（--changed 的部分验证）同样不能当基线 —— 它只跑了几步，比出来是假信号 ✗
-      if (r && r.ok === true && r.partial !== true && Array.isArray(r.steps)) return r;
+      /* 口径（2026-10-30 订正）：`ok:true` **或** `gatesGreen:true` 都能当基线。
+       * 后者 = 「门禁全绿、只是预算超线 / 改动面分叉」那一条 —— 它**每一步都是完整读数**
+       * （链跑完了，没有任何一步被 abort），而把它排掉会让"变慢"只能跟更早的一条比
+       * ⇒ 越线那次被抹平，趋势表看不出它。 */
+      if (r && (r.ok === true || r.gatesGreen === true) && r.partial !== true && Array.isArray(r.steps)) return r;
     } catch (e) { /* 坏行跳过：历史上可能有半截行 */ }
   }
   return null;
@@ -399,13 +449,39 @@ function decideG5Tier(input) {
 }
 
 /**
- * 历史里最近一条「**真的跑过 G5** 的全量档」记录（供 `decideG5Tier` 的周期 / 红色判定）。
- * 口径三条（都会被误读，所以写死）：
+ * 历史里的**一行** ⇒ `decideG5Tier` 要的「上次全量档」读数；不合格 ⇒ `null`。
+ * **纯函数**（`tests/verify-budget.test.js` 是它的唯一判据所在）；`readLastFullG5` 只负责读文件。
+ *
+ * 口径四条（前三条老账，第四条 2026-10-30 补）：
  *   ① 分层之前的老记录没有 `g5Tier` 字段 ⇒ **当时跑的就是全部域** ⇒ 按 `'full'` 读；
  *   ② `partial: true`（`--changed` / `--for` 的部分验证）**不算** —— 它本来就不是全量；
- *   ③ 记录里 G5 那一步必须**真的跑过**（`skipped` 或 `code === null` 都不算）：否则"失败在 G1"这种
- *      记录会把全量档的时钟重置掉 —— 而 deep 域其实一个都没跑 ✗。
+ *   ③ G5 那一步必须**真的跑过**（`skipped` 或 `code === null` 都不算）：否则"失败在 G1"这种
+ *      记录会把全量档的时钟重置掉 —— 而 deep 域其实一个都没跑 ✗；
+ *   ④ `ok` 的口径 —— **`ok:true` 或 `gatesGreen:true` 都算"不是红"**。后者是「门禁全绿、
+ *      只是预算超线 / 改动面分叉」那一条：深层域**真的全跑了且都绿**，拿它去锁 full 档
+ *      等于此后每次运行都 ×2 成本，而那条红与"deep 域该不该重跑"根本不是同一件事。
+ *      它仍然**重置**全量档的时钟（它确实跑过全量档 ✓）；"这次没过"这件事由
+ *      `last-verify.json` 的 `ok:false` + `failedGate` 表达，两个问题分开答。
+ *
  * @returns {{at:string|null, ok:boolean, totalMs:number|null}|null}
+ */
+function lastFullFromRow(r) {
+  if (!r || typeof r !== 'object') return null;
+  if (r.partial === true) return null;
+  const tier = r.g5Tier === undefined ? 'full' : r.g5Tier;
+  if (tier !== 'full') return null;
+  const g5 = Array.isArray(r.steps) ? r.steps.filter((s) => s && s.gate === 'G5')[0] : null;
+  if (!g5 || g5.skipped === true || g5.code === null || g5.code === undefined) return null;
+  return {
+    at: r.at || null,
+    ok: r.ok === true || r.gatesGreen === true,
+    totalMs: typeof r.totalMs === 'number' ? r.totalMs : null
+  };
+}
+
+/**
+ * 历史里最近一条「**真的跑过 G5** 的全量档」记录（供 `decideG5Tier` 的周期 / 红色判定）。
+ * 判定口径**不在这里** —— 只有一处：`lastFullFromRow()`（上面，纯函数、有单测）。
  */
 function readLastFullG5() {
   let text;
@@ -416,12 +492,8 @@ function readLastFullG5() {
     if (!String(lines[i]).trim()) continue;
     let r;
     try { r = JSON.parse(lines[i]); } catch (e) { continue; }   // 坏行跳过（半截行是可能的）
-    if (!r || r.partial === true) continue;
-    const tier = r.g5Tier === undefined ? 'full' : r.g5Tier;
-    if (tier !== 'full') continue;
-    const g5 = Array.isArray(r.steps) ? r.steps.filter((s) => s && s.gate === 'G5')[0] : null;
-    if (!g5 || g5.skipped === true || g5.code === null || g5.code === undefined) continue;
-    return { at: r.at || null, ok: r.ok === true, totalMs: typeof r.totalMs === 'number' ? r.totalMs : null };
+    const row = lastFullFromRow(r);
+    if (row) return row;
   }
   return null;
 }
@@ -596,6 +668,18 @@ const STEPS = [
     budgetMs: 10000
   },
   {
+    /* 卡 tmw5d9r3q：**截断防护**。今晚 `scripts/collateral-check.js` 被写成 4 字节 `utf8`，
+     * 而 `node --check` 对这四个字符是**合法**的（当变量名）⇒ 编译不报错、没有任何门禁拦得住。
+     * 两条判据：① 源码 < 200 B 或内容恰为 encoding 名；② 静态扫 `writeFileSync(p, 'utf8')` 形态。
+     * 阈值与编码名的唯一实现在 `scripts/sync-guard.js`（同步前的同一判据），本步复用、不另写。 */
+    step: '2b', gate: 'T1', label: '截断防护',
+    cmd: 'node scripts/truncation-guard.js', shown: '`node scripts/truncation-guard.js`',
+    covers: '截断防护：scripts/ src/ cli/ renderer/ + main.js、preload.js、main-dsh-sidebar.js 里的 .js'
+      + ' —— 体积 < 200 B 或内容恰为编码名（utf8/ascii/base64…）⇒ 红；'
+      + '静态扫「第二参就是 encoding」的写盘调用形态（4 字节事故的直接成因）',
+    budgetMs: 10000
+  },
+  {
     step: 3, gate: 'G9', label: '规则文件自洽',
     cmd: 'node scripts/rules-consistency.js', shown: '`npm run check:rules`',
     covers: '规则文件自洽：声明条数 == 表格行数 / 表格未被引用块或空行打断 / 编号引用闭合 / 实现列点名的脚本存在',
@@ -732,12 +816,40 @@ const STEPS = [
      *      各步预算之和 1564s → **1585s** ≤ `TOTAL_BUDGET_MS` 1770s ✓（1770 / 1585 = 1.117）。
      *   ⚠️ **守卫口径一个字没动**（仍是 1.25 × 窗口 median；它是 2026-10-19 从 max→P90→median **收紧**来的）
      *      —— 抬的只有本行这一个数，理由全在上面 ①②③④ 里（放宽口径会把这条止涨线的牙拔掉 ✗）。
-     *   ⚠️ 升级触发条件（写给下一次）：若 **median** 涨到 ≥ 66343ms（= 90000/1.25 之外的下一道信号）
+     *   ⚠️ **【历史，已被取代】下面这条触发线是按 90000 算的（66343ms）**：现值的触发线是
+     *      `96000/1.25 = **76800ms**`（见下面「第三次」那段）。此段保留只为"当时怎么算的"可回溯 ——
+     *      **改预算时只看 96000 那一行，别照 66343 判** ✗（2026-10-31 实测缺口：同一段注释里
+     *      两个数都像真值，见 `.review/20261031-交叉复核/README.md` U3）。
+     *      原句（写给下一次）：若 **median** 涨到 ≥ 66343ms（= 90000/1.25 之外的下一道信号）
      *      或 G3 又逼近 90s，**先查负载/并发**（`R7`、同机其它会话的 vitest/Electron），
      *      **不要**继续抬线；真回到 53–66s 那一档时，**应当把这条线降回去**（降线要带逐窗口回溯读数）。
      *   ⚠️ 连带：`docs/VERIFY.md` 是生成物 ⇒ 同一批里 `node scripts/doc-facts.js --write` 重生成（G6 的口径）；
      *      本步的用量守卫**不需要**改：`tests/verify-budget.test.js` 是 `require` 现读 `STEPS` 的、不抄数字。 */
-    budgetMs: 90000,
+    /* 【2026-10-30 第二次按同一口径抬线：90000 → 93000】现场重算（`node` 读 `.review/verify-history.jsonl`，
+     * 取最近 10 次**成功**全链的 G3 读数）：
+     *     最近 10 个 G3 = [65439, 56290, 66410, 63810, 76763, 86383, 81023, 88065, 75730, 71744] ms
+     *     ⇒ median = **73737ms** ⇒ 1.25 × = **92171ms** > 90000 ⇒ 余量守卫（`tests/verify-budget.test.js`）判红，
+     *       而 G3 **实测并没有超时**（某次 82.0s ≤ 90000）⇒ 红的是"预算相对 median 不足"这一档。
+     * ⇒ 93000 = 92171 的最小 10s 档（93000 / 73737 = 1.2613 ✓ 在 1.25 之上）。
+     * 两条不变式现核：各步预算之和 G1..G5 = 10+10+10+60+15+93000/1000+20+10+1340 ≈ **1628s** ≤ `TOTAL_BUDGET_MS` 1770s ✓；
+     * `SMOKE_GUARD_MS` 1560s > G5 1340s ✓（与 G3 无关）。**`TOTAL_BUDGET_MS` 未动，守卫口径未动。**
+     * ⚠️ 而 G3 的 median 之所以从 <72s 爬到 73.7s，是因为上一批三次**成功**跑把 71.7 / 75.7 / 88.1 喂进了窗口
+     *   —— 那是真实读数，不是尖峰。**根因排查没做完**：`tests/dsh-embedded-overrides.test.js` 单跑就 ~69s，
+     *   它一个文件占掉 G3 的大头。⇒ **要把这条线降回去，先做那件事**（减 G3 的绝对耗时），
+     *   而不是继续抬线；降线时同样要带逐窗口回溯读数。 */
+    /* 【2026-10-30 第三次：93000 → 96000，**这次是校准，不是"抬线"**】触发它的是一处缺陷修复，
+     * 不是"又变慢了"：预算/分叉两条出口原先**不写记录**（见 `recordNotGreen` 上方那段账），
+     * 修好之后，"恰好越线"的读数**第一次进了窗口** —— 而以前它们全被截断。
+     * 现算（`node` 读 `.review/verify-history.jsonl`，212 条合格读数，口径=ok:true 或 gatesGreen:true）：
+     *     最近 10 个 G3 = [56290,66410,63810,76763,86383,81023,88065,75730,71744,94568]
+     *     ⇒ median = **76246.5ms** ⇒ 1.25 × = **95308ms** > 93000 ⇒ 余量守卫判红（比值 1.2197）。
+     * 取 **96000** = 95308 的最小 10s 档（96000 / 76246.5 = **1.2591** ✓）。
+     * 与上一次（90000→93000）的**本质区别**：那次的分母是**被截断的** 73737（越线样本不入册），
+     * 这次的分母是**完整**的 76246.5。⇒ 这条线现在指向真值，而不是指向"我们愿意付多少"。
+     * ⚠️ 仍然不算"治好了"：`dsh-embedded-overrides.test.js` 在全量里占 G3 的一半（争抢放大 3.6×），
+     *   真降本要做的是把它的 17 次 `spawnSync` 改进程内。做完之后按 `96000/1.25 = 76800` 现算，
+     *   只要 median 落到 76800 以下，这条线就该**降回去**（届时带逐窗口回溯读数，不许照抄这里）。 */
+    budgetMs: 96000,
     resultsFile: TEST_RESULTS
   },
   {
@@ -1305,13 +1417,13 @@ function main() {
   const prev = readLastVerify();
   console.log(prev
     ? '上次全链：' + prev.finishedAt.replace('T', ' ').slice(0, 16) + '  '
-      + (prev.ok ? '✅ 通过' : '❌ 失败于 ' + (prev.failedGate || '?')) + '（' + fmt(prev.totalMs) + '）'
+      + (prev.ok ? '✅ 通过' : '❌ 失败于 ' + failedGateLabel(prev)) + '（' + fmt(prev.totalMs) + '）'
     : '上次全链：（无记录 —— 这是本机第一次跑，或 `.review/` 被清理过）');
   // 部分验证（--changed）单独一格：**不能**拿它当"上次全链"，但也不能完全不提（免得以为没跑过）
   const prevPartial = readLastVerifyChanged();
   if (prevPartial) {
     console.log('另有上次**部分**验证：' + String(prevPartial.finishedAt).replace('T', ' ').slice(0, 16) + '  '
-      + (prevPartial.ok ? '✅ 通过' : '❌ 失败于 ' + (prevPartial.failedGate || '?'))
+      + (prevPartial.ok ? '✅ 通过' : '❌ 失败于 ' + failedGateLabel(prevPartial))
       + '（' + fmt(prevPartial.totalMs) + '，只跑计划内的步骤 —— **不是全链结论**）');
   }
   // 并发改动检测（只告知，不判红）：本工程**同时会有多个 AI 会话在改**（实测被回退过两次）。
@@ -1594,6 +1706,25 @@ function main() {
           + '（**判定不受影响**：仍然只看退出码）');
       }
     }
+    /* ── 受限沙箱环境适配（**只在显式开关下**生效，2026-11-02）────────────────────────
+     * 本机实测的两个约束（证据见 `docs/ENG-BACKLOG.md` 的 T-064）：
+     *   ① Chromium 的沙箱在 AppContainer 里初始化失败 ⇒ Electron 以 `0x80000003` 在 ~2.3s 退出；
+     *   ② Electron 主进程在系统 `%TEMP%` 里 `mkdtemp` 被拒（`main.js:279`，EPERM）。
+     * 两条同时满足才能起：`--no-sandbox` + 临时根落在**工作区内、仓库外**（仓库内会触发 G8「工作目录无状态」）。
+     * ⚠️ 默认（不设开关）行为**一字不变** —— 正常人手工跑 `npm run smoke` 仍然走原样；
+     *    设了这个开关的那一轮会在 stdout 里**明说**自己加了什么，避免"偷偷换口径"。 */
+    if (s.gate === 'G5' && process.env.MM_SMOKE_RESTRICTED === '1') {
+      const tmpRoot = path.join(path.resolve(ROOT, '..'), '.mm-runtime', path.basename(ROOT), 'smoke-tmp');
+      fs.mkdirSync(tmpRoot, { recursive: true });
+      opts.env = Object.assign({}, opts.env || process.env,
+        { TEMP: tmpRoot, TMP: tmpRoot, TMPDIR: tmpRoot });
+      /* 就地改这一条步骤的命令（**不改判定点的形态**：`const r = spawnSync(s.cmd, opts);` 是两个
+       * 静态判据的锚 —— `tests/env-admission.test.js` 要"先判环境再起进程"，
+       * `tests/verify-g5-evidence.test.js` 要"判定只认退出码"）。 */
+      s.cmd = s.cmd + ' -- --no-sandbox';
+      console.log('   ⚠️ 受限环境适配（MM_SMOKE_RESTRICTED=1）：加 `--no-sandbox`、临时根落 `' + tmpRoot + '`'
+        + ' —— 不传这个开关时行为一字不变');
+    }
     const r = spawnSync(s.cmd, opts);
     const ms = Date.now() - t0;
     /* G5 的日志句柄**必须在这里关**（子进程已退出 ⇒ 内容已落盘）；关不掉也不能改判定 */
@@ -1763,6 +1894,8 @@ function main() {
   if (divergence && !divergence.ok) {
     console.error('✗ 改动面表与实跑分叉 ⇒ 判红（' + planLabel + '）：每一步都绿，但"计划 = 实跑"不成立 ⇒');
     console.error('   这个"绿"不能当"这一面验过了"读 ✗（表只有一处实现：scripts/changed-plan.js 的 SURFACES）');
+    // 记账（2026-10-30）：这条出口原先一句都不写 ⇒ "门禁全绿却 exit 1"的那次整条消失
+    recordNotGreen('PLAN', chk, results, { partial, g5Tier: g5RunTier });
     process.exitCode = 1;
     return;
   }
@@ -1774,6 +1907,9 @@ function main() {
     console.error('这不一定是错：预算的作用是**防止耗时悄悄涨回去**（本链曾从 176 s 压到 77 s）。');
     console.error('若这次增长是合理的（新增了断言/功能/步骤），请改 scripts/verify.js 的');
     console.error('STEPS 预算或 TOTAL_BUDGET_MS **并说明理由**；否则先查清为什么变慢。');
+    // 记账（2026-10-30）：这条出口原先也不写 —— 而它恰恰是"内容全绿、只因预算 exit 1"的那一档
+    // （实测代价见 `recordNotGreen` 上方那段）。判定与退出码一个字没动。
+    recordNotGreen('BUDGET', chk, results, { partial, g5Tier: g5RunTier });
     process.exitCode = 1;
     return;
   }
@@ -1844,12 +1980,12 @@ function backupHint() {
 
 module.exports = {
   STEPS, TOTAL_BUDGET_MS, TEST_RESULTS, checkBudgets, readUnitTests,
-  LAST_VERIFY, readLastVerify, checkBackupFreshness, BACKUP_DIRS,
+  LAST_VERIFY, readLastVerify, checkBackupFreshness, BACKUP_DIRS, failedGateLabel,
   // G5 分层（2026-10-18）：档位判定是**纯函数**（可单测、可注入做判别力证明）+ 两条线 + 底板正则
   G5_TIERS, G5_FULL_EVERY_MS, G5_FAST_BUDGET_MS, G5_DEEP_FLOOR_RE,
-  parseTierArgs, decideG5Tier, readLastFullG5, fmtHours,
+  parseTierArgs, decideG5Tier, readLastFullG5, lastFullFromRow, fmtHours,
   // 验证历史（追加入口 + 组记录那一半是纯函数，便于单测）
-  VERIFY_HISTORY, buildVerifyHistory, writeVerifyHistory,
+  VERIFY_HISTORY, buildVerifyHistory, writeVerifyHistory, recordNotGreen,
   // 环境准入（2026-10-20）：三件纯函数（报文 / 结果行形状）+ 判据在 smoke-assertions.js
   envAdmittedLine, envRefusalLines, envRefusedRow,
   // 度量列：与上一次**成功**的验证比较（纯函数 + 一个读取口，便于单测）

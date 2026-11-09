@@ -188,6 +188,11 @@ function makeAddOp(ctx, parent, opts) {
     const node = { id: id, topic: topic, expanded: exp === undefined ? false : exp, children: [] };
     if (detail) node.detail = detail;
     if (lp.set && lp.value) node.localPath = lp.value;
+    /* 形状 / 内嵌块（可选）：**有值才写键**（不带形状的 add 与从前逐字节相同）。
+     * 深拷贝 `embed`：op 对象会被同一次 apply 的多条 op 共用 ⇒ 共享引用等于让两条 op 互相改写。
+     * 合法性由写盘闸门判（`validateBeforeWrite` → `src/schema.js` 的 `validateNode`）。 */
+    if (opts.shape !== undefined) node.shape = opts.shape;
+    if (opts.embed !== undefined) node.embed = JSON.parse(JSON.stringify(opts.embed));
     parentNode.children = (parentNode.children || []).concat(node);
     state.id = id;
     state.dup = hit || null;                                          // --force 下的有意重复
@@ -312,6 +317,8 @@ function cloneNode(n, mint, deep, mintItem) {
   /* 13 [选] qa          必带长度闸门  问答记录（v2 节点级） */
   /* 14 [选] items       必带长度闸门  条目层真源（**含空数组**：这是"有它即条目化"，故这里判的只是 非数组） */
   /* 15 [选] origin      条件设值（非空串）     来源指纹 */
+  /* 16 [选] shape       条件设值（键在场）     节点形状（rect/diamond/round；**原样搬运**，不替它归一） */
+  /* 17 [选] embed       条件设值（键在场）     内嵌块 {kind,src,w,h}（深拷贝：副本不与源节点共享引用） */
   /* ---- 乙档：赋值正文（注释在上、赋值只写一次 —— 判据会逐项比对两边的字段名）----
    * 前四行的**键序**不要动：`id/topic/expanded/children` 依次先写，是"旧形状逐字节相同"的一半
    * （另一半是下面那些"只在有值时写"）。 */
@@ -330,6 +337,8 @@ function cloneNode(n, mint, deep, mintItem) {
   if (Array.isArray(n.qa) && n.qa.length) node.qa = JSON.parse(JSON.stringify(n.qa));
   if (Array.isArray(n.items)) node.items = cloneItems(n.items, mintItem);
   if (n.origin !== undefined) node.origin = JSON.parse(JSON.stringify(n.origin));
+  if (n.shape !== undefined) node.shape = n.shape;
+  if (n.embed !== undefined) node.embed = JSON.parse(JSON.stringify(n.embed));
   if (deep) node.children = (n.children || []).map((c) => cloneNode(c, mint, true, mintItem));
   return node;
 }
@@ -1019,6 +1028,11 @@ const OPS = {
       return {
         parent: parent, topic: raw.topic, id: id,
         detail: detailOf(ctx, raw), expanded: raw.expanded, localPath: raw.localPath,
+        /* `shape` / `embed`（2026-11-05）：草稿并入走的就是这个 `add` op —— 不搬这两个字段，
+         * "草稿窗里看到的块 / 形状"在并入后就没了，而且**不会报错**（最坏的那种静默）。
+         * 合法性不在这里判：写盘闸门（`ctx.mutate` 里的 `validateBeforeWrite`）用的就是
+         * `src/schema.js` 那一份判据 —— 这里再抄一套取值表就是第二份，必然与新档漂。 */
+        shape: raw.shape, embed: raw.embed,
         force: !!raw.force,
         // 供预检的**模拟树**推演（参数里那段"这一批做完之后"的世界）；null = id 自动生成，由预检补算
         simAdd: id ? { parent: parent, id: id } : null
@@ -1028,6 +1042,7 @@ const OPS = {
       const op = makeAddOp(ctx, a.parent, {
         what: '', topic: a.topic, detail: a.detail, expanded: a.expanded,
         localPath: { set: a.localPath !== undefined, value: a.localPath },
+        shape: a.shape, embed: a.embed,
         id: a.id, force: a.force
       });
       a._fn = op;

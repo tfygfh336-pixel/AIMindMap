@@ -10,7 +10,8 @@ import { makeTmp, cleanupAll } from './_tmp-cleanup.js';
 import {
   validateProject, migrateNodeOffsets, OFFSET_KEYS, OFFSET_LIMIT, validateOffsetMap,
   // G-15 下沉：`validateProject` 拆出的两个**纯核心**（喂对象就够）+ 读盘注入点的默认实现
-  validateInPlace, validateCrossRefs, makeProjectReader
+  validateInPlace, validateCrossRefs, makeProjectReader,
+  EMBED_SANDBOX_LIMIT
 } from '../src/schema.js';
 import { renderDetail } from '../src/item-model.js';
 
@@ -187,6 +188,31 @@ describe('schema.validateProject', () => {
       validateOffsetMap(null, 'meta.' + k, (m) => errs3.push(m));
       expect(errs3.join(';')).toBe('meta.' + k + ' 必须是对象');
     });
+  });
+
+  it('meta.view（视野兜底）：{x,y,s} 有限数、s 落在 0.15–4；缺省档照样通过（卡 tmw386o43）', () => {
+    const mk = (view) => ({ meta: view === undefined ? { name: 'x' } : { name: 'x', view }, format: 'node_tree', data: { id: 'root', topic: 'R' } });
+    // 合法：平移任意、缩放落在渲染层同一区间
+    expect(validateProject(mk({ x: -120.5, y: 33, s: 0.85 }), null).ok).toBe(true);
+    expect(validateProject(mk({ x: 0, y: 0, s: 0.15 }), null).ok).toBe(true);   // 下界
+    expect(validateProject(mk({ x: 0, y: 0, s: 4 }), null).ok).toBe(true);      // 上界
+    // 缺省（老文件没有这个键）必须照样通过 —— 可选字段、零迁移
+    expect(validateProject(mk(undefined), null).ok).toBe(true);
+
+    const bad1 = validateProject(mk([1, 2, 3]), null);
+    expect(bad1.ok).toBe(false);
+    expect(bad1.errors.join(';')).toMatch(/meta\.view 必须是对象/);
+
+    const bad2 = validateProject(mk({ x: '1', y: 0, s: 1 }), null);
+    expect(bad2.ok).toBe(false);
+    expect(bad2.errors.join(';')).toMatch(/meta\.view\.x 必须是有限数字/);
+
+    // 判别力：上下界各越一格都必须红（少了这条，"夹取"就成了嘴上说说）
+    const bad3 = validateProject(mk({ x: 0, y: 0, s: 0.14 }), null);
+    expect(bad3.ok).toBe(false);
+    expect(bad3.errors.join(';')).toMatch(/meta\.view\.s 必须落在 0\.15–4/);
+    const bad4 = validateProject(mk({ x: 0, y: 0, s: 4.01 }), null);
+    expect(bad4.ok).toBe(false);
   });
 
   it('migrateNodeOffsets：只补缺键（空对象）、纯函数、幂等；**它不是默认路径**（默认档一个键都不写）', () => {
@@ -745,4 +771,113 @@ describe('schema.makeProjectReader（下半截读盘注入点的默认实现）'
       data: { id: 'root', topic: 'R', children: [{ id: 'a', topic: 'A', links: [{ project: project, id: id }] }] }
     };
   }
+});
+
+/* ==================================================================
+ * 图表块（`embed.kind:'chart'`）的写盘契约
+ * 判据：合法形状进；缺 chart / 缺 data / 散点缺 y / title 不是字符串 ⇒ 逐条点名判红。
+ * ================================================================== */
+describe('schema：图表块（embed.kind=chart）', () => {
+  const packWith = (embed) => wrap({ id: 'root', topic: 'R', children: [
+    { id: 'a', topic: 'A', embed: embed }
+  ] });
+
+  it('合法的柱状图通过（label 可选、数据点 ≥1）', () => {
+    const v = validateProject(packWith({
+      kind: 'chart', chart: 'bar', title: '月度', w: 360, h: 220,
+      data: [{ label: '1月', value: 98 }, { value: 12 }]
+    }), null);
+    expect(v.ok, v.errors.join(';')).toBe(true);
+  });
+
+  it('散点图按 x/y 判（缺 y ⇒ 判红，并点名到具体下标）', () => {
+    const v = validateProject(packWith({
+      kind: 'chart', chart: 'scatter', w: 360, h: 220, data: [{ x: 1 }, { x: 2, y: 3 }]
+    }), null);
+    expect(v.ok).toBe(false);
+    expect(v.errors.join(';')).toMatch(/data\[0\]\.y/);
+  });
+
+  it('未知图型 / 缺 data / title 不是字符串 ⇒ 各自点名判红', () => {
+    /* 2026-11-06：radar 已从"未知图型"变成合法图型 ⇒ 换成真未知的 'bubble'；
+     * radar 另钉一条：它的正文是 axes+series，给 data 数组要判红。 */
+    const bad1 = validateProject(packWith({ kind: 'chart', chart: 'bubble', w: 360, h: 220, data: [{ value: 1 }] }), null);
+    expect(bad1.ok).toBe(false);
+    expect(bad1.errors.join(';')).toMatch(/embed\.chart 只认/);
+
+    const badRadar = validateProject(packWith({ kind: 'chart', chart: 'radar', w: 360, h: 220, data: [{ value: 1 }] }), null);
+    expect(badRadar.ok).toBe(false);
+    expect(badRadar.errors.join(';')).toMatch(/radar 需要 axes/);
+
+    const bad2 = validateProject(packWith({ kind: 'chart', chart: 'bar', w: 360, h: 220, data: [] }), null);
+    expect(bad2.ok).toBe(false);
+    expect(bad2.errors.join(';')).toMatch(/embed\.data/);
+
+    const bad3 = validateProject(packWith({ kind: 'chart', chart: 'bar', title: 3, w: 360, h: 220, data: [{ value: 1 }] }), null);
+    expect(bad3.ok).toBe(false);
+    expect(bad3.errors.join(';')).toMatch(/embed\.title/);
+  });
+});
+
+/* 2026-11-06：交互组件块（embed.kind='ui'）的结构校验。
+ * 只钉"字段在不在、类型对不对、id 唯不唯一"；画法与状态机在 renderer/embed-ui.js
+ * （`tests/embed-ui.test.js` 单测）—— 两边不抄同一套判据。 */
+describe('schema：交互组件块（embed.kind=ui）', () => {
+  /* 本块局部包装：根节点带一个 ui 块 */
+  const packUi = (embed) => wrap({ id: 'root', topic: 'R', children: [{ id: 'a', topic: 'A', embed: embed }] });
+  it('五种组件各认一份合法声明', () => {
+    ['buttons', 'checkbox', 'radio', 'tabs'].forEach((ui) => {
+      const v = validateProject(packUi({ kind: 'ui', ui: ui, w: 320, h: 200,
+        items: [{ id: 'a', label: '甲' }] }), null);
+      expect(v.ok).toBe(true);
+    });
+    const s = validateProject(packUi({ kind: 'ui', ui: 'slider', min: 0, max: 10, value: 3, w: 320, h: 200 }), null);
+    expect(s.ok).toBe(true);
+  });
+
+  it('坏声明各自点名判红', () => {
+    const badUi = validateProject(packUi({ kind: 'ui', ui: 'nope', w: 320, h: 200 }), null);
+    expect(badUi.ok).toBe(false);
+    expect(badUi.errors.join(';')).toMatch(/embed\.ui 只认/);
+
+    const badItems = validateProject(packUi({ kind: 'ui', ui: 'tabs', items: [], w: 320, h: 200 }), null);
+    expect(badItems.ok).toBe(false);
+    expect(badItems.errors.join(';')).toMatch(/需要 items/);
+
+    const dup = validateProject(packUi({ kind: 'ui', ui: 'tabs', w: 320, h: 200,
+      items: [{ id: 'a' }, { id: 'a' }] }), null);
+    expect(dup.ok).toBe(false);
+    expect(dup.errors.join(';')).toMatch(/id 重复/);
+
+    const badSlide = validateProject(packUi({ kind: 'ui', ui: 'slider', min: 9, max: 1, w: 320, h: 200 }), null);
+    expect(badSlide.ok).toBe(false);
+    expect(badSlide.errors.join(';')).toMatch(/max 必须大于 min/);
+  });
+});
+
+/* 2026-11-06：沙箱 HTML 块（embed.kind='sandbox'）的写盘前校验。
+ * 渲染与 CSP 在 renderer/embed-sandbox.js（tests/embed-sandbox.test.js）；这里只钉"闸门"。 */
+describe('schema：沙箱 HTML 块（embed.kind=sandbox）', () => {
+  const packS = (embed) => wrap({ id: 'root', topic: 'R', children: [{ id: 'a', topic: 'A', embed: embed }] });
+
+  it('自包含 HTML 通过；三种外部/本地引用与超体积各自判红', () => {
+    const ok = validateProject(packS({ kind: 'sandbox', html: '<button>ok</button>', w: 320, h: 200 }), null);
+    expect(ok.ok).toBe(true);
+
+    const ext = validateProject(packS({ kind: 'sandbox', html: '<script src="https://e/x.js"></script>', w: 320, h: 200 }), null);
+    expect(ext.ok).toBe(false);
+    expect(ext.errors.join(';')).toMatch(/禁外部脚本/);
+
+    const js = validateProject(packS({ kind: 'sandbox', html: '<a href="javascript:1">x</a>', w: 320, h: 200 }), null);
+    expect(js.ok).toBe(false);
+    expect(js.errors.join(';')).toMatch(/javascript:/);
+
+    const file = validateProject(packS({ kind: 'sandbox', html: '<img src="file:///C:/a.png">', w: 320, h: 200 }), null);
+    expect(file.ok).toBe(false);
+    expect(file.errors.join(';')).toMatch(/file:\/\//);
+
+    const big = validateProject(packS({ kind: 'sandbox', html: 'x'.repeat(EMBED_SANDBOX_LIMIT + 1), w: 320, h: 200 }), null);
+    expect(big.ok).toBe(false);
+    expect(big.errors.join(';')).toMatch(/超过上限/);
+  });
 });

@@ -32,6 +32,7 @@
  *    本文件用 H7 把这条承诺也钉住）。
  * ============================================================ */
 import { describe, it, expect, afterAll } from 'vitest';
+import { SLOW } from './helpers/tristate.js';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -860,7 +861,7 @@ describe('I · MCP：`video_summary` 工具在，且**判定一条都不复制**
     expect(r.text).toContain('path');
   });
 
-  it('I5 MCP 侧**不另写一套判据**：同一个目录，MCP 与 CLI 的 `summary` 逐字段相同', () => {
+  it('I5 MCP 侧**不另写一套判据**：同一个目录，MCP 与 CLI 的 `summary` 逐字段相同', SLOW, () => {
     const root = makeTree({ 'a/x.m3u8': PL3X10, 'a/sub.vtt': VTT_OK });
     const viaCli = JSON.parse(runCli(['video-summary', root, '--level', 'detailed', '--json']).out);
     const viaMcp = JSON.parse(mcp.callTool('video_summary', { path: root, level: 'detailed' }).text);

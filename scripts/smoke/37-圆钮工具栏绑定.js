@@ -43,6 +43,29 @@
  *   · 真输入走的是 Chromium 真实输入管线，但**不是真实硬件**：高 DPI 缩放、系统鼠标加速、
  *     多显示器、以及"人手摸起来的手感"仍只有真机复核（见交付说明的"只能真机复核"清单）。
  *   · 本域验的是渲染层行为 + 画面上真的画出来了；"好不好看"不进断言（那是主观项，只配人工清单）。
+ *
+ * ## 【2026-11-20 夹具化】为什么本域不能吃"当前项目"
+ * 本域原来**一次都不 openProject** ⇒ 它跑在"前一个域留下的那个项目"上（`SMOKE_ONLY=37` 时
+ * 那正好是预热域 `01-core.js` 交还的 `comnet`）⇒ 七条断言共用的那个前置 `pickNode()`
+ * **成不成全看真实项目里节点的几何**：
+ *   · 主仓真帧读数：`SMOKE_ONLY=37 ⇒ 8/15`（预热域 8 条 + 本域 7 条），七条红**全部同一个前置失败**：
+ *     「视口内找不到"详情框也放得下"的节点（余量 40px, s=0.60）」；
+ *   · 真因（**读 `pickNode` 源码 + 现算几何，不猜**）：
+ *     ① 它要的是"节点 + 它的详情框（宽 380·s、水平居中于节点）都留 40px 余量落进面板"；
+ *        s=1 时那等于要求 `cx ± 198px` 都在面板内 ⇒ 面板宽 729 的窗里，**节点中心离面板中心必须 < 162px**；
+ *     ② 而根被 `centerOnRoot()` 摆在面板正中，jsMind（`mode=full`、`hspace=30`）把根的孩子摆在
+ *        `偏移 = 30 + 根宽/2 + 子宽/2`；comnet 是四位数节点的真实项目，根与主题都宽、层级又深 ⇒
+ *        没有这样"贴中心"的节点；
+ *     ③ `pickNode` 的兜底（先在 s=1 上放宽到 M=4、再缩到 s=0.6 重挑）只放宽**余量**，不放宽
+ *        **详情框那一档**（`cx ± (190·s+8)`）⇒ 缩到 0.6 救不回来，于是七条一起红。
+ * ⇒ 改法：**自带夹具** `zz-smoke-37-satellite`（本域自建、自开、自收），形状按 `pickNode` 的取法
+ *   **反推**着造（见下方「夹具」段的几何推导）：根 + 3 个单字孩子、只有 1 层、共 4 个节点
+ *   ⇒ 偏移 70px、纵向偏差 0/±58，s=1 的默认视图上就满足"详情框 + 40px 余量"。
+ *   断言**一条都不改**（判据、报文、注入键全照旧），只加"前置"与"出口"两处接线：
+ *   · 每条断言第一行 `ensureOpen(ctx)`（不再依赖"前一个域打开的是哪个项目"）；
+ *   · **末条断言的出口**：先交还盘上真实存在的项目（否则下游域拿到一个已被删掉的项目），
+ *     再 `removeFixture()` 并核 `gone`，`gone` 并入 `ok`（不新增断言 ⇒ 条数不变）；
+ *   · 文件尾 `assertions.fixture = {…}`（与 `01-core.js` / `10-assoc.js` / `31-sel-outline.js` 同形）。
  * ============================================================ */
 'use strict';
 
@@ -51,18 +74,26 @@ const path = require('path');
 const frameStats = require('../vision/frame-stats.js');
 const { waitStableView } = require('./view-stability.js');
 const WAIT = require('./_wait.js');   // 等真帧/等条件：理由见该文件头部第 5 条
+/** 写盘**唯一出口**（门禁 S2：受管文本只有一个写出口）—— 夹具也不自己写第二份原子写 */
+const { writeFileAtomic } = require('../../src/data-store.js');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** 截图证据目录（本域自己的，**不写进别的域**的目录；`.review/` 整目录 gitignore ⇒ 图片不进版本库 ✓） */
 const SHOT_DIR = path.join(__dirname, '..', '..', '.review', '20261009-圆钮工具栏绑定', 'shots');
 
 /** 落一张截图证据并回读数（与断言文本里的像素数**同源** ✓ 便于人工复核数字与图片是否一致）。
- *  写盘失败**不静默**：回一个 `error` 字段进断言文本 ✓ */
+ *  写盘失败**不静默**：回一个 `error` 字段进断言文本 ✓
+ *  ⚠️ 2026-11-20 夹具化同批：这里原先是一把裸 `fs.writeFileSync`。夹具化把 `sandboxRoot()` 的
+ *  `'projects'` 这句守卫引进来之后，门禁 S2 的 write-outlet 规则④（"裸写目标判不了 + 文件提得到
+ * 受管资产名"）就把本文件点成了**新增违规**。正解不是绕开那句话，而是让这里走唯一写盘出口
+ *  ——`writeFileAtomic` 本来就吃 Buffer（`src/data-store.js` 的注释写明"二进制资源也用它是既有用法"）。 */
 function saveShot(img, name) {
   try {
     fs.mkdirSync(SHOT_DIR, { recursive: true });
     const png = img.toPNG();
     const file = path.join(SHOT_DIR, name);
-    fs.writeFileSync(file, png);
+    writeFileAtomic(file, png);
     return { ok: true, file: path.basename(file), bytes: png.length };
   } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
 }
@@ -88,6 +119,158 @@ async function waitFor(ctx, js, tries) {
     await new Promise((r) => setTimeout(r, 120));
   }
   return last;
+}
+
+/* ================= 夹具（沙箱项目；收尾删干净） =================
+ * 这条域按什么条件挑那个节点（读 `pickNode` 源码定的，不是猜）：
+ *   在 `MM.fdPanel()` 的矩形里，从根往下走（深度 ≤ 8），取**第一个**同时满足三点的非根节点：
+ *     ① **面板内留 M 余量**：`r.left > pr.left+M && r.right < pr.right-M
+ *        && r.top > pr.top+max(M,40) && r.bottom < pr.bottom-M`
+ *     ② **详情框整块放得进**：框宽 380·s、**水平居中于节点** ⇒
+ *        `cx ± (380·s/2 + 8)` 都在面板内，且 `r.bottom + 8 + 24 < pr.bottom`
+ *     ③ 顺序：先 `M=40`；不行再 `M=4`；再不行把视图缩到 `s=0.6` 重挑一遍 `M=40`
+ *   ⇒ 决定成败的是**节点中心离面板中心多远**（不是"项目里有没有节点"）：
+ *      根被 `centerOnRoot()` 摆到面板正中；jsMind（`mode=full`、`layout.hspace=30`）把根的孩子摆在
+ *      `横向偏移 d = 30 + 根宽/2 + 子宽/2`，纵向按 `vspace=20` 上下排开（同级多子 ⇒ 绕中线对称）。
+ *      s=1 时②要求 `cx ± 198` 都在面板内 ⇒ 面板宽 729 的窗里必须 `d < 162`；
+ *      s=0.6 时②要求 `cx ± 122` ⇒ 必须 `d < (面板宽/2 − 126)/0.6`。
+ *   ⇒ 所以夹具按这个取法**反推着造**：
+ *    · 根 + 3 个**单字**孩子（根≈44×47、子≈36×38）⇒ `d = 30 + 22 + 18 = 70px`；
+ *      s=1 上面板宽 ≥ 545 就过（729 的窗里 d 的上限是 163 ⇒ 余量 93px），
+ *      缩到 0.6 时面板宽 ≥ 336 就过（halfBox 变小 ⇒ 上限涨到 239）；
+ *    · 只有 1 层、共 4 个节点 ⇒ 远小于视口裁剪的 `MIN_NODES`(800)，"可见"由结构保证（不靠运气）；
+ *    · 三个孩子纵向偏 0 / ±58 ⇒ 纵向余量（`r.top > pr.top+40`）有 200px 以上，
+ *      且都在面板中央带内 ⇒ ⑥ 要"再挑一个不重复的节点"也一定凑得到。
+ *    · 全都不带 detail / links / markers ⇒ 详情框只有标题栏 + 空正文（框矮），
+ *      ⑤ 把它缩成 320×200 后仍走默认档 `below`（那一条判据要求 below 档才可判）。
+ * 纪律（照 `10-assoc.js` / `31-sel-outline.js` 已落地的写法）：
+ *   · 夹具写进冒烟沙箱（`AI_MINDMAP_PROJECTS_DIR`，`main.js` 在 `--smoke` 下注入）；
+ *     **缺失或指向真 `projects/` ⇒ 抛**（宁可红，也不许把测试数据写进真实数据）；
+ *   · 每条断言开头 `ensureOpen(ctx)`；末条断言的出口删夹具并核 `gone`，`gone` 并入 `ok`；
+ *   · 文件尾 `assertions.fixture = {…}`（供 `.review/20261120-域37夹具/verify-37.js` 直接 require）。 */
+const FIXTURE = 'zz-smoke-37-satellite';
+
+/** 夹具树（`zz-` 前缀 = 冒烟夹具的约定；4 个节点、1 层，远小于视口裁剪的 `MIN_NODES`）。
+ *  话题**故意只有一个字**：节点越窄 ⇒ 孩子离面板中心越近 ⇒ ②（详情框整块放得进）越稳。 */
+function fixtureData() {
+  return {
+    meta: { name: FIXTURE, author: '', version: '0.0.0', formatVersion: 2 },
+    format: 'node_tree',
+    data: {
+      id: 'root', topic: '根', expanded: true,
+      children: [
+        { id: 'sat-a', topic: '甲', expanded: true, children: [] },
+        { id: 'sat-b', topic: '乙', expanded: true, children: [] },
+        { id: 'sat-c', topic: '丙', expanded: true, children: [] }
+      ]
+    }
+  };
+}
+
+/** 冒烟沙箱根：**只认** `main.js` 在 `--smoke` 下注入的 `AI_MINDMAP_PROJECTS_DIR`。
+ *  缺失 / 空 / 指向真 `projects/` ⇒ 抛（宁可红，也不许悄悄写进真实数据）。 */
+function sandboxRoot() {
+  const raw = process.env.AI_MINDMAP_PROJECTS_DIR;
+  if (!raw || !String(raw).trim()) {
+    throw new Error('没有 AI_MINDMAP_PROJECTS_DIR（不在 --smoke 沙箱路径里？）⇒ 拒绝落夹具项目');
+  }
+  const root = path.resolve(String(raw));
+  const real = path.resolve(__dirname, '..', '..', 'projects');
+  if (root === real) throw new Error('AI_MINDMAP_PROJECTS_DIR 指向真实项目根（' + root + '）⇒ 拒绝写夹具项目');
+  return root;
+}
+
+/** 写夹具（幂等：先删后写 ⇒ 每次都是同一份字节）。写盘走唯一出口 `writeFileAtomic`。 */
+function writeFixture() {
+  const dir = path.join(sandboxRoot(), FIXTURE);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  writeFileAtomic(path.join(dir, FIXTURE + '.json'), JSON.stringify(fixtureData(), null, 2) + '\n');
+  return path.join(dir, FIXTURE + '.json');
+}
+
+/** 删夹具并核 `gone`（收尾用；不抛 —— 环境缺失时返回 false，由断言把话说出来） */
+function removeFixture() {
+  try {
+    fs.rmSync(path.join(sandboxRoot(), FIXTURE), { recursive: true, force: true });
+    return !fs.existsSync(path.join(sandboxRoot(), FIXTURE));
+  } catch (e) {
+    return false;
+  }
+}
+
+/** 进来时开着哪个项目（只在**出口交还**时用；本条判据一个字节都不读它）。 */
+let ENTRY_PROJECT = '';
+
+/** 当前打开的项目名（**一处实现**：`ensureOpen` 与 `handBack` 都读它，别各写一份表达式） */
+const CUR_PROJECT_JS = '(function () { var s = window.MMApp.getState(); return (s && s.project && s.project.name) || ""; })()';
+
+/** 夹具那棵树**真的被渲染出来了**没有 —— 只看项目名会被"名字已换、树还没重建"骗过去
+ *  （`prep()` / `pickNode()` 一上来就读 `state.jm`，读到上一个项目那棵 comnet 就白验了）。
+ *  判据 = 夹具里的两个独有 id 都在 `jm.mind.nodes` 里（不碰产品代码，只读状态）。 */
+const FIXTURE_READY_JS = '(function () { var s = window.MMApp.getState(); var jm = s && s.jm;'
+  + ' var nodes = jm && jm.mind && jm.mind.nodes; return !!(nodes && nodes["sat-b"] && nodes["sat-c"]); })()';
+
+/** 确认"当前打开的就是夹具"；不是就打开它。
+ *  · **沙箱里还没有这份夹具 ⇒ 先写**（有就不重写 —— 重写会抹掉前面留下的状态，与 `31-` 同一纪律）；
+ *  · 顺便记下"离开的是哪个项目"⇒ 出口交还它（见 `handBack`）；
+ *  · 打开是异步的（IPC 读盘 + 重建树）⇒ **轮询到"名字对 + 树对"为止**；换不过去就**响亮抛**
+ *    （`main.js` 会把它记成 `THREW: …`）—— 不许让断言以"找不到节点"那种错形状红掉，
+ *    那会把"夹具没打开"误读成"产品没这个能力"。 */
+async function ensureOpen(ctx) {
+  const root = sandboxRoot();   // 缺环境变量 / 指向真 projects/ ⇒ 这里抛（写夹具之前就把闸门立住）
+  if (!fs.existsSync(path.join(root, FIXTURE, FIXTURE + '.json'))) writeFixture();
+  const cur = String((await ctx.exec(CUR_PROJECT_JS)) || '').trim();
+  if (cur === FIXTURE && (await ctx.exec(FIXTURE_READY_JS)) === true) return { opened: false, current: FIXTURE };
+  if (cur !== FIXTURE) ENTRY_PROJECT = cur;
+  const opened = (await ctx.exec('window.MMApp.openProject(' + JSON.stringify(FIXTURE) + ')')) === true;
+  for (let i = 0; i < 40; i++) {
+    if (String((await ctx.exec(CUR_PROJECT_JS)) || '').trim() === FIXTURE
+      && (await ctx.exec(FIXTURE_READY_JS)) === true) {
+      return { opened: true, current: FIXTURE };
+    }
+    await sleep(100);
+  }
+  throw new Error('夹具项目打不开：openProject(' + FIXTURE + ') 返回 ' + opened
+    + '，4s 后仍不是「名字=' + FIXTURE + ' 且树里有 sat-b/sat-c」⇒ 采不到要验的画面，判红（不静默跳过）');
+}
+
+/** 沙箱里有没有这个项目（交还目标必须**盘上真实存在**，否则 openProject 只会静默失败） */
+function inSandbox(name) {
+  try {
+    if (!name) return false;
+    return fs.existsSync(path.join(sandboxRoot(), name, name + '.json'));
+  } catch (e) { return false; }
+}
+
+/** 出口：把界面**交还**给一个盘上真实存在的项目（优先进来时那个，其次 `comnet`）。
+ * 为什么需要（不是洁癖，是**跨域污染**）：夹具化之后本域自己开了一个项目、又把它**删掉**了 ⇒
+ *   若就这么收尾，下游域看到的是一个盘上已不存在的项目（域 34 的 ②/⑤ 会读 `getState().project.name`
+ *   再真调 `app.related(<name>, id)` ⇒ 拿不到数据而被它自己的判据判红）。那是**我们**造成的。
+ * 两处细节（照 `31-sel-outline.js` 的先例）：
+ *   ① 脏状态下切项目会走守卫 `confirmDiscardIfDirty`（同步确认框）⇒ 无头跑里没人回答会**卡死**
+ *      ⇒ 先 `MMApp.setConfirmStub(()=>true)`（自动化唯一的打桩口），用完**复位**；
+ *   ② 目标项目盘上不存在 ⇒ 不切、如实打印。
+ * 判"交还成功"读的是**界面真换过去了**（轮询当前项目名），不是 `openProject` 的返回值自证 ✓。 */
+async function handBack(ctx) {
+  const target = [ENTRY_PROJECT, 'comnet'].filter(inSandbox)[0] || '';
+  if (!target) return { ok: false, text: '未交还（沙箱里既没有进来时那个项目，也没有 comnet）' };
+  try {
+    await ctx.exec('(function () { if (window.MMApp && window.MMApp.setConfirmStub) window.MMApp.setConfirmStub(function () { return true; }); return 1; })()');
+    const ret = (await ctx.exec('window.MMApp.openProject(' + JSON.stringify(target) + ')')) === true;
+    let ok = false;
+    for (let i = 0; i < 30; i++) {
+      if (String((await ctx.exec(CUR_PROJECT_JS)) || '').trim() === target) { ok = true; break; }
+      await sleep(100);
+    }
+    return { ok: ok, text: target + (ok ? '（已交还）' : ('（**交还失败**：openProject 返回 ' + ret + '，3s 后当前项目仍不是它）')) };
+  } catch (e) {
+    return { ok: false, text: target + '（**交还抛错**：' + ((e && e.message) || e) + '）' };
+  } finally {
+    try {
+      await ctx.exec('(function () { if (window.MMApp && window.MMApp.setConfirmStub) window.MMApp.setConfirmStub(null); return 1; })()');
+    } catch (e) { /* 复位失败不掩盖上面那条结论 */ }
+  }
 }
 
 /* ---------------- 铺场：本域自建前置（不依赖别的域留下的状态 ✓） ---------------- */
@@ -336,11 +519,12 @@ async function resetInject(ctx) {
  *  （skills/testing-for-ai B4）。修法两头都做了：① 产品侧改成走 `MM.fdSatellitePlan`（真接缝）；
  *  ② 本域所有注入都改到真接缝上（`layoutRelShowBtn` / `layoutNodeToolbar` 本来就是 `MM.x` 调用 ✓）。 */
 
-module.exports = [
+const assertions = [
   /* ============================================================ ① */
   {
     name: '① 开详情框 ⇒ **圆钮真的看得见、点得到**（同 tick 建 + elementFromPoint 命中 + 真帧像素；被框裁掉会红）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：先把夹具项目打开（不再吃"前一个域打开的是哪个项目"）
       if (!ctx.input) return { ok: false, text: '没有真输入底座（ctx.input 缺失）⇒ 采不到真值 = 红' };
       const pre = await prep(ctx);
       if (!pre.ok) return { ok: false, text: pre.text };
@@ -395,6 +579,7 @@ module.exports = [
   {
     name: '② 开详情框 ⇒ 悬浮工具栏**认框当锚**（贴在框下缘外侧、水平居中于框），不再是"贴节点"',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：先把夹具项目打开（不再吃"前一个域打开的是哪个项目"）
       const pre = await prep(ctx);
       if (!pre.ok) return { ok: false, text: pre.text };
       const pick = await pickNode(ctx);
@@ -443,6 +628,7 @@ module.exports = [
   {
     name: '③ 【大小锁】上锁 ⇒ **工具栏消失、圆钮保留且几何/可点性逐项不变**（用户原话逐字验收）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：先把夹具项目打开（不再吃"前一个域打开的是哪个项目"）
       if (!ctx.input) return { ok: false, text: '没有真输入底座（ctx.input 缺失）⇒ 采不到真值 = 红' };
       const pre = await prep(ctx);
       if (!pre.ok) return { ok: false, text: pre.text };
@@ -511,6 +697,7 @@ module.exports = [
   {
     name: '④ 【大小锁】解锁 ⇒ 工具栏回来，且仍贴在框下缘外侧（几何与上锁前一致）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：先把夹具项目打开（不再吃"前一个域打开的是哪个项目"）
       if (!ctx.input) return { ok: false, text: '没有真输入底座（ctx.input 缺失）⇒ 采不到真值 = 红' };
       const pre = await prep(ctx);
       if (!pre.ok) return { ok: false, text: pre.text };
@@ -563,6 +750,7 @@ module.exports = [
   {
     name: '⑤ 【真鼠标拖动框】圆钮与工具栏**同时跟随**（相对框的坐标恒定 ≤1px；拖动未生效也要红）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：先把夹具项目打开（不再吃"前一个域打开的是哪个项目"）
       if (!ctx.input) return { ok: false, text: '没有真输入底座（ctx.input 缺失）⇒ 采不到真值 = 红' };
       const pre = await prep(ctx);
       if (!pre.ok) return { ok: false, text: pre.text };
@@ -663,6 +851,7 @@ module.exports = [
   {
     name: '⑥ 切节点 ⇒ 两者一起换到新框；关框 ⇒ 两者**一起收干净**（不留残影；工具条不残留）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：先把夹具项目打开（不再吃"前一个域打开的是哪个项目"）
       const pre = await prep(ctx);
       if (!pre.ok) return { ok: false, text: pre.text };
       const first = await pickNode(ctx);
@@ -717,6 +906,7 @@ module.exports = [
   {
     name: '⑦ 真鼠标点圆钮 ⇒ 详情框**不被关掉**、关联视图起来（卫星是框的 UI，不算"点空白"）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：先把夹具项目打开（不再吃"前一个域打开的是哪个项目"）
       if (!ctx.input) return { ok: false, text: '没有真输入底座（ctx.input 缺失）⇒ 采不到真值 = 红' };
       const pre = await prep(ctx);
       if (!pre.ok) return { ok: false, text: pre.text };
@@ -751,7 +941,25 @@ module.exports = [
         + ' 关联视图已起=' + related.on
         + (inj ? ' ｜【注入 btn-as-blank：把卫星当成点空白】' : '');
       await resetInject(ctx);
-      return { ok: ok, text: text };
+      /* 出口（本条 = 本域**最后一条**断言，不新增断言 ⇒ 条数不变）：
+       *   ① 先把界面交还一个盘上真实存在的项目（否则下游域拿到"已被删掉的项目"⇒ 跨域污染，见 `handBack`）；
+       *   ② 再删夹具并核 `gone`。顺序不能反：先删再切项目，切项目那一跳有可能把夹具再写回盘上
+       *      ⇒ `gone` 会变成假绿。`gone` 并入 `ok` —— 夹具留在沙箱里会让下一域读到"不该存在"的项目。 */
+      const back = await handBack(ctx);
+      const gone = removeFixture();
+      return { ok: ok && gone, text: text + ' ｜ 交还项目=' + back.text + ' ｜ 夹具已删=' + gone };
     }
   }
 ];
+
+/* 夹具元信息（与 `01-core.js` / `10-assoc.js` / `31-sel-outline.js` 同形）：一份数据 / 一处写盘 /
+ * 一处删除；供 `.review/20261120-域37夹具/verify-37.js` 直接 require 来验，避免自检里再抄一份夹具。
+ * ⚠️ 只**加属性**、不加元素 ⇒ `.length`（本域断言条数 = 7）一个数都不动。 */
+assertions.fixture = {
+  name: FIXTURE, topics: ['sat-a', 'sat-b', 'sat-c'],
+  data: fixtureData, write: writeFixture, remove: removeFixture,
+  sandboxRoot: sandboxRoot, ensureOpen: ensureOpen, handBack: handBack,
+  entryProject: () => ENTRY_PROJECT
+};
+
+module.exports = assertions;

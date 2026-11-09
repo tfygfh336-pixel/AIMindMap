@@ -31,6 +31,14 @@
 <!-- token 层：与主窗 `style.css` 引用的是**同一份** `tokens.css`（单一登记处，见那里的文件头）。
      本页仍然不引用 `style.css`（那张表全是主图的布局前提），但色值/字号/间距/圆角不许各写一份。 -->
 <link rel="stylesheet" href="tokens.css">
+<!-- ★【2026-11-05 · 小窗接上块渲染】节点的「画」（形状 + 内嵌块）与主窗**共用同一份**：
+     `renderer/node-visual.css`（主窗在 `index.html` 里也引它，排在 `style.css` 之后）。
+     为什么必须引：草稿树的节点与主图是同一套语义（`node.shape` / `node.embed`），而块是
+     **绝对定位、居中覆盖**在节点上的子元素（`.mm-embed-block`）—— 没有这条表，块会以
+     静态流排进节点里（挤歪文字、撑破节点盒），"形状的圆角/菱形"也一个都不生效。
+     为什么不引 `style.css`：那张表全是主图的布局前提（工具栏/侧栏/面板/热区），本页没有那些元素。
+     ⚠️ 顺序：先 `tokens.css` 再本文件（本文件的规则读 `--r-card` / `--surface` 等变量）。 -->
+<link rel="stylesheet" href="node-visual.css">
 <style>
   html, body { height: 100%; margin: 0; }
   body {
@@ -83,7 +91,7 @@
     padding: 8px 8px 8px 12px; border-radius: var(--r-card);
     background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger-ink);
     font-size: var(--fs-meta); line-height: 1.5; word-break: break-word;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);   /* 它真的浮着 —— house rules 允许浮层有投影 */
+    box-shadow: 0 8px 24px var(--ink-a18);   /* 它真的浮着 —— house rules 允许浮层有投影 */
     pointer-events: none;
   }
   #err-toast[hidden] { display: none; }   /* 必须排在 #err-toast 之后（同特异度，后写的赢） */
@@ -103,7 +111,7 @@
   .mm-ed-overlay {
     position: fixed; inset: 0; z-index: 60;
     display: flex; align-items: center; justify-content: center;
-    background: rgba(0, 0, 0, .35);
+    background: var(--ink-a35);
   }
   .mm-ed-box {
     background: var(--surface); border-radius: var(--r-card); padding: 16px 16px;
@@ -113,7 +121,7 @@
      * **压在**滚到它底下的内容上 —— 域 56 实测过这个副作用（"正文格中心命中的是 DIV"）。
      * flex 列不覆盖任何东西：动作行占它自己那一行位置，正文区在它上面滚。 */
     display: flex; flex-direction: column; overflow: hidden;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, .22);
+    box-shadow: 0 10px 30px var(--ink-a22);
   }
   .mm-ed-box h3 { margin: 0 0 12px; font-size: var(--fs-title); flex: 0 0 auto; }
   /* 正文区：唯一会滚的那一块（min-height:0 是 flex 列里"允许收缩到比内容小"的必要条件） */
@@ -198,6 +206,37 @@
   <script src="../src/convert.js"></script>
   <script src="../src/draft-map.js"></script>
   <script src="mindmap-adapter.js"></script>
+  <!-- ★【2026-11-05 · 形状的共用实现】「形状 → 类名 + `data-mm-shape`」这一件事只有一份：
+       `renderer/node-shape.js`（主窗 `index.html` 也加载它，`app-core.js` 与 `app-view.js` 调的
+       是同一个 `MM.applyNodeShapes`）。草稿页此前**拿不到**这个能力 ⇒ 画完树只能报"缺模块"。
+       两条顺序约束（与主窗同一条理由，别在这里调换）：
+         · `render-receipt.js` 必须**早于** `node-shape.js`：形状清单与"形状 → 类名"的单源在那边
+           （`MM.NODE_SHAPES` / `MM.shapeClass` / `MM.shapeOf`），node-shape 是**调用时**读它们；
+         · 两者都必须早于 `draft-map.js`：后者画完树立刻要贴形状（`renderExtras`）。
+       纪律：两者都**只画、不写盘**（`data-mm-shape` 是给"量节点"那一侧读的展示属性）。 -->
+  <script src="render-receipt.js"></script>
+  <script src="node-shape.js"></script>
+  <!-- ★【2026-11-05 · 小窗接上块渲染】内嵌块（`MM.embedSyncBlocks`）与 Mermaid 的**唯一**加载入口。
+       为什么需要这两条：草稿树里的节点与主图是同一套形状/块语义（`node.data.shape` / `node.data.embed`），
+       而 `draft-map.js` 画完树之后要照主窗的顺序补「形状 → 内嵌块」两步 —— 不加载这两个文件时，
+       那两步只能报"缺模块"，草稿窗里就只有节点：看不到块，更看不到 Mermaid。
+       顺序为什么在这（与主窗 `renderer/index.html` 同一条理由）：
+         · `embed-block.js` 是**画**块的那一份（`MM.embedSyncBlocks` / `MM.embedRenderSizeOf`），
+           必须早于 `draft-map.js`（后者画完树立刻要用它）；
+         · `app-md.js` 提供 `MM.mdLoadMermaid`（懒加载 vendored mermaid 的**唯一实现**）。
+           它在主窗里也排在 `embed-block.js` **之后** —— 因为 embed-block 是**渲染到 mermaid 那一支时**
+           才去取这个入口（见它的 `queueMermaid`）⇒ 静态顺序不是加载期依赖，这里照主窗排，两个页面一个顺序。
+       纪律（与主窗一致，别在这里改）：两者都**只画不写盘**；写 `embed` 的唯一入口是 `MM.setNodeEmbed`，
+       而**草稿窗不提供它** —— 本页是显示副本，渲染过程不许改草稿数据。 -->
+  <!-- 图表块：主窗与草稿窗共用同一份（`renderer/chart.js`），必须早于 embed-block.js。 -->
+  <script src="chart.js"></script>
+  <!-- 【2026-11-06 真帧抓到】交互块与沙箱块这两个模块**草稿窗原先没加载** ⇒ 草稿窗里
+       `kind:'ui'` / `kind:'sandbox'` 的块会显示「渲染失败：交互模块没加载（renderer/embed-ui.js）」，
+       而主窗里是好的（同一份数据、两个页面两种结果）。顺序与主窗一致：都排在 embed-block.js 之前。 -->
+  <script src="embed-ui.js"></script>
+  <script src="embed-sandbox.js"></script>
+  <script src="embed-block.js"></script>
+  <script src="app-md.js"></script>
   <!-- ★ 共用编辑器：主窗 `index.html` 也加载**同一份**（本页没有静态对话框骨架 ⇒ 它走 create 那一支） -->
   <script src="editor.js"></script>
   <script src="draft-map.js"></script>

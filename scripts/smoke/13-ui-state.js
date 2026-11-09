@@ -55,7 +55,12 @@ const assertions = [
     run: async (ctx) => {
       const dirty = await ctx.exec(`(async () => {
         var app = window.MMApp;
-        app.addNode('overview');            // 只在内存里加，不保存
+        /* 2026-11-05：原写法是 app.addNode('overview') —— 它要"当前项目里有 overview 节点"。
+         * 域 01 夹具化后当前项目是 comnet，而 comnet 没有 overview ⇒ addChild 静默 no-op
+         * ⇒ 内存没变 ⇒ 本条恒红（与本卡无关，是前提腐烂）。改成**挂在根上**：判据一个字没改
+         * （仍是"内存改动 ⇒ 脏"），只是不再依赖某个具体节点存在。 */
+        var rootId = app.getState().jm.mind.root.id;
+        app.addNode(rootId);                // 只在内存里加，不保存
         var isDirty = app.isDirty();
         await new Promise(function (res) { setTimeout(res, 300); });
         return isDirty;

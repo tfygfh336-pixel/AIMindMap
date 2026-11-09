@@ -64,6 +64,12 @@ const MIN_WIDTH = 280;
  *  要做"带宽 → 页面视口"的换算，而顶层 `const` 的初始化表达式受 **TDZ** 约束（写在后面就是
  *  ReferenceError）⇒ 一份常量只留一处声明，位置按依赖顺序摆 ✓。 */
 const RAIL_WIDTH = 30;
+/* 【2026-11-07 · tmw5aubfd】控制栏是否**叠加**（压页面左缘、不占列）。
+ *   true  ⇒ 画布 1004→1034px（门槛 1032），rail 仍画 30px 宽但只盖住 DSH 页面左缘 30px；
+ *   false ⇒ 老行为（独占一列，画布 1004px）。
+ * 这是**一个开关**而不是散落的 if：几何算术在 src/panel-geometry.js（纯函数、有单测），
+ * 这里只负责把它传下去 + 如实报告"占列宽"（域 68 的判据只认那个数）。 */
+const RAIL_OVERLAY = true;
 // 上限 720 → 900：内核右栏在窄模式（view < 1024）下需要
 // available = view − 56（左栏图标轨道）− 400（中间列保底）≥ 300 ⇒ **view ≥ 756px**，
 // 而 720 上限连 756 都够不着 ⇒「打开侧边栏」永远只会"点一下就消失" ✗（实测 694 时 available=238 ✗）。
@@ -334,8 +340,48 @@ function startService() {
   // 就会读到上一轮服务留下的旧 token URL，对着一个已死的端口反复探活。
   try { state.logOffset = fs.existsSync(logPath) ? fs.statSync(logPath).size : 0; } catch (e) { state.logOffset = 0; }
   try { logFd = fs.openSync(logPath, 'a'); } catch (e) { logFd = 'ignore'; }
-  const proc = spawn(runtime.node, args, {
-    env: buildEnv(runtime.root),
+  /* 【2026-11-05 升级 0.2.1-rc.5 时实测的**路径级限制**】
+   * 运行包自带的 node/node.exe 与系统 node 是**逐字节相同的同一个二进制**（size/sha256 都一致），
+   * 但它**位于本工程目录（D:\）下**运行时，`fs.mkdtempSync(os.tmpdir() + 'dsh-spill-')` 一律 **EPERM**；
+   * 同一份二进制放在 `C:\Program Files\nodejs\node.exe` 下则完全正常。
+   * 0.2.1 的核心插件 spill-local 启动即要建私有 spill 根 ⇒ 用工程内 node 必然 `startup failed`。
+   * 修法：优先用 `MM_DSH_NODE` 指定的 node；没给就**探测一次能不能 mkdtemp**，不能就退回系统 node。
+   * 只影响"拉服务用哪个 node"，**不改运行包内容、不影响 manifest 校验**。 */
+  const spawnNodeExe = (function resolveSpawnNodeExe() {
+    const probe = [
+      "const fs=require('fs'),os=require('os'),p=require('path');",
+      "const d=fs.mkdtempSync(p.join(os.tmpdir(),'mm-probe-'));fs.rmdirSync(d);"
+    ].join('');
+    const cands = [];
+    if (process.env.MM_DSH_NODE) cands.push(process.env.MM_DSH_NODE);
+    cands.push(runtime.node);
+    cands.push(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe'));
+    if (process.env.MM_DSH_NODE) return process.env.MM_DSH_NODE;   // 显式指定优先，不做探测
+    for (const exe of cands) {
+      try {
+        if (!exe || !fs.existsSync(exe)) continue;
+        const probeTmp = path.join(userDataPath(), 'dsh-tmp');
+        try { fs.mkdirSync(probeTmp, { recursive: true }); } catch (e) {}
+        const r = spawnSync(exe, ['-e', probe], { timeout: 8000, windowsHide: true,
+          env: Object.assign({}, process.env, { TEMP: probeTmp, TMP: probeTmp, TMPDIR: probeTmp }) });
+        if (r && r.status === 0) {
+          if (exe !== runtime.node) log('[sidebar] 用外部 node 拉服务: ' + exe);
+          return exe;
+        }
+      } catch (e) { /* 试下一个 */ }
+    }
+    return runtime.node;   // 都探测不过就按原样试：错误照样响亮，不静默降级
+  })();
+  /* 侧栏服务必须有**自己能写的临时目录**：默认继承来的 TEMP 在受限会话里会导致
+   * spill-local 建私有根时 EPERM（实测：同一 node 二进制在可写的干净目录下完全正常）。 */
+  const spawnEnv = buildEnv(runtime.root);
+  try {
+    const dshTmp = path.join(userDataPath(), 'dsh-tmp');
+    fs.mkdirSync(dshTmp, { recursive: true });
+    spawnEnv.TEMP = dshTmp; spawnEnv.TMP = dshTmp; spawnEnv.TMPDIR = dshTmp;
+  } catch (e) { /* 建不出来就按继承的 TEMP 走，错误会响亮 */ }
+  const proc = spawn(spawnNodeExe, args, {
+    env: spawnEnv,
     cwd: projectRoot(), // 会话 cwd = 工程根：侧栏 AI 打开即可 `node cli/mm-cli.js …`
     windowsHide: true,
     detached: true, // 脱离主进程 Job Object：主界面重启/退出不连带杀服务（实测验证）
@@ -1119,13 +1165,14 @@ function railPageHtml() {
   const msg = only ? '[dsh-restore]' : '[dsh-collapse]';
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(
     '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
-    + 'html,body{margin:0;height:100%;background:rgba(245,246,248,.92);overflow:hidden;'
-    + 'user-select:none;-webkit-app-region:no-drag;cursor:col-resize}'
-    + '#rail{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center}'
-    + '#bar{position:absolute;top:0;bottom:0;right:0;width:2px;background:#e4e7ec}'
-    + 'html:hover #bar,html.dragging #bar{background:#1664ff}'
-    + 'button{width:24px;height:22px;margin-top:8px;border:none;border-radius:6px;'
-    + 'background:transparent;cursor:pointer;font-size:13px;line-height:1;color:#4e5969}'
+    + /* 【tmw8twq97】竖列已删：不再画整高的 #bar 竖线、按钮也不再竖排；
+     * 两颗按钮压成**顶部一小条**（侧栏上方那块空白区），其余区域保持透明。 */
+    'html,body{margin:0;height:100%;background:transparent;overflow:hidden;'
+    + 'user-select:none;-webkit-app-region:no-drag}'
+    + '#rail{position:absolute;top:6px;left:1px;display:flex;flex-direction:row;gap:1px;padding:2px 1px;'
+    + 'background:rgba(245,246,248,.92);border-radius:6px}'
+    + 'button{width:13px;height:20px;border:none;border-radius:5px;font-size:11px;'
+    + 'background:transparent;cursor:pointer;line-height:1;color:#4e5969}'
     + 'button:hover{background:#e8eefc;color:#1664ff}'
     + '#close:hover{background:#fdecec;color:#d93026}'
     + '</style></head><body><div id="bar"></div><div id="rail">'
@@ -1159,36 +1206,10 @@ function refreshRail() {
 }
 
 function ensureRail() {
-  if (state.rail) return state.rail;
-  const { WebContentsView } = require('electron');
-  const rail = new WebContentsView({
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
-  });
-  rail.setBackgroundColor('#00000000');
-  rail.webContents.loadURL(railPageHtml()).catch(() => { /* ignore */ });
-  rail.webContents.on('console-message', (_e, _level, message) => {
-    if (message === '[dsh-drag-start]') beginWidthDrag();
-    else if (message === '[dsh-drag-end]') endWidthDrag();
-    else if (message === '[dsh-collapse]') {
-      if (state.dshOnly) {
-        // 仅侧栏模式（主界面迭代中）：「—」= 最小化到任务栏（服务驻留不动）
-        if (state.win && !state.win.isDestroyed()) state.win.minimize();
-        return;
-      }
-      log('折叠按钮点击 → 隐藏侧栏');
-      hide();
-    } else if (message === '[dsh-restore]') {
-      // ⚠️ 原先这个分支**不存在** ⇒ 仅侧栏模式下的「⤢ 恢复导图页」是和 ✕ 一样的死键 ✗
-      // 现在语义变了：导图页是被**卸载**的（不是藏起来）⇒「⤢」= 重新加载这一页 ✓
-      openMapPage().catch((e) => log('恢复导图页失败: ' + ((e && e.message) || e)));
-    } else if (message === '[dsh-close-sidebar]') {
-      // 先让导图页回来，否则关完窗口是空的 ✗
-      if (state.dshOnly) openMapPage().catch((e) => log('恢复导图页失败: ' + ((e && e.message) || e)));
-      closeSidebar();
-    }
-  });
-  state.rail = rail;
-  return rail;
+  /* 【tmw8uqjii】旧 rail 小条（侧栏左缘竖列）**已彻底删除**：➖/❌ 改到自绘菜单行最右。
+   * 这里保留同名函数且恒返回 null —— 调用点（relayout / addChildView / 拖宽热区）都带空判断，
+   * 不创建任何视图 ⇒ 不会与新的菜单行并存。 */
+  return null;
 }
 
 /** 开始拖宽：新宽度用光标屏幕坐标对窗口右缘的**绝对距离**计算。
@@ -1580,6 +1601,9 @@ function relayout() {
     sidebarVisible: state.visible,
     sidebarWidth: state.width,
     railWidth: RAIL_WIDTH,
+    /* 【2026-11-07 · tmw5aubfd】控制栏**叠加**在 DSH 页面左缘：不占列 ⇒ 画布 1004→1034（门槛 1032）。
+       rail 视图在 show() 里最后挂（顺序即 z 序）⇒ 它压在页面之上，按钮恒可点。 */
+    railOverlay: RAIL_OVERLAY,
     dshOnly: state.dshOnly,
     panelOpen: state.dock.open,
     panelWidth: state.dock.width
@@ -2083,8 +2107,14 @@ function show() {
   if (state.win.contentView) {
     // 顺序即 z 序：两个按钮最后挂 → 盖在 DSH 页面上（右上角恒可点）
     // 顺序即 z 序：控制栏最后挂（它本来就不与页面重叠，这一层只是保险）
-    state.win.contentView.addChildView(state.view);
-    state.win.contentView.addChildView(state.rail);
+    /* 【卡 tmw8xol34】这里必须**逐个判空**：`ensureRail()` 现在是恒返回 null 的兼容壳，
+     * 而 `addChildView(null)` 在 Electron 里抛的是
+     *   `TypeError: Error processing argument at index 0, conversion failure from null`
+     * ——它发生在 show() 的 Promise 链里 ⇒ 变成 UnhandledPromiseRejection，
+     * 而且**只在"打开侧栏"这一刻**出现（今晚就是老板点开才发现的，没有任何用例测到）。
+     * 另外 `state.view` 在窗口刚销毁/重建的瞬间也可能是 null ⇒ 同样要判。 */
+    if (state.view) state.win.contentView.addChildView(state.view);
+    if (state.rail) state.win.contentView.addChildView(state.rail);
   }
   state.visible = true;
   /* 新一轮会话的**清理**（实测踩到，两处都是"状态比产品语义活得更久"）：
@@ -2145,6 +2175,12 @@ function occupiedWidth() {
  *  为什么单开一个读数：occupiedWidth() 现在是"页面让位总量"，而渲染层的**拖宽热区**
  *  （侧栏左缘 ±8px）必须用侧栏自己的左缘 —— 拿总量当它有面板时就偏了整整一个面板宽，
  *  表现为"在面板左边拖动，改的却是侧栏宽度"✗。 */
+/** 控制栏**占列**的宽：叠加模式恒 0（它压在页面左缘，不再独占一列）。
+ *  域 68 的判据（ui-fix-judge.js）只认这个数：railWidth===0 && 画布>=1032。
+ *  注意 rail.getBounds().width 是它**画出来的宽**（叠加时仍是 30），两者不是一回事 ——
+ *  上一版假绿正是把"画条了"当成"宽度让出来了"。 */
+function railOccupiedWidth() { return RAIL_OVERLAY ? 0 : RAIL_WIDTH; }
+
 function sidebarBandWidth() {
   if (state.geometry) return state.geometry.sidebarBandWidth;
   let w = 0;
@@ -2241,6 +2277,11 @@ function getStatus() {
     actualWidth: occupiedWidth() || null,
     // 侧栏**那条带**自己的宽（actualWidth 现在含停靠面板；渲染层的拖宽热区要用这个）
     sidebarWidth: sidebarBandWidth(),
+    /* 【2026-11-07 · tmw5aubfd】**控制栏"占列"的宽** —— 叠加后恒为 0（压在页面左缘，不再独占一列）。
+     * 域 68 的判据（`ui-fix-judge.js`）读的就是这个字段：读不到 ⇒ 一律"未验证"，绝不默认通过。
+     * `railOverlayWidth` 是它**实际画出来的宽**（叠加时仍是 30，用于"按钮还看得见"这类判据）。 */
+    railWidth: railOccupiedWidth(),
+    railOverlayWidth: RAIL_WIDTH,
     // 窄宽适配的实况（模式 + 是否横向溢出）—— 改布局要用它，不要拍脑袋
     narrow: state.narrow || null,
     // 测量驱动的**内容预算**实况：档位 / 区间 / 每一步的实测读数 / 到上界仍溢出与否。
@@ -2713,6 +2754,14 @@ function setCurrentProject(name) {
   if (n === state.lastProject) return;
   state.lastProject = n;
   savePrefs();
+}
+
+/** 【卡 tmw523auf】外部武装 bootProject：导出/真帧窗口要在**页面 boot 前**指定"该打开哪个项目"，
+ *  否则页面会退回 projects[0]（而我们要的可能是别的项目），或者根本还没打开就被截图打到空画布。
+ *  ⚠️ 只影响**下一次页面加载**（一次性），不写偏好文件、不改用户的 lastProject。 */
+function setBootProject(name) {
+  state.bootProject = (typeof name === 'string' && name) ? name : null;
+  return state.bootProject;
 }
 
 /** 页面 boot 时问一次"我该打开哪个项目"（只有 openMapPage() 会武装它 ⇒ 正常启动返回 null，
@@ -3641,7 +3690,7 @@ module.exports = {
   //   · closeMapPage({confirmed}) —— 卸载导图页（confirmed=false 时自己查脏，脏就拒绝 ✓）
   //   · openMapPage()            —— 重新加载导图页 + 还原停靠宽度 + 回到上次的项目
   closeMapPage, openMapPage, destroyView, mapClosedPage, rendererDirty,
-  setCurrentProject, bootProject, setMapPageListener,
+  setCurrentProject, bootProject, setBootProject, setMapPageListener,
   // 第 4 个原生面板（停靠面板 · 2026-10-18 底座批）：开/关/退化 + 两条几何读数
   //   —— 导出的都是**产品路径**（菜单与冒烟域都调它们，不另写一条通道）
   openDockPanel, closeDockPanel, toggleDockPanel, setDockWidth, isDockOpen,

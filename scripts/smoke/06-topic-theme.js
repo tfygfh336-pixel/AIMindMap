@@ -88,33 +88,55 @@ const assertions = [
     name: '大锁 (screen lock) freezes size and position across zoom change',
     run: async (ctx) => {
       // 需求：大锁之后，位置和大小都不应再变化 —— 相对屏幕静止
+      /* 2026-11-05 修（读数见 .review/20261105-编辑保存分离/真帧复跑-20261105夜.md）：
+       * 原写法用 `jm.get_node('tcp-handshake')`，而该节点只在域 01 的夹具里（现 comnet 没有）⇒
+       * showDetail(null) 什么也不做 ⇒ 查不到 .float-detail ⇒ 计时器里 box.querySelector 抛错；
+       * **异常落在 setTimeout 里不会被 promise 捕获** ⇒ exec 一直不 settle，直到框架 30s 护栏，
+       * 于是表现为"两条 30s 超时"（实测 hasTcp=false / boxAfterShow=false / err=.float-detail 不存在）。
+       * 修法：① 探针节点退回项目根（判据不变：仍要有详情框、要大锁语义）；② 计时器体包 try/catch，
+       * 页内异常一律变成**可读的红**，不再挂死 30s。 */
       const chk = await ctx.exec(
         `(function () {
           var app = window.MMApp; var jm = app.getState().jm;
-          if (!jm) return Promise.resolve(JSON.stringify({ ok: false, reason: 'no jm' }));
-          app.closeAllFloatDetail();
-          window.MM.setViewScale(1);
-          app.showDetail(jm.get_node('tcp-handshake'));
+          if (!jm) return JSON.stringify({ ok: false, reason: 'no jm' });
+          try {
+            app.closeAllFloatDetail();
+            window.MM.setViewScale(1);
+            var probe = jm.get_node('tcp-handshake') || jm.get_node(jm.mind.root.id);
+            if (!probe) return JSON.stringify({ ok: false, err: '没有可用的探针节点' });
+            app.showDetail(probe);
+          } catch (e) {
+            return JSON.stringify({ ok: false, err: '开详情框抛错: ' + ((e && e.message) || e) });
+          }
           return new Promise(function (res) {
             setTimeout(function () {
-              var box = document.querySelector('.float-detail');
-              box.querySelector('.fd-lock-screen').click();
-              var st0 = app.getFloatDetailState();
-              var w0 = box.getBoundingClientRect().width;
-              window.MM.setViewScale(1.5);
-              app.positionFloatDetail();
-              setTimeout(function () {
-                var st1 = app.getFloatDetailState();
-                var w1 = box.getBoundingClientRect().width;
-                window.MM.setViewScale(1);
+              try {
+                var box = document.querySelector('.float-detail');
+                if (!box) { res(JSON.stringify({ ok: false, err: '.float-detail 不存在（详情框没开出来）' })); return; }
+                box.querySelector('.fd-lock-screen').click();
+                var st0 = app.getFloatDetailState();
+                var w0 = box.getBoundingClientRect().width;
+                window.MM.setViewScale(1.5);
                 app.positionFloatDetail();
-                res(JSON.stringify({
-                  lock: st0.lock, left: st0.left + '->' + st1.left, top: st0.top + '->' + st1.top,
-                  width: Math.round(w0) + '->' + Math.round(w1),
-                  ok: st0.lock === 'screen' && st1.left === st0.left && st1.top === st0.top
-                    && Math.abs(w1 - w0) <= 1
-                }));
-              }, 250);
+                setTimeout(function () {
+                  try {
+                    var st1 = app.getFloatDetailState();
+                    var w1 = box.getBoundingClientRect().width;
+                    window.MM.setViewScale(1);
+                    app.positionFloatDetail();
+                    res(JSON.stringify({
+                      lock: st0.lock, left: st0.left + '->' + st1.left, top: st0.top + '->' + st1.top,
+                      width: Math.round(w0) + '->' + Math.round(w1),
+                      ok: st0.lock === 'screen' && st1.left === st0.left && st1.top === st0.top
+                        && Math.abs(w1 - w0) <= 1
+                    }));
+                  } catch (e) {
+                    res(JSON.stringify({ ok: false, err: '内层计时器抛错: ' + ((e && e.message) || e) }));
+                  }
+                }, 250);
+              } catch (e) {
+                res(JSON.stringify({ ok: false, err: '计时器内抛错: ' + ((e && e.message) || e) }));
+              }
             }, 200);
           });
         })()`
@@ -134,10 +156,19 @@ const assertions = [
           if (!jm) return Promise.resolve(JSON.stringify({ ok: false, reason: 'no jm' }));
           app.closeAllFloatDetail();
           window.MM.setViewScale(1);
-          app.showDetail(jm.get_node('tcp-handshake'));
+          /* 2026-11-05：tcp-handshake 只在域 01 的夹具里，现 comnet 没有它 ⇒ get_node 返回 null，
+           * showDetail(null) 什么也不做 ⇒ 下面查不到 .float-detail，计时器里 box.querySelector 抛错 ⇒
+           * 异常落在 setTimeout 里**不会被 promise 捕获** ⇒ exec 一直不 settle，直到框架 30s 护栏。
+           * 这就是那两条「大锁 / resize handles」被判 30s 超时的真因（实测 hasTcp=false、boxAfterShow=false）。
+           * 修法：退回项目根节点；判据一个字没改（仍要有详情框、要大锁/八个把手）。 */
+          var probe = jm.get_node('tcp-handshake') || jm.get_node(jm.mind.root.id);
+          if (!probe) return Promise.resolve(JSON.stringify({ ok: false, reason: '没有可用的探针节点' }));
+          app.showDetail(probe);
           return new Promise(function (res) {
             setTimeout(function () {
+              try {
               var fd = document.querySelector('.float-detail');
+              if (!fd) { res(JSON.stringify({ ok: false, err: '.float-detail 不存在（详情框没开出来）' })); return; }
               var n = fd.querySelectorAll('.fd-rs').length;
               fd.style.maxWidth = 'none'; fd.style.maxHeight = 'none';
               fd.style.width = '300px'; fd.style.height = '200px';
@@ -152,6 +183,7 @@ const assertions = [
                 dw: w1 - w0, dh: h1 - h0,
                 ok: n === 8 && (w1 - w0) === 60 && (h1 - h0) === 45
               }));
+              } catch (e) { res(JSON.stringify({ ok: false, err: '计时器内抛错: ' + ((e && e.message) || e) })); }
             }, 200);
           });
         })()`

@@ -372,6 +372,16 @@ const WRITE_COMMANDS = Object.freeze([
   'assoc-add', 'assoc-edit', 'assoc-remove', 'assoc-prune',
   // 跨项目链接（cli/commands/links.js）
   'link', 'unlink', 'links-prune',
+  /* 【连线写入口】画布边（`graph.edges`）：与 `link`/`unlink` 不同层，但同样是「会改盘」 */
+  'edge-add', 'edge-rm',
+  /* 【块的两条写入口】形状（`node.shape`）与内嵌块（`node.embed`）：与界面右键菜单同一条数据、
+   * 同一条写管道（`cli/commands/block.js` 走 `ctx.mutate`）。不登记这两条 ⇒ 它们带 `--idem`
+   * 会被当成"只读命令"响亮拒绝，带 `--dry-run` 会被当成"不写盘"。 */
+  'shape-set', 'embed-set',
+  /* 【树偏移写入口】`node-offset`（meta.themeOffsets / meta.nodeOffsets）：与界面拖动同一份数据，
+   * 走 `ctx.mutate` ⇒ 两份清单都要登记（漏了会被当成只读：带 --idem 被拒、带 --dry-run 被当成不写盘）；
+   * dry-run 走**中央短路**（命令体里没有任何 dry-run 分支）。 */
+  'node-offset',
   // 图片与附件（cli/commands/assets.js）：数据面（节点上的引用）经 mutate ✓
   'add-image', 'remove-image', 'add-file', 'remove-file',
   // 导入与项目级写入（cli/commands/project.js / qa.js / merge.js）
@@ -475,6 +485,18 @@ const DRY_RUN_TAG = '[dry-run 未写盘] ';
  * `tests/w8-dry-run.test.js` 会核对"清单里的命令都真的认 `--dry-run`"与"清单外的写命令都响亮拒绝"。
  */
 const DRY_RUN_COMMANDS = Object.freeze([
+  'edge-add', 'edge-rm',
+  /* 【边带含义 · 2026-11-06】`edge-set`（改边的语义类型 / 说明 / 方向 / 线型）：与 `edge-add` 同一档写命令，
+   * 走**中央短路**（命令体里没有 dry-run 分支）⇒ 两份清单都要登记。漏登记会被当成**只读**：
+   * 带 `--dry-run` 会被误判、MCP 侧 `edge_set.dry_run` 与 tool→命令映射表脱节（`W8` 那条判据当场红）。 */
+  'edge-set',
+  /* 【块的两条写入口】`shape-set` / `embed-set`：走**中央短路**（命令体里没有任何 dry-run 分支）。
+   * 预览报的"将改哪些对象"就是真跑后 `.changes.jsonl` 里那条 `changed` —— 同一个 `planWrite`。 */
+  'shape-set', 'embed-set',
+  /* 【树偏移写入口】`node-offset`（meta.themeOffsets / meta.nodeOffsets）：与界面拖动同一份数据，
+   * 走 `ctx.mutate` ⇒ 两份清单都要登记（漏了会被当成只读：带 --idem 被拒、带 --dry-run 被当成不写盘）；
+   * dry-run 走**中央短路**（命令体里没有任何 dry-run 分支）。 */
+  'node-offset',
   // ① 走中央短路
   'add', 'add-root', 'edit', 'move', 'remove', 'clone', 'expand-depth',
   'link', 'unlink',
@@ -504,7 +526,11 @@ const DRY_RUN_COMMANDS = Object.freeze([
   // ⑤ 中央短路 + 命令层关物理副作用（【R4】绑定同步）：`ctx.mutate` 会自动短路 ⇒ 数据面零改动；
   //    而**旁路快照**（`.bindings.json`）是命令层的物理副作用，由命令层读同一个 `ctx.dryRun` 关掉
   //    （与 `add-image` / `import-md` 的"资源复制"同一形状）
-  'bind-sync'
+  'bind-sync',
+  /* 【补登记】`graph-merge`：usage 里一直写着 `--revert … [--dry-run]`，命令体三处走 `ctx.mutate`
+   *  ⇒ 它本来就认 --dry-run，只是漏在这张清单里（`tests/cli-options.test.js` 的"文档写了不能用"那条抓到的）。
+   *  漏登记的后果与上面 import-dir/merge-project 一样：开关被当成非法选项而**当场拒**。 */
+  'graph-merge'
 ]);
 
 /**
@@ -636,6 +662,32 @@ function createContext(argv, meta) {
   //    `ctx.useProject(<真项目名>)` 自报 —— 否则"幂等键按哪个项目查/落"会落到一个不存在的项目名上，
   //    而幂等守卫是**静默**的（查不到 = 不命中 ⇒ 第二次真又执行一遍，"重试安全"是假的）。
   let projectName = args._[0];
+  /* 【T-091】项目解析的**唯一入口**：实参要么是**项目名**，要么是**一个存在的文件路径**。
+   *  · 存在文件 ⇒ 直接读那个文件（**存储层 `projectDir()` 只认名的语义不动**：路径不走存储层）；
+   *  · 看起来像路径（含 / \\ 或以 .json 结尾）但文件不存在 ⇒ **"文件不存在"**（与"项目不存在"是两种错，
+   *    必须能分开 —— 退化成"项目不存在"会让调用方去查项目名，方向就错了）；
+   *  · 其余 ⇒ 按**项目名**解析，名字里仍不许含 `/ \\ : * ? " < > |` 与 `..`（挡路径穿越那条**不松**）。
+   * ⚠️ 以前只有 `validate` 手写了"存在即当文件"的分支 ⇒ 81 条命令给路径一律报"非法项目名"。
+   *    现在只有这一处：所有命令经 `ctx.read()` / `ctx.projectFile` 走同一个判定。 */
+  /** 【2026-11-13 收窄】只把「**看起来是项目文件**」的实参当路径：必须以 `.json` 结尾。
+   *  为什么不能「含斜杠就算路径」（第一版就是这样）：`video-summary <视频路径>`、`import-dir <目录>` 这些命令的
+   *  第一个位置参数**本来就是路径**，一撞上那条判定就被当成项目文件 ⇒ 它们的判据当场红（实测 4 条）。
+   *  ⇒ 判定 = **`.json` 结尾 + 是文件**；其余一律按项目名走（名字里的斜杠与 `..` 仍由存储层拒）。 */
+  const looksLikePathArg = (v) => typeof v === 'string' && /\.json$/i.test(v);
+  let projectFile = null;                     // 路径形态 ⇒ 直接读它（不经过存储层）
+  if (looksLikePathArg(projectName)) {
+    let st = null;
+    try { st = fs.statSync(String(projectName)); } catch (e) { st = null; }
+    if (st && st.isFile()) {
+      projectFile = path.resolve(String(projectName));
+      projectName = path.basename(projectFile).replace(/\.json$/i, '');
+    } else {
+      const e2 = new Error('文件不存在: ' + projectName
+        + '（这是**路径**形态的实参；若想给项目名，请只写目录名 —— 不要带 / 或 .json）');
+      e2.__pathArg = true;
+      throw e2;
+    }
+  }
   // 注意：`projectName` 必须在 store 之前取出 —— 校验器要拿它做 selfProject。
   // （`import-json` 的 `_[0]` 是文件路径而不是项目名，故校验器用的是 store.write 传进来的
   //   真实目标项目名 `name`，不是这里的闭包值。）
@@ -802,6 +854,8 @@ function createContext(argv, meta) {
   }
 
   const ctx = {
+    /* 【T-091】路径形态时这里是解析出的绝对路径；名字形态时是 null（唯一入口的产物） */
+    projectFile: projectFile,
     store,
     args,
     projectName,
@@ -979,12 +1033,20 @@ function createContext(argv, meta) {
     },
 
     read() {
-      if (!projectName) throw new Error('缺少项目名');
+      if (!projectName && !projectFile) throw new Error('缺少项目名');
+      if (projectFile) {
+        /* 【T-091】路径形态：**直接读那个文件**（存储层语义不变；路径不参与 projectDir 推导） */
+        const raw = fs.readFileSync(projectFile, 'utf8').replace(/^\uFEFF/, '');
+        readVersion = undefined;                 // 路径形态没有"版本闸门"，写命令在本命令里已被拒
+        return { file: projectFile, data: JSON.parse(raw) };
+      }
       const r = store.read(projectName);
       readVersion = r.version; // 记下「我读的是哪一版」，write 时用作并发闸门
       return r;
     },
     write(data) {
+      if (projectFile) throw Object.assign(new Error('写命令需要**项目名**，不接受文件路径: '
+        + projectFile + '（存储层只认目录名；路径只用于只读命令）'), { __pathArgWrite: true });
       // ---- 幂等守卫（S7）：要写盘之前先问一句"这个键是不是已经写成功了" ----
       // 命中 ⇒ 抛 IdemReplay（**命令体到此为止**，一次盘都不写），由 cli/main.js 回放首次结果。
       this.replayCheck();
@@ -1025,6 +1087,8 @@ function createContext(argv, meta) {
      * @returns {{data:any, attempts:number, merged:boolean}} `merged:true` 表示发生过自动重放
      */
     mutate(fn, opts) {
+      if (projectFile) throw Object.assign(new Error('写命令需要**项目名**，不接受文件路径: '
+        + projectFile + '（存储层只认目录名；路径只用于只读命令）'), { __pathArgWrite: true });
       if (!projectName) throw new Error('缺少项目名');
       if (typeof fn !== 'function') throw new Error('mutate 需要一个改动函数');
       // ---- 幂等守卫（S7）：与 ctx.write 走的是**同一处**判定（幂等不是第二条写路径，是同一道闸）----

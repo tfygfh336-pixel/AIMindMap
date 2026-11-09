@@ -41,14 +41,32 @@
     { id: 'expand-all', label: '展开全部', hint: '命令', run: () => MM.expandAll() },
     { id: 'collapse-all', label: '收起全部', hint: '命令', run: () => MM.collapseAll() },
     { id: 'reset-view', label: '还原视图', hint: '命令', run: () => MM.resetView() },
+    /* 【tmw78u9jy】按热度排兄弟：**人 / AI 各一条命令**（两条榜不合并，所以不给"综合热度"这一项）。 */
+    { id: 'sort-by-heat-human', label: '按「人」热度排序（同级兄弟）', hint: '命令',
+      run: () => { const r = MM.heatSortSiblings ? MM.heatSortSiblings('human') : { ok: false, reason: '未加载' };
+        if (MM.setStatus) MM.setStatus(r.ok ? ('按人热度排序：动了 ' + r.moved + ' 个父节点') : ('排序未做：' + r.reason), !r.ok); } },
+    { id: 'sort-by-heat-ai', label: '按「AI」热度排序（同级兄弟）', hint: '命令',
+      run: () => { const r = MM.heatSortSiblings ? MM.heatSortSiblings('ai') : { ok: false, reason: '未加载' };
+        if (MM.setStatus) MM.setStatus(r.ok ? ('按 AI 热度排序：动了 ' + r.moved + ' 个父节点') : ('排序未做：' + r.reason), !r.ok); } },
     { id: 'add-node', label: '新增子节点', hint: '命令', run: () => MM.addNode() },
     { id: 'add-topic', label: '新增顶层主题', hint: '命令', run: () => MM.addTopic() },
     { id: 'edit-node', label: '编辑当前节点', hint: '命令', run: () => MM.editNode() },
     { id: 'delete-node', label: '删除当前节点', hint: '命令', run: () => MM.deleteNode() },
     { id: 'audit', label: '关系审计（孤立 / 漏链接）', hint: '命令', run: () => MM.openAudit() },
+    /* 【tmw503qph #2】跨书接缝候选：入口只**打开面板**（面板里勾选 → 生成落盘命令，不直接写盘）。
+     * 书单取当前项目所在的那一族 `book-*`：面板自己会拉候选，这里只把它能看到的书传进去 ——
+     * 拿不到书单就传空数组（面板会如实显示"至少要两本书"，不猜）。 */
+    { id: 'seams', label: '跨书接缝候选（勾选后生成命令）', hint: '命令',
+      run: () => {
+        const books = (window.MM.seamBooks ? window.MM.seamBooks() : []);
+        if (window.MM.openSeamsPanel) window.MM.openSeamsPanel(books);
+      } },
     { id: 'undo', label: '撤销', hint: '命令', run: () => MM.undo() },
     { id: 'redo', label: '重做', hint: '命令', run: () => MM.redo() },
     // 用户 A 决定：节点搜索**独立成一条命令** ✓（点它切进节点模式；回车跳过去会**展开祖先链** ✓）
+    /* 【F-013】只读入口：口径是**最后改过**（不是新增）—— 菜单文案里就写死这件事。 */
+    { id: 'timeline', label: '最近改过的节点…（按最后修改时间，不是新增）', hint: '命令',
+      run: () => { MM.openTimeline(); } },
     { id: 'search-nodes', label: '搜索节点…', hint: '命令', run: () => { MM.openPaletteNodes(); } },
     // 2026-10-09：关联视图的第三个入口（前两个：详情框左缘圆钮 ✓ 右键菜单 ✓）
     { id: 'related-view', label: '关联节点视图（高亮关联）', hint: '命令', run: () => {
@@ -127,6 +145,37 @@
     if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
   }
 
+  /** 命令条目（**唯一实现**）：命令面板渲染与只读出口都用它 ⇒ 清单不会两处各写一份。 */
+  function cmdEntries() {
+    const out = [];
+    /* 【2026-11-07 · tmw503qr5 ⑤】模式 × 命令：白名单在 `src/palette-modes.js`（纯函数、有单测）。
+     * tree = 全部；diagram = 项目级/视图级那一小撮（树专属的增删改/展开/撤销/搜索/关联/内嵌块不出现）。
+     * 口径来源写在那个文件的头注释里：**只看命令实现依赖什么**，不是按看起来像图形档猜。 */
+    const modes = (window.MMPaletteModes || null);
+    const curMode = (window.MM && MM.diagramActive && MM.diagramActive()) ? 'diagram' : 'tree';
+    const keep = (id) => !modes || modes.allowIds([id], curMode).length > 0;
+    COMMANDS.forEach((c) => { if (keep(c.id)) out.push({ kind: 'cmd', id: c.id, label: c.label, hint: c.hint, run: c.run }); });
+    /* 【2026-11-06】插入内嵌块：清单**只从** `MM.embedMenu.items()` 来（它读 schema 的
+     * EMBED_KINDS/EMBED_CHARTS）⇒ 命令面板与右键菜单同源；schema 多一种 chart，这里自动多一条。 */
+    try {
+      const em = (window.MM && window.MM.embedMenu) ? window.MM.embedMenu.items() : [];
+      em.forEach((it) => {
+        if (!keep('embed:' + it.id)) return;
+        out.push({
+          kind: 'cmd', id: 'embed:' + it.id,
+          label: '插入内嵌块 · ' + it.label, hint: it.hint || '内嵌块',
+          run: () => {
+            const r = window.MM.embedMenu.insert(it);
+            if (r && r.ok === false && window.MM.setStatus) window.MM.setStatus('插入失败：' + (r.reason || '未知'), true);
+          }
+        });
+      });
+    } catch (e) { /* 清单取不到就不出这些项（不给点了没反应的项） */ }
+    return out;
+  }
+  /** 只读出口（判据用）：当前**命令模式**下的完整条目清单（不含节点）。 */
+  MM.paletteCommandEntries = () => cmdEntries().map((e) => ({ id: e.id, label: e.label, hint: e.hint }));
+
   async function refresh() {
     const q = (inputEl() && inputEl().value) || '';
     const entries = [];
@@ -136,7 +185,7 @@
       nodes.forEach((n) => entries.push({ kind: 'node', id: n.id, label: n.topic, hint: '节点' }));
     } else {
       // 只列命令 ✗ —— 节点不再混进来（用户原话："为什么下面有各个节点的名字" ✓）
-      COMMANDS.forEach((c) => entries.push({ kind: 'cmd', label: c.label, hint: c.hint, run: c.run }));
+      cmdEntries().forEach(function (e) { entries.push(e); });
     }
     items = rankPalette(entries, q, 50);
     sel = 0;
@@ -221,6 +270,52 @@
     p.addEventListener('mousedown', (e) => { if (e.target === p) closePalette(); });
   }
 
+
+  /* ---------------- 【F-013】时间线视图（**只读**：点一行只跳转，不写盘） ----------------
+   * 数据全部来自主进程转交的 CLI 读数（`timeline --json`）—— 渲染层**不自己算时间、不读墙钟**；
+   * `--since <N>d` 需要的 `--now` 由主进程补（见 main.js 的 app:timeline）⇒ 用户看不到那条报错。
+   * 口径写死在标题里：**最后改过 ≠ 新增**（新增今天算不出来，见 .review/20261003-F013/README.md）。 */
+  const TL_TITLE = '最近改过的节点（按**最后改过**的时间，不是"新增"）';
+  function tlLabel(row) {
+    const at = String((row && row.at) || '');
+    const when = at ? at.replace('T', ' ').replace(/\.\d+Z$/, 'Z') : '';
+    const kind = (row && row.atSource) || 'unknown';
+    const tag = kind === 'changes' ? '' : (kind === 'before-window' ? '（早于窗口，只知道上界）' : '（没有变更日志 ⇒ 时间未知）');
+    return when + '  ' + (row.topic || row.nodeId) + (row.rev ? '（rev ' + row.rev + '）' : '') + tag;
+  }
+  async function openTimeline(days) {
+    const st = MM.getState ? MM.getState() : null;
+    const project = (st && st.project && st.project.name) || '';
+    if (!project) { if (MM.setStatus) MM.setStatus('先打开一个项目，再看它最近改过的节点', true); return { ok: false, error: '没有当前项目' }; }
+    const api = window.desktop && window.desktop.app;
+    if (!api || typeof api.timeline !== 'function') {
+      if (MM.setStatus) MM.setStatus('这个版本没有时间线通道（preload 少了 desktop.app.timeline）', true);
+      return { ok: false, error: '没有时间线通道' };
+    }
+    let rep = null;
+    try { rep = await api.timeline(project, days); }
+    catch (err) { rep = { error: (err && err.message) || String(err) }; }
+    if (!rep || rep.error || !Array.isArray(rep.rows)) {
+      const why = (rep && rep.error) || '读数没回来';
+      if (MM.setStatus) MM.setStatus('取时间线失败：' + why, true);
+      return { ok: false, error: why };
+    }
+    const rows = rep.rows.map((row) => ({ key: String(row.nodeId || ''), label: tlLabel(row) }));
+    if (!MM.renderConcPanel) {
+      if (MM.setStatus) MM.setStatus(TL_TITLE + '：' + rows.length + ' 条（界面没有共用面板渲染器）', true);
+      return { ok: false, error: '没有 renderConcPanel' };
+    }
+    MM.renderConcPanel({
+      title: TL_TITLE,
+      meta: '项目「' + project + '」 · ' + rows.length + ' 条节点 · 排序 = 最后改过的时间（新→旧）',
+      hint: '这一层**只看不写**：点一行只是跳到那个节点。口径：**最后改过**的时间 = 该节点最后一次出现在变更日志里的时刻；'
+        + '"某段时间新增"是**另一件事**，今天算不出来（节点上没有创建时间），不在本视图里。',
+      groups: [{ title: '节点（新 → 旧）', rows: rows, empty: '这个项目没有可显示的节点',
+        onRowClick: (key) => { if (MM.jumpToNode) MM.jumpToNode(key); } }]
+    });
+    return { ok: true, count: rows.length };
+  }
+  MM.openTimeline = openTimeline;
   MM.openPalette = openPalette;
   MM.closePalette = closePalette;
   MM.paletteIsOpen = isOpen;

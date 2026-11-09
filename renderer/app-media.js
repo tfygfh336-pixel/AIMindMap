@@ -66,14 +66,18 @@
     return d.ok ? d.abs : null;
   }
 
-  /** 图片（节点 `images[].file`）的判据结果 + **页面相对地址**（`<img src>` 用的就是这一形态）。
-   *  通过 ⇒ `url` 与改动前**逐字节相同**（串由 `src/path-chain.js` 的 `rendererUrlOf` 给，
-   *  本文件与 `app-detail-content.js` 都不许自己拼）；不通过 ⇒ `url:null` + 非空 `reason`
+  /** 图片（节点 `images[].file`）的判据结果 + **页面地址**（`<img src>` 用的就是这一形态）。
+   *  通过 ⇒ `url` 按"**基址 + 项目 + 文件**"拼：基址来自 `state.assetBase`（启动时由
+   *  `app-core.js` 的 `loadAssetBase()` 从主进程只读 IPC 取一次；非冒烟 = 仓库 `projects/`，
+   *  冒烟 = 沙箱项目根）。为空 ⇒ `rendererUrlOf` 回落到改动前那一形态（相对 renderer/index.html
+   *  的 projects/ 前缀；前缀字面量只在 `src/path-chain.js` 一处）。
+   *  ⚠️ 串仍然**只由** `src/path-chain.js` 的 `rendererUrlOf` 给，本文件与
+   *  `app-detail-content.js` 都**不许**自己拼（那就是第二份解析）。不通过 ⇒ `url:null` + 非空 `reason`
    *  —— 调用方据此画"坏引用"提示（改前那是一颗**静默的裂图**）。 */
   function imageLinkOf(project, file) {
     const d = window.MMPathChain.decide({ kind: 'image', raw: file, project: project });
     if (!d.ok) return { ok: false, url: null, reason: d.reason, code: d.code };
-    return { ok: true, url: window.MMPathChain.rendererUrlOf(project, file), reason: '', code: '' };
+    return { ok: true, url: window.MMPathChain.rendererUrlOf(project, file, state.assetBase), reason: '', code: '' };
   }
 
   /* ---------------- 【本批】"打开一个已判过的绝对路径"的唯一入口 ----------------

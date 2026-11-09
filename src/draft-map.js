@@ -22,16 +22,28 @@
  * ⇒ 同一份输入永远得同一份输出（`toOps` 的 id 是**决定性**的，这是"重启后仍能挡住重复并入"的前提）。
  *
  * 草稿**能带什么**（写死，别悄悄扩 —— 理由见定题 §2 的表）：
- *   带：`topic` / `children` / `detail`
+ *   带：`topic` / `children` / `detail` / `shape` / `embed`
  *   不带：`images` / `files` / `tags` / `links` / `items` / `qa` / `localPath`
  *   为什么：前两个要落进 `assets/`、`attachments/`（草稿不落盘 ⇒ 带了就是断链）；
  *   后五个是与**家项目**相关的语义（链接指向别的项目、条目属于这个节点、标签要进词表）——
  *   草稿没有家项目，带了就是在草稿里**编造关系**。
+ *   `shape` / `embed` 为什么进白名单（2026-11-05，地基三步的第三步）：它们**不是**家项目语义，
+ *   而是这个节点**自己长什么样**（形状 / 内嵌块）。AI 输出一张带块的草图，草稿窗却把它当
+ *   未知字段丢掉 ⇒ "窗里看到的"与"并入后得到的"不是同一棵树，这正是本工程最怕的那类静默漂移。
+ *   ⚠️ 合法性判据**只有一份**：`src/schema.js` 的 `validateNode`（本模块不抄 shape/embed 的取值表）。
  * ============================================================ */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./convert.js'));
-  else root.MMDraft = factory(root.MMConvert);
-})(typeof self !== 'undefined' ? self : this, function (convert) {
+  if (typeof module === 'object' && module.exports) {
+    /* `schema.js` 只用来判 `shape` / `embed`（契约的唯一一份校验实现）；它自己带一堆可选依赖，
+     * 这里只要 `validateNode` 一个入口。 */
+    module.exports = factory(require('./convert.js'), require('./schema.js'));
+  } else {
+    /* 浏览器侧（草稿页）**没有**校验器：那张页面只调 `toJsMind` / `toMarkdown` 这类**纯渲染**入口，
+     * `normalize` 只由主进程（`main.js`）与 CLI 调 —— 那时一定在 node 里，校验器一定在。
+     * ⇒ 这里缺校验器时**只搬运不判**（不静默"判绿"：没有校验器就没有 verdict 可言）。 */
+    root.MMDraft = factory(root.MMConvert, root.MMSchema || null);
+  }
+})(typeof self !== 'undefined' ? self : this, function (convert, schema) {
   'use strict';
 
   /* ---------------- 上限（越界 = 拒绝，不是截断） ----------------
@@ -46,8 +58,32 @@
   const MAX_NODES = 500;
   const MAX_DEPTH = 12;
 
-  /** 只留契约允许的三个字段（`children` 单独走）；其余一律丢弃，并**记账**让调用方能如实报"丢了什么" */
-  const KEEP = ['topic', 'detail'];
+  /** 只留契约允许的字段（`children` 单独走）；其余一律丢弃，并**记账**让调用方能如实报"丢了什么"。
+   *  末两个（`shape` / `embed`）是 2026-11-05 进的（地基三步的第三步）：节点**自己长什么样**，
+   *  不是家项目语义 ⇒ 草稿窗画得出来、并入之后还是同一棵树。 */
+  const KEEP = ['topic', 'detail', 'shape', 'embed'];
+
+  /** 深拷贝（草稿树不许与调用方共享引用：调用方之后改自己的对象不能悄悄改写草稿）。
+   *  `JSON` 往返够用 —— 这两个字段都是纯数据（`embed.layers` 里只有字符串/数字）。 */
+  function cloneJson(x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); }
+
+  /**
+   * 本节点**自身字段**的契约校验（`shape` / `embed`）：用探针跑 `src/schema.js` 的 `validateNode`。
+   *
+   * 为什么用探针而不是直接校验 `out`：
+   *   · `validateNode` 会**递归子节点**，而这里是"边建边校验"（每个节点各自跑一次）⇒ 直接校验会
+   *     得到 O(n²) 条重复错误；
+   *   · `topic` 用占位符：空 `topic` 本模块**已经自己报过**（带路径、带"第几个子节点"），
+   *     不让契约侧再报一条同义错误（同一条错报两遍 = 人不知道修哪个）。
+   * 于是 `shape` / `embed` 的**取值表与合法性判据只有一份**（`src/schema.js`），本模块不抄。
+   */
+  function checkOwnFields(node, pathText, errors) {
+    if (!schema || typeof schema.validateNode !== 'function') return;   // 浏览器侧无校验器 ⇒ 只搬运
+    const probe = { id: node.id, topic: node.topic || '（占位）', children: [] };
+    if (node.shape !== undefined) probe.shape = node.shape;
+    if (node.embed !== undefined) probe.embed = node.embed;
+    schema.validateNode(probe, (msg) => errors.push(pathText + '：' + msg));
+  }
 
   function isObj(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
 
@@ -105,6 +141,11 @@
       });
       const detail = node.detail === undefined || node.detail === null ? '' : String(node.detail);
       if (detail.trim()) out.detail = detail;
+      /* `shape` / `embed`：**原样搬进探针**，合法性交给 `src/schema.js`（不在这里抄取值表）。
+       * 拷贝而不是引用：草稿与调用方各持有自己那一份（否则"并入时才发现被改过"）。 */
+      if (node.shape !== undefined) out.shape = node.shape;
+      if (node.embed !== undefined) out.embed = cloneJson(node.embed);
+      checkOwnFields(out, pathText, errors);
       const kids = Array.isArray(node.children) ? node.children : [];
       if (node.children !== undefined && !Array.isArray(node.children)) {
         errors.push(pathText + ' 的 children 不是数组（收到 ' + typeOf(node.children) + '）');
@@ -133,9 +174,13 @@
    *
    * 三条性质，逐条都是判据（`tests/draft-map.test.js` 钉着）：
    *   ① **忽略 id**：同一份内容换个 id 生成方式仍是"同一份内容"（a–e 的 `d` 要的正是这个）；
-   *   ② **字段顺序无关**：只按 `topic` → `detail` → 子节点序 拼，不 `JSON.stringify` 原对象
+   *   ② **字段顺序无关**：只按 `topic` → `detail` → `shape` → `embed` → 子节点序 拼，不 `JSON.stringify` 原对象
    *      （后者会让 `{topic,detail}` 与 `{detail,topic}` 得出不同指纹 ⇒ 同一份内容被当成两份）；
    *   ③ **省略空 detail**：`detail:''` 与没有 detail 是同一份内容。
+   *
+   * `shape` / `embed` 进指纹（2026-11-05）：它们**是内容的一部分**（一个带块的节点与一个不带块的
+   * 节点不是同一份草稿）。`embed` 是对象 ⇒ 用**键排序后**的紧凑 JSON（否则 `{kind,w}` 与 `{w,kind}`
+   * 会算出两个指纹，把"同一份内容"当成两份 —— 与性质②同一条理由）。
    *
    * @param {object} tree `normalize()` 出来的树（也接受形状合法的原始树）
    * @returns {string}
@@ -149,10 +194,23 @@
       const detail = n.detail === undefined || n.detail === null ? '' : String(n.detail).trim();
       /* 用长度前缀而不是分隔符拼接：任何分隔符都可能出现在标题里（`|`、`\u0000` 都可能），
        * 长度前缀是唯一不会撞的写法。深度也进串 —— `a>b` 与 `a` 带子 `b` 不是同一棵树。 */
-      parts.push(depth + ':' + topic.length + ':' + topic + (detail ? '|' + detail.length + ':' + detail : ''));
+      let line = depth + ':' + topic.length + ':' + topic;
+      if (detail) line += '|' + detail.length + ':' + detail;
+      if (n.shape) line += '|s:' + String(n.shape);
+      if (n.embed) { const e = stableJson(n.embed); line += '|e:' + e.length + ':' + e; }
+      parts.push(line);
       (n.children || []).forEach((c) => walk(c, depth + 1));
     })(tree, 1);
     return parts.join('\n');
+  }
+
+  /** 键排序后的紧凑 JSON（指纹用；只为"同一份内容永远同一个串"，不做通用序列化）。 */
+  function stableJson(x) {
+    if (Array.isArray(x)) return '[' + x.map(stableJson).join(',') + ']';
+    if (isObj(x)) {
+      return '{' + Object.keys(x).sort().map((k) => JSON.stringify(k) + ':' + stableJson(x[k])).join(',') + '}';
+    }
+    return JSON.stringify(x === undefined ? null : x);
   }
 
   /**
@@ -181,6 +239,10 @@
       seq += 1;
       const op = { op: 'add', parent: parentId, id: id, topic: String(n.topic === undefined || n.topic === null ? '' : n.topic) };
       if (n.detail) op.detail = String(n.detail);   // apply 的 add op 收 `detail`（HTML 原样）
+      /* `shape` / `embed`：**并入之后必须还是同一棵树**（否则"窗里看到的块"在并入后消失）。
+       * 两条都只在有值时写 ⇒ 不带形状/块的草稿，ops 与从前**逐字节相同**。 */
+      if (n.shape) op.shape = String(n.shape);
+      if (n.embed) op.embed = cloneJson(n.embed);
       ops.push(op);
       (n.children || []).forEach((c) => walk(c, id));
     })(tree, parent);
@@ -220,10 +282,17 @@
    * 草稿 ⇒ jsMind 的 node_tree 数据（`renderer/draft-map.js` 只用这一个函数建视图）。
    * 形状 `{meta:{name}, format:'node_tree', data:{id,topic,children}}` —— 与主图 `renderer/app-core.js`
    * 给 `MM.adapter.loadTree` 的形态一致（同一个库、同一套约定）。
+   *
+   * `shape` / `embed` 也进视图（2026-11-05）：jsMind 会把没认出的字段原样放进 `node.data`
+   * （`_extract_data` 只排掉 id/topic/children/direction/expanded）⇒ 到渲染层就是
+   * `node.data.shape` / `node.data.embed`，正好是 `MM.shapeOf` 与 `MM.embedOf` 认的两种形态之一
+   * （另一个是节点顶层）。**只挂有值的**：没有形状/块的节点，视图数据与从前逐字段相同。
    */
   function toJsMind(tree, name) {
     function conv(n) {
       const out = { id: String(n.id), topic: String(n.topic === undefined || n.topic === null ? '' : n.topic), children: [] };
+      if (n.shape) out.shape = String(n.shape);
+      if (n.embed) out.embed = cloneJson(n.embed);
       (n.children || []).forEach((c) => out.children.push(conv(c)));
       return out;
     }

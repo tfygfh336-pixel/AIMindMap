@@ -74,6 +74,11 @@ const FULL_NODE = () => ({
   origin: { kind: 'import', src: 'docA.md', sha256: 'a'.repeat(64), at: '2026-10-12T00:00:00.000Z' },
   items: [{ id: 'i-aaa', type: 'text', html: '<p>条目甲</p>', _container: { open: '<ul>', close: '</ul>' }, _groupStart: true }],
   detailMode: 'rich',
+  /* `shape` / `embed`（2026-11-06 补）：夹具原本只有 15 个字段 ⇒ 甲组①"每个契约字段都在副本上"
+   * 拿 `NODE_FIELD_NAMES`（17 个）去比必然点名缺这两个 —— **不是 cloneNode 漏搬，是夹具没造**。
+   * 造上之后这里同时验"原样搬运"与"深拷贝不共享引用"（`embed` 是对象）。 */
+  shape: 'round',
+  embed: { kind: 'svg', src: 'assets/fig.svg', w: 120, h: 80 },
   children: [{ id: 'full-kid', topic: '子', children: [] }]
 });
 
@@ -107,6 +112,8 @@ describe('甲组 · cloneNode 逐字段保真', () => {
     expect(copy.localPath).toBe(src.localPath);
     expect(JSON.stringify(copy.origin)).toBe(JSON.stringify(src.origin));
     expect(copy.detailMode).toBe('rich');
+    expect(copy.shape, 'shape 必须原样搬过去').toBe('round');
+    expect(JSON.stringify(copy.embed), 'embed 必须逐字节搬过去').toBe(JSON.stringify(src.embed));
     // 条目：内容照搬（含 `_container` / `_groupStart` 这类下划线键），只有 id 换新
     const norm = (arr) => JSON.stringify(arr.map((it) => { const o = Object.assign({}, it); delete o.id; return o; }));
     expect(norm(copy.items)).toBe(norm(src.items));
@@ -116,8 +123,10 @@ describe('甲组 · cloneNode 逐字段保真', () => {
     // 深拷贝（不是同一份引用）：改副本不得动到源
     copy.items[0].html = '<p>改过了</p>';
     copy.tags.push('丙');
+    copy.embed.w = 1;
     expect(src.items[0].html).toBe('<p>条目甲</p>');
     expect(src.tags).toEqual(['甲', '乙']);
+    expect(src.embed.w, 'embed 是深拷贝（副本不与源共享引用）').toBe(120);
   });
 
   it('空数组 `items: []` 也照搬（"有它即条目化"，丢了它就把节点从 v3 打回 v2）', () => {
@@ -178,7 +187,7 @@ describe('甲组 · cloneNode 逐字段保真', () => {
   it('缺值不产生键：`undefined` 的字段在副本上**不存在**（不是存在但为 undefined）', () => {
     const src = { id: 'u', topic: '缺值', detail: undefined, localPath: undefined, origin: undefined, items: undefined, children: [] };
     const copy = editCmd.cloneNode(src, mintSeq('c'), false, (oldId) => oldId + '-new');
-    ['detail', 'background', 'localPath', 'origin', 'items', 'detailMode', 'qa', 'tags'].forEach((f) => {
+    ['detail', 'background', 'localPath', 'origin', 'items', 'detailMode', 'qa', 'tags', 'shape', 'embed'].forEach((f) => {
       expect(f in copy, f + ' 不该产生键').toBe(false);
     });
     expect(Object.keys(copy)).toEqual(['id', 'topic', 'expanded', 'children']);

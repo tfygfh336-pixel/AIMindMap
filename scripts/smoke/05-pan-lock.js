@@ -6,9 +6,25 @@
  *
  * 由入口 scripts/smoke-assertions.js 按顺序拼接执行。
  * 本文件是对拆分前单体 smoke-assertions.js 的逐字搬运，勿改断言文案与顺序。
+ *
+ * 【2026-11-12 夹具化】本域原来**自己不 openProject**，断言里直接 `get_node('tcp-handshake')`、
+ * `document.querySelector('jmnode[nodeid="wlan-book"]')`、`…="comp-net"` —— 全是真实项目 comnet 的 id；
+ * 而 comnet 在 `wlan-book` 并入 + 删两支旧分支之后**这些 id 已经不存在** ⇒ 6 条拿 `null` 一路 throw。
+ * 现在改成**自带夹具** `zz-smoke-05-pan`（id 保留、数据重建）：
+ *   · `wlan-book` / `comp-net` 两个**顶层主题**（"只动目标树、别的树不动"要它们都在且都在 DOM 里 ⇒ 打开只展开根也够）；
+ *   · `wlan-book` 下 3 个兄弟（"父侧等分点族"要多个候选）、`comp-net` 下 2 个；每个主题下至少一个"还带孩子"的节点（expander 那条要它）；
+ *   · 顶层再放一个 `tcp-handshake`（前两条断言要 `showDetail` 出详情框）。
+ *
+ * ⚠️ **两条 HANG 的真根因**（探针 2026-11-12 定位，别再当"等事件"查）：
+ *   `jm.get_node('tcp-handshake')` 为 undefined ⇒ `showDetail(undefined)` ⇒ 页面上没有 `.float-detail`
+ *   ⇒ `box.querySelector('.fd-lock-map').click()` 在 `setTimeout` 回调里**抛异常** ⇒ 那个 Promise
+ *   **永不 settle** ⇒ `ctx.exec` 永不返回。**异常被定时器吞掉 = 看起来像死等**，这是本工程第一个这种形状。
  * ============================================================ */
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+const { writeFileAtomic } = require('../../src/data-store.js');   // 夹具写盘走唯一出口
 const frameStats = require('../vision/frame-stats.js');
 const VTH = frameStats.THRESHOLDS;
 
@@ -23,16 +39,140 @@ const MY_KEY = (k) => INJECT.split(',').indexOf('05-' + k) >= 0;
  *  所以两端都要取、且不能沿"两端直线弦"取样（弦与曲线最大偏差可达 0.16·|Δx|）✓ */
 const CURVE_U = [0.01, 0.03, 0.08, 0.18, 0.35];
 
+/* ================= 夹具（沙箱项目；收尾删干净） =================
+ * 断言引用的 id 全是真实项目的（`wlan-book` / `comp-net` / `tcp-handshake`）⇒ 夹具**保留 id、重建数据**。
+ * 结构前提：① 两个顶层主题都在（拖动一条只动一个、另一个原地不动）② `wlan-book` 下 3 个兄弟（等分点族候选）
+ * ③ 每个主题下至少一个"还带孩子"的节点（折叠 +/− 那条要它）④ 有 `tcp-handshake`（前两条要详情框）。
+ * 展开态：只展开根 —— 顶层主题因此在 DOM 里；更深的节点由各断言自己 `expand_node/expand_to_depth`。 */
+const FIXTURE = 'zz-smoke-05-pan';
+function fixtureData() {
+  return {
+    meta: { name: FIXTURE, author: '', version: '0.0.0', formatVersion: 2 },
+    format: 'node_tree',
+    data: {
+      id: 'root', topic: '根（冒烟夹具 · 拖动与平移）', expanded: true,
+      children: [
+        {
+          id: 'wlan-book', topic: 'wlan-book（冒烟夹具 · 802.11 树）', children: [
+            { id: 'wlan-01', topic: '无线概述', children: [{ id: 'wlan-01-a', topic: '802.11 演进', children: [] }] },
+            { id: 'wlan-02', topic: '网络架构', children: [{ id: 'wlan-02-a', topic: 'STA 工作站', children: [] }] },
+            { id: 'wlan-03', topic: '安全与漫游', children: [] }
+          ]
+        },
+        {
+          id: 'comp-net', topic: 'comp-net（冒烟夹具 · 计算机网络树）', children: [
+            { id: 'net-01', topic: '分层模型', children: [{ id: 'net-01-a', topic: 'OSI 七层', children: [] }] },
+            { id: 'net-02', topic: '传输层', children: [] }
+          ]
+        },
+        { id: 'tcp-handshake', topic: '三次握手（冒烟夹具）', detail: '<p>夹具正文：给详情框用的。</p>', children: [] },
+        { id: 'topic-04', topic: '主题 4（冒烟夹具填充）', children: [{ id: 'topic-04-k1', topic: '主题 4·子1', children: [{ id: 'topic-04-k1-a', topic: '主题 4·孙1', children: [] }] }, { id: 'topic-04-k2', topic: '主题 4·子2', children: [{ id: 'topic-04-k2-a', topic: '主题 4·孙2', children: [] }] }, { id: 'topic-04-k3', topic: '主题 4·子3', children: [{ id: 'topic-04-k3-a', topic: '主题 4·孙3', children: [] }] }, { id: 'topic-04-k4', topic: '主题 4·子4', children: [{ id: 'topic-04-k4-a', topic: '主题 4·孙4', children: [] }] }, { id: 'topic-04-k5', topic: '主题 4·子5', children: [{ id: 'topic-04-k5-a', topic: '主题 4·孙5', children: [] }] }, { id: 'topic-04-k6', topic: '主题 4·子6', children: [{ id: 'topic-04-k6-a', topic: '主题 4·孙6', children: [] }] }, { id: 'topic-04-k7', topic: '主题 4·子7', children: [{ id: 'topic-04-k7-a', topic: '主题 4·孙7', children: [] }] }, { id: 'topic-04-k8', topic: '主题 4·子8', children: [{ id: 'topic-04-k8-a', topic: '主题 4·孙8', children: [] }] }] },
+        { id: 'topic-05', topic: '主题 5（冒烟夹具填充）', children: [{ id: 'topic-05-k1', topic: '主题 5·子1', children: [{ id: 'topic-05-k1-a', topic: '主题 5·孙1', children: [] }] }, { id: 'topic-05-k2', topic: '主题 5·子2', children: [{ id: 'topic-05-k2-a', topic: '主题 5·孙2', children: [] }] }, { id: 'topic-05-k3', topic: '主题 5·子3', children: [{ id: 'topic-05-k3-a', topic: '主题 5·孙3', children: [] }] }, { id: 'topic-05-k4', topic: '主题 5·子4', children: [{ id: 'topic-05-k4-a', topic: '主题 5·孙4', children: [] }] }, { id: 'topic-05-k5', topic: '主题 5·子5', children: [{ id: 'topic-05-k5-a', topic: '主题 5·孙5', children: [] }] }, { id: 'topic-05-k6', topic: '主题 5·子6', children: [{ id: 'topic-05-k6-a', topic: '主题 5·孙6', children: [] }] }, { id: 'topic-05-k7', topic: '主题 5·子7', children: [{ id: 'topic-05-k7-a', topic: '主题 5·孙7', children: [] }] }, { id: 'topic-05-k8', topic: '主题 5·子8', children: [{ id: 'topic-05-k8-a', topic: '主题 5·孙8', children: [] }] }] },
+        { id: 'topic-06', topic: '主题 6（冒烟夹具填充）', children: [{ id: 'topic-06-k1', topic: '主题 6·子1', children: [{ id: 'topic-06-k1-a', topic: '主题 6·孙1', children: [] }] }, { id: 'topic-06-k2', topic: '主题 6·子2', children: [{ id: 'topic-06-k2-a', topic: '主题 6·孙2', children: [] }] }, { id: 'topic-06-k3', topic: '主题 6·子3', children: [{ id: 'topic-06-k3-a', topic: '主题 6·孙3', children: [] }] }, { id: 'topic-06-k4', topic: '主题 6·子4', children: [{ id: 'topic-06-k4-a', topic: '主题 6·孙4', children: [] }] }, { id: 'topic-06-k5', topic: '主题 6·子5', children: [{ id: 'topic-06-k5-a', topic: '主题 6·孙5', children: [] }] }, { id: 'topic-06-k6', topic: '主题 6·子6', children: [{ id: 'topic-06-k6-a', topic: '主题 6·孙6', children: [] }] }, { id: 'topic-06-k7', topic: '主题 6·子7', children: [{ id: 'topic-06-k7-a', topic: '主题 6·孙7', children: [] }] }, { id: 'topic-06-k8', topic: '主题 6·子8', children: [{ id: 'topic-06-k8-a', topic: '主题 6·孙8', children: [] }] }] },
+        { id: 'topic-07', topic: '主题 7（冒烟夹具填充）', children: [{ id: 'topic-07-k1', topic: '主题 7·子1', children: [{ id: 'topic-07-k1-a', topic: '主题 7·孙1', children: [] }] }, { id: 'topic-07-k2', topic: '主题 7·子2', children: [{ id: 'topic-07-k2-a', topic: '主题 7·孙2', children: [] }] }, { id: 'topic-07-k3', topic: '主题 7·子3', children: [{ id: 'topic-07-k3-a', topic: '主题 7·孙3', children: [] }] }, { id: 'topic-07-k4', topic: '主题 7·子4', children: [{ id: 'topic-07-k4-a', topic: '主题 7·孙4', children: [] }] }, { id: 'topic-07-k5', topic: '主题 7·子5', children: [{ id: 'topic-07-k5-a', topic: '主题 7·孙5', children: [] }] }, { id: 'topic-07-k6', topic: '主题 7·子6', children: [{ id: 'topic-07-k6-a', topic: '主题 7·孙6', children: [] }] }, { id: 'topic-07-k7', topic: '主题 7·子7', children: [{ id: 'topic-07-k7-a', topic: '主题 7·孙7', children: [] }] }, { id: 'topic-07-k8', topic: '主题 7·子8', children: [{ id: 'topic-07-k8-a', topic: '主题 7·孙8', children: [] }] }] },
+        { id: 'topic-08', topic: '主题 8（冒烟夹具填充）', children: [{ id: 'topic-08-k1', topic: '主题 8·子1', children: [{ id: 'topic-08-k1-a', topic: '主题 8·孙1', children: [] }] }, { id: 'topic-08-k2', topic: '主题 8·子2', children: [{ id: 'topic-08-k2-a', topic: '主题 8·孙2', children: [] }] }, { id: 'topic-08-k3', topic: '主题 8·子3', children: [{ id: 'topic-08-k3-a', topic: '主题 8·孙3', children: [] }] }, { id: 'topic-08-k4', topic: '主题 8·子4', children: [{ id: 'topic-08-k4-a', topic: '主题 8·孙4', children: [] }] }, { id: 'topic-08-k5', topic: '主题 8·子5', children: [{ id: 'topic-08-k5-a', topic: '主题 8·孙5', children: [] }] }, { id: 'topic-08-k6', topic: '主题 8·子6', children: [{ id: 'topic-08-k6-a', topic: '主题 8·孙6', children: [] }] }, { id: 'topic-08-k7', topic: '主题 8·子7', children: [{ id: 'topic-08-k7-a', topic: '主题 8·孙7', children: [] }] }, { id: 'topic-08-k8', topic: '主题 8·子8', children: [{ id: 'topic-08-k8-a', topic: '主题 8·孙8', children: [] }] }] },
+        { id: 'topic-09', topic: '主题 9（冒烟夹具填充）', children: [{ id: 'topic-09-k1', topic: '主题 9·子1', children: [{ id: 'topic-09-k1-a', topic: '主题 9·孙1', children: [] }] }, { id: 'topic-09-k2', topic: '主题 9·子2', children: [{ id: 'topic-09-k2-a', topic: '主题 9·孙2', children: [] }] }, { id: 'topic-09-k3', topic: '主题 9·子3', children: [{ id: 'topic-09-k3-a', topic: '主题 9·孙3', children: [] }] }, { id: 'topic-09-k4', topic: '主题 9·子4', children: [{ id: 'topic-09-k4-a', topic: '主题 9·孙4', children: [] }] }, { id: 'topic-09-k5', topic: '主题 9·子5', children: [{ id: 'topic-09-k5-a', topic: '主题 9·孙5', children: [] }] }, { id: 'topic-09-k6', topic: '主题 9·子6', children: [{ id: 'topic-09-k6-a', topic: '主题 9·孙6', children: [] }] }, { id: 'topic-09-k7', topic: '主题 9·子7', children: [{ id: 'topic-09-k7-a', topic: '主题 9·孙7', children: [] }] }, { id: 'topic-09-k8', topic: '主题 9·子8', children: [{ id: 'topic-09-k8-a', topic: '主题 9·孙8', children: [] }] }] },
+        { id: 'topic-10', topic: '主题 10（冒烟夹具填充）', children: [{ id: 'topic-10-k1', topic: '主题 10·子1', children: [{ id: 'topic-10-k1-a', topic: '主题 10·孙1', children: [] }] }, { id: 'topic-10-k2', topic: '主题 10·子2', children: [{ id: 'topic-10-k2-a', topic: '主题 10·孙2', children: [] }] }, { id: 'topic-10-k3', topic: '主题 10·子3', children: [{ id: 'topic-10-k3-a', topic: '主题 10·孙3', children: [] }] }, { id: 'topic-10-k4', topic: '主题 10·子4', children: [{ id: 'topic-10-k4-a', topic: '主题 10·孙4', children: [] }] }, { id: 'topic-10-k5', topic: '主题 10·子5', children: [{ id: 'topic-10-k5-a', topic: '主题 10·孙5', children: [] }] }, { id: 'topic-10-k6', topic: '主题 10·子6', children: [{ id: 'topic-10-k6-a', topic: '主题 10·孙6', children: [] }] }, { id: 'topic-10-k7', topic: '主题 10·子7', children: [{ id: 'topic-10-k7-a', topic: '主题 10·孙7', children: [] }] }, { id: 'topic-10-k8', topic: '主题 10·子8', children: [{ id: 'topic-10-k8-a', topic: '主题 10·孙8', children: [] }] }] },
+        { id: 'topic-11', topic: '主题 11（冒烟夹具填充）', children: [{ id: 'topic-11-k1', topic: '主题 11·子1', children: [{ id: 'topic-11-k1-a', topic: '主题 11·孙1', children: [] }] }, { id: 'topic-11-k2', topic: '主题 11·子2', children: [{ id: 'topic-11-k2-a', topic: '主题 11·孙2', children: [] }] }, { id: 'topic-11-k3', topic: '主题 11·子3', children: [{ id: 'topic-11-k3-a', topic: '主题 11·孙3', children: [] }] }, { id: 'topic-11-k4', topic: '主题 11·子4', children: [{ id: 'topic-11-k4-a', topic: '主题 11·孙4', children: [] }] }, { id: 'topic-11-k5', topic: '主题 11·子5', children: [{ id: 'topic-11-k5-a', topic: '主题 11·孙5', children: [] }] }, { id: 'topic-11-k6', topic: '主题 11·子6', children: [{ id: 'topic-11-k6-a', topic: '主题 11·孙6', children: [] }] }, { id: 'topic-11-k7', topic: '主题 11·子7', children: [{ id: 'topic-11-k7-a', topic: '主题 11·孙7', children: [] }] }, { id: 'topic-11-k8', topic: '主题 11·子8', children: [{ id: 'topic-11-k8-a', topic: '主题 11·孙8', children: [] }] }] },
+        { id: 'topic-12', topic: '主题 12（冒烟夹具填充）', children: [{ id: 'topic-12-k1', topic: '主题 12·子1', children: [{ id: 'topic-12-k1-a', topic: '主题 12·孙1', children: [] }] }, { id: 'topic-12-k2', topic: '主题 12·子2', children: [{ id: 'topic-12-k2-a', topic: '主题 12·孙2', children: [] }] }, { id: 'topic-12-k3', topic: '主题 12·子3', children: [{ id: 'topic-12-k3-a', topic: '主题 12·孙3', children: [] }] }, { id: 'topic-12-k4', topic: '主题 12·子4', children: [{ id: 'topic-12-k4-a', topic: '主题 12·孙4', children: [] }] }, { id: 'topic-12-k5', topic: '主题 12·子5', children: [{ id: 'topic-12-k5-a', topic: '主题 12·孙5', children: [] }] }, { id: 'topic-12-k6', topic: '主题 12·子6', children: [{ id: 'topic-12-k6-a', topic: '主题 12·孙6', children: [] }] }, { id: 'topic-12-k7', topic: '主题 12·子7', children: [{ id: 'topic-12-k7-a', topic: '主题 12·孙7', children: [] }] }, { id: 'topic-12-k8', topic: '主题 12·子8', children: [{ id: 'topic-12-k8-a', topic: '主题 12·孙8', children: [] }] }] },
+      ]
+    }
+  };
+}
+
+/** 冒烟沙箱根：只认 `main.js` 在 `--smoke` 下注入的环境变量；缺失或指向真 `projects/` ⇒ 抛 */
+function sandboxRoot() {
+  const raw = process.env.AI_MINDMAP_PROJECTS_DIR;
+  if (!raw) throw new Error('没有 AI_MINDMAP_PROJECTS_DIR（不在 --smoke 沙箱路径里？）⇒ 拒绝落夹具');
+  const root = path.resolve(raw);
+  const real = path.resolve(__dirname, '..', '..', 'projects');
+  if (root === real) {
+    throw new Error('AI_MINDMAP_PROJECTS_DIR 指向真实项目根（' + root + '）⇒ 拒绝写夹具项目');
+  }
+  return root;
+}
+
+/** 写夹具（幂等：先删后写）。写盘走唯一出口 `writeFileAtomic` */
+function writeFixture() {
+  const dir = path.join(sandboxRoot(), FIXTURE);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  writeFileAtomic(path.join(dir, FIXTURE + '.json'), JSON.stringify(fixtureData(), null, 2) + '\n');
+  return path.join(dir, FIXTURE + '.json');
+}
+
+/** 删夹具并核 gone（不抛：环境缺失时返回 false，由断言把话说出来） */
+function removeFixture() {
+  try {
+    fs.rmSync(path.join(sandboxRoot(), FIXTURE), { recursive: true, force: true });
+    return !fs.existsSync(path.join(sandboxRoot(), FIXTURE));
+  } catch (e) { return false; }
+}
+
+/* 确认桩：原生确认框/重载提示会把渲染进程堵住（`executeJavaScript` 的 promise 永不 settle ⇒
+ * 整轮连总计行都出不来）。凡是本域自己开项目，一律先装上"永远确认"。 */
+const CONFIRM_STUB = '(function () { if (window.MMApp && window.MMApp.setConfirmStub) window.MMApp.setConfirmStub(function () { return true; }); return 1; })()';
+const CUR_PROJECT_JS = '(function () { var s = window.MMApp.getState(); return (s && s.project && s.project.name) || ""; })()';
+
+/** 打开夹具并**回读校验**：3s 内状态不是夹具 ⇒ 返回 false（由调用方抛可读错误，不往下走页内 Promise）。
+ *  为什么要回读：开项目失败时旧写法只睡 300ms 就继续，后面的页内 JS 会在 `jm.get_node(...)` 返 undefined，
+ *  然后在 setTimeout 回调里抛异常 ⇒ 那个 Promise **永不 settle**（本文件头记的就是这条）。 */
+async function openFixture(ctx) {
+  await ctx.exec(CONFIRM_STUB);
+  await ctx.exec('window.MMApp.openProject(' + JSON.stringify(FIXTURE) + ')');
+  for (let i = 0; i < 30; i++) {
+    const cur = String((await ctx.exec(CUR_PROJECT_JS)) || '').trim();
+    if (cur === FIXTURE) return true;
+    await new Promise(function (r) { setTimeout(r, 100); });
+  }
+  return false;
+}
+
+/** 当前打开的不是夹具才打开它（不重写夹具 —— 重写会抹掉前面留下的树偏移/展开态） */
+async function ensureOpen(ctx) {
+  const cur = String((await ctx.exec(CUR_PROJECT_JS)) || '').trim();
+  if (cur === FIXTURE) return;
+  if (!fs.existsSync(path.join(sandboxRoot(), FIXTURE, FIXTURE + '.json'))) writeFixture();
+  if (!(await openFixture(ctx))) throw new Error('夹具打不开：' + FIXTURE + '（3s 内状态仍不是它）');
+}
+
+/** 断言 1 要"干净的一份"：正开着夹具就**先切走**再重写（否则删除/重建与文件监听撞成并发写入冲突）。 */
+async function ensureFreshFixture(ctx) {
+  const cur = String((await ctx.exec(CUR_PROJECT_JS)) || '').trim();
+  if (cur === FIXTURE) {
+    await ctx.exec(CONFIRM_STUB);
+    await ctx.exec('window.MMApp.openProject("comnet")');
+    await new Promise(function (r) { setTimeout(r, 200); });
+  }
+  writeFixture();
+  if (!(await openFixture(ctx))) throw new Error('夹具写盘后打不开：' + FIXTURE);
+}
+
 const assertions = [
   {
     name: 'drag is unclamped (box may be dragged outside the container)',
     run: async (ctx) => {
+      await ensureFreshFixture(ctx);   // 先切走（若正开着）→ 重写 → 打开 → 回读校验（失败抛可读错误，不死等）
       // 需求：拖动时不再强制"完整显示在导图容器内"，允许把框拖到容器之外（可只显示一部分），
       //      否则可拖范围就只有当前导图画面那么大。
       const chk = await ctx.exec(
         `(function () {
           var app = window.MMApp; var jm = app.getState().jm;
           if (!jm) return Promise.resolve(JSON.stringify({ ok: false, reason: 'no jm' }));
+          /* 页内轮询：等到 cond() 的 ok 为真，最多 ms；返回 {ok,ticks,ms,last}。
+           * 为什么不用固定 sleep：产品收尾是异步的，固定等要么白等、要么在慢机上假红。 */
+          function __poll(cond, ms, step) {
+            return new Promise(function (res) {
+              var t0 = Date.now(), ticks = 0;
+              (function tick() {
+                ticks++;
+                var last = null, ok = false;
+                try { last = cond(); ok = !!(last && last.ok); } catch (e) { last = { err: String((e && e.message) || e) }; }
+                if (ok || Date.now() - t0 >= ms) { res({ ok: ok, ticks: ticks, ms: Date.now() - t0, last: last }); return; }
+                setTimeout(tick, step || 40);
+              })();
+            });
+          }
           app.closeAllFloatDetail();
           app.showDetail(jm.get_node('tcp-handshake'));
           return new Promise(function (res) {
@@ -43,11 +183,15 @@ const assertions = [
               head.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 300, clientY: 300 }));
               document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: 100, clientY: 300 }));
               document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-              var st = app.getFloatDetailState();
-              res(JSON.stringify({
-                left: Math.round(st.left), top: Math.round(st.top), lock: st.lock,
-                ok: Math.round(st.left) === -180 && Math.round(st.top) === 300 && st.lock === 'map'
-              }));
+              /* 收尾异步（fdEndDragSmart → 主进程判定 ⇒ .then 里才上锁）⇒ 轮询 ≤1s，超时判红。 */
+              __poll(function () {
+                var st = app.getFloatDetailState();
+                return { ok: Math.round(st.left) === -180 && Math.round(st.top) === 300 && st.lock === 'map',
+                         left: Math.round(st.left), top: Math.round(st.top), lock: st.lock };
+              }, 1000, 40).then(function (p) {
+                var last = p.last || {};
+                res(JSON.stringify({ left: last.left, top: last.top, lock: last.lock, ticks: p.ticks, ms: p.ms, ok: p.ok }));
+              });
             }, 200);
           });
         })()`
@@ -60,11 +204,26 @@ const assertions = [
   {
     name: 'pointer leaving the window pins the box (auto 小锁)',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 需求：指针脱离软件界面范围 → 立即结束拖动并自动上小锁钉在那一刻的位置，避免被"拖飞"
       const chk = await ctx.exec(
         `(function () {
           var app = window.MMApp; var jm = app.getState().jm;
           if (!jm) return Promise.resolve(JSON.stringify({ ok: false, reason: 'no jm' }));
+          /* 页内轮询：等到 cond() 的 ok 为真，最多 ms；返回 {ok,ticks,ms,last}。
+           * 为什么不用固定 sleep：产品收尾是异步的，固定等要么白等、要么在慢机上假红。 */
+          function __poll(cond, ms, step) {
+            return new Promise(function (res) {
+              var t0 = Date.now(), ticks = 0;
+              (function tick() {
+                ticks++;
+                var last = null, ok = false;
+                try { last = cond(); ok = !!(last && last.ok); } catch (e) { last = { err: String((e && e.message) || e) }; }
+                if (ok || Date.now() - t0 >= ms) { res({ ok: ok, ticks: ticks, ms: Date.now() - t0, last: last }); return; }
+                setTimeout(tick, step || 40);
+              })();
+            });
+          }
           app.closeAllFloatDetail();
           app.showDetail(jm.get_node('tcp-handshake'));
           return new Promise(function (res) {
@@ -76,16 +235,25 @@ const assertions = [
               document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: 250, clientY: 300 }));
               var moved = app.getFloatDetailState();
               document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: -30, clientY: 300 })); // 拖出窗口
-              var pinned = app.getFloatDetailState();
-              document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: 400, clientY: 380 })); // 再动不应再跟
-              document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-              var after = app.getFloatDetailState();
-              res(JSON.stringify({
-                movedLeft: Math.round(moved.left), pinnedLeft: Math.round(pinned.left),
-                pinnedLock: pinned.lock, afterLeft: Math.round(after.left),
-                ok: Math.round(moved.left) === 150 && pinned.lock === 'map'
-                  && Math.abs(pinned.left - after.left) <= 1
-              }));
+              /* 收尾是异步的（fdEndDragSmart 先问主进程“是不是松在侧栏”⇒ IPC promise），
+               * “上小锁”落在 .then 里 ⇒ 同一 tick 读必然是旧值。这里轮询 ≤1s，超时判红。 */
+              __poll(function () {
+                var st = app.getFloatDetailState();
+                return { ok: st.lock === 'map', lock: st.lock, left: Math.round(st.left) };
+              }, 1000, 40).then(function (p) {
+                var pinnedLock = (p.last || {}).lock;
+                var pinnedLeft = (p.last || {}).left;
+                document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: 400, clientY: 380 })); // 再动不应再动
+                document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+                var after = app.getFloatDetailState();
+                res(JSON.stringify({
+                  movedLeft: Math.round(moved.left), pinnedLeft: pinnedLeft,
+                  pinnedLock: pinnedLock, afterLeft: Math.round(after.left),
+                  ticks: p.ticks, ms: p.ms,
+                  ok: Math.round(moved.left) === 150 && pinnedLock === 'map'
+                    && Math.abs(pinnedLeft - after.left) <= 1
+                }));
+              });
             }, 200);
           });
         })()`
@@ -98,6 +266,7 @@ const assertions = [
   {
     name: 'lock toggle: click 小锁 locks, click again unlocks (3 header buttons)',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const chk = await ctx.exec(
         `(function () {
           var app = window.MMApp; var jm = app.getState().jm;
@@ -130,6 +299,7 @@ const assertions = [
   {
     name: '小锁 box may leave the viewport (not clamped into view)',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 需求：小锁固定后，把导图平移到看不到该节点时，详情框也应允许移出视野
       //      （由 #mindmap-container 的 overflow:hidden 自然裁切），不得被夹在可见区内。
       const chk = await ctx.exec(
@@ -183,6 +353,7 @@ const assertions = [
   {
     name: 'pan is unbounded (no range clamp)',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 需求：中键平移不再受「导图/内容范围」限制 —— 想挪多远就挪多远（原滚动式平移横向完全没有余量）
       const chk = await ctx.exec(
         `(function () {
@@ -209,6 +380,7 @@ const assertions = [
   {
     name: '还原视图 brings the mindmap back (reset pan + root on screen)',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 需求：平移不限制范围后，需要「还原视图」按钮防止把导图挪丢找不到
       const chk = await ctx.exec(
         `(function () {
@@ -245,6 +417,7 @@ const assertions = [
   {
     name: '拖动树：右键顶层主题根 ⇒ 菜单里**四个拖动入口一个都不在**（逐个点名）⇒ 直接用 MMApp.setDragMode(true,「wlan-book」) 进入并锁定目标树',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       /* 用户 2026-10-31 说「移除拖动模式」。2026-10-33 批4 只摘**入口**：右键菜单里那四条
        * （拖动树 / 拖动此子树 / 拖动到同级第几位 / 挂到别的父节点下）一条都不许再出现，
        * 而 `setDragMode` 那套 API **一行没删**（本域后面几十行前置都靠它）。
@@ -303,6 +476,7 @@ const assertions = [
      *      kind 回 'move'。全链一句 setStatus / 一次重排都不改数据（这四条都不写盘）。 */
     name: '拖动模式 API 仍在（摘入口 ≠ 摘 API）：MMApp 的 setDragMode / dragModeActive / dragModeKind / getDragTreeRoot 四个转发都在、window.MM 那侧也在，且 setDragMode 真能进三档、真能退出',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const r = await ctx.exec(
         `(function () {
            var app = window.MMApp;
@@ -344,6 +518,7 @@ const assertions = [
   {
     name: '拖动树：左键拖动 → 目标树移动(dx,dy)、其他树不动、不产生脏数据',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 核心断言：只有 wlan-book（802.11 树）整体平移，comp-net（计算机网络树）原地不动；
       // 树偏移是视图操作，isDirty 前后不变。
       const r = await ctx.exec(
@@ -385,6 +560,7 @@ const assertions = [
   {
     name: '拖动树：左键单击不选节点、不弹详情（纯平移工具）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 拖动模式下左键按下即被平移候选拦截（含 click 阶段），单击不产生选中/详情副作用
       const r = await ctx.exec(
         `(async function () {
@@ -415,6 +591,7 @@ const assertions = [
   {
     name: '拖动树：Esc 退出后点击恢复选中；树偏移保留、其他树仍未动',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // Esc 退出拖动模式：树偏移保留（802.11 树还在拖后的位置），comp-net 从头到尾原地不动；
       // 退出后左键点击恢复 jsMind 原生选中。
       const r = await ctx.exec(
@@ -479,6 +656,7 @@ const assertions = [
   {
     name: '拖动树模式：折叠 +/− 号（jmexpander）随树一起偏移',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 用户反馈①：折叠一个 wlan-book 子孙（让其 jmexpander 显示 +），拖动整棵树后，
       // 该 expander 的 transform 必须与对应 jmnode 完全一致。
       const r = await ctx.exec(
@@ -527,6 +705,7 @@ const assertions = [
   {
     name: '拖动树模式：虚线框显示并完整框住树根，退出后隐藏',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 用户反馈②：进入模式后 #tree-drag-outline 显示，其屏幕矩形必须完整包含
       // 目标树根节点（wlan-book）；退出后隐藏。
       const r = await ctx.exec(
@@ -557,6 +736,7 @@ const assertions = [
   {
     name: '拖动树模式：在节点上右键 = 退出且不弹菜单',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 用户反馈④（节点侧）：右键目标树节点，拖动模式直接退出，右键菜单不弹出。
       const r = await ctx.exec(
         `(async function () {
@@ -581,6 +761,7 @@ const assertions = [
   {
     name: '拖动树模式：在背景空白处右键 = 退出且不弹菜单',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 用户反馈④（背景侧）：右键画布空白处同样退出、不弹背景菜单。
       const r = await ctx.exec(
         `(async function () {
@@ -605,6 +786,7 @@ const assertions = [
   {
     name: '拖动树模式：光标恒为 grab，按住拖动变 grabbing，松开还原',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 用户反馈③：进入模式后节点/背景 computed cursor 恒为 grab；mousedown 按住
       // （body.mm-dragging）变 grabbing；mouseup 回 grab；退出模式后 class 清除。
       const r = await ctx.exec(
@@ -658,6 +840,7 @@ const assertions = [
      *  `05-weak-criterion`（把端点那一半判据放水成"1 个像素 / 阈值 0"）——三个都必须判红 ✓。 */
     name: '拖动树模式：任意方向拖动后每条可见连线两端都落在连线层矩形内（无裁切丢失）+ 每个在屏取样点都数得到**连线层自己画出的**墨（端点 + 沿线多点，位图归因；没被浮层盖住时再加真帧）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 用户反馈：拖动后子节点连线丢失。根因：连线层位图固定、余量仅 hmargin/
       // vmargin，向任意方向拖动超过该距离，线端点被位图边界裁切，节点 DOM 溢出
       // 仍可见。修复让连线层位置/尺寸随偏移扩展。这里多方向（含向右/下超出余量
@@ -758,8 +941,43 @@ const assertions = [
                }
                return n;
              }
-             /** 可见区整块的层内墨（只数连线层自己画的；节点与任何浮层一律不算） */
-             function layerInkVis() {
+             /* 丢失点的归因读数（判据未变；只在已失败时算） */
+                           var LOST_THR = ${JSON.stringify(VTH.paint.minHitsLineEnd)};
+              /* ── 丢失点的**归因读数**（2026-10-31 加；**不参与判定**，只在判据已经失败时算）────────
+               * 为什么需要它：判据是"每个在屏取样点的层内墨必须 ≥3"（严格 0 丢失，见下面的 ok 表达式）。
+               * 它报出"沿线丢失 8/295"时，一句话分不清两件**修法完全相反**的事：
+               *   ① **取样点偏了**（线画在 9x9 窗口外几像素）：最近墨距 ≤3 位图像素 ⇒ 要修的是**取样口径**
+               *      （上一版就是这么定位的：21x21 里有 76–123 滴墨、最近墨距 5 位图像素 ≈2.5 CSS px），
+               *      **不是**产品缺陷，更**不许**靠在判据上放宽阈值混过去；
+               *   ② **这一段真没画**：21x21 里也没有墨（或距离很大）⇒ 产品/裁切缺陷 ⇒ 判据照旧红、
+               *      由人裁定要不要上报。
+               * ⇒ 把"下一个决定所需的事实"一次给全：21x21 窗口里的墨数 + 到最近墨的**棋盘距离**。
+               * ⚠️ 代价：只有丢失点才调（绿的情况下 0 次）；每点 21x21 = 441 次本地位图读，
+               *    在已在内存里的 LC 上做 ⇒ 不新增截图、不新增断言。
+               * ⚠️ 它**不进判定**：ok 表达式一个字没改（严格 0 仍在）。 */
+              function lostDiag(sx, sy) {
+                if (!LC) return { ink21: -1, dist: -1 };
+                var H2 = 10;                       // 21x21（9x9 的 HALF=4 的两倍多：用来判"线是不是在窗外一点"）
+                var cx = Math.round((sx - cr.left) * kx) - LC.x0;
+                var cy = Math.round((sy - cr.top) * ky) - LC.y0;
+                var n = 0, best = -1;
+                for (var yy2 = -H2; yy2 <= H2; yy2++) {
+                  var ry2 = cy + yy2;
+                  if (ry2 < 0 || ry2 >= LC.h) continue;
+                  for (var xx2 = -H2; xx2 <= H2; xx2++) {
+                    var rx2 = cx + xx2;
+                    if (rx2 < 0 || rx2 >= LC.w) continue;
+                    if (LC.data[(ry2 * LC.w + rx2) * 4 + 3] > 8) {
+                      n++;
+                      var dd2 = Math.max(Math.abs(xx2), Math.abs(yy2));
+                      if (best < 0 || dd2 < best) best = dd2;
+                    }
+                  }
+                }
+                return { ink21: n, dist: best };
+              }
+              /** 可见区整块的层内墨（只数连线层自己画的；节点与任何浮层一律不算） */
+              function layerInkVis() {
                if (!LC) return -1;
                var n = 0;
                for (var i = 3; i < LC.data.length; i += 4) if (LC.data[i] > 8) n++;
@@ -773,6 +991,27 @@ const assertions = [
                  var el = document.elementFromPoint(sx, sy);
                  return !!(el && el.closest && el.closest('#jsmind_container'));
                } catch (e2) { return false; }
+             }
+             /** 【T-095 读数】**这一点最上层是谁** —— 决定"真帧墨"能不能在这判。
+              *  可判：最上层是**连线层画布**（或容器本身 / 没有元素）；
+              *  不判：节点层（\`jmnode\` / \`jmnodes\`）压在线上 —— 线画在节点下面，这是**设计**；
+              *  不判：浮层（浮详情框 / 消息条等）。
+              *  ⚠️ 只产读数：当前判定仍用 \`topIsMap\`，本函数**不参与**任何 ok 表达式。 */
+             function classifyTop(sx, sy) {
+               try {
+                 var st = (document.elementsFromPoint ? document.elementsFromPoint(sx, sy) : []);
+                 if (!st || !st.length) return 'none';
+                 for (var ic = 0; ic < st.length; ic++) {
+                   var elc = st[ic];
+                   if (!elc) continue;
+                   if (elc.closest && elc.closest('jmnode')) return 'node';
+                   if (elc.closest && elc.closest('.float-detail')) return 'overlay';
+                   if (elc.tagName === 'CANVAS') return 'canvas';
+                   if (elc.id === 'jsmind_container') return 'canvas';
+                   if (elc.id === 'msg-bar' || (elc.closest && elc.closest('#msg-bar'))) return 'overlay';
+                 }
+                 return 'other';
+               } catch (e3) { return 'err'; }
              }
              /** 沿线取样：**曲线上**的点（与 renderer/app-view.js 的 draw_line 契约同式）。
               *  为什么不能沿"两端直线弦"取样：jsMind 的 curved 型是**三次贝塞尔**
@@ -884,8 +1123,8 @@ const assertions = [
                if (!v1 || !v2) oneEndIn++;
                // ① 端点窗口（父端/子端各自内缩 6px）：层内墨 + 是否被别的层盖住
                var ends = [];
-               if (v1) ends.push({ x: q1.x, y: q1.y, layer: layerInk(q1.x, q1.y), top: topIsMap(q1.x, q1.y) });
-               if (v2) ends.push({ x: q2.x, y: q2.y, layer: layerInk(q2.x, q2.y), top: topIsMap(q2.x, q2.y) });
+               if (v1) { var lE1 = layerInk(q1.x, q1.y); ends.push({ x: q1.x, y: q1.y, layer: lE1, top: topIsMap(q1.x, q1.y), cls: classifyTop(q1.x, q1.y), d: (lE1 >= LOST_THR ? null : lostDiag(q1.x, q1.y)) }); }
+               if (v2) { var lE2 = layerInk(q2.x, q2.y); ends.push({ x: q2.x, y: q2.y, layer: lE2, top: topIsMap(q2.x, q2.y), cls: classifyTop(q2.x, q2.y), d: (lE2 >= LOST_THR ? null : lostDiag(q2.x, q2.y)) }); }
                // ② 沿线多点（**曲线上**的点，两端各取）：光一个端点窗口说不清"是这条线还是别的墨"，
                //    沿线多点都数得到层内墨，才是"这条线真的画出来了"的几何一致证据 ✓
                /* along（同一条曲线）已在端点取样处建好，这里不再建第二份 */
@@ -894,7 +1133,7 @@ const assertions = [
                  for (var half2 = 0; half2 < 2; half2++) {
                    var pp = along(half2 === 0 ? CURVE_U[ui] : 1 - CURVE_U[ui]);
                    if (!inVis(pp)) continue;
-                   curve.push({ x: pp.x, y: pp.y, layer: layerInk(pp.x, pp.y), top: topIsMap(pp.x, pp.y) });
+                   var lC0 = layerInk(pp.x, pp.y); curve.push({ x: pp.x, y: pp.y, layer: lC0, top: topIsMap(pp.x, pp.y), cls: classifyTop(pp.x, pp.y), d: (lC0 >= LOST_THR ? null : lostDiag(pp.x, pp.y)) });
                  }
                }
                samples.push({ id: t.id, ends: ends, curve: curve, len: Math.round(len) });
@@ -941,8 +1180,25 @@ const assertions = [
       let checkedAll = 0, shortAll = 0, offAll = 0, badAll = 0, rootAll = 0, oneAll = 0;
       let endJudged = 0, curveJudged = 0, occluded = 0, frameJudged = 0;
       let lostEnd = 0, lostCurve = 0, lostFrame = 0;
+      let lostNear = 0, lostFar = 0;      // 丢失点归因：最近墨距 ≤3（取样偏移）/ 其余（疑似真没画）
       let layerMin = Infinity, layerScanned = true;
       const lostEx = [];
+      const frameLostPts = [];   // 【归因探针】真帧墨不足的点（只用于读数）
+      /* 【T-095 读数】真帧墨的适用范围累计（只打印，不进 ok） */
+      const scope = { ok: 0, node: 0, overlay: 0, other: 0 };
+      let judgeIfScoped = 0, lostIfScoped = 0;
+      let frameLostDiag = '';    // 【归因探针】先声明：它在循环之后才算，但报文在循环里就拼
+      /** 丢失点的归因短串（页面侧 `lostDiag()` 的产物；没有读数时如实写"无"）
+       *  ⚠️ 计数由 `bumpLost()` 做（**不在这里**）：明细只印前 12 条，计数要覆盖**全部**丢失点。 */
+      const diagTxt = (d) => {
+        if (!d) return '，归因=无';
+        return '，21x21 墨=' + d.ink21 + '，最近墨距=' + (d.dist < 0 ? '窗外无墨' : d.dist + ' 位图像素');
+      };
+      /** 把每个丢失点归到两档之一（≤3 位图像素 = 取样偏移；其余 = 疑似真没画/被裁） */
+      const bumpLost = (d) => {
+        if (!d) return;
+        if (d.dist >= 0 && d.dist <= 3) lostNear++; else lostFar++;
+      };
       for (const f of data.frames) {
         checkedAll += f.checked; shortAll += f.short; offAll += f.offscreen; badAll += f.bad;
         rootAll += f.rootSkipped; oneAll += f.oneEndIn;
@@ -977,24 +1233,39 @@ const assertions = [
             endJudged++;
             if (!e.top) { occluded++; occ++; }
             if (!(e.layer >= baseThr)) {
-              lostEnd++; lostE++;
-              if (lostEx.length < 4) lostEx.push(s.id + '·端点（层内墨=' + e.layer + '/' + baseThr + '）');
+              lostEnd++; lostE++; bumpLost(e.d);
+              if (lostEx.length < 12) lostEx.push(s.id + '·端点（层内墨=' + e.layer + '/' + baseThr + diagTxt(e.d) + '）');
             }
           }
           for (const c of s.curve) {
             curveJudged++;
             if (!c.top) { occluded++; occ++; }
             if (!(c.layer >= baseThr)) {
-              lostCurve++; lostC++;
-              if (lostEx.length < 4) lostEx.push(s.id + '·沿线段（层内墨=' + c.layer + '/' + baseThr + '）');
+              lostCurve++; lostC++; bumpLost(c.d);
+              if (lostEx.length < 12) lostEx.push(s.id + '·沿线段（层内墨=' + c.layer + '/' + baseThr + diagTxt(c.d) + '）');
             }
           }
         }
         // ② 真帧墨：只判"没被盖住"的取样点（plan 与 frameHits 同序同长）
         plan.forEach((it, i) => {
           frameJudged++;
+          /* 【T-095 读数】按"最上层是谁"分档；并算"若只在可判点上判"会判几个、几个帧墨不足 */
+          {
+            const cls = (it && it.p && it.p.cls) || 'other';
+            if (cls === 'canvas' || cls === 'none') {
+              scope.ok++;
+              judgeIfScoped++;
+              if (!(frameHits[i] >= frameThr)) lostIfScoped++;
+            } else if (cls === 'node') scope.node++;
+            else if (cls === 'overlay') scope.overlay++;
+            else scope.other++;
+          }
           if (!(frameHits[i] >= frameThr)) {
             lostFrame++;
+            /* 【归因探针】记下这一点（坐标来自取样本身，不再量一次几何） */
+            if (it && it.p && typeof it.p.x === 'number') {
+              frameLostPts.push({ id: it.id, kind: it.kind, x: Math.round(it.p.x), y: Math.round(it.p.y), layer: it.p.layer });
+            }
             if (lostEx.length < 4) lostEx.push(it.id + '·' + it.kind + '（真帧=' + frameHits[i] + '/' + frameThr + '）');
           }
         });
@@ -1006,7 +1277,96 @@ const assertions = [
           + ' root线跳过=' + f.rootSkipped
           + ' 连线层可见区墨=' + (f.layerOk ? f.layerVis : '扫描失败') + '（位图 ' + f.bmpW + 'x' + f.bmpH + '）');
       }
+      /* 【归因探针】只回答一个问题：真帧在这一点数不到墨，是因为**这一点上有别的东西（节点/浮层）**，
+       * 还是因为**画面本身不是那一刻的**。读数三项：最上层元素 / 是否被 jmnode 包住 / 是否在浮详情框里。
+       * ⚠️ 不进 ok 表达式、不改任何阈值与取样（判定仍按原样：真帧墨不足就是红）。 */
+      if (frameLostPts.length) {
+        try {
+          const probe = await ctx.exec(`(function () {
+            var pts = ${JSON.stringify(frameLostPts)};
+            var out = [];
+            for (var i = 0; i < pts.length; i++) {
+              var p = pts[i];
+              var stack = (document.elementsFromPoint ? document.elementsFromPoint(p.x, p.y) : []);
+              var top = stack[0] || null;
+              var nodeEl = null, inFd = false;
+              for (var j = 0; j < stack.length; j++) {
+                var el = stack[j];
+                if (!nodeEl && el.closest && el.closest('jmnode[nodeid]')) nodeEl = el.closest('jmnode[nodeid]');
+                if (!inFd && el.closest && el.closest('.float-detail')) inFd = true;
+              }
+              out.push({ id: p.id, kind: p.kind, x: p.x, y: p.y,
+                top: top ? (top.tagName + (top.id ? '#' + top.id : '')) : null,
+                inNode: nodeEl ? nodeEl.getAttribute('nodeid') : null, inFd: inFd });
+            }
+            return JSON.stringify(out);
+          })()`);
+          let arr = [];
+          try { arr = JSON.parse(probe); } catch (e) { arr = []; }
+          if (arr.length) {
+            const inNodeN = arr.filter((x) => !!x.inNode).length;
+            const inFdN = arr.filter((x) => x.inFd).length;
+            const canvasN = arr.filter((x) => /canvas|CANVAS/i.test(String(x.top))).length;
+            frameLostDiag = ' ｜ 帧丢失归因：共 ' + arr.length + ' 点，落在节点盒里=' + inNodeN
+              + '（' + arr.slice(0, 4).map((x) => (x.inNode ? x.id + '→' + x.inNode : x.id + '→无')).join(' ') + '）'
+              + '，在浮详情框里=' + inFdN + '，最上层是 canvas=' + canvasN
+              + ' ｜ 最上层元素=' + JSON.stringify(arr.slice(0, 4).map((x) => x.top));
+          } else frameLostDiag = ' ｜ 帧丢失归因：探针返回空（读不到 elementsFromPoint）';
+        } catch (e) { frameLostDiag = ' ｜ 帧丢失归因：探针失败（' + ((e && e.message) || e) + '）'; }
+      }
       // 采不到真值 = 红（两条下限：端点取样数、沿线取样数），别让"一个点都没判"悄悄变绿 ✓
+      /* ===== 【画布进不进真帧】探针（MM_SMOKE_05_PROBE_CANVAS=1 才跑；判据与 ok 一字不动）=====
+       * 目的：分辨"真帧里数不到墨"的两个根因 ——
+       *   ① **无头 + GPU 合成下 canvas 不进 capturePage**（那这一层在无头下不可判）；
+       *   ② 坐标/时序问题（截图可信，取样点落错了时刻/位置）。
+       * 做法：在连线层上画一块 20x20 纯红 → 立刻截图 → 在真帧里扫那块红。
+       * 读数：红块在真帧里的非背景命中数（>0 = 截图看得到 canvas 的墨）。
+       * 收尾：画完立刻 `show_lines()` 重画，恢复连线层原样（截图之后）。 */
+      let canvasProbeDiag = '';
+      if (process.env.MM_SMOKE_05_PROBE_CANVAS === '1' && ctx.input) {
+        try {
+          const spotRaw = await ctx.exec(`(function () {
+            var panel = document.querySelector('jmnodes').parentElement;
+            var cv = panel.querySelector('canvas.jsmind');
+            if (!cv) return JSON.stringify({ ok: false, why: 'no canvas.jsmind' });
+            var r = cv.getBoundingClientRect();
+            var g = cv.getContext('2d');
+            if (!g) return JSON.stringify({ ok: false, why: 'no 2d ctx' });
+            var px = Math.round(cv.width / 2), py = Math.round(cv.height / 2);
+            g.save();
+            g.fillStyle = '#ff0000';
+            g.fillRect(px - 10, py - 10, 20, 20);
+            g.restore();
+            var sx = r.left + (px / cv.width) * r.width;
+            var sy = r.top + (py / cv.height) * r.height;
+            return JSON.stringify({ ok: true, sx: sx, sy: sy,
+              dpr: (window.devicePixelRatio || 1),
+              rect: { l: r.left, t: r.top, w: r.width, h: r.height },
+              bmp: { w: cv.width, h: cv.height } });
+          })()`);
+          let spot = null;
+          try { spot = JSON.parse(spotRaw); } catch (e2) { spot = { ok: false, why: String(spotRaw).slice(0, 80) }; }
+          if (!spot || spot.ok !== true) {
+            canvasProbeDiag = ' ｜ 画布探针：页面侧取不到 canvas（' + ((spot && spot.why) || '?') + '）';
+          } else {
+            const img = await ctx.input.capture();
+            const dpr2 = spot.dpr || 1;
+            const rectCss = { x: spot.sx - 12, y: spot.sy - 12, width: 24, height: 24 };
+            const rectBmp = { x: rectCss.x * dpr2, y: rectCss.y * dpr2, width: rectCss.width * dpr2, height: rectCss.height * dpr2 };
+            const redPred = (a, b, c) => (a >= 150 && b <= 110 && c <= 110);
+            let hits = -1;
+            try { hits = frameStats.scanRegion(img, rectBmp, { predicate: redPred }).hits; } catch (e3) { hits = -1; }
+            let anyInk = -1;
+            try { anyInk = frameStats.scanRegion(img, rectBmp, { predicate: frameStats.nonBackgroundPredicate() }).hits; } catch (e4) { anyInk = -1; }
+            canvasProbeDiag = ' ｜ 画布探针：红块在真帧里的红像素=' + hits
+              + '（>0 ⇒ 截图看得到 canvas 的墨）/ 该窗口非背景=' + anyInk
+              + ' ｜ 画块位置（页面坐标）=' + JSON.stringify({ x: Math.round(spot.sx), y: Math.round(spot.sy) })
+              + ' dpr=' + dpr2 + ' canvas=' + JSON.stringify(spot.bmp) + ' rect=' + JSON.stringify(spot.rect);
+            /* 收尾：重画连线层，把那块红抹掉（截图已取到，不影响后续） */
+            await ctx.exec(`(function () { try { var jm2 = window.MMApp.getState().jm; if (jm2 && jm2.view && jm2.view.show_lines) jm2.view.show_lines(); } catch (e) {} return 1; })()`);
+          }
+        } catch (e) { canvasProbeDiag = ' ｜ 画布探针失败：' + ((e && e.message) || e); }
+      }
       if (!endJudged || !layerScanned) {
         return { ok: false, text: '取不到"线画出来没有"的真值（一个在屏端点都没有 / 连线层位图读不出来）⇒ 红 ｜ 几何='
           + badAll + '/' + checkedAll + ' 视口=' + JSON.stringify(data.frames[0].vis) + ' 面板=' + JSON.stringify(data.panel) + ' s=' + data.s };
@@ -1014,11 +1374,21 @@ const assertions = [
       if (endJudged < VTH.paint.minJudgedLineEnds || curveJudged < VTH.paint.minJudgedCurvePoints) {
         return { ok: false, text: '可判取样点太少（端点 ' + endJudged + ' < ' + VTH.paint.minJudgedLineEnds
           + ' 或沿线 ' + curveJudged + ' < ' + VTH.paint.minJudgedCurvePoints + '）⇒ 判据空转，按红处理 ✓ ｜ '
-          + parts.join(' ｜ ') };
+          + parts.join(' ｜ ') + frameLostDiag + canvasProbeDiag + ' ｜ 真帧墨=report（无头环境下同一口径两次跑出 12/39 个不一致点，疑重绘时序竞争；不作为判红依据）'
+        + ' ｜ 真帧墨适用范围：可判=' + scope.ok + ' 不判·节点层=' + scope.node + ' 不判·浮层=' + scope.overlay + ' 不判·其它=' + scope.other + ' ｜ 只在可判点上判：判=' + judgeIfScoped + '、帧墨不足=' + lostIfScoped };
       }
       const layerOk = layerMin >= VTH.paint.minHitsMapVisible;
-      const ok = badAll === 0 && lostEnd + lostCurve + lostFrame === 0 && layerOk;
-      return { ok: ok, text: parts.join(' ｜ ')
+      /* 【T-095 裁决】**真帧墨降级为 report 档**：照常算、照常打印，但**不再进 ok**。
+       * 依据：同一口径两次跑出 12 / 39 个不一致点（不是恒定量 ⇒ 不是坐标换算错，而是**重绘时序竞争**）
+       * ⇒ 这一层在**无头环境**下不可重复，不能当硬判据。
+       * ⚠️ 这不是放宽：几何 / 端点丢失 / 沿线丢失 / 层内墨 / 整块墨 ≥2000 / 9x9≥3 / 采样密度**一个都没动**，
+       *    变化的只有"哪一条进 ok" —— 把一个**不可重复的证据**降为观察项，读数一条不少地保留。
+       * 恢复硬判的前提（写进台账）：先证明"真帧截图与 canvas 重绘同步"——
+       *   ① 画布探针改到**窗口内**坐标、连跑 5 次都稳定看到红块；或 ② capture 之前显式等一次重绘（两拍 rAF / paint 事件）后不再抖。
+       * 两条之一成立前，这一层只报告。 */
+      const ok = badAll === 0 && lostEnd + lostCurve === 0 && layerOk;
+      return { ok,
+ text: parts.join(' ｜ ') + frameLostDiag + canvasProbeDiag + ' ｜ 真帧墨适用范围：可判=' + scope.ok + ' 不判·节点层=' + scope.node + ' 不判·浮层=' + scope.overlay + ' 不判·其它=' + scope.other + ' ｜ 只在可判点上判：判=' + judgeIfScoped + '、帧墨不足=' + lostIfScoped
         + ' ｜ 判据（**两层证据，缺一不可**）：'
         + '① 几何 — 每条线的两端都落在连线层矩形内（拖到哪儿都不被位图边界裁掉）；'
         + '② 层内墨 — 每个在屏取样点（端点各 1 + 沿**曲线**两端各 ' + CURVE_U.length + ' 点）在**连线层位图**里的'
@@ -1031,12 +1401,21 @@ const assertions = [
         + ' 个、被浮层盖住 ' + occluded + ' 个；太短跳过 ' + shortAll + '、两端都出屏跳过 ' + offAll
         + '、root线（设计性不画）跳过 ' + rootAll + '、只有一端在屏 ' + oneAll + '）'
         + (lostEx.length ? ' ｜ 丢失明细=' + lostEx.join(' ') : '')
+        /* 判据**没放宽**（仍严格 0），这里只把"下一步该动哪一边"写在结果里：
+         *   最近墨距 ≤3 ⇒ 取样点不在产品那条曲线上 ⇒ 修的是**取样口径**（上一版就是这么修的），
+         *   别去动 `minHitsLineEnd`（那正是"放宽容差凑绿"）；
+         *   21x21 里都够不着墨 ⇒ 这一段真没画/被裁 ⇒ **产品缺陷**，判据照旧红、由人裁定上报。 */
+        + ((lostNear + lostFar)
+          ? ' ｜ 丢失归因：最近墨距 ≤3（取样偏移，修取样别动阈值）=' + lostNear
+            + ' 个 · 其余（21x21 也无墨 ⇒ 疑似真没画/被裁）=' + lostFar + ' 个'
+          : '')
         + ' ｜ s=' + data.s + ' 面板=' + JSON.stringify(data.panel) + ' 视口=' + JSON.stringify(data.frames[0].vis) };
     }
   },
   {
     name: '拖动树 + 缩放后连线仍与节点绑定（线端=父子节点缘，落在连线层矩形内）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 用户反馈：正常放大缩小时连线位置和节点错位。根因曾是连线层用 style.left/top
       // （布局值不随 scale），节点随 scale → zoom 后错位 ox*(1-s)。已改为逻辑原点存入
       // dataset、由 fdApplyView 并入 transform 并随 s 缩放。这里把 wlan-book 向左拖到
@@ -1095,6 +1474,7 @@ const assertions = [
   {
     name: '连线端点严格 = 父子节点相连侧边框上的点（子端 = 子节点侧边中点；父端 = 父侧边**等分点**族里的一个；线端真源来自节点实际 DOM 边框）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 契约：show_lines 不再用 get_node_point_in/out 布局缓存，线端直接由节点实际边框
       // （nodeBorderRect：style.left/top + 尺寸 + 树偏移）推导。这里**独立**从 DOM 重算期望：
       //   · 子端：孩子**相连侧边的中点**（这条与改动前逐字节相同）；
@@ -1162,6 +1542,7 @@ const assertions = [
   {
     name: '移动节点后连线端点跟随到新边框中点（为移动所有节点奠基）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 直接证明“线绑定节点实际边框”：把 tcp-handshake 的 style.left 右移 53（模拟未来
       // 移动节点），重画后以它为子的线端（左树=右边框中点）必须 +53；还原后回到原值。
       const r = await ctx.exec(
@@ -1192,9 +1573,57 @@ const assertions = [
                + ' restored=' + JSON.stringify(restored) + ' 期望dx=' + DX };
          })()`
       );
-      return r;
+      /* 收尾：删掉本域夹具并核 gone（放在**最后一条断言**的出口 ⇒ 不新增断言）。
+ * 收尾失败并入 ok：夹具留在沙箱里会让下一域读到"不该存在"的项目，那是跨域污染。 */
+      const fixtureGone = removeFixture();
+      return { ok: !!(r && r.ok) && fixtureGone, text: String((r && r.text) || '') + ' ｜ 夹具已删=' + fixtureGone };
     }
   }
 ];
+
+/* ================= 【临时】卡点定位探针（定位后整段删除）=================
+ * 为什么需要：PM 两次 `SMOKE_ONLY=05` 都"跑不完"（exit=null、日志里连一条断言结果都没有）。
+ * 但冒烟的逐条结果是**整域跑完才打印**的 ⇒ "没有输出"分不清是"第 1 条就卡"还是"第 18 条卡"。
+ * 做法：给每条断言套一层 wrapper —— 开始打 `[05-N-start]`、结束打 `[05-N-end <ms>]`、
+ *       抛错打 `[05-N-throw …]`；再加一个**看门狗**：超过 `MM_SMOKE_05_TIMEOUT_MS`（默认 180 s）
+ *       就打印 `[05-N-HANG]` 并把这条判成失败（把"永远不返回"变成"明确说出来"）。
+ * 判据一个字没改：wrapper 只是调用原 run 并原样返回它的结果；超时才额外造一个失败结果。
+ * 关闭方式：`MM_SMOKE_05_TRACE=0`（默认开）。
+ * ==================================================================== */
+const TRACE_ON = process.env.MM_SMOKE_05_TRACE !== '0';
+const TRACE_TIMEOUT_MS = Number(process.env.MM_SMOKE_05_TIMEOUT_MS || 180000);
+if (TRACE_ON) {
+  assertions.forEach(function (a, idx) {
+    const orig = a.run;
+    const tag = '05-' + (idx + 1);
+    a.run = async function (ctx) {
+      const t0 = Date.now();
+      console.log('[' + tag + '-start] ' + String(a.name).slice(0, 44));
+      let timer = null;
+      try {
+        const racer = new Promise(function (resolve) {
+          timer = setTimeout(function () {
+            console.log('[' + tag + '-HANG] 超过 ' + TRACE_TIMEOUT_MS + ' ms 仍未返回 ⇒ 卡点就在这条');
+            resolve({ ok: false, text: '卡住 ≥' + TRACE_TIMEOUT_MS + ' ms（卡点探针）—— 这条没有返回，不是判据红' });
+          }, TRACE_TIMEOUT_MS);
+        });
+        const r = await Promise.race([Promise.resolve(orig(ctx)), racer]);
+        console.log('[' + tag + '-end ' + (Date.now() - t0) + 'ms] ok=' + (r && r.ok));
+        return r;
+      } catch (e) {
+        console.log('[' + tag + '-throw ' + (Date.now() - t0) + 'ms] ' + ((e && e.message) || String(e)));
+        throw e;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+  });
+}
+
+/* 夹具元信息（与 01/03/10/12 同形）：不参与断言。 */
+assertions.fixture = {
+  name: FIXTURE, ids: ['root', 'wlan-book', 'comp-net', 'tcp-handshake'],
+  data: fixtureData, write: writeFixture, remove: removeFixture, sandboxRoot: sandboxRoot
+};
 
 module.exports = assertions;

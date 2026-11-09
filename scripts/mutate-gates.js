@@ -67,6 +67,7 @@
 'use strict';
 
 const fs = require('fs');
+const SG = require('./sync-guard.js');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
@@ -108,7 +109,7 @@ function copyInto(src, dst, skip) {
     const s = path.join(src, e.name);
     const d = path.join(dst, e.name);
     if (e.isDirectory()) copyInto(s, d, null);
-    else if (e.isFile()) fs.copyFileSync(s, d);
+    else if (e.isFile()) SG.copyGuarded(s, d);
   }
 }
 
@@ -122,7 +123,7 @@ function makeMirror() {
   }
   for (const f of COPY_ROOT_FILES) {
     const abs = path.join(REPO, f);
-    if (fs.existsSync(abs)) fs.copyFileSync(abs, path.join(root, f));
+    if (fs.existsSync(abs)) SG.copyGuarded(abs, path.join(root, f));
   }
   return { home, root };
 }
@@ -426,6 +427,25 @@ function mutateThreshold(M, c, name, to) {
   return M.edit(PDF_SRC, (s) => {
     if (s.indexOf(oldText) < 0) throw new Error('靶点没找对：' + PDF_SRC + ' 里没有 `' + oldText + '`');
     return s.split(oldText).join(newText);
+  });
+}
+
+/** 改副本里某份池子（功能池 / 工程台账）**第一条数据行**的某一格。
+ *  为什么要这层：两份池子的列数与列序都会变，而变异体只想改"某一格"——
+ *  直接按字符替换会把"改的是第几列"写死在每条变体里，加一列就全部错位（实测踩过）。
+ *  靶点找不到 / 列数不够 ⇒ throw（不静默空转；变异体检宁可中止，也不报一条假读数）。 */
+function editPoolRow(M, rel, rowRe, cellIndex, text) {
+  return M.edit(rel, (s) => {
+    const ls = s.split('\n');
+    const i = ls.findIndex((l) => rowRe.test(l));
+    if (i < 0) throw new Error(rel + ' 里找不到靶点数据行（' + rowRe + '），这一条测不了');
+    const cells = ls[i].split('|');
+    if (cells.length <= cellIndex + 1) {
+      throw new Error(rel + ' 第 ' + (i + 1) + ' 行只有 ' + (cells.length - 2) + ' 列，取不到第 ' + cellIndex + ' 格，这一条测不了');
+    }
+    cells[cellIndex] = text;
+    ls[i] = cells.join('|');
+    return ls.join('\n');
   });
 }
 
@@ -971,11 +991,11 @@ const GATES = [
    *   事故③「台账说 L10 已落地，仓库里根本没那个文件」= 本批变体 `G8-3`（判定 ③ 悬挂登记）；
    *   事故④「`mutate-gates.js` 被文档点名却从未提交」  = 本批变体 `G8-7`（判定 ⑦ 代码未入档）。
    * 也就是说：**最有用的一条门禁，此前没人证明过它会红**。本条目把它的每一条判定逐条撞一遍。
-   * 判定编号（①…⑮）不在本文件抄一份 —— 权威清单是 `node scripts/docs-registry-check.js --judgments`；
+   * 判定编号（①…⑳）不在本文件抄一份 —— 权威清单是 `node scripts/docs-registry-check.js --judgments`；
    * 变体只挂"我撞的是哪一号"，缺号由 `tests/mutate-gates.test.js` 的覆盖用例现算。
    * ------------------------------------------------------------ */
   {
-    id: 'docs-registry', code: 'G8', title: '文档体系完整性（16 条判定）',
+    id: 'docs-registry', code: 'G8', title: '文档体系完整性（每条判定各有一条注入变异体）',
     script: 'scripts/docs-registry-check.js', args: [],
     seam: '镜像 CLI 全链（真子进程 + 真 exit code）：输入 = 副本里的文档 / 源码 / 归档 / 工作目录；'
       + '靶点一律用门禁**自己导出的纯函数**在现场找（`parseRegistryTable` / `collectDocHeaders` / '
@@ -1325,6 +1345,62 @@ const GATES = [
             const at = c.dupRow.idx - 1;
             if (ls[at] !== c.dupRow.line) throw new Error('靶点行已被别处改动，这一条测不了');
             ls.splice(at + 1, 0, ls[at]);
+            return ls.join('\n');
+          });
+        }
+      },
+      {
+        id: 'G8-17', judgment: '⑰', kind: '注入违规', expect: 'caught', reason: /\[需求池\]/,
+        name: '把**功能池**表头里 `优先级` 与 `目标版本` 两列**对调**'
+          + '（列序一换，所有按列读的东西 —— 人读的和机器读的 —— 都开始读别的列）',
+        apply(M) {
+          return M.edit('docs/BACKLOG.md', (s) => {
+            const out = s.replace('| 优先级 | 目标版本 |', '| 目标版本 | 优先级 |');
+            if (out === s) throw new Error('功能池表头里找不到那两列，这一条测不了');
+            return out;
+          });
+        }
+      },
+      {
+        id: 'G8-18', judgment: '⑱', kind: '注入违规', expect: 'caught', reason: /\[需求池\]/,
+        name: '把**功能池**第一条的 `优先级` 改成词表外的值（`P9`）—— 四档之外的档不存在，'
+          + '读者只能自己猜它算不算"最急"',
+        apply: (M) => editPoolRow(M, 'docs/BACKLOG.md', /^\|\s*F-\d{3}\s*\|/, 4, ' P9 ')
+      },
+      {
+        id: 'G8-18b', judgment: '⑱', kind: '注入违规', expect: 'caught', reason: /\[需求池\]/,
+        name: '往**功能池**里塞一处文件路径（老板视图的**红线**：路径 / 门禁号 / 断言名 / 工程词 / 工程编号一律不许出现）'
+          + '—— 这一条就是"功能池退回成技术清单"的那个入口',
+        apply: (M) => editPoolRow(M, 'docs/BACKLOG.md', /^\|\s*F-\d{3}\s*\|/, 2, ' 把导入改成 `docs/RULES.md` 那样 ')
+      },
+      {
+        id: 'G8-19', judgment: '⑲', kind: '注入违规', expect: 'caught', reason: /\[需求池\]/,
+        name: '把**功能池**第一条的 `目标版本` 写成一个**低于当前发布版本**的具体版本号'
+          + '（`v0.0.1`；真值现读 `package.json`）—— 还没做的功能不可能排在已发布的版本里',
+        apply: (M) => editPoolRow(M, 'docs/BACKLOG.md', /^\|\s*F-\d{3}\s*\|/, 5, ' v0.0.1 ')
+      },
+      {
+        id: 'G8-18d', judgment: '⑱', kind: '注入违规', expect: 'caught', reason: /\[需求池\]/,
+        name: '把一条台账行的 `类型` 写成**词表外**的值（`杂事`）—— 词表是机器判据的一部分：'
+          + '加一档要同批改四处（枚举 / 台账 §1.3 / 单测 / 本变异体），少改一处就该在这里红',
+        apply: (M) => editPoolRow(M, 'docs/ENG-BACKLOG.md', /^\|\s*T-\d{3}\s*\|/, 4, ' 杂事 ')
+      },
+      {
+        id: 'G8-18c', judgment: '⑱', kind: '注入违规', expect: 'caught', reason: /\[需求池\]/,
+        name: '把一条**「已收口」**的台账行的「验收判据」改成"已修好"（既没有读数、也没有解析得出的指针）'
+          + '—— 状态词说做完了、证据说没跑过，这正是 2026-10-31 那 6 笔"假账"的形状',
+        apply: (M) => editPoolRow(M, 'docs/ENG-BACKLOG.md', /^\|\s*T-\d{3}\s*\|.*\|\s*已收口\s*\|\s*$/, 6, ' 已修好 ')
+      },
+      {
+        id: 'G8-20', judgment: '⑳', kind: '注入违规', expect: 'caught', reason: /\[需求池闭包\]/,
+        name: '在「在飞 / 未收口」里插一行**只在交接面一侧**的 `F-999`（功能池里没有这一行）—— '
+          + '两处各写一半，等于没有一处能回答"这个功能在不在做"',
+        apply(M, c) {
+          if (c.roadIdx < 0) throw new Error('docs/ROADMAP.md 里找不到「在飞 / 未收口」小节，这一条测不了');
+          return M.edit('docs/ROADMAP.md', (s) => {
+            const ls = s.split('\n');
+            ls.splice(c.roadIdx, 0, '| **在飞** | **F-999** · 变异注入探针（功能池里没有这一行） '
+              + '| 结论 | 起一次干净全链读绿读数 | `docs/ROADMAP.md` |');
             return ls.join('\n');
           });
         }

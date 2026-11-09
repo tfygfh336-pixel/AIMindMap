@@ -15,6 +15,14 @@
  *      **删掉 `releaseRightbarRoom` 的还原分支 ⇒ ⑤必红**；
  *   ⑥ 读数不可信时**不做决定**（真页面视口 / 同源判据）——
  *      **删掉 `runContentBudget` 的同源判据两问 ⇒ ⑥必红**。
+ *      ⚠️ 2026-11-21 订正（域 53 唯一红的收口）：这一条原来有两处把**对象写错**，已按读数改：
+ *        · 它把"本环境页面视口停在旧边"当**判据**，要求 `staleSkips >= 1`；而页面真的跟着重排时
+ *          （主仓真帧：视口 756 = innerWidth 756 = 要求的边 756）产品**应当不拦** ⇒ 那条判据在钉
+ *          环境、不在钉产品。现在改成**分支判**：读数可信访"必须不拦"，读数不可信访"必须拦下+记原因"。
+ *        · 后半段在**同一个已 settled 的会话**上再喂矛盾读数 ⇒ `runContentBudget` 第一句就早退
+ *          （`reason:'no-budget'`，一次测量都没做）⇒ `staleSkips` 恒 0。现在换成**两次独立会话**
+ *          （一致读数一份、矛盾读数一份），矛盾那一次必须 `note` 同时含两个冲突数字。
+ *        判据没放宽：仍是"矛盾读数 ⇒ 不加宽 **且** 记了原因（含两个冲突值）"。
  *
  * ⚠️ **一条实测出来的环境事实**（决定了 ②③ 为什么用"读数接缝"而不是真页面）：
  *   本仓库冒烟/离屏窗口里 `WebContentsView.setBounds()` **不保证**页面视口跟着重排 ——
@@ -362,11 +370,13 @@ module.exports = [
     run: async (ctx) => {
       const orig = sidebar.getStatus().width;
       try {
-        /* 用**真** WebContentsView 走一遍测量链（**不装读数接缝**）：这条断言钉的是"同源判据"本身，
-         * 与 ②③ 的受控读数互补 —— 一边证"读数可信时闭环成立"，一边证"不可信时不乱动"。
-         * 为什么这条非有不可：本环境里页面视口**本来**就不跟着 setBounds 变（见文件头那条实测），
-         * 所以它就是"读数不可信"的真实样本 —— 若同源判据被删掉，预算会照着旧读数凭空多垫一步，
-         * 本条立刻红（这就是它的判别力）。 */
+        /* 这条断言钉两件事，**两件都钉产品行为**（不是"本环境一定坏"）：
+         *   · 真页面读数走到同源判据时，产品必须与读数一致：读数不可信 ⇒ 拦下并记原因；
+         *     读数可信 ⇒ **不许**无脑记"不可信"（本副本真帧就是这一支：756 / 756 / 756）。
+         *   · 喂一条自相矛盾的读数 ⇒ 不加宽，且 `note` 里必须**同时**出现那两个冲突数字。
+         * ⚠️ 上一版把第一件写成"本环境读数必然不一致 ⇒ staleSkips 必须 ≥ 1"：那是拿**环境**
+         *   当判据，页面一旦真的跟着重排就假红（主仓真帧 13/14 的唯一红正是这一条）。
+         *   第二件则栽在**会话已 settled** 上（见下面会话 B 的注释）—— 两处都已按读数订正。 */
         sidebar.init(ctx.win);
         sidebar.show();
         await sleep(700);
@@ -374,68 +384,95 @@ module.exports = [
         sidebar.ensureRightbarRoom();               // 右栏档：垫到内核下限（预算会话武装）
         await sleep(320);
         // 读**真**页面：`documentElement.offsetWidth` 与 `innerWidth`（这时还是同一条边 ✓）；
-        // 再用**产品自己**的编排跑一次细档判定 —— 这一次它量到的"页面视口"与"要求的边"对不上
-        // （本环境里 `setBounds` 不重排页面），于是必须走 `rejectStaleMeasurement`：不做决定、记原因。
+        // 再用**产品自己**的编排跑一次细档判定，看它按这条读数走到了哪一支。
         const real = sidebar.__viewForTest();
         const dom = JSON.parse(await real.webContents.executeJavaScript(
           'JSON.stringify({pageViewportWidth:document.documentElement.offsetWidth,'
           + 'innerWidth:window.innerWidth})'));
+        /* 要求的边 = 这次测量**当时**的"页面该多宽"（`state.width − 控制栏`）。
+         * 必须在调用**之前**取：加宽会让 `state.width` 变，事后取就把判据算到新边上去了。 */
+        const want = Math.max(0, sidebar.getStatus().width - RAIL);
+        const realSame = Math.abs(dom.pageViewportWidth - dom.innerWidth) <= 2;
+        const realOnEdge = Math.abs(dom.pageViewportWidth - want) <= 2;
+        const realTrusted = realSame && realOnEdge;
         // 直接走**产品自己的编排**（不是 `reviseWidthBudget`：那条在 `rightbarOpen` 为假时会
         // 早退 —— 本域没触发过右栏那两件事实信号，而"同源判据"是编排里的第一件事 ⇒ 从这里进）。
-        await sidebar.runContentBudget('smoke-stale-direct');
+        await sidebar.runContentBudget('smoke-real-read');
         await sleep(200);
-        // 判据用 `staleSkips`（"没判过几次"的**计数**）而不是 `tier`：tier 会被后续测量改写，
-        // 而计数只增 —— 拿一个会被覆盖的字段当判据就是"读数与判据不是同一次取样"的同类错 ✗。
-        let b = {};
-        for (let i = 0; i < 16; i++) {
-          b = sidebar.getStatus().contentBudget || {};
-          if (b.staleSkips >= 1) break;
-          await sleep(250);
-        }
-        const st = sidebar.getStatus();
-        const want = Math.max(0, st.width - RAIL);
-        const sameSource = Math.abs(dom.pageViewportWidth - dom.innerWidth) <= 2;
-        // 判据要点：要求"页面**读了**、并且**读了也不信**"——
-        //   `staleSkips >= 1` 是"同源判据真的拦下了一次测量"的**计数证据**（不是看 tier：
-        //   tier 会被后续测量改写，拿它当判据就是"读数与判据不是同一次取样"的同类错 ✗）。
-        //   ⚠️ 本环境的读数**必然**不一致（页面视口停在旧边），所以这里不会恒真；
-        //   若有人把同源判据删掉 ⇒ 计数不增 ⇒ 本条**当场红**（见注入口径：注入 5）。
-        const noBlindStep = st.width <= sidebar.RIGHTBAR_MIN_BAND;
-        const told = b.staleSkips >= 1 && typeof b.note === 'string' && b.note.length > 0;
-        const ok = sameSource && noBlindStep && told;
+        const bReal = sidebar.getStatus().contentBudget || {};
+        const realSaysStale = typeof bReal.note === 'string' && bReal.note.indexOf('同一次取样') >= 0;
+        /* 三态答案空间（B4b）：读数可信 / 不可信两种环境都得能判，且**两种答案都是产品的行为**。
+         * 判据用 `staleSkips`（"没判过几次"的**计数**）而不是 `tier`：tier 会被后续测量改写，
+         * 而计数只增 —— 拿一个会被覆盖的字段当判据就是"读数与判据不是同一次取样"的同类错 ✗。 */
+        const realBranchOk = realTrusted
+          ? (bReal.staleSkips === 0 && !realSaysStale)
+          : (bReal.staleSkips >= 1 && realSaysStale);
 
-        /* 判据的第二半：**让引擎自己拿到一条自相矛盾的读数**（页面视口 ≠ innerWidth），
-         * 看它会不会照样加宽。这里用读数接缝喂进矛盾值 —— 因为本环境里真页面**报不出**
-         * 自相矛盾的读数（它只是停在旧边 ⇒ 那是"与要求的边不一致"那一支在拦）。
-         * ⚠️ 喂的值必须让**第二支判据过不了它**：页面视口取"要求的边"本身（本域宽度 756 ⇒ 726），
-         * 只把 innerWidth 改成 700 ⇒ 只有同源判据**第一问**抓得住它；
-         * 若把第一问删掉（注入口径 5），它就会被当成正常读数 ⇒ `stepped` 加宽 ⇒ 本条必红 ✓
-         * （第一版喂的是 700/640：两个问都拦得住 ⇒ 删一问答照样绿 = **没判别力**，已改）。 */
+        /* ── 会话 A：**一致读数** ⇒ 不许无脑写原因 ─────────────────────────────────
+         * 读数（视口 = innerWidth = 要求的边）+ 内容不溢出 ⇒ 预算正常收口（dir=fits），
+         * `note` 必须**仍然为空**。若有人把 note 当成"每次都写一句"的万能备注 ⇒ 本条当场红。
+         * ⚠️ 读数接缝要在 `ensureRightbarRoom()` **之后立刻**装上：`setWidth` 会排一次注入，
+         *   那次注入也可能触发一次编排 —— 装上接缝它读到的就是同一套受控读数，不会另判一套。 */
+        resetBudget(694);
+        sidebar.ensureRightbarRoom();
+        sidebar.__setMeasureProbeForTest(() => {
+          const vw = Math.max(0, sidebar.getStatus().width - RAIL);
+          return { pageViewportWidth: vw, innerWidth: vw, scrollWidth: Math.max(0, vw - 60),
+            overflow: false };
+        });
+        await sleep(320);
+        const wA = sidebar.getStatus().width;
+        await sidebar.runContentBudget('smoke-consistent');
+        await sleep(150);
+        const bA = sidebar.getStatus().contentBudget || {};
+        const noteA = typeof bA.note === 'string' ? bA.note : '';
+        const wAfterA = sidebar.getStatus().width;
+        const quietOk = bA.staleSkips === 0 && noteA === '' && bA.stepUps === 0 && wAfterA === wA;
+        sidebar.__setMeasureProbeForTest(null);
+
+        /* ── 会话 B：**自相矛盾的读数** ⇒ 不做决定、但必须如实记原因 ────────────────
+         * ⚠️ 必须**重新武装一个会话**（`resetBudget` = release + 694，再 ensureRightbarRoom）。
+         *   上一版拿会话 A 接着喂 —— 而会话 A 收口在 `settled`，`runContentBudget()` 第一句
+         *   `if (!b || !b.active || b.settled) return {reason:'no-budget'}` 就早退了，
+         *   **一次测量都没做** ⇒ `staleSkips` 恒 0、note 恒空 = 判据空转（那条红的一半病因）。
+         * ⚠️ 喂的值必须只有**第一问**拦得住：页面视口取"要求的边"本身（本域 786 ⇒ 视口 756），
+         *   只把 innerWidth 少 26 ⇒ 若把第一问删掉，它会被当成正常读数 ⇒ 因溢出加宽 ⇒ 本条必红 ✓
+         *   且断言 `note` **同时含这两个冲突数字** —— 只写"读数不可信"不算如实记原因。 */
+        resetBudget(694);
+        sidebar.ensureRightbarRoom();
+        const wB = sidebar.getStatus().width;
+        const fed = { viewport: Math.max(0, wB - RAIL) };
+        fed.innerWidth = fed.viewport - 26;
         sidebar.__setMeasureProbeForTest(() => ({
-          pageViewportWidth: Math.max(0, sidebar.getStatus().width - RAIL),
-          innerWidth: Math.max(0, sidebar.getStatus().width - RAIL) - 26,
+          pageViewportWidth: fed.viewport, innerWidth: fed.innerWidth,
           scrollWidth: 3000, overflow: true
         }));
-        sidebar.setWidth(sidebar.RIGHTBAR_MIN_BAND);
-        const w0 = sidebar.getStatus().width;
+        await sleep(320);
         await sidebar.runContentBudget('smoke-self-inconsistent');
         await sleep(150);
-        const bInc = sidebar.getStatus().contentBudget || {};
+        const bB = sidebar.getStatus().contentBudget || {};
+        const noteB = typeof bB.note === 'string' ? bB.note : '';
         const wAfter = sidebar.getStatus().width;
-        const noStepOnInconsistent = bInc.stepUps === 0 && wAfter === w0;
+        const noStepOnInconsistent = bB.stepUps === 0 && wAfter === wB;
+        const toldInc = bB.staleSkips >= 1 && noteB.length > 0
+          && noteB.indexOf(String(fed.viewport)) >= 0
+          && noteB.indexOf(String(fed.innerWidth)) >= 0;
         sidebar.__setMeasureProbeForTest(null);
-        const toldInc = bInc.staleSkips >= 1;
-        const ok2 = noStepOnInconsistent && toldInc;
+
         return {
-          ok: ok && ok2,
+          ok: realBranchOk && quietOk && noStepOnInconsistent && toldInc,
           text: '真页面读数 视口=' + dom.pageViewportWidth + ' innerWidth=' + dom.innerWidth
-            + '（要求的边 ' + want + '，与要求一致=' + (Math.abs(dom.pageViewportWidth - want) <= 2) + '）'
-            + '｜预算 tier=' + b.tier + ' 加宽步数=' + b.stepUps + ' 宽度=' + st.width
-            + '（<= ' + sidebar.RIGHTBAR_MIN_BAND + '=' + noBlindStep + '）'
-            + '｜同源判据拦下过一次=' + told + '（staleSkips=' + b.staleSkips + '）'
-            + '｜喂矛盾读数（页面视口 = 要求的边、innerWidth 少 26）⇒ 不加宽=' + noStepOnInconsistent
-            + '（' + w0 + '→' + wAfter + '，步数 ' + bInc.stepUps + '）且记了原因=' + toldInc
-            + '｜备注=「' + (b.note || '') + '」'
+            + '（要求的边 ' + want + '，同源=' + realSame + '，落在要求的边上=' + realOnEdge + '）'
+            + '｜产品与读数一致=' + realBranchOk
+            + '（' + (realTrusted ? '读数可信 ⇒ 不拦' : '读数不可信 ⇒ 拦下') + '，staleSkips='
+            + bReal.staleSkips + '）'
+            + '｜一致读数 ⇒ 不加宽=' + (bA.stepUps === 0 && wAfterA === wA) + '（步数 ' + bA.stepUps
+            + '，' + wA + '→' + wAfterA + '）且备注保持空=' + (noteA === '')
+            + '（staleSkips=' + bA.staleSkips + '）'
+            + '｜喂矛盾读数（页面视口 ' + fed.viewport + '、innerWidth ' + fed.innerWidth + '）⇒ 不加宽='
+            + noStepOnInconsistent + '（' + wB + '→' + wAfter + '，步数 ' + bB.stepUps + '）'
+            + '，staleSkips=' + bB.staleSkips + '，记了原因=' + toldInc
+            + '｜备注=「' + noteB + '」'
         };
       } finally {
         sidebar.__setMeasureProbeForTest(null);

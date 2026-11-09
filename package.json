@@ -18,6 +18,7 @@
     "check:encoding": "node scripts/encoding-check.js",
     "check:docs": "node scripts/docs-registry-check.js",
     "check:rules": "node scripts/rules-consistency.js",
+    "pre-merge": "node scripts/pre-merge.js",
     "check:visibility": "node scripts/visibility-judge-check.js",
     "docs:registry": "node scripts/docs-registry-check.js --write",
     "dsh:e2e": "node scripts/dsh-e2e.js",
@@ -28,7 +29,10 @@
     "dsh:probe": "node scripts/dsh-assembly-probe.js",
     "dsh:prefill-stub": "electron scripts/dsh-prefill-stub.js",
     "dist": "electron-builder --win nsis",
-    "dist:portable": "electron-builder --win portable"
+    "dist:portable": "electron-builder --win portable",
+    "test:serial": "vitest run --no-file-parallelism",
+    "start:personal": "node scripts/start-personal.js",
+    "check:block-looks": "node scripts/check-block-looks.js"
   },
   "devDependencies": {
     "electron": "^44.3.0",

@@ -195,10 +195,12 @@ function walkJs(rel, out) {
  * `mermaid.min.js`）：那里面出现 `0.06` 这类数字是**别人的压缩产物**，与"同一事实两处表达"
  * 毫无关系 —— 不排除它会让这条结构断言对着一段压缩代码报红（实测：本条正是被它打红的）。
  * 判据要守的是"**我们的**实现里不许再写一份"，所以把 vendored 目录排除在**扫描面**之外，
- * 而不是放宽比较（`src/` / `cli/` / `renderer/` 自己的文件一个都不放过）。 */
+ * 而不是放宽比较（`src/` / `cli/` / `renderer/` 自己的文件一个都不放过）。
+ * ⚠️ 2026-11-05：第三方 KaTeX 落在 `renderer/vendor-libs/`（`renderer/vendor/` 是**符号链接**
+ * 到运行中的另一份，不能往那里写），同一条理由一并排除 —— 它同样是压缩产物，不是我们的第二份。 */
 const PROD_FILES = ['src', 'cli', 'renderer']
   .reduce((acc, r) => walkJs(r, acc), [])
-  .filter((rel) => !rel.startsWith('renderer/vendor/'))
+  .filter((rel) => !rel.startsWith('renderer/vendor/') && !rel.startsWith('renderer/vendor-libs/'))
   .concat(fs.readdirSync(path.join(ROOT, 'scripts'), { withFileTypes: true })
     .filter((e) => e.isFile() && e.name.endsWith('.js')).map((e) => 'scripts/' + e.name))
   .concat(['main.js', 'preload.js'].filter((r) => fs.existsSync(path.join(ROOT, r))));
@@ -234,11 +236,36 @@ describe('A. 三条上限：人 / AI / 合并（规格 §一.2 §一.3）', () =
   it('A3 结构断言：三条数值只在 `src/heat.js` 出现（别处再写一份 ⇒ 必红）', () => {
     const w = heat.SEARCH_RANK;
     const literals = [String(w.human), String(w.ai), String(w.merged)];
+    /* 【卡 tmw5dbw50】改成**整词匹配**（子串匹配会把无关常数误判成副本）：
+     *   · `scripts/check-block-look(s).js` / `fixture-shot.js` 里 WCAG 亮度常数 `0.03928` 含子串 `0.03`；
+     *   · `scripts/quality-trend.js` 的「不一致率」阈值 `warn: 0.08` 恰好等于合并上限的字面量。
+     * 这 4 处**不是副本**（删掉会改坏亮度计算与趋势阈值），所以本卡不动它们、只把判据的精度修对。
+     * 判据**没有放宽**：真把上限数值抄进别的文件，整词匹配照样必红（判别力见下面的注入反例）。 */
+    /* 【卡 tmw5dbw50-v2】判据口径 = **同一文件里同时出现 ≥2 个上限数值** 才算"又写了一份三条上限"：
+     *   · 只出现一个数字 ⇒ 极可能是无关常数（例：`scripts/quality-trend.js` 的「不一致率」阈值 0.08）；
+     *   · 一份真副本必然带着表里的两个以上数值（heat.js 自己三个全有）。
+     * 仍用**整词**匹配（`0.03928` 里的 `0.03`、`0.12` 里的 `0.1` 都不算）。 */
+    const numReFor = (x) => new RegExp("(?<![0-9.])" + x.replace(".", "\\.") + "(?![0-9])");
     const hits = PROD_FILES.filter((rel) => {
       const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-      return literals.some((x) => text.indexOf(x) >= 0);
+      const n = literals.filter((x) => numReFor(x).test(text)).length;
+      return n >= 2;
     });
     expect(hits).toEqual(['src/heat.js']);
+    /* 【卡 tmw5dbw50】判别力（自证这条判据**没被改松**）：临时造一份真副本 ⇒ 必须变红，然后立刻删掉。 */
+    const probe = path.join(ROOT, "scripts", "__a3_probe.js");
+    try {
+      fs.writeFileSync(probe, "module.exports = { human: " + literals[0] + ", ai: " + literals[1] + ", merged: " + literals[2] + " };\n", "utf8");
+      /* 【tmw5dbw50-v3】`PROD_FILES` 是模块加载时算好的，探针是后来写的 ⇒ 这里把探针**显式**并进扫描面，
+       * 否则"注入副本 ⇒ 必须红"这条自证会永远绿（假通过）。 */
+      const probeHits = ["scripts/__a3_probe.js"].concat(PROD_FILES).filter((rel) => {
+        const text = fs.readFileSync(path.join(ROOT, rel), "utf8");
+        return literals.filter((x) => numReFor(x).test(text)).length >= 2;
+      });
+      expect(probeHits, "注入副本后判据必须红").not.toEqual(["src/heat.js"]);
+    } finally {
+      try { fs.unlinkSync(probe); } catch (e) { /* 已经不在就算了 */ }
+    }
     // 数值不许被抄进纯逻辑层 / MCP 层（"别处再写一份"就体现在这三串数字上 ——
     // 纯逻辑层只接受调用方给的 {scale, byNode}，MCP 层只拼 CLI 参数）
     ['src/item-index.js', 'scripts/mcp-server.js'].forEach((rel) => {

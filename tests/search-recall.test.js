@@ -216,7 +216,7 @@ const expandRoute = paletteRank.ROUTES.filter((r) => r.recallSource === 'expand'
  * A. 判据：**默认档逐字节不变**（本件的承重性质）
  * ========================================================================== */
 describe('A. 默认档：不给 --recall 时输出与从前逐字节相同', () => {
-  it('A1 文本档没有扩召回那一行；`--json` 顶层没有 `explain` 键；命中仍是 12 键里那几个', () => {
+  it('A1 文本档没有扩召回那一行；`--json` 顶层没有 `explain` 键；命中仍是契约键里那几个（+path）', () => {
     mkGolden();
     const text = run(['search', GOLD, '共享内存', '--no-heat']);
     expect(text.code, text.stdout).toBe(0);
@@ -226,7 +226,7 @@ describe('A. 默认档：不给 --recall 时输出与从前逐字节相同', () 
     expect(Object.keys(json), 'explain 只在要的时候出现').not.toContain('explain');
     // 命中形状（契约 §3.4）：**本件开的只是取值表**，键一个都不许加/改名 —— 这里是"键在契约里"的那一半
     const CONTRACT = ['id', 'topic', 'nodeId', 'nodeTopic', 'itemId', 'type', 'itemized', 'matchIn',
-      'snippet', 'src', 'verified', 'score'];
+      'snippet', 'src', 'verified', 'score', 'path'];  // 【tmw4w5ds6】+path（同名消歧），既有键不动
     json.hits.forEach((h) => {
       Object.keys(h).forEach((k) => {
         expect(CONTRACT, '命中上一个契约外的键都不许有：' + k).toContain(k);
@@ -294,7 +294,7 @@ describe('B. 扩召回：显式开、候选集真的变大、新命中在 12 键
     });
   });
 
-  it('B2 新命中落在契约的 12 键里（**开取值表 ≠ 加键**）：键集与既有命中同一套', () => {
+  it('B2 新命中落在契约键里（+path）（**开取值表 ≠ 加键**）：键集与既有命中同一套', () => {
     mkGolden();
     const json = search(GOLD, '构建缓存', RE_ARGS);
     const literal = json.hits.filter((h) => h.matchIn !== hitValueOf(firstRecall))[0];
@@ -303,10 +303,10 @@ describe('B. 扩召回：显式开、候选集真的变大、新命中在 12 键
     expect(near, '这一批里必须有扩召回命中').toBeTruthy();
     // 12 键是**可选键也齐备时**的全集；某一档少一个可选键（snippet 取不到）是既有口径，不算加/减键
     const CONTRACT = ['id', 'topic', 'nodeId', 'nodeTopic', 'itemId', 'type', 'itemized', 'matchIn',
-      'snippet', 'src', 'verified', 'score'];
+      'snippet', 'src', 'verified', 'score', 'path'];  // 【tmw4w5ds6】+path（同名消歧），既有键不动
     Object.keys(literal).forEach((k) => expect(CONTRACT).toContain(k));
     Object.keys(near).forEach((k) => expect(CONTRACT, '扩召回命中上有契约外的键：' + k).toContain(k));
-    expect(CONTRACT.length, '契约键数就是 12（本件一个字没动这一条）').toBe(12);
+    expect(CONTRACT.length, '契约键数 = 13（原 12 键 + tmw4w5ds6 的 path；既有键一个字没动）').toBe(13);
     // 新值**在封闭取值表里**（表与实现不许漂 —— 另一半在 tests/item-index.test.js 的逐键用例里）
     expect(itemIndex.MATCH_IN).toContain(hitValueOf(firstRecall));
     json.hits.forEach((h) => expect(itemIndex.MATCH_IN, '命中取值必须在封闭表里').toContain(h.matchIn));
@@ -483,7 +483,8 @@ describe('F. 判据①的形态：`--explain` 逐路点名"新取值是哪一路
       /* 【W3-do】每一路都要报**它自己的门槛**，但门槛**不是同一个量**：
        * `graph` 是跳数上界（`bound`）、`expand` 是最短公共片段（`minShared`）——
        * 硬要求"都有 `bound`"就是把两种门槛当成一种（本批第一版正是这么红的）。 */
-      const meter = Number(r.bound) > 0 ? Number(r.bound) : Number(r.minShared);
+      const meter = Number(r.bound) > 0 ? Number(r.bound)
+        : (Number(r.minShared) > 0 ? Number(r.minShared) : Number(r.topN));
       expect(meter, r.id + ' 要报它自己的门槛（bound 跳数 / minShared 片段字数）').toBeGreaterThan(0);
       expect(typeof r.boundText, r.id + ' 门槛的人话要从唯一那一处带出来（src/palette-rank.js 的 boundText）')
         .toBe('string');
@@ -864,13 +865,13 @@ describe('M. 【W3-do】候选生成 `--recall expand`：没有字面命中也�
     });
   });
 
-  it('M4 命中形状仍是契约的 12 键（开的是取值表，不是加键）', () => {
+  it('M4 命中形状仍是契约键（+path）（开的是取值表，不是加键）', () => {
     mkExpand();
     const on = search(EXPAND, EXPAND_Q, ['--mode', paletteRank.DEFAULT_MODE, '--recall', expandRoute.id]);
     const h = on.hits.filter((x) => x.matchIn === expandValue)[0];
     expect(h).toBeTruthy();
     const CONTRACT = ['id', 'topic', 'nodeId', 'nodeTopic', 'itemId', 'type', 'itemized', 'matchIn',
-      'snippet', 'src', 'verified', 'score'];
+      'snippet', 'src', 'verified', 'score', 'path'];  // 【tmw4w5ds6】+path（同名消歧），既有键不动
     Object.keys(h).forEach((k) => expect(CONTRACT, '契约外的键：' + k).toContain(k));
     expect(h.itemId).toBe(null);
     expect(h.type).toBe(null);

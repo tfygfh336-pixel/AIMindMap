@@ -5,10 +5,86 @@
  *
  * 由入口 scripts/smoke-assertions.js 按顺序拼接执行。
  * 本文件是对拆分前单体 smoke-assertions.js 的逐字搬运，勿改断言文案与顺序。
+ *
+ * 【2026-11-12 夹具化】本域原来 `R1_PROJECT = 'comnet'` 且**自己不 openProject** —— 读的是"前一个域
+ * 打开的那个真实项目"（`tcp-handshake` 的正文/链接、访问日志路径、`backlinks('comnet', …)` 全是它）。
+ * 现在改成**自带夹具** `zz-smoke-03-edit`：
+ *   · 写进冒烟沙箱（`AI_MINDMAP_PROJECTS_DIR`；缺失或指向真 `projects/` 就抛）；
+ *   · **断言里用到的 id 逐字不变**（`tcp-handshake` / `tcp-reliable` / `dns`）⇒ 断言文案与判据一条没改；
+ *   · 第 1 条断言写夹具 + 打开，其余只 `ensureOpen`（夹具不重写，否则会抹掉前面留下的选中/展开态）；
+ *   · 最后一条断言出口删夹具并核 `gone`（放出口是为了**不新增断言** ⇒ 断言总数不变）。
  * ============================================================ */
 'use strict';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ================= 夹具（沙箱项目；收尾删干净） =================
+ * 树要满足本域三类判据的**结构前提**（都是"按性质找节点"，不写死 id 去点）：
+ *   · 一个**非 root 且有子节点**的节点（双击展开/折叠、右键编辑用）⇒ `tcp-handshake`（子 `tcp-reliable`）；
+ *   · 一个**叶子**（双击②/单击用）⇒ `dns`；
+ *   · 相关知识点要**出边和入边都有**⇒ `tcp-handshake.links → tcp-reliable`（出）、`dns.links → tcp-handshake`（入）；
+ *   · 全文搜索用 `三次握手` 命中 `tcp-handshake` ⇒ 它的 `detail` 里必须有这四个字。
+ * 展开态：**只展开根**（与产品"打开只展开根"一致）；R1 那几条会自己 `expandAncestors` 把目标摆到可点位置。 */
+const FIXTURE = 'zz-smoke-03-edit';
+function fixtureData() {
+  return {
+    meta: { name: FIXTURE, author: '', version: '0.0.0', formatVersion: 2 },
+    format: 'node_tree',
+    data: {
+      id: 'root', topic: '根（冒烟夹具 · 编辑与检索）', expanded: true,
+      children: [
+        {
+          id: 'tcp-handshake', topic: '三次握手（冒烟夹具）',
+          detail: '<p>三次握手的夹具正文：用来验证全文搜索命中与相关知识点。</p>',
+          links: [{ project: FIXTURE, id: 'tcp-reliable', caption: '握手之后才谈可靠传输' }],
+          children: [{ id: 'tcp-reliable', topic: '可靠传输（冒烟夹具）', children: [] }]
+        },
+        {
+          id: 'dns', topic: 'DNS（冒烟夹具）',
+          links: [{ project: FIXTURE, id: 'tcp-handshake', caption: '参见握手' }],
+          children: []
+        }
+      ]
+    }
+  };
+}
+
+/** 冒烟沙箱根：只认 `main.js` 在 `--smoke` 下注入的环境变量；缺失或指向真 `projects/` ⇒ 抛 */
+function sandboxRoot() {
+  const raw = process.env.AI_MINDMAP_PROJECTS_DIR;
+  if (!raw) throw new Error('没有 AI_MINDMAP_PROJECTS_DIR（不在 --smoke 沙箱路径里？）⇒ 拒绝落夹具');
+  const root = path.resolve(raw);
+  const real = path.resolve(__dirname, '..', '..', 'projects');
+  if (root === real) {
+    throw new Error('AI_MINDMAP_PROJECTS_DIR 指向真实项目根（' + root + '）⇒ 拒绝写夹具项目');
+  }
+  return root;
+}
+
+/** 写夹具（幂等：先删后写）。写盘走唯一出口 `writeFileAtomic`（门禁 S2 的规矩：受管文本只有一个写出口） */
+function writeFixture() {
+  const dir = path.join(sandboxRoot(), FIXTURE);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  writeFileAtomic(path.join(dir, FIXTURE + '.json'), JSON.stringify(fixtureData(), null, 2) + '\n');
+  return path.join(dir, FIXTURE + '.json');
+}
+
+/** 删夹具并核 gone（不抛：环境缺失时返回 false，由断言把话说出来） */
+function removeFixture() {
+  try {
+    fs.rmSync(path.join(sandboxRoot(), FIXTURE), { recursive: true, force: true });
+    return !fs.existsSync(path.join(sandboxRoot(), FIXTURE));
+  } catch (e) { return false; }
+}
+
+/** 当前打开的不是夹具才打开它（不重写夹具 —— 重写会抹掉前面留下的选中/展开态） */
+async function ensureOpen(ctx) {
+  const cur = await ctx.exec('(function () { var s = window.MMApp.getState(); return (s && s.project && s.project.name) || ""; })()');
+  if (String(cur).trim() === FIXTURE) return;
+  await ctx.exec('window.MMApp.openProject(' + JSON.stringify(FIXTURE) + ')');
+  await sleep(300);
+}
 
 /* ================= R1 双击防误触：判据的实现（真输入 + 真读数 + 命中测试） =================
  * 现象（用户 2026-10-13 亲报）：双击节点展开/折叠**照样发生**，但**单击的两个副作用也照跑** ——
@@ -31,13 +107,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../../src/data-store.js');   // 夹具写盘走唯一出口（S2 的规矩，测试也不例外）
 const frameStats = require('../vision/frame-stats.js');
 const WAIT = require('./_wait.js');   // 等真帧/等条件：理由见该文件头部第 5 条
 
 /** 冒烟的项目（域 01 起就用它）与访问日志的**真位置**
  *  （`<项目根>/.visits/<项目名>.jsonl`，在项目目录**之外**；路径推导与产品同口径：
  *   `store.visitLogFile`。冒烟跑在沙箱副本上 ⇒ 读的就是沙箱那一份 ✓） */
-const R1_PROJECT = 'comnet';
+const R1_PROJECT = FIXTURE;   // 访问日志按项目名算路径 ⇒ 必须跟着夹具走（原来是 comnet）
 const r1VisitLog = () => path.join(process.env.AI_MINDMAP_PROJECTS_DIR || '', '.visits', R1_PROJECT + '.jsonl');
 /** 访问日志条数（**现算**；读不到 = 0 —— 日志是只追加的，第一次写才出现 ✓ 不写死数字 ✗） */
 function r1VisitLines() {
@@ -463,6 +540,9 @@ const assertions = [
   {
     name: 'context menu (node right-click → edit dialog)',
     run: async (ctx) => {
+      writeFixture();                                  // 幂等：先删后写，落进冒烟沙箱（指向真 projects/ 就抛）
+      await ctx.exec('window.MMApp.openProject(' + JSON.stringify(FIXTURE) + ')');
+      await sleep(300);
       // 右键节点 → 菜单出现 → 点「编辑」→ 编辑对话框打开；右键背景 → 背景菜单
       const chk = await ctx.exec(
         `(function () {
@@ -499,6 +579,7 @@ const assertions = [
   {
     name: '双击节点 = **展开 / 收起**（用户定 ✓ 不再弹编辑框 ✗）；编辑在右键菜单里（判定依据：`#edit-dialog` 显示态四拍 t_sync / t+0 / t+150 / t+300 **都**必须 false + **反向注入自检**先证明同一读法能读到 true + `ctx.input` 真双击再复核三拍；上界 300ms 取自 `renderer/app-detail-content.js` 的 `DBL_WINDOW_MS`，不新造数字）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const mm = require('../smoke-assertions.js');
       /* ---------- ⓪ 自建前置：挑一个**真的有子节点**的可见节点（✓ 不写死 id）---------- */
       const pick = await ctx.exec(`(function () {
@@ -631,6 +712,7 @@ const assertions = [
   {
     name: 'tags chips in float detail',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 节点 data.tags → 浮动详情出现可点击标签 chip（测完还原，不留痕）
       const chk = await ctx.exec(
         `(function () {
@@ -654,6 +736,7 @@ const assertions = [
   {
     name: 'related panel renders via IPC (out + in merged)',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 选中节点 → 浮动详情异步经 IPC 取「相关知识点」（出边+入边合并）→ 列表出现（非加载中）
       // 注意：只触发一次 showDetail，之后只读轮询，否则每次重置"加载中"永远读不到结果
       await ctx.exec(
@@ -696,6 +779,7 @@ const assertions = [
     // （同项目链接被 switchProject 的早退吞掉），而没有任何断言覆盖点击效果。
     name: '相关知识点：点击**同项目**条目真的选中该节点并打开详情',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 先拿到一个同项目的关系条目（含其目标 id），再点击并验证选中变化
       const pick = await ctx.exec(
         `(function () {
@@ -756,9 +840,10 @@ const assertions = [
   {
     name: 'backlinks IPC still works (compat: 单向反查未被相关知识点取代)',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const chk = await ctx.exec(
         `(function () {
-          return window.desktop.app.backlinks('comnet', 'tcp-handshake').then(function (r) {
+          return window.desktop.app.backlinks('zz-smoke-03-edit', 'tcp-handshake').then(function (r) {
             return JSON.stringify({
               hasWithin: !!(r && Array.isArray(r.within)),
               hasCross: !!(r && Array.isArray(r.cross))
@@ -774,6 +859,7 @@ const assertions = [
   {
     name: 'full-text search panel (detail hit)',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 搜索框全文搜索：detail 中"三次握手"应命中 tcp-handshake 并弹出结果面板
       const chk = await ctx.exec(
         `(function () {
@@ -797,6 +883,7 @@ const assertions = [
      * —— ③ 是为了防"这条链整个死了"的假绿：不先证明"点节点真的会记访问"，②的"没变"就不算判据 ✗。 */
     name: 'R1 双击①（真输入 click×2）⇒ 展开态**翻转** 且 访问日志条数**不变**（同节点单击作正向对照：访问必须增长 ✓）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       if (!ctx.input) return r1NoInput();
       const prep = await r1Prep(ctx, 'with-kids');
       if (!prep.ok) return { ok: false, text: prep.text };
@@ -896,6 +983,7 @@ const assertions = [
      *   · 对照：同一块 ROI 上**单击必须真的冒出框**（命中测试说 1 + 像素变了）⇒ 上面几条不是空转 ✓。 */
     name: 'R1 双击②（真输入 click×2 打在叶子上）⇒ 只开**一个**框（就是这个叶子自己的详情框，来自 dblclick 那一拍）：showDetail / 记访问各**恰好 1 次**、访问日志的增量与"对照单击"逐字相等（都 = 一次打开的代价）、ROI 像素确实变了 —— 修前的形态是"showDetail 2 次"，那就是 R1 回归；R5-3 起"双击叶子 = 开详情"是有意语义',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       if (!ctx.input) return r1NoInput();
       const prep = await r1Prep(ctx, 'leaf');
       if (!prep.ok) return { ok: false, text: prep.text };
@@ -982,6 +1070,7 @@ const assertions = [
     /* ── R1 判据④（**不许**为了防误触把单击改坏 ✗）：单击的既有语义 = 选中 + 记访问 + 开详情框 ── */
     name: 'R1 单击（真输入 click×1）⇒ 与从前一致：选中 + 访问日志**照旧增长** + 详情框真的打开（同一套命中测试命中框内）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       if (!ctx.input) return r1NoInput();
       const prep = await r1Prep(ctx, 'with-kids');
       if (!prep.ok) return { ok: false, text: prep.text };
@@ -1025,7 +1114,26 @@ const assertions = [
       try { probe = JSON.parse(String(probeStr)); } catch (e) { /* 判红 ✓ */ }
       const pseq = (probe && probe.seq) || [];
       await r1CloseBoxes(ctx);
-      return { ok: visitOk && callOk && selOk && boxOk && titleOk && keepOk,
+      /* 收尾：删掉本域夹具并核 gone（放在最后一条断言的出口 ⇒ 不新增断言）。
+ * 收尾失败并入 ok：夹具留在沙箱里会让下一域读到"不该存在"的项目，那是跨域污染。 */
+      const fixtureGone = removeFixture();
+      /* 【2026-11-05 跨域契约】删完夹具必须**把界面交还**一个还在盘上的项目。
+       * 为什么：这一域把 `zz-smoke-03-edit` 开成当前项目，删掉之后若**下一个域**直接
+       * `openProject(当前项目名)`（域 09 的第一条就是这么写的），`project:read` 会报
+       * 「项目不存在: zz-smoke-03-edit」——批量跑（03 与 09 之间没有别的域）时**必现**，
+       * 而全链跑因为中间域会切项目所以看不出来（本机实测：`SMOKE_ONLY=03,09` 红、
+       * `SMOKE_ONLY=03` 绿）。交还目标优先 `comnet`（与域 01 的 handBack 同一口径）。 */
+      let handedBack = '';
+      try {
+        const cur = await ctx.exec('(function () { var s = window.MMApp.getState();'
+          + ' return (s && s.project && s.project.name) || ""; })()');
+        if (String(cur) === FIXTURE) {
+          const root = sandboxRoot();
+          const target = fs.existsSync(path.join(root, 'comnet', 'comnet.json')) ? 'comnet' : '';
+          if (target) { await ctx.exec('window.MMApp.openProject(' + JSON.stringify(target) + ')'); handedBack = target; }
+        }
+      } catch (e) { /* 交还失败不掩盖主判据（下面报文里会说出来） */ }
+      return { ok: (visitOk && callOk && selOk && boxOk && titleOk && keepOk) && fixtureGone,
         text: '节点=' + id + '（' + topic + '）｜选中=' + (after && after.sel) + '（必须=' + id + ' ✓）'
           + '｜访问条数 ' + base + ' → ' + afterCount + '（Δ=' + delta + '，必须 > 0 ✓；'
           + 'recordHumanOpen 调用=' + JSON.stringify(counts.record) + '）'
@@ -1034,9 +1142,17 @@ const assertions = [
           + '｜"真的被打开的框"=' + JSON.stringify(open) + '（必须恰好 1 个、标题含本节点 ✓：' + title + '）'
           + '｜真事件 ' + JSON.stringify(pseq)
           + '｜展开态 ' + (before && before.expanded) + ' → ' + (after && after.expanded) + '（单击不许动 ✓）｜'
-          + prep.text };
+          + '交还项目=' + (handedBack || '(无需/失败)') + '｜'
+           + prep.text };
     }
   }
 ];
+
+/* 夹具元信息（与 `01-core.js` / `10-assoc.js` 同形）：一份数据 / 一处写盘 / 一处删除；不参与断言。 */
+assertions.fixture = {
+  name: FIXTURE, node: 'tcp-handshake', leaf: 'tcp-reliable',
+  ids: ['root', 'tcp-handshake', 'tcp-reliable', 'dns'],
+  data: fixtureData, write: writeFixture, remove: removeFixture, sandboxRoot: sandboxRoot
+};
 
 module.exports = assertions;

@@ -132,7 +132,11 @@ describe('V2 判别力：真实仓库里那条合规断言被抹掉收尾 ⇒ �
     const abs = path.join(ROOT, rel);
     const src = fs.readFileSync(abs, 'utf8');
     expect(gate.analyzeSource(src)).toEqual([]);                  // 现在它是干净的
-    const tampered = src.replace('await mm.closeDialogs(ctx)', 'const closed = { n: 0 }');
+    /* 【2026-11-22 修】原来用 replace，只替换**第一处** await mm.closeDialogs(ctx)；
+     *  而 17 现在有两处收尾（② 的前置与 ④ 的末条各一处）⇒ 替换掉一处、另一处还在，
+     *  门禁照样看到「给了收尾」⇒ 问题数 0 ⇒ 这条判别力用例变成恒绿（实测红过一次）。
+     *  ⇒ 改成**全部替换**：它要证明的是「这个域的收尾被拿掉 ⇒ 必红」，两处都要拿掉。 */
+    const tampered = src.split('await mm.closeDialogs(ctx)').join('const closed = { n: 0 }');
     expect(tampered).not.toBe(src);                               // 注入确实改到了东西（否则这条判据是空的）
     const p = gate.analyzeSource(tampered);
     expect(p.length).toBe(1);                                     // 必红

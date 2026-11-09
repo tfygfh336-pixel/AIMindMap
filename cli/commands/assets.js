@@ -14,6 +14,8 @@
 'use strict';
 
 const fs = require('fs');
+/* 【tmw5e1l7x】复制/同步前先体检源文件（sync-guard），拒绝时抛出 ⇒ 非零退出。 */
+const SG = require('../../scripts/sync-guard.js');
 const path = require('path');
 /* 资源新名字的**唯一实现**在 `src/markdown.js`（【批10】并入）。
  * 为什么要 require 而不是在本文件再写一份：命名 + 唯一性是两个命令族（`add-image` / `add-file`
@@ -47,7 +49,7 @@ function copyAsset(ctx, srcPath) {
   let dest;
   try { dest = markdown.uniqueResourcePath(assetDir, ext); }
   catch (err) { ctx.error(uniqueNameError(ctx, '图片', srcPath, err)); }
-  fs.copyFileSync(srcPath, dest);
+  SG.copyGuarded(srcPath, dest);
   return 'assets/' + path.basename(dest);
 }
 
@@ -58,7 +60,7 @@ function copyAttachment(ctx, srcPath) {
   let dest;
   try { dest = markdown.uniqueResourcePath(ctx.store.attachmentDir(ctx.projectName), ext); }
   catch (err) { ctx.error(uniqueNameError(ctx, '附件', srcPath, err)); }
-  fs.copyFileSync(srcPath, dest);
+  SG.copyGuarded(srcPath, dest);
   return 'attachments/' + path.basename(dest);
 }
 

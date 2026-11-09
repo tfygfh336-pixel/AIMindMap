@@ -50,8 +50,8 @@
     save: '草稿不落盘：要留下就「并入主导图」或「导出」',
     undoRedo: '草稿没有撤销栈（它的出口是「丢弃」整份草稿）',
     overlays: '这个窗口没有灯箱 / 文件预览 / 浮动详情框',
-    editTags: '草稿契约只带 topic/detail ⇒ 标签会在并入时被丢弃',
-    editExpanded: '草稿契约只带 topic/detail ⇒ 展开状态会被丢弃（草稿一律全展开）',
+    editTags: '草稿契约不带标签 ⇒ 标签会在并入时被丢弃',
+    editExpanded: '草稿契约不带展开状态 ⇒ 展开状态会被丢弃（草稿一律全展开）',
     deleteNode: '宿主没有给「删节点」这项能力',
     moveNode: '宿主没有给「移动节点」这项能力',
     addChild: '宿主没有给「加子节点」这项能力',
@@ -200,7 +200,29 @@
       if (typeof h.applyTopicMarkup === 'function') h.applyTopicMarkup(jm);
       else if (window.MM && window.MM.applyTopicMarkup) window.MM.applyTopicMarkup(jm);
       node.data = node.data || {};
-      node.data.detail = detail;
+      /* 【F-022 · 2026-11-06】粘贴超阈值 ⇒ **自动折叠成块**（老板定 200 字；判据见 tests/paste-fold.test.js）。
+       * 为什么在"保存这一刻"折而不是在 paste 事件里折：paste 那一刻用户还没确认，
+       * 折了再取消就是白改一次数据（还会进撤销栈）；这里折的是**已经要落盘的那一份**，
+       * 与"取消不改数据"的既有语义一致。
+       * 折叠形态 = 现有 `layered` embed（`MM.pasteFold.toLayeredEmbed`）⇒ **没有第三种块形态**；
+       * 展开/收起沿用 `renderer/embed-block.js` 那一套；"撤销一次"的原件放**渲染层内存**
+       * （`MM.pasteFoldUndo`，不写盘、不进数据契约）⇒ 见 `app-detail-content.js` 的撤销按钮。 */
+      const pf = window.MM && window.MM.pasteFold;
+      const willFold = !!(pf && typeof pf.shouldFold === 'function' && pf.shouldFold(detail));
+      if (willFold) {
+        const prev = {
+          detail: node.data.detail === undefined ? '' : node.data.detail,
+          embed: node.data.embed ? JSON.parse(JSON.stringify(node.data.embed)) : null
+        };
+        node.data.embed = pf.toLayeredEmbed(detail);
+        node.data.detail = '';                 // 正文搬进块里 ⇒ 不留两份（"内容只有一份"）
+        window.MM.pasteFoldUndo = window.MM.pasteFoldUndo || {};
+        window.MM.pasteFoldUndo[String(node.id)] = prev;   // 只留**最近一次** ⇒ 恰好"能撤销一次"
+        /* 块是**画布层的装饰**：数据改了必须让块层重画，否则页面上看不到那个块（实测）。 */
+        try { if (window.MM && typeof window.MM.embedSyncBlocks === 'function' && jm) window.MM.embedSyncBlocks(jm); } catch (e) { /* 重画失败不影响数据 */ }
+      } else {
+        node.data.detail = detail;
+      }
       if (tags) { if (tags.length) node.data.tags = tags; else delete node.data.tags; }
       if (expanded !== null && node.expanded !== expanded) {
         if (expanded) adapter.expandNode(jm, node.id); else adapter.collapseNode(jm, node.id);

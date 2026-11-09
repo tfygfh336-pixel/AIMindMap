@@ -185,13 +185,17 @@ async function placeBoxIntoView(ctx) {
     var cont = document.getElementById('mindmap-container');
     if (!box || !cont) return JSON.stringify({ ok: false, text: '框或容器不见了' });
     var cr = cont.getBoundingClientRect(), br = box.getBoundingClientRect();
-    if (br.right > cr.right - 2) {
-      box.style.left = (parseFloat(box.style.left) - Math.round(br.right - (cr.right - 6))) + 'px';
-    }
-    if (br.bottom > cr.bottom - 2) {
-      box.style.top = Math.max(cr.top + 4,
-        parseFloat(box.style.top) - Math.round(br.bottom - (cr.bottom - 6))) + 'px';
-    }
+    /* 【2026-11-19 修坐标系统】框是 mindmap-container 的子元素，style.left/top 是容器相对坐标；
+     *  而 getBoundingClientRect 给的是视口坐标。原代码混用两者：用视口的 cr.top(77) 去夹容器相对的
+     *  style.top(81)，算出的下限反而更高，于是“把框摆进可视区”永远失败（实测停在 344,158 到 724,718）。
+     *  这里改用容器相对边界（0..cr.width / 0..cr.height）。 */
+        var relL = br.left - cr.left, relT = br.top - cr.top;
+    if (relL + br.width > cr.width - 6) relL = cr.width - 6 - br.width;
+    if (relL < 4) relL = 4;
+    if (relT + br.height > cr.height - 6) relT = cr.height - 6 - br.height;
+    if (relT < 4) relT = 4;
+    box.style.left = Math.round(relL) + 'px';
+    box.style.top = Math.round(relT) + 'px';
     var r2 = box.getBoundingClientRect();
     var inside = r2.left >= cr.left + 2 && r2.right <= cr.right - 2
       && r2.top >= cr.top + 2 && r2.bottom <= cr.bottom - 2;

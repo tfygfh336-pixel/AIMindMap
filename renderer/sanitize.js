@@ -22,6 +22,20 @@
  *   ⇒ `meta` / `base` 也在表里，且**文档级元素**（被解析器搬进 `head` 的那些）整体不进注入
  *   （见下面的 `headDropped`：只要输入里出现文档级标签，就计 `changed` 并丢弃）。
  *
+ * ## 正文里手写的相对 `<img src>`：基址**显式传参**（`T-096`）
+ * 正文里可以手写 `<img src="assets/x.png">`（相对**项目目录**）。这一支的改写走的是
+ * `src/path-chain.js` 的 `rendererUrlOf()`（**全仓唯一一处**拼这个前缀的地方）——
+ * 与界面图片区（`renderer/app-media.js` 的 `imageLinkOf`）**同一个算式**，不新写第二份。
+ *
+ * 基址（`file://…/projects`，主进程只读 IPC `app:asset-base` 给的）**只能由 `opts.assetBase` 传进来**：
+ *   · ✗ 本模块**不许**去读 `MM.state` / `window` 上的渲染状态。理由不是洁癖 —— 它是**能被渲染层之外**
+ *     加载的模块：`tests/sanitize.test.js` 就用 `vm` 把它装进桩环境跑（那边**没有** `MM.state`），
+ *     而"模块内部偷偷读某个全局"会让它在那种环境里**静默拿到 undefined**（= 回落 = 看起来正常、实际没接上）。
+ *   · ✓ `opts.assetBase` **缺省 / 空串 / null / 非字符串** ⇒ `rendererUrlOf` 走它自己的回落支
+ *     （`ASSET_BASE_FALLBACK`）⇒ **输出与加这个参数之前逐字节相同**（硬门槛，判据 ② 用改动前副本对拍）。
+ *   · 调用方（`app-detail-content.js` / `app-assoc.js`）把 `state.assetBase` 递进来 —— 那是**渲染层**的事，
+ *     本模块只认形参。
+ *
  * ## ⚠️ 本模块**管不到**的一条路（如实登记，见 §⑫-2.5）
  * mermaid **一定会往文档里插 `<style>`**，而 `style-src 'unsafe-inline'` 放行它。
  * 时序上**消毒在前、mermaid 渲染在后**（`renderer/app-md.js` 在消毒之后才懒加载并渲染）
@@ -103,7 +117,11 @@
   /**
    * 消毒一段正文 HTML。
    * @param {string} html 原始 `detail` / `assoc.note` 字节
-   * @param {{project?:{file?:string,name?:string}}} opts 相对路径的基准（`state.project`）
+   * @param {{project?:{file?:string,name?:string}, assetBase?:string}} opts
+   *   `project` —— 相对路径的基准（`state.project`）；
+   *   `assetBase` —— 项目资源基址（`file://…/projects`；渲染侧由调用方从 `state.assetBase` 取，
+   *   启动时由主进程只读 IPC `app:asset-base` 给一次）。**只认形参、不读全局**：缺省 ⇒
+   *   `rendererUrlOf` 回落 `ASSET_BASE_FALLBACK` ⇒ 与加这个参数之前**逐字节相同**（判据 ②）。
    * @returns {{html:string, changed:boolean, report:object}}
    *   ⚠️ `changed === false` ⇒ 调用方**必须原样注入 `html` 入参**（默认档逐字节不变的保证：
    *   我们的遍历一个字节都没动，重序列化只会带来无意义的差异）。
@@ -138,7 +156,7 @@
       const c = w.classifyUrl(value, tag === 'img' ? 'img' : 'a');
       if (c.ok) {
         if (tag === 'img' && c.kind === 'relative') {
-          // 相对路径 ⇒ 换成**页面相对地址**（唯一算式的拥有者仍是 `src/path-chain.js` 的 `rendererUrlOf`）。
+          // 先过判据（禁 `..` 逃逸 / UNC / 设备路径；不合法 ⇒ `about:blank` + `data-blocked-src`，见下）
           const d = (root.MMPathChain ? root.MMPathChain.decide({ kind: 'image', raw: value, project: project }) : null);
           if (d && !d.ok) {
             el.setAttribute('data-blocked-src', String(value).slice(0, 300));
@@ -147,7 +165,13 @@
             report.urls.push({ tag: tag, code: d.code, reason: d.reason, raw: String(value) });
             return;
           }
-          const url = (root.MMPathChain && project) ? root.MMPathChain.rendererUrlOf(project, value) : value;
+          /* 相对路径 ⇒ 换成**页面地址**（唯一算式的拥有者仍是 `src/path-chain.js` 的 `rendererUrlOf`）。
+           * ⚠️ 第三个实参是**资源基址**（`T-096`）：给了 ⇒ "基址/项目/文件"；没给（`undefined` / `''` /
+           *   `null` / 非字符串）⇒ `rendererUrlOf` 自己回落 `ASSET_BASE_FALLBACK`，**输出与改动前逐字节相同**。
+           *   ⇒ 这一行是本模块**唯一一处**把基址交给算式的地方，**不许**在这里再拼一个前缀。 */
+          const url = (root.MMPathChain && project)
+            ? root.MMPathChain.rendererUrlOf(project, value, o.assetBase)
+            : value;
           if (el.getAttribute(name) !== url) { el.setAttribute(name, url); mutated = true; }
           return;
         }

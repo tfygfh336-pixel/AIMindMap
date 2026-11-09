@@ -1,0 +1,309 @@
+{
+  "note": "金样本清单：文件 ↔ 项目 + 节点 + 主题 + 状态（真实渲染模块在离屏 Chrome 同源渲染后截图；字体与窗口尺寸变化会让 diff 变大）。chart-<type>-<theme> 是 8 种图单图；state-<state>-<theme> 是块三态。",
+  "viewport": {
+    "chart": "1500x900",
+    "svg": "760x520",
+    "layered": "760x860",
+    "ui": "1500x700",
+    "canvas": "1100x360",
+    "chart-single": "760x520",
+    "block-state": "760x520"
+  },
+  "items": [
+    {
+      "file": "chart.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-bar",
+        "c-line",
+        "c-area",
+        "c-pie",
+        "c-scatter",
+        "c-radar",
+        "c-gauge",
+        "c-sankey"
+      ],
+      "what": "8 种图表各一图"
+    },
+    {
+      "file": "svg.png",
+      "project": "展示-新块能力",
+      "group": "g-svg",
+      "nodes": [
+        "c-svg"
+      ],
+      "what": "SMIL 动画块（首帧/当前帧可见）"
+    },
+    {
+      "file": "layered.png",
+      "project": "展示-新块能力",
+      "group": "g-layered",
+      "nodes": [
+        "c-layered"
+      ],
+      "what": "6 层分层块"
+    },
+    {
+      "file": "ui.png",
+      "project": "展示-新块能力",
+      "group": "g-ui",
+      "nodes": [
+        "c-ui-buttons",
+        "c-ui-slider",
+        "c-ui-tabs"
+      ],
+      "what": "按钮/滑块/tabs"
+    },
+    {
+      "file": "canvas.png",
+      "project": "展示-新块能力",
+      "group": "(整页)",
+      "nodes": [],
+      "what": "主画布一屏（工具栏 + 三类块同屏）"
+    },
+    {
+      "file": "chart-bar-light.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-bar"
+      ],
+      "theme": "light",
+      "state": "ok",
+      "what": "柱状图（浅色，单图金样本）"
+    },
+    {
+      "file": "chart-bar-dark.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-bar"
+      ],
+      "theme": "dark",
+      "state": "ok",
+      "what": "柱状图（深色，单图金样本）"
+    },
+    {
+      "file": "chart-line-light.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-line"
+      ],
+      "theme": "light",
+      "state": "ok",
+      "what": "折线图（浅色，单图金样本）"
+    },
+    {
+      "file": "chart-line-dark.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-line"
+      ],
+      "theme": "dark",
+      "state": "ok",
+      "what": "折线图（深色，单图金样本）"
+    },
+    {
+      "file": "chart-area-light.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-area"
+      ],
+      "theme": "light",
+      "state": "ok",
+      "what": "面积图（浅色，单图金样本）"
+    },
+    {
+      "file": "chart-area-dark.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-area"
+      ],
+      "theme": "dark",
+      "state": "ok",
+      "what": "面积图（深色，单图金样本）"
+    },
+    {
+      "file": "chart-pie-light.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-pie"
+      ],
+      "theme": "light",
+      "state": "ok",
+      "what": "饼图图（浅色，单图金样本）"
+    },
+    {
+      "file": "chart-pie-dark.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-pie"
+      ],
+      "theme": "dark",
+      "state": "ok",
+      "what": "饼图图（深色，单图金样本）"
+    },
+    {
+      "file": "chart-scatter-light.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-scatter"
+      ],
+      "theme": "light",
+      "state": "ok",
+      "what": "散点图（浅色，单图金样本）"
+    },
+    {
+      "file": "chart-scatter-dark.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-scatter"
+      ],
+      "theme": "dark",
+      "state": "ok",
+      "what": "散点图（深色，单图金样本）"
+    },
+    {
+      "file": "chart-radar-light.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-radar"
+      ],
+      "theme": "light",
+      "state": "ok",
+      "what": "雷达图（浅色，单图金样本）"
+    },
+    {
+      "file": "chart-radar-dark.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-radar"
+      ],
+      "theme": "dark",
+      "state": "ok",
+      "what": "雷达图（深色，单图金样本）"
+    },
+    {
+      "file": "chart-gauge-light.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-gauge"
+      ],
+      "theme": "light",
+      "state": "ok",
+      "what": "仪表图（浅色，单图金样本）"
+    },
+    {
+      "file": "chart-gauge-dark.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-gauge"
+      ],
+      "theme": "dark",
+      "state": "ok",
+      "what": "仪表图（深色，单图金样本）"
+    },
+    {
+      "file": "chart-sankey-light.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-sankey"
+      ],
+      "theme": "light",
+      "state": "ok",
+      "what": "桑基图（浅色，单图金样本）"
+    },
+    {
+      "file": "chart-sankey-dark.png",
+      "project": "展示-新块能力",
+      "group": "g-chart",
+      "nodes": [
+        "c-sankey"
+      ],
+      "theme": "dark",
+      "state": "ok",
+      "what": "桑基图（深色，单图金样本）"
+    },
+    {
+      "file": "state-empty-light.png",
+      "project": "展示-新块能力",
+      "group": "(块三态)",
+      "nodes": [
+        "c-bar"
+      ],
+      "theme": "light",
+      "state": "empty",
+      "what": "块三态「无数据」（浅色；[data-block-state=\"empty\"]）"
+    },
+    {
+      "file": "state-empty-dark.png",
+      "project": "展示-新块能力",
+      "group": "(块三态)",
+      "nodes": [
+        "c-bar"
+      ],
+      "theme": "dark",
+      "state": "empty",
+      "what": "块三态「无数据」（深色；[data-block-state=\"empty\"]）"
+    },
+    {
+      "file": "state-error-light.png",
+      "project": "展示-新块能力",
+      "group": "(块三态)",
+      "nodes": [
+        "c-bar"
+      ],
+      "theme": "light",
+      "state": "error",
+      "what": "块三态「渲染失败」（浅色；[data-block-state=\"error\"]）"
+    },
+    {
+      "file": "state-error-dark.png",
+      "project": "展示-新块能力",
+      "group": "(块三态)",
+      "nodes": [
+        "c-bar"
+      ],
+      "theme": "dark",
+      "state": "error",
+      "what": "块三态「渲染失败」（深色；[data-block-state=\"error\"]）"
+    },
+    {
+      "file": "state-over-light.png",
+      "project": "展示-新块能力",
+      "group": "(块三态)",
+      "nodes": [
+        "c-bar"
+      ],
+      "theme": "light",
+      "state": "over",
+      "what": "块三态「超限」（浅色；[data-block-state=\"over\"]）"
+    },
+    {
+      "file": "state-over-dark.png",
+      "project": "展示-新块能力",
+      "group": "(块三态)",
+      "nodes": [
+        "c-bar"
+      ],
+      "theme": "dark",
+      "state": "over",
+      "what": "块三态「超限」（深色；[data-block-state=\"over\"]）"
+    }
+  ],
+  "total": 27
+}

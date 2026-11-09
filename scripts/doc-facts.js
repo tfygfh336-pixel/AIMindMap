@@ -393,12 +393,41 @@ const RE_SIZE_MB = new RegExp(NB + '(\\d+)\\s*[+＋~～]?\\s*(KB|MB)\\b');
 const RE_SIZE_LINES = new RegExp(NB + '(\\d{3,})\\s*行');
 const SIZE_ANCHOR = /(v\d+\.\d+\.\d+|快照|原记|当时|曾)/;
 
+/* 【卡 tmw885dyl】**判据阈值 ≠ 现状读数**。
+ * 判据表里 `sizeMB ≤ 200` 是**规则常量**（阈值），不随时间漂；而「体积 42MB」才是读数。
+ * 豁免必须同时满足两条，否则不许豁免：
+ *   ① 同一行由判据作者显式标注 `判据阈值`；
+ *   ② 该数字本身处在**比较式**里（`≤ 200MB` / `≥ 1MB` / `= 200MB`）。
+ * ⇒ 反例保护：「判据阈值 sizeMB ≤ 200 ｜ 实测体积 420MB」里的 420MB 不在比较式里 ⇒ **仍判红**。
+ * 换句话说：这条豁免放行的是"规则"，不是"任何一个 MB 数字"。 */
+const THRESHOLD_MARK = /判据阈值/;
+/** 读数信号词：出现这些词就说明这行在报"现状"，豁免一律失效 */
+const READING_WORD = /(实测|现状|当前为|当前是|已达|现在有|跑出来)/;
+/** 该 MB/KB 数字是不是比较式里的阈值（看它前面 8 个字符是否以比较符收尾） */
+function isThresholdForm(line, idx) {
+  const before = String(line).slice(Math.max(0, idx - 8), idx);
+  return /[≤<>≥=]\s*$/.test(before);
+}
+
 /** 在一行文本里找"体量/行数类数字"（纯函数；导出给单测） */
 function findSizeClaim(line) {
-  const m = RE_SIZE_MB.exec(line) || RE_SIZE_LINES.exec(line);
-  if (!m) return null;
-  if (SIZE_ANCHOR.test(line)) return null;              // 带锚 → 可追溯，放行
-  return { got: m[1], unit: RE_SIZE_MB.exec(line) ? 'size' : 'lines' };
+  const marked = THRESHOLD_MARK.test(line);
+  const sizes = [...String(line).matchAll(new RegExp(NB + '(\\d+)\\s*[+＋~～]?\\s*(KB|MB)\\b', 'g'))];
+  if (sizes.length) {
+    if (SIZE_ANCHOR.test(line)) return null;              // 带锚 → 可追溯，放行
+    /* 判据行豁免：**必须**同时满足 ① 显式标 `判据阈值` ② 全行没有读数信号词。
+     * 判据行里的数字是"规则 + 反例举例"（如"涨到 300MB 还说可接受"），不是现状；
+     * 但只要同行出现「实测/现状/当前为/…」这种词，豁免立刻失效 ⇒ 真读数跑不掉。 */
+    if (marked && !READING_WORD.test(line)) return null;
+    /* 没标 marker 时，比较式阈值也放行（如"单测 ≤ 300 行"这种纯阈值） */
+    const nonThreshold = sizes.find((m) => !isThresholdForm(line, m.index));
+    if (!nonThreshold) return null;
+    return { got: nonThreshold[1], unit: 'size' };
+  }
+  const ml = RE_SIZE_LINES.exec(line);
+  if (!ml) return null;
+  if (SIZE_ANCHOR.test(line)) return null;
+  return { got: ml[1], unit: 'lines' };
 }
 
 /* ---------------- 第四类扫描：比发布版本更高的 `vX.Y.Z` ----------------
@@ -428,7 +457,7 @@ function markdownFiles() {
   // 不承担"权威事实副本"的责任 —— 纳入扫描只会把 G6 变成噪音源（假红）。
   // `changelog/` 是 `docs/changelog/`（滚动归档的历史版本段）：历史事实同样退出"当前事实"口径。
   // 与 `docs/archive/`（历史快照）同理：三者都不参与 G6 比对。
-  const SKIP = new Set(['node_modules', '.git', 'dist', 'dist-portable', 'build', 'backups', '.tmp-img', '.tmp-svg', 'projects', 'vendor', '.review', 'changelog']);
+  const SKIP = new Set(['node_modules', '.git', 'dist', 'dist-portable', 'build', 'backups', '.tmp-img', '.tmp-svg', 'projects', 'vendor', '.review', 'changelog', '.appdata', '.staging']);
   (function walk(dir) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (SKIP.has(e.name)) continue;
@@ -765,7 +794,7 @@ function scanFactOutlets(rootDir, opts) {
       const out = [];
       // 与 `markdownFiles()` 同一个 SKIP 面（依赖 / 构建产物 / 数据 / 工作产物区）
       const SKIP = new Set(['node_modules', '.git', 'dist', 'dist-portable', 'build', 'backups',
-        '.tmp-img', '.tmp-svg', 'projects', 'vendor', '.review']);
+        '.tmp-img', '.tmp-svg', 'projects', 'vendor', '.review', '.appdata', '.staging']);
       (function rec(dir) {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
           if (SKIP.has(e.name)) continue;
@@ -1848,6 +1877,41 @@ function renderVerifyDoc(v) {
     '  `-2147483645` = `0x80000003` STATUS_BREAKPOINT），此时 G5 **假失败且没有任何断言输出**。',
     '  判据：**先单独跑 `electron --version`** —— 它都出不来就是环境问题，与工程内容无关；',
     '  实测同一份工程内容换一个能启动的 Electron 二进制即得 **112/112**。',
+    '',
+    '### 旧路径残留扫描（实例搬家后还指着 %APPDATA%\\AI MindMap 的配置）',
+    '',
+    '```bash',
+    'node scripts/check-embedded.js --stale-paths \\',
+    '  --root <工程A>/.appdata/dsh-home --root <工程B>/.appdata/dsh-home',
+    '```',
+    '',
+    '- 扫 `*.yml / *.yaml / *.json / *.cmd / *.ps1`（跳 node_modules 与浏览器缓存），YAML 折行写的值也能抓到。',
+    '- 有残留 ⇒ 退出码 1；干净 ⇒ 0。典型残留：`permission-rules` 的 `rulesFile` 指着旧 `%APPDATA%\\AI MindMap`（启动即 ENOENT、规则层静默失效）。',
+    '',
+    '### 内置实例六项自检（能不能用，一条命令）',
+    '',
+    '```bash',
+    'node scripts/check-embedded.js                     # 默认查 <工程>/.appdata/dsh-home',
+    'node scripts/check-embedded.js --home <dsh-home>   # 指定别的实例',
+    '```',
+    '',
+    '- 六项：①服务在听（日志 `dsh web:` 行 + 真 TCP 探活）②本次 boot 段 `failed to import` = 0 ③`profiles/web/package.json` 的 bundles 含 `dsh-inline-visual` ④`skills/ai-mind-map/SKILL.md` 含「触发判据」⑤`profiles/web/cordis.patch.yml` 含 `VISUAL_RULES`（侧栏 0/3 的根因）⑥凭据文件存在（**只判路径与大小**）。',
+    '- 全 PASS ⇒ 退出码 0；任一 FAIL ⇒ 1，并在末尾逐条给「怎么修」。',
+    '',
+    '### 真帧/冒烟一键自跑（受限环境：清代理 + --no-sandbox + 工程内沙箱）',
+    '',
+    '> 实测（2026-11-06）：冒烟起不动的两个成因是**代理变量被继承**与**临时目录选错**（shell 的 TMP 在 bash 沙箱里，Electron 换令牌后写不进去）。',
+    '',
+    '```bash',
+    'cd <工程根>',
+    'env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy SMOKE_ONLY=67 \\',
+    '  node node_modules/electron/dist/electron.exe . --no-sandbox --smoke',
+    '```',
+    '',
+    '- 临时沙箱**固定落在工程内** `<工程>/.mm-runtime/smoke-<pid>-<rand>/`（可用 `AI_MINDMAP_SMOKE_DIR` 改落点）；**不再用系统 TEMP**。',
+    '- 目录建不出来时会打印一句人话（原因 + 建议）并 `exit 3`，不会甩栈。',
+    '- `--smoke` **内部已兜住**：①没给 `--user-data-dir` 时自动指到工程内 `.mm-runtime/smoke-userdata-<pid>/`（默认的 `%APPDATA%\\AI MindMap` 不存在时会让进程在启动阶段就以 4294930435 退出）②内部 `appendSwitch(disable-breakpad)` 与 `disable-crash-reporter`（命令行透传这两个会被参数解析拒，exit=2）。',
+    '- 出现 `crashpad … not connected`（退出码 4294930435）时：**可忽略** —— 它发生在进程收尾、断言已全部跑完之后；要消掉就再补 `--disable-crash-reporter`。',
     '- ⚠️ **验证期间不要在工程内并发写文件**（例如另一个 AI 子代理正在改文件、或编辑器正在保存）。',
     '  `[实测]` 2026-09-26：同一份内容，**有并发写入的 3 次全链里 2 次失败**（一次 G2「数据校验」报红 —— 它正在读那些被改的文件；',
     '  一次 G3 `npm test` 以退出码 `3221225477` = `0xC0000005` 访问违例**原生崩溃** —— 测试进程脚下的文件被改），',
@@ -1855,6 +1919,21 @@ function renderVerifyDoc(v) {
     '  这类红是**假失败**，属本文档第一类失败模式（"把测量环境的限制当成被测对象的缺陷"）的新实例。',
     '  判据：**先看那次失败发生在哪一步** —— G2/G3 这类"读或跑工程文件"的步骤，最可能被并发写入污染；',
     '  处置：**让它单独重跑一次**（`npm run verify`），不要直接当成"我改坏了"。',
+    '',
+    '### 判据自动化自检（V 库可脚本化的那半边，一条命令）',
+    '',
+    '```bash',
+    'node scripts/verify-all.js            # 逐条 PASS / FAIL / WARN + 汇总，有 FAIL ⇒ 退出码 1',
+    'node scripts/verify-all.js --json     # 机器可读',
+    'node scripts/verify-all.js --only V-027   # 只跑一条',
+    'node scripts/verify-all.js --inject V-027 # 自检：强制判红，验证失败路径与点名',
+    'node scripts/verify-all.js --out .mm-runtime/verify-last.json   # 落一份供别人读',
+    '```',
+    '',
+    '- 覆盖 **16 条**：判红档 12（V-002 文档点名脚本存在性 · V-012 判据能红自检 · V-027…V-030 安全负例 · V-033 环境口径 · V-036 能力清单同源 · **V-040 公式定界符矩阵 + 真 KaTeX**）；报数档 4（V-002b 文档互相引用 · V-005 计数带时刻 · V-008 模型读数标待复跑 · V-010 团队假绿数 · V-034 比例三件套 · V-039 SMIL 放行状态）。',
+    '- 语义：**FAIL = 判据不满足（退出码 1）**；**WARN = 现在不满足但属于产品未做/团队账本现状，不算工程红**。',
+    '- 定时：`node scripts/verify-all.js --out .mm-runtime/verify-last.json` 建议每日一次（Windows `schtasks /Create /SC DAILY /TN "AI MindMap verify-all" /TR "…" /ST 09:00`）；`team-patrol.js` 每轮的汇总行会打印「⑨ verify nP/mW/kF」。',
+    '- 判不了（需人判/需真帧）：观感 9 条（V-018…V-026）、V-003 真帧日志、V-004 数字复现、V-006 转交覆盖、V-007 多副本、V-009 聚合范围、V-011 退回闭环、V-014/V-015/V-016 需给定靶子、V-017 判不了就写缺什么、V-035/V-037 需 DOM、V-038 需金样本。',
     '',
     '## 文档体系快照',
     '',

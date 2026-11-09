@@ -273,8 +273,18 @@ export function badRadii(sheets) {
   for (const s of sheets) {
     for (const r of rules(s.css, s.rel)) {
       for (const m of r.body.matchAll(/border-radius:\s*([^;]+)/g)) {
-        const v = m[1].trim();
-        if (ALLOWED_RADII.indexOf(v) < 0) bad.push({ rel: s.rel, sel: r.sel, value: v });
+        const raw = m[1].trim();
+        /* `!important` 只改**层叠**、不改半径值本身（`jmnode.mm-shape-round/diamond` 必须靠它压过
+         * `vendor/jsmind.css` 的 `jmnodes.theme-primary jmnode`）⇒ 比较前剥掉。
+         * ⚠️ 这**不是**放宽取值：剥完仍须命中"三档 token / 圆形 / 零"，写个 `10px !important` 照样红
+         * （判别力那一条里钉着）。 */
+        const v = raw.replace(/\s*!important\s*$/i, '').trim();
+        /* 【tmw5agskx】判据不许拿"整串等于某个允许值"猜语义：`border-radius` 是**缩写属性**，
+         * 合法实现常写多值（`var(--r-card) var(--r-card) 0 0`）或带斜杠（`50% / 0`）。
+         * 结构口径：按空白与 `/` 切成单个半径，**每个分量**都必须在允许集合里；空串忽略。 */
+        const parts = v.split(/\s+|\s*\/\s*/).filter(Boolean);
+        const badPart = parts.find((x) => ALLOWED_RADII.indexOf(x) < 0);
+        if (!parts.length || badPart) bad.push({ rel: s.rel, sel: r.sel, value: raw, part: badPart || '(空)' });
       }
     }
   }
@@ -287,8 +297,16 @@ describe('④ 圆角集合（改版前 10 种：3/4/5/6/8/10/12/20/50%/1.5px）'
     expect(bad, '这些圆角不在三档之内：' + JSON.stringify(bad.slice(0, 8))).toEqual([]);
   });
 
+  it('合法多值/斜杠写法不再被误判（缩写属性按分量判）', () => {
+    expect(badRadii([{ rel: 'x.css', css: '.a { border-radius: var(--r-card) var(--r-card) 0 0; }' }]).length).toBe(0);
+    expect(badRadii([{ rel: 'x.css', css: '.a { border-radius: 50% / 0; }' }]).length).toBe(0);
+    expect(badRadii([{ rel: 'x.css', css: '.a { border-radius: var(--r-chip) 10px; }' }]).length).toBe(1);
+  });
+
   it('判别力：再写一个 `border-radius: 10px` ⇒ 必红', () => {
     expect(badRadii([{ rel: 'x.css', css: '.a { border-radius: 10px; }' }]).length).toBe(1);
+    // `!important` 不是免死金牌：剥掉它之后仍要命中允许集合（`10px !important` 照样红）
+    expect(badRadii([{ rel: 'x.css', css: '.a { border-radius: 10px !important; }' }]).length).toBe(1);
   });
 });
 

@@ -94,8 +94,10 @@
     //   · 关系审计走菜单「编辑 → 关系审计…」（Ctrl+Shift+A）与命令面板。
     $('#btn-undo').addEventListener('click', undo);
     $('#btn-redo').addEventListener('click', redo);
-    $('#btn-expand').addEventListener('click', expandAll);
-    $('#btn-collapse').addEventListener('click', collapseAll);
+    /* 【tmw90mtv8 收尾 / tmw9483vw 根因】工具栏的「展开/收起」两颗按钮已按老板要求删除 ⇒
+     * 这里的两条 addEventListener 必须一起去掉：否则 `$('#btn-expand')` 是 null，
+     * wireUI() 抛 TypeError，**整个初始化中断** ⇒ 项目列表不加载、画布全白。
+     * 功能本身保留：快捷键 / 菜单（menu:expand-all / menu:collapse-all）仍然可用。 */
     $('#btn-reset-view').addEventListener('click', resetView);
     // 全文搜索：Enter 触发；结果面板关闭
     $('#search-box').addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(); });
@@ -107,48 +109,24 @@
 
     // 审计面板与命令面板（内容由各自模块渲染；入口 = 菜单/快捷键/命令面板）
     $('#btn-palette').addEventListener('click', () => openPalette());
-    // 【MS4】剖面条：下拉选项与控件面**都由 `src/diagram/profiles.js` 生成**（本文件不写剖面名）。
-    //   为什么是"现生成选项"而不是写死 5 个 `<option>`：剖面名是**单一真源**里的数据
-    //   （`PROFILES`；改序/加剖面只改那一处），抄到 HTML 里就是第二份，必然漂。
-    //   为什么这里只做**接线**不做过滤：过滤只有一处（`app-core.js` 的 `applyCapSurface`
-    //   里那一次 `controlsFor` 调用）—— 再加一处就是"同一个判定两处实现"。
-    (() => {
-      const sel = $('#profile-select');
-      if (!sel) return;
-      const P = window.MMDiagramProfiles;
-      if (!P) {
-        sel.disabled = true;
-        sel.title = '剖面模块没加载（src/diagram/profiles.js 缺了）⇒ 控件面生成不了';
-        return;
-      }
-      sel.innerHTML = '';   // 选项全部现生成（HTML 里一个剖面名都没有）
-      P.PROFILES.forEach((p) => {
-        const opt = document.createElement('option');
-        opt.value = p;
-        opt.textContent = p;
-        sel.appendChild(opt);
-      });
-      sel.addEventListener('change', () => {
-        const r = MM.setCapProfile(sel.value);
-        if (r && r.ok) {
-          setStatus('剖面已切到 ' + r.profile + '：本次显示 ' + r.shown + ' 个控件'
-            + (r.optional ? '（其中 ' + r.optional + ' 个按本剖面默认关）' : '') + '（切换不写盘）');
-        }
-        // 失败时不回退下拉框：让它停在用户选的那个，同时状态栏/错误条已经说了为什么 —— 静默回退
-        // 会让人以为"点了没反应"。
-      });
-      // 「切到全开剖面」入口（§6.5 判据①要求窄剖面要给一个切回去的入口）：
-      // 它调的是**同一个** setCapProfile（不另写一条切剖面的路）。
-      const btn = $('#profile-switch-full');
-      if (btn) {
-        btn.addEventListener('click', () => {
-          const full = P.PROFILES.filter((p) => P.expandProfile(p).rejected.length === 0)[0];
-          const r = MM.setCapProfile(full);
-          if (!r || !r.ok) setStatus('切到全开剖面失败：' + ((r && r.reason) || '未知原因'), true);
-        });
-      }
-      MM.setCapProfile(MM.capProfile());   // 缺省 = 全开剖面（零 ✗ 的那一个）
-    })();
+    /* 【MS4】剖面能力条的控制面**由 `src/diagram/profiles.js` 生成**（本文件不写剖面名）：
+     * "哪个控件出不出"只有一处判定（`app-core.js` 的 `applyCapSurface` 里那一次 `controlsFor`
+     * 调用），本文件只负责**启动这一拍**把它落到界面上 —— 再加一处判定就是"同一个判定两处实现"。
+     *
+     * 【20261106 A · 一块画布】界面上**没有切换剖面 / 切换模式的入口了**：下拉框、「切到全开剖面」
+     * 按钮、启动时的"旧档归一 + 告知"三者一并撤除（判据 `tests/profile-two.test.js` 扫本文件：
+     * 选择器过滤逻辑 0 处、剖面名字面量 0 处、那两个 id 0 处）。
+     *
+     * 启动只做一件事：把**默认档**落到界面上 = `MM.setCapProfile(MM.defaultCapProfile())`。
+     *   · 默认档按**性质**现算（`app-core.js` 的 `defaultCapProfile`：零 ✗ 那一档 ⇒ 也就是
+     *     **能画图**的那一档），所以本文件依旧**不认识任何剖面名** —— 要改默认只改那个函数；
+     *   · 为什么不再需要"旧档归一 + 告知"：那是"界面上有好几个可选档"时才成立的事。现在当前档
+     *     只可能来自默认档、或来自**内部 API**（`MM.setCapProfile`，冒烟与测试在用），不存在
+     *     "界面表达不了的档" ⇒ 归一去劝谁、去告知什么，都是空话（撤掉比留着假话强）。
+     *   · 模块缺失时 `defaultCapProfile()` 返回 null，仍调一次：让 `applyCapSurface` 把
+     *     "剖面模块没加载"**响亮**报出来，而不是静默降级成"一个控件都不显示也没人知道为什么"。
+     */
+    MM.setCapProfile(MM.defaultCapProfile() || MM.capProfile());
     bindAudit();
     bindPalette();
     bindAssocDialog();   // 关联笔记编辑对话框（二级页面内）
@@ -160,6 +138,8 @@
         openPalette();
       } else if (e.key === 'Escape') {
         if (paletteIsOpen()) closePalette();
+        /* 【tmw7wep5i】AI 浮窗：ESC 先关它（工具条接着由点别处/mousedown 那条路收） */
+        else if (MM.closeAskBoxes && MM.closeAskBoxes() > 0) { /* 已关 */ }
         else if ($('#audit-panel') && $('#audit-panel').style.display !== 'none') closeAudit();
       }
     });
@@ -378,6 +358,10 @@
 
   // 启动
   document.addEventListener('DOMContentLoaded', () => {
+    /* 主题偏好必须在别的东西第一次画之前落地：它只改 <html data-theme>，不碰项目数据 */
+    try { if (MM.theme) MM.theme.init(); } catch (e) { /* 主题挂不上不影响主流程 */ }
+    /* 小地图：只读既有布局（_data.view），偏好存本机；挂了不影响主流程 */
+    try { if (MM.minimap) MM.minimap.mount(document); } catch (e) { /* 小地图挂不上不阻塞画布 */ }
     wireUI();
     loadProjects();
   });

@@ -35,6 +35,8 @@ const fs = require('fs');
 const path = require('path');
 const relations = require('../../src/relations.js');
 const mentions = require('../../src/mentions.js');
+/* 【T-081】`contents` 的结果缓存：键含"数据指纹"⇒ 数据一变必然重算；缓存只加速、不产生第二份真源 */
+const contentsCache = require('../../src/contents-cache.js');
 /** 「经验来源链（`SC`）」的判据唯一实现处（UMD 纯逻辑：方向、分流、环检测、上限都在那里） */
 const sourceChainMod = require('../../src/source-chain.js');
 
@@ -528,7 +530,20 @@ module.exports = {
     const scopeRoot = parentId ? ctx.tree.find(data.data, parentId) : data.data;
     if (!scopeRoot) ctx.error('节点不存在: ' + parentId);
     const catalogOpts = { depth: depth, minCount: minCount, selfProject: ctx.projectName };
-    const catalog = mentions.conceptCatalog(scopeRoot, catalogOpts);
+    /* 【T-081】缓存：键 = 项目 + **数据指纹**（用已读到的 data 算）+ 作用域/选项。
+     *  · 只有只读路径（不带 `--apply`）才读写缓存 —— `--apply` 要拿真数据算计划，绝不从缓存抖出来；
+     *  · 数据一变（新增/改名/删除节点）⇒ 指纹变 ⇒ 键变 ⇒ 必然重算（不会返回旧结果）；
+     *  · 缓存落在 `os.tmpdir()`，删掉只影响速度。
+     *  · `MM_NO_CONTENTS_CACHE=1` ⇒ 本次完全不用缓存（判"冷启动"读数用）。 */
+    const cacheOn = !wantApply && String(process.env.MM_NO_CONTENTS_CACHE || '') !== '1';
+    const dataVersion = cacheOn ? contentsCache.versionOf(data) : '';
+    const cacheOpts = { parent: parentId, depth: depth, minCount: minCount };
+    let catalog = cacheOn ? contentsCache.load(ctx.projectName, dataVersion, cacheOpts) : null;
+    let cacheHit = !!catalog;
+    if (!catalog) {
+      catalog = mentions.conceptCatalog(scopeRoot, catalogOpts);
+      if (cacheOn) contentsCache.save(ctx.projectName, dataVersion, cacheOpts, catalog);
+    }
 
     const payload = {
       project: ctx.projectName,

@@ -249,6 +249,13 @@ describe('A. 界面两条热度条：值与 CLI 逐字一致、正文只有一�
     const raw = fs.readFileSync(path.join(ROOT, 'renderer', 'app-heat-bars.js'), 'utf8');
     // 去注释后再搜（顶部纪律注释里**提名字**是好事：它说的是"本文件不碰这些"）
     const code = raw.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+    /* 【2026-11-06 收紧】原名单只查 6 个字面量 ⇒ 注入 `window.MMApp.save()`（真实写盘入口）仍然**绿**（实测）。
+     * 改成**按入口名**判：`MMApp.<写入口>` 一律不许出现（'MMApp.getState' 是只读的，允许）。 */
+    const writeEntries = code.match(/MMApp.w+/g) || [];
+    const allowRead = ['MMApp.getState'];
+    writeEntries.forEach((w) => {
+      expect(allowRead.indexOf(w) >= 0, '渲染层热度条不许调用写入口 ' + w).toBe(true);
+    });
     ['project.save', 'state.dirty', 'setDirty', 'confirmDiscardIfDirty', 'serializeTree', 'project.read'].forEach((needle) => {
       expect(code.indexOf(needle), '渲染层热度条不许出现 ' + needle).toBe(-1);
     });

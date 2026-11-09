@@ -49,29 +49,18 @@
       .replace(/"/g, '&quot;');
   }
 
-  /** 导图面板里所有节点元素（与 `app-related.js` 同一个选择器口径） */
-  function allNodeEls() {
-    const p = MM.fdPanel ? MM.fdPanel() : null;
-    return p ? Array.prototype.slice.call(p.querySelectorAll('jmnode[nodeid]')) : [];
-  }
-
-  /** 高亮/虚化：**只写类**（纪律 ②）。返回本次标成 hit 的元素数（供断言取读数）。 */
+  /* 【F-018】高亮/虚化的**唯一实现**在 renderer/highlight.js（判定在 src/highlight-model.js）；
+   * 本文件只交"亮谁"（带这个标签的节点），类名仍是 mm-tag-hit / mm-tag-dim。
+   * 返回"画布上真被点亮"的节点数（供既有断言取读数）。 */
   function paint() {
-    const ids = active ? active.ids : null;
-    const set = new Set(ids || []);
-    let hit = 0;
-    for (const el of allNodeEls()) {
-      const id = el.getAttribute('nodeid');
-      const on = !!set.has(id);
-      el.classList.toggle(CLS_HIT, on);
-      el.classList.toggle(CLS_DIM, !!(active && !on));
-      if (on) hit += 1;
-    }
-    return hit;
+    if (!active) { MM.highlight.clear({ root: MM.fdPanel ? MM.fdPanel() : undefined, hitClass: CLS_HIT, dimClass: CLS_DIM }); return 0; }
+    const r = MM.highlight.apply({ root: MM.fdPanel ? MM.fdPanel() : undefined, ids: active.ids,
+      hitClass: CLS_HIT, dimClass: CLS_DIM });
+    return r.hit;
   }
 
   function clearPaint() {
-    for (const el of allNodeEls()) el.classList.remove(CLS_HIT, CLS_DIM);
+    MM.highlight.clear({ root: MM.fdPanel ? MM.fdPanel() : undefined, hitClass: CLS_HIT, dimClass: CLS_DIM });
   }
 
   /** 面板占掉的顶部高度（让位给清单，别把最上面那排节点压在条底下 —— 与关联视图 `barInsetTop` 同一条纪律） */

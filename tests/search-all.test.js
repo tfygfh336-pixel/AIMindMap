@@ -170,13 +170,17 @@ describe('① 一次调用同时命中两侧 + 每条带项目名 + 分片与单
     ]);
   });
 
-  it('1.2 文本档：每条命中写成 `项目/节点`，汇总行说清"扫了几个项目"与顺序口径', () => {
+  it('1.2 文本档：按项目分组（组头 `── 项目名（N 条）`），汇总行说清"扫了几个项目"与顺序口径', () => {
     const r = run(['search-all', KW]);
     expect(r.code, r.stdout).toBe(0);
     const lines = r.stdout.trim().split('\n');
-    expect(lines[0]).toContain(A + '/nd-1');                    // ← 项目前缀（否则人看不出命中在哪）
-    expect(lines[1]).toContain(A + '/nd-2');
-    expect(lines[3]).toContain(B + '/nd-1');
+    /* 【tmw4vda6j】改成"按项目分组"：组头点名项目，命中行只写节点 id —— 同名节点跨项目靠组头分清 */
+    expect(lines[0]).toMatch(/^── .+（\d+ 条）$/);
+    expect(lines[0]).toContain(A);
+    expect(lines[1]).toContain('nd-1');
+    expect(lines[2]).toContain('nd-2');
+    const groupB = lines.filter((l) => l.indexOf('── ') === 0).filter((l) => l.indexOf(B) >= 0)[0];
+    expect(groupB).toBeTruthy();                                // 第二个项目也有自己的组头
     const summary = lines.filter((l) => l.indexOf('命中 ') === 0)[0] || '';
     expect(summary).toContain('命中 5 条');
     expect(summary).toContain('顺序 = 项目名升序 × 项目内既有顺序');
@@ -417,12 +421,12 @@ describe('⑤ MCP `search_nodes`：不给 project ⇒ 全库档（一层透传�
     expect(j.hits.some((h) => h.project !== undefined)).toBe(false);   // 单项目档不加那个字段
   });
 
-  it('5.4 工具数是**真的没变**：本件不新增工具（真值 = 54，`I-1` 的 `features` + `20261048` 的 `video_summary` 之后）、名字唯一、没有第二个"全库"工具', () => {
+  it('5.4 工具数是**真的没变**：本件不新增工具（真值 = 67，`I-1` 的 `features` + `20261048` 的 `video_summary` + 2026-11-05 的 `set_shape`/`set_embed` 之后）、名字唯一、没有第二个"全库"工具', () => {
     // 2026-10-26（`20261048` 视频摘要）：53 → 54 —— 那不是本件加的（本件只给 `search_nodes` 加 `scope` 参数），
     // 而是同一天另一批新增了 `video_summary` 工具 ⇒ 这个写死真值跟着事实走（它钉的是"工具数没被本件改大"）。
-    expect(mcp.TOOLS).toHaveLength(54);
+    expect(mcp.TOOLS).toHaveLength(67);
     const names = mcp.TOOLS.map((t) => t.name);
-    expect(new Set(names).size).toBe(54);
+    expect(new Set(names).size).toBe(67);
     expect(names.filter((n) => n === 'search_nodes')).toHaveLength(1);
     // 全库档是**既有工具的一个模式**：schema 里给的是参数，不是新工具
     const tool = mcp.TOOLS.filter((t) => t.name === 'search_nodes')[0];

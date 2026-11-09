@@ -401,7 +401,7 @@
       const est = fsMod.lstatSync(s);
       if (est.isSymbolicLink()) throw err('EINVAL', '拒绝复制符号链接: ' + s);
       if (est.isDirectory()) copyTree(fsMod, pathMod, s, d);
-      else if (est.isFile()) fsMod.copyFileSync(s, d);
+      else if (est.isFile()) SG.copyGuarded(s, d);
       else throw err('EINVAL', '非常规文件: ' + s);
     }
   }

@@ -1,0 +1,79 @@
+/* ============================================================
+ * renderer/node-visual.css — 节点的「形状」画法（`rect | diamond | round`），主窗与草稿窗共用
+ * ------------------------------------------------------------
+ * 谁引用它：`index.html`（排在 `style.css` 之后）与 `draft-map.html`（排在 `tokens.css` 之后）。
+ * 为什么独立成文件：草稿图窗（`DM`）**故意不引用** `style.css`（那张表全是主图的布局前提），
+ * 但它要画与主图同一套形状 ⇒ 抽成这一份，两页各引一次（不许在草稿页再抄一份）。
+ * 块的外观**不在这里**：见 `renderer/embed-block.css`（2026-11-05 拆出，理由写在那边文件头）。
+ * 下面这一行 `@import` 是**任务板第 2 步"先不动草稿页"**的代价：草稿页只引本文件，靠它仍然拿得到
+ * 块样式（否则"纯重构、行为零变化"当场破功）。下一步接线时两页各自显式引块表，这一行就可以删 ——
+ * 删的时候同步改 `tests/node-visual-css.test.js` 里那条"草稿页经 @import 拿到块表"的断言。
+ *
+ * 依赖 `tokens.css` 的变量（`--r-pill` 等）：两页都必须**先**引 tokens 再引本文件。
+ * ============================================================ */
+@import url("embed-block.css");
+/* ---------------- 节点形状（`rect | diamond | round`，2026-11-05）----------------
+ * 只改**画**，不改盒子：两条规则都只用 paint 级手段（`clip-path` / `border-radius`）⇒
+ * jsMind 量到的 `clientWidth/Height` 一个像素不变 ⇒ 布局、连线端点、拖拽热区全都不动
+ * （这就是"形状只影响视觉与包围盒估算，不改布局算法"的落地方式）。
+ * ⚠️ 三条连带：
+ *   ① 这里的 `polygon(…)` 与 `renderer/render-receipt.js` 的 `MM.nodePolyOf('diamond')`
+ *      **必须同形**（顶点都落在矩形四条边的中点上 = 视觉 ⊆ 矩形）。改一处就得改另一处，
+ *      否则"收据说没重叠 / 眼睛看到重叠"这种漂移没人查得出来（判据见 selftest 的 S4）。
+ *   ② 菱形会把描边和文字**裁掉四角** —— 这是"视觉不伸出矩形"的**已知代价**（README 已知风险）。
+ *   ③ `!important` 是必需的：`vendor/jsmind.css` 里 `jmnodes.theme-primary jmnode { border-radius }`
+ *      的优先级比 `jmnode.mm-shape-*` 高，不加就改不动圆角（真机上会"点了没反应"）。
+ *   ④ 圆角**必须走 token**（`--r-pill` = 胶囊 / `0` = 零）：这两个类是"形状"这件事的界面呈现，
+ *      和其余 40 多条规则同一口径 —— 直接写 `999px` 会多出一个只在这里存在的半径档
+ *      （`tests/ui-tokens.test.js` ④ 就是按 token 集合判的，2026-11-06 修绿时对齐）。
+ * ⚠️ 选择器必须带 tag `jmnode`：`.jmnodes` 这个类不存在（踩过，见上面 mm-sel-raw 那条）。 */
+jmnode.mm-shape-round { border-radius: var(--r-pill) !important; }
+/* 【2026-11-06 修】菱形**不再把文字裁掉四角**（老板看图："①"与末尾字母被切，用户直接看得见）。
+ * 改法：`clip-path` 从**节点本体**挪到两个伪元素 —— 本体不再被裁 ⇒ 文字完整；
+ * 菱形由 `::before`（描边色）+ `::after`（填色，内缩 1.5px）叠出，看起来是"一圈边 + 内芯"。
+ * 为什么必须两层：`clip-path` 会把 border 一起切掉（描边只剩内侧、几乎看不见），
+ * 所以用"大一层画描边色、小一层画底色"实现描边，而不是给被裁的元素加 border。
+ * 为什么仍然"视觉 ⊆ 矩形"：两个伪元素都是 `inset: 0`，顶点仍落在**矩形四边中点**
+ * （与 `renderer/render-receipt.js` 的 `MM.nodePolyOf('diamond')` 同形，判据见 selftest S4）——
+ * 变的只是"裁谁"，不是"菱形多大"。 */
+jmnode.mm-shape-diamond {
+  border-radius: 0 !important;                     /* 菱形不能带圆角，否则尖角被磨平、视觉与多边形不符 */
+  clip-path: none !important;                      /* ★ 本体不裁 ⇒ 文字不被切 */
+  background: transparent !important;              /* 底色交给下面那层伪元素 */
+  /* 本体自带的**矩形边框**也要让位：不裁之后它会露出来，图上就是"文字外面还有个方框"
+   * （实测第一版就是这样：菱形轮廓 + 一圈矩形边）。只把颜色置透明，**不动宽度**
+   * ⇒ 盒子几何不变（jsMind 量出来的尺寸不受影响）。 */
+  border-color: transparent !important;
+  position: relative;
+  isolation: isolate;                              /* 伪元素的 z-index:-1 只压在本节点内部 */
+}
+jmnode.mm-shape-diamond::before,
+jmnode.mm-shape-diamond::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+}
+jmnode.mm-shape-diamond::before { background: var(--rule); }          /* 描边层（菱形轮廓） */
+jmnode.mm-shape-diamond::after {                                     /* 填色层：内缩出 1.5px 的边 */
+  inset: 2px;
+  background: var(--surface);
+}
+
+/* 长文本：节点标题的宽度上限与 2 行封顶（卡 tmw58zq8i，规则说明见 docs/DIAGRAM-MODES.md § 长文本排版） */
+
+jmnode {
+  max-width: 320px;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  /* 2 行封顶 + 省略号：jsMind 的节点文本是**直挂**在 jmnode 里的（没有内层 span），
+   * 所以 clamp 只能落在 jmnode 自己身上；display:-webkit-box 与 inline-block 的取舍见
+   * .review/20261107-长文本/README.md（实测宽度/行数/是否溢出三列）。 */
+  /* !important：vendor/jsmind.css 的 `jmnodes.theme-* jmnode` 选择器优先级更高，不加重写不动 display */
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical !important;
+  -webkit-line-clamp: 2 !important;
+  overflow: hidden !important;
+}

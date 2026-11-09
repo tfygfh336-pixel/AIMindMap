@@ -23,13 +23,14 @@
  * ============================================================ */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./tree-utils.js'), require('./convert.js'), require('./palette-rank.js'));
+    module.exports = factory(require('./tree-utils.js'), require('./convert.js'), require('./palette-rank.js'),
+      require('./vector-index.js'));
   } else {
     // ⚠️ 浏览器侧要 `root.MMPaletteRank` 先在场（`src/palette-rank.js` 先 `<script>` 载入）——
     // 单个谓词/打分实现只有那一份（W6：命令面板与 AI 侧检索同一份，见那边文件头）。
-    root.MMItemIndex = factory(root.MMTree, root.MMConvert, root.MMPaletteRank);
+    root.MMItemIndex = factory(root.MMTree, root.MMConvert, root.MMPaletteRank, root.MMVectorIndex);
   }
-})(typeof self !== 'undefined' ? self : this, function (tree, convert, paletteRank) {
+})(typeof self !== 'undefined' ? self : this, function (tree, convert, paletteRank, vectorIndex) {
   'use strict';
 
   /* ---------------- 常量（唯一实现处：别在别处再写一份数字） ---------------- */
@@ -101,7 +102,7 @@
    * 本表必须含它 —— 两边不许漂（`tests/item-index.test.js` 有一条断言把"表 ⇄ 路由表"钉在一起）。
    */
   const MATCH_IN = Object.freeze(['topic', 'item', 'item-tag', 'node-tag', 'caption', 'tag', 'link', 'detail',
-    'near', 'expand']);
+    'near', 'expand', 'semantic']);
 
   /** `type` 的取值表（封闭，契约 §1）：别的值判红。 */
   const TYPES = Object.freeze(['text', 'rich', 'qa']);
@@ -746,6 +747,49 @@
   }
 
   /**
+   * 【W3 落地 · 2026-11-05】**语义（词法向量）候选**（`--recall semantic` 那一路的候选来源）：
+   * 查询与**节点标题**的 BM25 相关性 Top-N。
+   *
+   * 为什么它在 `expand` 之外还要存在（用读数说话，见 `.review/20261105-semantic/10-方案与基线.md`）：
+   *   · W3 那 18 条"换说法"上，默认档 **0/18**、`--recall expand` **16/18**（但前 10 只有 1 条，
+   *     名次中位数 79.5）、本路（BM25）**17/18**（前 10 12 条、中位 3）。
+   *   · 两者的差别是门槛：`expand` 要"**连续**公共片段 ≥ 2 字"（解释性最强、候选少、排不上）；
+   *     本路是词袋（同义/词序不敏感、候选多、能把对的那条排上来）。
+   *   · **不是模型、不是语义**：按字面相近，不按意思（"共享内存 ≈ System V 内存段"它连不上）。
+   *     `--explain` 的 `engine: 'lexical'` 就是给读的人看这一格的。
+   *
+   * 三条口径（判据靠它们，`tests/search-semantic.test.js` 钉着）：
+   *   · **只看标题**（与 `expand` 同一条理由：`--full` 会把字面题的前 10 率打下来）；
+   *   · **零 I/O**：索引在内存里现建（6.4k 节点标题 ≈ 30ms），不落盘、不缓存 ——
+   *     缓存是另一件事（要指纹与失效口径），本批不引入；
+   *   · **纯函数**：同一批 (关键词, 池) 两次调用给出逐条相同的 Map（不读时钟、无随机）。
+   *
+   * @param {string} kw 关键词（空 ⇒ 返回空表）
+   * @param {Array} pool 候选池（已过标签闸门的 entry；硬过滤正交，这里不重判）
+   * @param {number} topN 取前几名（由路由表的 `topN` 现取，本函数不写死）
+   * @returns {Map<string, number>} 节点 id → BM25 分数，**按名次顺序**插入（Map 保插入序）
+   */
+  function vectorCandidatesOf(kw, pool, topN) {
+    const out = new Map();
+    const q = (kw === undefined || kw === null) ? '' : String(kw);
+    const top = Number(topN);
+    if (!q || !(top > 0) || !vectorIndex) return out;
+    const docs = [];
+    const seen = new Set();
+    (Array.isArray(pool) ? pool : []).forEach((entry) => {
+      if (!entry || !entry.node) return;
+      const id = String(entry.node.id);
+      if (seen.has(id)) return;                        // 同一个节点只算一次（池里重复不影响名次）
+      seen.add(id);
+      docs.push({ id: id, title: entry.node.topic || '', body: '' });
+    });
+    if (!docs.length) return out;
+    const index = vectorIndex.buildIndex(docs);
+    vectorIndex.search(index, q, top).forEach((r) => out.set(r.id, r.score));
+    return out;
+  }
+
+  /**
    * **来源可信度**的档位（W4 的 `trust` 路；**判据只有这一处**）：数越大越先看。
    *   3 = 命中带 `verified`（**已核**：`src/item-model.js` §1 的 `{at,by,how}` 三件套）
    *   2 = 人写的（节点上没有 `origin`）
@@ -924,6 +968,14 @@
     const kw = (o.keyword === undefined || o.keyword === null) ? '' : String(o.keyword);
     const tag = (o.tag === undefined || o.tag === null) ? '' : String(o.tag);
     const full = !!o.full;
+    /* 【tmw88rg1z】`literal`：命中必须是关键词**字面连续**出现（大小写不敏感），而不是"非连续子序列"。
+     * 谁用：中文长问句的汉字窗口兜底（唯一实现在 `src/recall-window.js`）—— 窗口是从用户原话里
+     * 切出来的**词**，词必须真在正文里连着出现；引擎默认的模糊谓词会让「里讲拥塞控制的是」这类
+     * 8 字窗口"散落命中"（每个字都在正文里出现过，但根本不是那个词）⇒ 那就是硬凑。
+     * 默认关（不给时输出与从前逐字节相同）；与扩召回**互斥**（救援只吃字面，见下面 recall 那行）。 */
+    const literal = !!o.literal;
+    const kwLower = String(o.keyword === undefined || o.keyword === null ? '' : o.keyword).toLowerCase();
+    const litOk = (text) => !literal || String(text === undefined || text === null ? '' : text).toLowerCase().indexOf(kwLower) >= 0;
 
     const fail = (code, message) => ({ ok: false, code: code, message: message, mode: mode,
       hits: [], hitCount: 0, truncated: false, budget: null });
@@ -947,8 +999,10 @@
     const hs = paletteRank.hybridSpecOf({ mode: o.mode, weights: o.weights, recall: o.recall });
     if (!hs.ok) return fail('bad-option', hs.message);
     const hybrid = hs.spec;
-    /** 【W4b】扩召回的生效配置（`{on, routes}`；不给 `--recall` ⇒ `on:false` ⇒ 下面整段不生效） */
-    const recall = hybrid.recall || { on: false, routes: [] };
+    /** 【W4b】扩召回的生效配置（`{on, routes}`；不给 `--recall` ⇒ `on:false` ⇒ 下面整段不生效）
+     *  【tmw88rg1z】`literal` 档**强制关掉它**：窗口救援要的是"正文里真有这个词"，而扩召回是按
+     *  片段/邻域**猜**出来的候选 —— 两件事混在一起就分不清"接回来的"和"真有的"了。 */
+    const recall = literal ? { on: false, routes: [] } : (hybrid.recall || { on: false, routes: [] });
     if (!kw && !tag) return fail('no-criteria', '缺少关键词（或用 --tag 按标签搜索）');
 
     // 条目级过滤 × topic-only：**两种口径不混**（同 `read --items` × `--brief` 的纪律）
@@ -1051,8 +1105,11 @@
       if (linkHit !== null) faces.push({ m: 'link', text: linkHit.text, start: linkHit.start });
 
       // 节点级命中：条目级过滤给了就不返回（那几维只描述条目）
-      if (!onlyItems && faces.length) {
-        const face = faces[0];
+      /* 【tmw88rg1z】`literal` 档：先按"字面连续"筛掉那些只是**散落**命中的面（子序列谓词太松），
+       * 再从剩下的面里取优先级最高的那个 —— 语义与不筛时逐字相同（筛掉的本来就不是这个词）。 */
+      const litFaces = literal ? faces.filter((x) => litOk(x.text)) : faces;
+      if (!onlyItems && litFaces.length) {
+        const face = litFaces[0];
         addHit(hitOf(entry, null, face.m, {
           snippet: clip(face.text, face.start),
           // `score` 的口径**没变**（契约 §3.4 的示例就是"出现次数"，`>= 1`）：模糊命中取不到子串
@@ -1066,6 +1123,7 @@
         entry.items.forEach((rec) => {
           const m = faceMatch(kw, rec.text);
           if (!m) return;
+          if (!litOk(rec.text)) return;                 // 【tmw88rg1z】窗口救援：条目正文里必须字面连着有
           if (tag && !hasTag(rec.item.tags, tag) && !nodeTag) return;
           if (!passItemFilters(rec.item, f)) return;
           addHit(hitOf(entry, rec.item, 'item',
@@ -1174,9 +1232,16 @@
         } else if (source === 'graph') {
           if (!leaderId) { recallNote[rid] = '本批没有字面命中（没有头名）⇒ 这一路无从扩起'; return; }
           map = hopsOf(rid);
+        } else if (source === 'vector') {
+          /* 【W3 落地】候选来源 = 标题的 BM25 相关性（见 `vectorCandidatesOf`）。
+           * `order` 用 Map 的插入序 = 这一路自己的名次（分数降序、同分按池内先后）。 */
+          const top = Number(row.topN);
+          if (!(top > 0)) { recallNote[rid] = '这一路的候选来源是「向量」，却没有在路由表里声明 `topN` 门槛 ⇒ 一条都不接回'; return; }
+          map = vectorCandidatesOf(kw, recallPool, top);
+          order = Array.from(map.keys());
         } else {
           recallNote[rid] = '这一路在路由表里声明的候选来源 `' + (source || '（空）')
-            + '` 本模块不认识 ⇒ 一条都不接回（认得的只有 graph / expand）';
+            + '` 本模块不认识 ⇒ 一条都不接回（认得的只有 graph / expand / vector）';
           return;
         }
         const seq = order ? order.map((id) => poolById.get(id)) : recallPool;
@@ -1197,6 +1262,8 @@
           if (source === 'expand') {
             recallNote[rid] = '没有任何节点的**标题**与关键词有 ≥ ' + Number(row.minShared)
               + ' 字的公共片段（或它们都已经在命中里）';
+          } else if (source === 'vector') {
+            recallNote[rid] = '没有任何节点的**标题**与关键词共享词元（bigram；或它们都已经在命中里）';
           } else {
             recallNote[rid] = (map.size <= 1)
               ? '头名在 links / assoc 上没有可用的本项目邻居（或本项目没给 selfProject ⇒ 一条边都不敢认）'
@@ -1225,7 +1292,7 @@
        * 黄金集钉着它现在的顺序 —— 本批一个字都不动它）。不对称是**证据来源不同**，记在契约 §3.4。
        * ⚠️ T1 在 `search-all` 里的"跨项目前 10"下移**与这条规则无关**（它在排除前后一样）——
        * 原因是 `search-all` 不做跨项目重排（见 `.review/20261020-W3-semantic-do/20-验收.md` §3）。 */
-      const generated = new Set(recallOrder.expand || []);
+      const generated = new Set((recallOrder.expand || []).concat(recallOrder.semantic || []));
       const literalIdx = allIdx.filter((i) => !generated.has(i));
       if (kw) orderings.text = textOrder;           // 纯 --tag：没有可打分的东西 ⇒ 这一路不给名次
       /* 图距离：以**文本那一路的头名**为心（无关键词 ⇒ 没有心 ⇒ 这一路恒空，如实记 ranked:0）。
@@ -1239,6 +1306,9 @@
        * 连候选都没有，重排器修不了任何一条）。也不重算片段长度：名次顺序就是扩召回那段**接进来的
        * 顺序**（同一份数据，不算第二遍 ⇒ 两处不可能给出两个顺序）。 */
       if (recallOrder.expand && recallOrder.expand.length) orderings.expand = recallOrder.expand;
+      /* 【W3 落地】语义向量那一路：同样**只给它自己接回来的候选**定名次（BM25 降序）。
+       * 不给字面命中定序 —— 理由同上（重排器修不了"连候选都没有"的漏检）。 */
+      if (recallOrder.semantic && recallOrder.semantic.length) orderings.semantic = recallOrder.semantic;
       // 来源可信度：档位高者先（档位判定只有 trustBucket 一处）
       orderings.trust = routeOrder(literalIdx, (i) => -trustBucket(facts[i]), textRankOf);
       // 时效：有时间真值者按新→旧；**没有的整条不参与这一路**（后面在 --explain 里说明）
@@ -1283,7 +1353,7 @@
         const isAsked = asked.indexOf(rid) >= 0;
         const added = (isAsked && addedOf && addedOf[rid]) ? addedOf[rid].length : 0;
         return {
-          id: rid, hitValue: row.recallHit, bound: row.bound, minShared: row.minShared,
+          id: rid, hitValue: row.recallHit, bound: row.bound, minShared: row.minShared, topN: row.topN,
           boundText: paletteRank.boundText(row), asked: isAsked, added: added,
           note: isAsked ? (added ? null : ((noteOf && noteOf[rid]) || '这一路没有接回任何候选'))
             : '本次没点名它（--recall 没给 / 没列它）⇒ 只定序、不扩召回'
@@ -1305,7 +1375,8 @@
       + '它只给自己生成的那批候选定名次（不给字面命中定序 —— 那是重排器，W3 已判死）',
     trust: '这一路恒空：候选一条都没有（不可能出现，出现即数据有问题）',
     time: '这一路恒空：本批命中里没有一条带时间信息（取值只认 item.at / qa.at）',
-    semantic: '这一路没装（W3 的**向量**那一半仍未落地；"生成候选"那一半在 `expand` 那一路）'
+    semantic: '这一路恒空：本次没点名它（`--recall` 没给 semantic）⇒ 它不生成候选；'
+      + '它只给自己接回的那批候选定名次（不是重排器）'
   });
 
   /**
@@ -1333,6 +1404,7 @@
       else if (!row || row.ranked === 0) note = EMPTY_ROUTE_NOTE[r.id] || '这一路在本批没有名次';
       return {
         id: r.id, label: r.label, source: r.source, installed: !!r.installed,
+        engine: r.engine || null,
         weight: weight, ranked: row ? row.ranked : 0, note: note
       };
     });

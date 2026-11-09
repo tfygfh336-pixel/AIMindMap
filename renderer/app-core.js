@@ -53,18 +53,183 @@
     assoc: [],
     // 主题布局（meta.layout：{ left:[主题id], right:[主题id] }）。renderMind 载入时
     // 持有，serializeTree 原样写回 —— 否则界面保存会把方向配置抹掉。
-    metaLayout: null
+    metaLayout: null,
+    /* 项目资源基址（`<img src>` 的根；`file://…/projects` 形式）。
+     * 启动时由 `loadAssetBase()` 从主进程取**一次**（只读 IPC `app:asset-base`），
+     * 之后 `rendererUrlOf()` 按"基址 + 项目 + 文件"拼。**空串 = 没取到** ⇒ 那里回落到
+     * `MMPathChain.ASSET_BASE_FALLBACK`（改动前那一形态），并在控制台说明一句。
+     * 为什么落在 `state` 而不是另开一个全局：它是"这个应用正在编辑什么"的同一类事实，
+     * 而 `MM.state` 已经是那份事实的公开出口 —— 再开一个真源迟早与它漂一格。 */
+    assetBase: ''
   };
 
   const getState = () => state;
+
+  /* ================= 项目资源基址：启动时取一次（`T-093`） =================
+   * 问题（已取证）：`rendererUrlOf()` 原来拼的是**相对 `renderer/index.html`** 的项目根前缀
+   *   （`..` 上跳一级 + `projects/` + 项目名 + 文件）⇒ **永远指向仓库的 `projects/`**；
+   *   而冒烟只把真项目**拷进**沙箱、`AI_MINDMAP_PROJECTS_DIR` 只对主进程/CLI 生效
+   *   —— 渲染侧读不到它 ⇒ 夹具里放图，页面照样裂（域 02 因此不能自带夹具）。
+   * 做法：**基址的唯一真源在主进程**（只读 IPC `app:asset-base`，只回一个字符串：非冒烟 =
+   *   仓库 `projects/`、冒烟 = 沙箱项目根）。这里只取一次、存进 `state.assetBase`。
+   * 取不到（纯静态打开 / 主进程通道不可用 / IPC 失败）⇒ 保持空串（`rendererUrlOf` 走回落支），
+   *   并**打一行**说明 —— 判据 4 守这一行；**绝不静默变空串**（空串会让 `src` 解析成页面自己，
+   *   看起来"什么都没变"，实际是坏图）。
+   * ⚠️ 这里**不许**读环境变量、**不许**自己拼那个前缀：前缀的唯一定义在
+   *   `src/path-chain.js`（`ASSET_BASE_FALLBACK`），本文件只读它来打日志。
+   *   全文**只有下面这一行**会出现那个字面量（且在注释里）：它是"回落形态长什么样"的唯一说明，
+   *   被 `.review/20261117-资源路径/verify-asset-base.js` 判据 ① 数着（renderer 侧命中数 == 1）；
+   *   同一份判据还要求**剥掉注释后 renderer 侧命中数 == 0**（= 渲染层没有第二份解析）。
+   *   回落形态 = `'../projects/' + 项目名 + '/' + 文件`（相对 renderer/index.html ⇒ 落在仓库 projects/）。
+   */
+  function loadAssetBase() {
+    function warnFallback(why) {
+      const fb = (window.MMPathChain && window.MMPathChain.ASSET_BASE_FALLBACK) || '（前缀未知）';
+      console.warn('[asset-base] 取不到项目资源基址（' + why + '）⇒ 图片地址回落 '
+        + fb + '<项目>/<文件>（相对 renderer/index.html；非冒烟态不受影响，沙箱里的图会裂）'
+        + '｜来源：主进程只读 IPC app:asset-base');
+    }
+    const ch = window.desktop && window.desktop.app && window.desktop.app.assetBase;
+    if (typeof ch !== 'function') { warnFallback('主进程通道不可用，例如纯静态打开页面'); return Promise.resolve(''); }
+    return Promise.resolve(ch()).then((base) => {
+      const b = (typeof base === 'string') ? base.replace(/\/+$/, '') : '';
+      if (!b) { warnFallback('主进程返回了空基址'); return ''; }
+      state.assetBase = b;
+      return b;
+    }, (err) => { warnFallback('IPC 失败：' + ((err && err.message) || err)); return ''; });
+  }
+  /* 启动时取一次（不等它：取不到就是回落，取到了后续渲染自然用上 ——
+   * `loadProjects` 与用户开项目都在这个 Promise 落地之后）。 */
+  loadAssetBase();
+
+  /* ================= 自由画布·拖拽连线：本文件持有的四个**可变**槽位 =================
+   * 为什么单独放这里、而不是塞进上面的 `state`：`state` 是公开出口（`MM.state`），
+   * 里面装的是"这个应用正在编辑什么"；这四个是**连线这一层的中间态**，改它们的代码
+   * 全文只有本文件末尾那一块接线函数 —— 单放一处，谁在动边就一眼能查到。
+   */
+  /* `edgeGraph`：**可写**的 `graph` 副本（= 盘上那份 + 界面上新连的边）。
+   * 与下面 `capGraph`（载入时那份**只读**捕获）分工：那个只负责"说清楚项目带了什么"，
+   * 这个才是 `serializeTree` 的写回源。没打开项目 / 盘上本来没有 `graph` ⇒ `null`。 */
+  let edgeGraph = null;
+  /* `edgeRoutes`：最近一次**过门禁**的路由结果（`{id,from,to,points,segments,dir}` 的数组）。
+   * 只用于读数与边层重画；**不进盘**（盘上只存 from/to/dir/label/style）。 */
+  let edgeRoutes = [];
+  /* `edgeRoutesLogical`：与 `edgeRoutes` **一一对应**，`points` 已换算成"画布逻辑坐标"
+   * （=`fdApplyView` 那次 translate+scale 之前的值）。**换算只做一次**：`renderMind` 会把 fdView
+   * 复位成 `{0,0,1}`，重渲染时若再按"当前视图"换算一遍，旧点就会被搬错（见 edgeDraw 的注释）。 */
+  let edgeRoutesLogical = [];
+  /* `edgeDrawCount`：`edgeDraw` 被调用过几次（**只读数**，不参与任何判定）。
+   * 为什么要有：本任务的核心判据是"布局变化后 `edgeDraw` 被**再次**调用" —— 没有这个计数
+   * 就只能靠肉眼看线动没动（那正是"看起来对"的假绿）。 */
+  let edgeDrawCount = 0;
+  /* `edgeInteract`：`MM.installEdgeInteract` 的返回值（`{ok, installGrips, destroy, host?}`）；装不上 ⇒ `null`。 */
+  let edgeInteract = null;
+  /* `edgeWarned`：**只在第一次**说"连线模块没加载"。`renderMind` 每渲染一次都会尝试装一次，
+   * 不设这道闸 ⇒ 状态栏被同一条错误刷屏，而持久错误条（`#err-toast`）会被它一直占着。 */
+  let edgeWarned = false;
+  /* 「打开这一刻」的视图读数（**只读**）：`{collapseToRoot, collapsedThemes, expected, visible}`。
+     为什么要有它：老板报打开就是全展开，光靠代码分支分不清是归一没跑还是跳转把祖先链摊开了
+     ⇒ 把打开那一刻的**可见节点数**与**定义值**都记下来，人和判据读同一份数（出口 `MM.openViewReport()`）。 */
+  let lastOpenView = null;
 
   /* ================= 序列化（jsMind → 工程 JSON） =================
    * jsMind 的 get_data('node_tree') 会丢失节点自定义字段
    * （detail/images/links 存在 node.data 上），这里手动平铺。
    */
+
+  /* ================= 懒建树工具箱（tmw503qph #4） =================
+   * 三条纪律（上一版挂死在第三条上，笔记保留）：
+   *   ① 剪：只把前两层喂 jsMind，其余按**父 id** 进 `state.pendingSubtrees`（内存，不落盘）；
+   *   ② 读：`serializeTree` **不许**为了补全而 mutate jm（上一版这么干 ⇒ 打开时 baseline 快照触发
+   *      4000 次 add_node、每次重排 ⇒ 直接挂死 >30s）。改为**在遍历里合并** pending（纯读）；
+   *   ③ 展：用户展开/导出这类真的需要 DOM 时，才一次性把 pending `add_node` 上挂，并在末尾重排一次。
+   */
+  function lazyPrune(data, depth) {
+    const maxDepth = (typeof depth === 'number' && depth >= 1) ? depth : 2;
+    const pending = Object.create(null);
+    let pendingCount = 0;
+    function cut(node, level) {
+      const kids = Array.isArray(node.children) ? node.children : [];
+      if (level >= maxDepth - 1 && kids.length) {   // 本节点是最后一层：孩子不喂，整棵子树进 pending
+        pending[String(node.id)] = kids;
+        pendingCount += 1;
+        const bare = Object.assign({}, node);
+        delete bare.children;
+        return bare;
+      }
+      return Object.assign({}, node, { children: kids.map((c) => cut(c, level + 1)) });
+    }
+    const src = (data && data.data) ? data.data : data;
+    const shownData = cut(src, 0);
+    const shown = Object.assign({}, data, { data: shownData });
+    return { shown: shown, pending: pending, pendingCount: pendingCount };
+  }
+  /** pending 里的子节点（**纯读**：给遍历合并用） */
+  function lazyPendingOf(id) {
+    const p = state.pendingSubtrees;
+    return (p && p[String(id)]) ? p[String(id)] : null;
+  }
+  /** 真需要 DOM 时（展开 / 导出）一次性补全：补完重排一次，返回补了几个父节点 */
+  function lazyMaterialize(jm) {
+    const pending = state.pendingSubtrees;
+    if (!pending || !jm || !jm.get_node) return 0;
+    let restored = 0, added = 0;
+    let progressed = true, guard = 0;
+    const batchRelayout = (fn) => {
+      const view = jm.view;
+      const orig = (view && typeof view.relayout === 'function') ? view.relayout : null;
+      if (orig) view.relayout = function () { return true; };
+      try { fn(); } finally { if (orig) view.relayout = orig; }
+      if (orig) { try { orig.call(view); } catch (e) { /* 重排失败不阻断 */ } }
+    };
+    batchRelayout(() => {
+      while (progressed && guard < 500) {
+        progressed = false; guard += 1;
+        Object.keys(pending).forEach((pid) => {
+          const kids = pending[pid];
+          if (!kids) return;
+          if (!jm.get_node(pid)) return;
+          kids.forEach((child) => {
+            if (jm.get_node(child.id)) return;
+            jm.add_node(pid, child.id, child.topic, Object.assign({}, child, { children: [] }));
+            added += 1;
+          });
+          delete pending[pid];
+          restored += 1; progressed = true;
+        });
+      }
+    });
+    if (!Object.keys(pending).length) state.pendingSubtrees = null;
+    return { parents: restored, nodes: added };
+  }
+  function lazyInstallHooks(jm) {
+    if (!jm || jm.__lazyHooked) return;
+    jm.__lazyHooked = true;
+    const oe = jm.expand_node, ot = jm.toggle_node;
+    jm.expand_node = function (n) { try { lazyMaterialize(jm); } catch (e) { /* 不阻断 */ } return oe.call(jm, n); };
+    jm.toggle_node = function (n) { try { lazyMaterialize(jm); } catch (e) { /* 不阻断 */ } return ot.call(jm, n); };
+  }
+  MM.lazyPrune = lazyPrune;
+  MM.lazyMaterialize = () => lazyMaterialize(state.jm);
+  MM.lazyPendingOf = lazyPendingOf;
+  MM.lazyInstallHooks = lazyInstallHooks;
+  MM.setLazyOpen = (on) => { MM.lazyOpen = !!on; return MM.lazyOpen; };
+
   function serializeTree() {
     const jm = state.jm;
     if (!jm) return null;
+    /* 原生（raw）节点的遍历：只用于"没喂给 jsMind 的那层"——它们没有 jsMind 的 `_data` 包装，
+     * 字段直接平铺在对象上。字段白名单与下面 walk 的**同一套**（少一个就是保存丢字段）。 */
+    const rawWalk = (r) => {
+      const o = { id: r.id, topic: r.topic, expanded: r.expanded !== false };
+      ['detail', 'tags', 'images', 'files', 'links', 'background',
+        'localPath', 'qa', 'origin', 'items'].forEach(function (k) {
+        if (r[k] !== undefined && r[k] !== null) o[k] = r[k];
+      });
+      const kids = (Array.isArray(r.children) ? r.children : []).map(rawWalk);
+      if (kids.length) o.children = kids;
+      return o;
+    };
     const walk = (n) => {
       const out = { id: n.id, topic: n.topic, expanded: n.expanded !== false };
       if (n.data) {
@@ -101,8 +266,23 @@
         //   必须写回；不是数组/不在场 ⇒ **一个字节都不写**（v2 项目与旧文件逐字节零差异）。
         if (Array.isArray(n.data.items)) out.items = n.data.items;
         if (n.data.detailMode) out.detailMode = n.data.detailMode;
+        /* 节点形状（可选字段，`rect | diamond | round`；缺省 `rect`）：**只在非 rect 时才写这个键**。
+         * 为什么条件写回（与 rootMode / layout / themeOffsets 同一套手法）：
+         *   "缺省档逐字节不变"是本工程的老判据 —— 无条件写会让**每一个旧项目**保存一次就多出
+         *   `shape:"rect"`（旧文件被改写、diff 全红），而它们的语义其实一点没变。
+         * 形状只影响**视觉与包围盒估算**，不改布局算法（见 `renderer/render-receipt.js` 的
+         * 「节点形状的几何口径」）。类名/写回的取值口径也只那一处（`MM.NODE_SHAPES`）。 */
+        if (n.data.shape && n.data.shape !== 'rect') out.shape = n.data.shape;
+        /* 内嵌块（可选字段 `embed`，形状见 `renderer/embed-block.js` 的头注释）：**有才写、原样平铺**。
+         * 漏了它 = "界面保存一次，块全没了" —— 正是本工程栽过五次的形态（qa / localPath / origin /
+         * items / detailMode）。反过来无条件写会让每个旧项目多出一个 `embed` 空壳
+         * ⇒ 破"缺省档逐字节不变"，所以判据是"**在场且是对象**"。 */
+        if (n.data.embed && typeof n.data.embed === 'object' && !Array.isArray(n.data.embed)) out.embed = n.data.embed;
       }
-      if (n.children && n.children.length) out.children = n.children.map(walk);
+      /* 【懒建树】遍历时把**没喂给 jsMind 的那层**合并回来（纯读，不 mutate jm —— 上一版就在这挂死）。 */
+      const pend = (typeof lazyPendingOf === 'function') ? lazyPendingOf(n.id) : null;
+      const kids = (n.children || []).map(walk).concat(pend ? pend.map(rawWalk) : []);
+      if (kids.length) out.children = kids;
       return out;
     };
     const root = MM.adapter.getRoot(jm);
@@ -115,6 +295,13 @@
     //   ⇒ 破"默认档逐字节不变"（这正是本期注入②要判红的那一处）。
     const themeOffsets = (MM.getTreeOffsets && MM.getTreeOffsets()) || {};
     const nodeOffsets = (MM.getNodeOffsets && MM.getNodeOffsets()) || {};
+    /* 视图平移缩放（2026-11-05 · 卡 tmw386o43）：**只在非初始档时写**（与 rootMode / layout /
+     * offsets 同一套"条件写回"手法 ⇒ 没动过视图的项目逐字节不变）。
+     * 它是**旁路文件缺位时的兜底**：视图态的界面真源是 `projects/<项目>/.view-state.json`，
+     * 但"换台机器/旁路被删"时，项目 JSON 里这一份至少还能把视野还原回来。 */
+    const vp = window.fdView || { x: 0, y: 0, s: 1 };
+    const viewX = Number(vp.x) || 0, viewY = Number(vp.y) || 0, viewS = Number(vp.s) || 1;
+    const viewKey = (viewX || viewY || viewS !== 1) ? { view: { x: viewX, y: viewY, s: viewS } } : {};
     const out = {
       meta: {
         name: state.project ? state.project.name : '未命名项目',
@@ -131,13 +318,25 @@
         ...(state.metaLayout ? { layout: state.metaLayout } : {}),
         // 树偏移同理：不写回就等于"拖了白拖"（用户报的正是"框选后的移动无法保存"）
         ...(Object.keys(themeOffsets).length ? { themeOffsets } : {}),
-        ...(Object.keys(nodeOffsets).length ? { nodeOffsets } : {})
+        ...(Object.keys(nodeOffsets).length ? { nodeOffsets } : {}),
+        ...viewKey
       },
       format: 'node_tree',
       data: walk(root)
     };
     // 关联笔记不属于节点树，必须在这里原样带出；否则保存即丢（仅在非空时写，保持旧形状）
     if (Array.isArray(state.assoc) && state.assoc.length) out.assoc = state.assoc;
+    /* 自由画布·拖拽连线（`graph.edges`）：**只在真有边时才写 `graph` 这个键**。
+     * 判据是 `MM.listEdges(edgeGraph).length`（真值即"有边"），**不是**"edgeGraph 非空"：
+     * `graph` 里还可能带着层带 / 容器 / 标注（那些由导入侧写、本界面只负责搬运），
+     * 而**没有边**的项目序列化后必须与旧文件**逐字节相同**（"默认档零噪声"那条判据）。
+     * `stripEmptyGraph` 再兜一次：空数组的 `edges` 连键都去掉；整张图没有实义内容 ⇒ 返回 `null` ⇒ 不写。
+     * ⚠️ 这里只判 `MM.listEdges` **存在**：`listEdges` 与 `stripEmptyGraph` 同在 `edge-store.js` 里，
+     * 有前者就必有后者（该文件在 index.html 里先于本文件加载），所以不必再逐个探一遍。 */
+    if (MM.listEdges && MM.listEdges(edgeGraph).length) {
+      const sg = MM.stripEmptyGraph(edgeGraph);
+      if (sg) out.graph = sg;
+    }
     return out;
   }
 
@@ -190,7 +389,170 @@
     return n;
   }
 
-  /** 【折叠默认】打开项目后的**视图归一**：只展开根，其余一律收起（**不写数据**）。
+  /* ================= 节点形状（`rect | diamond | round`）的**界面侧** =================
+   * 分工（一份事实只写一处，别在第二处拼字符串）：
+   *   · 「形状有哪些 / 形状 → 类名 / 形状 → 视觉多边形」→ `renderer/render-receipt.js`
+   *     （**几何单源**；本文件只用 `MM.NODE_SHAPES` / `MM.shapeClass` / `MM.shapeOf`）；
+   *   · 「贴到 DOM」→ **`renderer/node-shape.js`**（类 + `data-mm-shape`，量节点那一侧读后者）。
+   *     抽出去的理由：草稿页 `renderer/draft-map.html` 按设计不加载本文件，却也要贴形状
+   *     ⇒ 那是**两个窗口共用的一份**实现，不是主窗独占的能力。本文件**不再保留贴类逻辑**
+   *     （同一件事只有一处实现；本文件里出现第二份就是回归）；
+   *   · 「改哪个节点」→ `MM.setNodeShape`（**唯一写入口**，右键菜单调它）；
+   *   · 「写回数据」→ `serializeTree` 里那一条（**非 rect 才写键**）。
+   * 为什么形状**不改布局**：jsMind 量的是 clientWidth/Height，而两种形状都只用 paint 级别手段
+   * （`clip-path` / `border-radius`，见 `renderer/style.css`）⇒ 盒子尺寸一个像素不变 ⇒
+   * 节点位置、连线端点、拖拽热区全都还是原来那套数（＝"只影响视觉与包围盒估算"）。
+   */
+  const NODE_SHAPES = MM.NODE_SHAPES || Object.freeze(['rect', 'diamond', 'round']);
+
+  /* 「当前导图」是**本窗**的态（`state.jm`），`renderer/node-shape.js` 不认识它（草稿窗没有 state）。
+   * 在这里注册一次缺省实例 ⇒ `MM.applyNodeShapes()` **不带参数**时（`app-view.js` 每次布局之后
+   * 就是这么调的）取的仍是 `state.jm`，与抽取前**逐字相同**。注册只存一个取值器，
+   * 加载期不读 state（那时还没有树）。 */
+  MM.nodeShape.setDefaultMind(function () { return state.jm; });
+
+  /** 一个节点 / 节点 id 的形状（口径 = `MM.shapeOf`；模块没加载时退回 rect，不抛）。 */
+  function nodeShapeOf(nodeOrId) {
+    let data = null;
+    if (typeof nodeOrId === 'string') {
+      const n = state.jm && MM.adapter ? MM.adapter.getNode(state.jm, nodeOrId) : null;
+      data = n && n.data;
+    } else if (nodeOrId && typeof nodeOrId === 'object') {
+      data = nodeOrId.data || nodeOrId;
+    }
+    const raw = data && data.shape;
+    if (MM.shapeOf) return MM.shapeOf({ shape: raw });
+    return NODE_SHAPES.indexOf(raw) >= 0 ? raw : 'rect';
+  }
+
+  /* 「把形状贴到 DOM」的**实现**不在这里 —— 在 `renderer/node-shape.js`（`MM.applyNodeShapes` /
+   * `MM.applyShapeToEl`）。抽取前的两份函数体（applyShapeToEl / applyNodeShapes）**整体删除**，
+   * 只留上面那次 `setDefaultMind` 注册（本文件对它的贡献只有"缺省实例 = state.jm"这一件事）。
+   * 调用点一律写 `MM.applyNodeShapes(jm)` —— 形参、返回值、幂等语义与抽取前逐字相同。 */
+
+  /** **唯一写入口**：改一个节点的形状并立刻落到 DOM（右键菜单 → 这里）。
+   *  `rect` ⇒ **把键删掉**（缺省不写键 ⇒ "没设过形状"与"设回矩形"在盘上完全一样）。
+   *  形状不改布局 ⇒ 不重排、不必重算连线（两种形状的端点都在矩形四条边的中点上，同一个点）。
+   *  @returns {{ok:boolean, shape?:string, before?:string, reason?:string}} */
+  function setNodeShape(nodeId, shape) {
+    const want = String(shape == null ? '' : shape);
+    if (NODE_SHAPES.indexOf(want) < 0) {
+      return { ok: false, reason: '形状只认 ' + NODE_SHAPES.join(' / ') + '（收到 ' + JSON.stringify(shape) + '）' };
+    }
+    const jm = state.jm;
+    const node = jm && MM.adapter ? MM.adapter.getNode(jm, nodeId) : null;
+    if (!node) return { ok: false, reason: '找不到节点：' + nodeId };
+    const before = nodeShapeOf(node);
+    if (!node.data) node.data = {};                 // jsMind 的 node.data 一定是对象；防御性兜底
+    if (want === 'rect') delete node.data.shape;
+    else node.data.shape = want;
+    MM.applyNodeShapes(jm);
+    /* 判脏不必另外动手：`serializeTree` 会把这个键带进快照 ⇒ `isDirty()` 自己就变 true
+     * （与 `edgeCommit` 同一条口径：写数据 → 快照比较 → 脏）。 */
+    const word = want === 'rect' ? '矩形（缺省）' : (want === 'diamond' ? '菱形' : '圆角');
+    setStatus('「' + (node.topic || nodeId) + '」的形状：' + word + (before === want ? '（未变化）' : '（记得保存）'));
+    return { ok: true, shape: want, before: before };
+  }
+
+  /* ================= 内嵌块（`node.data.embed`）的**唯一写入口** =================
+   * 形状/消毒/渲染全在 `renderer/embed-block.js`（那个文件只管**画**，不写盘）；
+   * 写数据只有这一个函数 —— 与 `edgeCommit`（写边）、`setNodeShape`（写形状）同一条纪律：
+   * **一物一入口**，否则"谁把 embed 改坏了"永远查不出来。
+   * 本轮**没有界面入口**（下一单接右键/详情面板），它是给"菜单/import/自检"用的。
+   * @param {string} nodeId
+   * @param {object|null} embed  `{kind,src,w,h}`；传 `null`/`undefined` ⇒ **删掉**这个键
+   * @returns {{ok:boolean, embed?:object|null, reason?:string}}
+   */
+  function setNodeEmbed(nodeId, embed) {
+    const jm = state.jm;
+    const node = jm && MM.adapter ? MM.adapter.getNode(jm, nodeId) : null;
+    if (!node) return { ok: false, reason: '找不到节点：' + nodeId };
+    if (!node.data) node.data = {};
+    if (embed === null || embed === undefined) {
+      delete node.data.embed;
+      if (MM.embedSyncBlocks) MM.embedSyncBlocks(jm);
+    /* 【tmw58zq8i】标题被 2 行封顶后，全文靠 hover：把 topic 写进节点元素的 title（jsMind 不写）。 */
+    try {
+      for (const nid in jm.mind.nodes) {
+        const n = jm.mind.nodes[nid];
+        const el = n && n._data && n._data.view && n._data.view.element;
+        if (el && el.setAttribute) el.setAttribute('title', n.topic || '');
+      }
+    } catch (e) { /* 悬停提示失败不影响布局 */ }
+      setStatus('已去掉「' + (node.topic || nodeId) + '」的内嵌块（记得保存）');
+      return { ok: true, embed: null };
+    }
+    if (typeof embed !== 'object' || Array.isArray(embed)) {
+      return { ok: false, reason: 'embed 必须是对像 {kind,src,w,h}（收到 ' + JSON.stringify(embed) + '）' };
+    }
+    /* 校验只认 `embed-block.js` 那一份（`embedOf`）—— 这里不重写一遍规则 */
+    const info = MM.embedOf ? MM.embedOf({ embed: embed }) : { present: true, ok: true };
+    if (info.present === false) return { ok: false, reason: 'embed 形状不对' };
+    /* 字段白名单（**按 kind 各自带上正文**，别把整个 embed 平铺进来）：
+     *   · `svg` / `mermaid` 的正文是 `src`；`layered` 是 `layers`；`chart` 是 `chart`+`data`（新三型还有
+     *     `axes/series/min/max/value/nodes/links`）；`ui` 是 `ui`+`items`…；`sandbox` 是 `html`。
+     *   ⚠️【2026-11-06 真帧抓到】原来这里只带 `src`/`layers` ⇒ **界面上「插入图表块（示例）」是坏的**：
+     *     右键菜单调 `setNodeEmbed(nodeId,{kind:'chart',chart:'bar',data:[…]})`，而白名单把 `chart`/`data`
+     *     **悄悄丢掉**，落盘成 `{kind:'chart', w, h}` ⇒ 块里显示「渲染失败：不认识的图表类型 ""」。
+     *     `ui` / `sandbox` 两块同理（它们的正文更不在 src/layers 里）。
+     *   正文一律**深拷贝**（直接存调用方那个数组 = 让外部还能改我们的数据）。 */
+    const KIND_FIELDS = {
+      svg: ['src'], mermaid: ['src'], layered: ['layers'],
+      chart: ['chart', 'data', 'title', 'axes', 'series', 'min', 'max', 'value', 'step', 'label', 'nodes', 'links'],
+      ui: ['ui', 'items', 'title', 'min', 'max', 'value', 'step', 'label'],
+      sandbox: ['html', 'title'],
+      frame: ['rows', 'cols', 'cells']
+    };
+    const next = { kind: embed.kind };
+    (KIND_FIELDS[embed.kind] || ['src']).forEach((k) => {
+      if (embed[k] === undefined) return;
+      try { next[k] = JSON.parse(JSON.stringify(embed[k])); }
+      catch (e) { /* 不可序列化的字段就跳过（下面 embedOf 会判它坏在哪） */ }
+    });
+    if (embed.w !== undefined) next.w = embed.w;
+    if (embed.h !== undefined) next.h = embed.h;
+    /* 收纳态（`collapsed:true`）：**只在为 true 时写这个键** —— 缺省不写键是数据契约
+     * （`false` 与"没有这个键"必须逐字节相同，否则每个块都会多出一个 `collapsed:false`）。 */
+    if (embed.collapsed === true) next.collapsed = true;
+    node.data.embed = next;
+    const r = MM.embedSyncBlocks ? MM.embedSyncBlocks(jm) : null;
+    const bad = r && r.failures ? r.failures.filter((f) => f.id === nodeId)[0] : null;
+    if (bad) setStatus('「' + (node.topic || nodeId) + '」的内嵌块渲染失败：' + bad.reason, true);   // 响亮
+    else setStatus('已给「' + (node.topic || nodeId) + '」设内嵌块（' + (info.kind || '') + '；记得保存）');
+    /* `ok` 的语义 = **数据写进去了、而且渲染没失败**（两道闸一起过才算成功）。
+     * 只报"形状合法"是不够的：`src` 是合法 svg 还是"一段乱码"，只有渲染那一步知道 ——
+     * 而调用方（菜单 / import / 自检）要的正是"这个块现在是不是好的"。
+     * 两档读数分开给：`wrote`（数据已改，保存后即生效）、`renderOk`（画出来了）。 */
+    return {
+      ok: !bad,
+      wrote: true,
+      renderOk: !bad,
+      embed: node.data.embed,
+      render: r || null,
+      reason: bad ? (bad.reason || '渲染失败') : ''
+    };
+  }
+
+  /* —— 收纳态（`embed.collapsed`）的**唯一读写入口** ——
+   * 为什么它有资格叫"入口"：块里的「展开」按钮、以后的右键项、判据都只经它——
+   * 一切都落到 `setNodeEmbed`（唯一写盘口），这里只负责"算新的 collapsed 值"。
+   * 语义：`collapsed` 只在**为 true 时写键**；展开 = **删掉这个键**（不是写 false）⇒
+   *       "缺省不写键"这条契约在数据层是构造性的（不靠调用方记得别写 false）。 */
+  function toggleEmbedCollapsed(nodeId, collapsed) {
+    const jm = state.jm;
+    const node = jm && MM.adapter ? MM.adapter.getNode(jm, nodeId) : null;
+    if (!node) return { ok: false, reason: '找不到节点：' + nodeId };
+    const cur = node.data && node.data.embed;
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return { ok: false, reason: '这个节点没有内嵌块' };
+    const want = (collapsed === undefined || collapsed === null) ? (cur.collapsed !== true) : (collapsed === true);
+    const next = {};
+    Object.keys(cur).forEach((k) => { if (k !== 'collapsed') next[k] = cur[k]; });
+    if (want) next.collapsed = true;
+    const r = setNodeEmbed(nodeId, next);
+    return Object.assign({ ok: !!(r && r.ok), collapsed: want }, r || {});
+  }
+
+  /* ================= 折叠默认 =================   * 打开项目后的**视图归一**：只展开根，其余一律收起（**不写数据**）。
    *
    *  为什么需要：用户反馈"新开的树 / 新编辑的子树应当是默认折叠"。数据里 `expanded:true` 可以有很多个
    *  （导入来的、历史留下的），而渲染层在 `1a06862` 之后是"**以数据为准**"⇒ 打开项目就是一片全展开、
@@ -218,17 +580,158 @@
    *
    *  @returns {number} 本次真正改写的顶层主题数（0 = 本来就只展开根 ⇒ 幂等）
    */
+  /** 结构上**可见**的节点数：根 + 所有"祖先链都展开"的节点（= 屏上该有的 jmnode 数）。
+   *  ⚠️ 从**模型**算，不从 DOM 数：视口裁剪会把看不见的节点摘出 DOM（`viewport-cull.js`）、
+   *  jsMind 收起只是切 `display:none`（元素仍在）—— 两套机制都不该污染"展开了几层"这个读数。
+   *  口径：根永远算 1（jsMind 没有"收起根"这回事，见函数体里那一段）；comnet 打开时
+   *  "8 个顶层主题全收起" ⇒ 9 = 定义值。 */
+  function countVisibleNodes(jm) {
+    const j = jm || state.jm;
+    if (!j || !MM.adapter || !MM.adapter.getRoot) return 0;
+    const root = MM.adapter.getRoot(j);
+    if (!root) return 0;
+    let n = 0;
+    (function walk(node, isRoot) {
+      if (!node) return;
+      n += 1;
+      /* ⚠️ **根没有展开钮**：`layout.expand_node` / `toggle_node` 都是 `e.isroot||(…)`（vendor
+       * @19178/@42227），可见性是从 `root.children` 开始算的 ⇒ 根自己的 `expanded` **不参与**
+       * 后代可见性。旧写法在这里也读 `node.expanded === false`，于是"根写了 expanded:false"的
+       * 项目会被读成"只看得见 1 个"，而 jsMind 实际照样显示 8 个主题 —— 读数与画面打架。 */
+      if (!isRoot && node.expanded === false) return;          // 收起：它自己可见，子节点不可见
+      (node.children || []).forEach((c) => walk(c, false));
+    })(root, true);
+    return n;
+  }
+
+  /* ================= 视图态：旁路文件的**渲染侧**（卡 tmw386o43） =================
+   *
+   * 老板口径：中键平移/缩放、折叠展开、拖动节点位置**不算编辑**（不弹未保存、不进撤销栈），
+   * 但**必须被记住**。判脏只有一处（`isDirty()` 比快照），而快照里恰好有 `expanded` 与两个
+   * offsets ⇒ 这三个动作以前既算编辑、又只能靠"保存"记住。本段把它们挪到
+   * `projects/<项目>/.view-state.json`（契约与校验在 `src/view-state.js`，主进程负责落盘）：
+   *   · 打开项目：`applyViewStateToData` 把旁路里的展开/偏移/视野**铺进这次要渲染的数据**
+   *     （铺完打 `meta.__viewRestored` 标记 ⇒ `renderMind` **不再**做"只展开根"的归一，
+   *      因为旁路里的展开态就是用户最后一次看到的视野）；
+   *   · 视图变了：`scheduleViewStateSave()` 尾随 800ms 落一次（**不写项目 JSON**）；
+   *   · 关页/切项目：`flushViewState()` 立刻落一次（不等尾随）。
+   *
+   * ⚠️ 三条边界（改之前先读）：
+   *   ① **不写项目 JSON**：这里是视图，不是内容。旁路写失败只退回"项目 JSON 里那份"，
+   *      绝不影响任何编辑/保存路径。
+   *   ② **外部改盘优先**：旁路的 `baseVersion` ≠ 盘上版本 ⇒ 说明盘上被别的进程改过
+   *      （AI 的 `expand-depth` / `node-offset` 必须能生效）⇒ 展开与偏移**改用 JSON 的**，
+   *      只保留视野（平移缩放是纯界面事实，盘上那份表达不了）。
+   *   ③ 撤销/重做**不经这里**（`rebuildFromJson` 传 `collapseToRoot:false`）—— 视图态不是编辑，
+   *      不该被 Ctrl+Z 撤掉；那一路会重新按快照渲染，落盘由 `scheduleViewStateSave` 事后跟上。 */
+
+  /** 把旁路里的视图态铺进"这次要渲染的数据"（**就地改** data；返回铺了哪些） */
+  function applyViewStateToData(data, vs) {
+    const out = { applied: false, expanded: 0, view: null, offsets: false };
+    if (!data || !data.data || !vs || typeof vs !== 'object') return out;
+    const meta = data.meta || (data.meta = {});
+    /* baseVersion 规则（见上面边界②）：盘上版本与会话里那份不一致 ⇒ 展开/偏移以 JSON 为准 */
+    const diskVersion = (state.project && state.project.version) || '';
+    const externalChanged = !!(vs.baseVersion && diskVersion && vs.baseVersion !== diskVersion);
+    if (!externalChanged) {
+      const byId = new Map();
+      (function walk(n) { byId.set(n.id, n); (n.children || []).forEach(walk); })(data.data);
+      const exp = vs.expanded || {};
+      Object.keys(exp).forEach((id) => {
+        const nd = byId.get(id);
+        if (!nd) return;                       // 盘上已经没有这个节点（外部删了）⇒ 忽略
+        nd.expanded = exp[id] !== false;
+        out.expanded++;
+      });
+      if (vs.themeOffsets && typeof vs.themeOffsets === 'object') { meta.themeOffsets = vs.themeOffsets; out.offsets = true; }
+      if (vs.nodeOffsets && typeof vs.nodeOffsets === 'object') { meta.nodeOffsets = vs.nodeOffsets; out.offsets = true; }
+      if (out.expanded || out.offsets) meta.__viewRestored = true;
+    }
+    if (vs.view && typeof vs.view === 'object') {
+      meta.view = { x: Number(vs.view.x) || 0, y: Number(vs.view.y) || 0, s: Number(vs.view.s) || 1 };
+      out.view = meta.view;
+    }
+    out.applied = true;
+    return out;
+  }
+
+  /** 当前视图态的**唯一构造处**（旁路写盘与"外部改盘后保留视野"都用它） */
+  function viewStateNow() {
+    const jm = state.jm;
+    const expanded = {};
+    if (jm && MM.adapter && MM.adapter.getRoot) {
+      const root = MM.adapter.getRoot(jm);
+      if (root) (function walk(n) { expanded[n.id] = n.expanded !== false; (n.children || []).forEach(walk); })(root);
+    }
+    const vp = window.fdView || { x: 0, y: 0, s: 1 };
+    return {
+      project: state.project ? state.project.name : '',
+      view: { x: Number(vp.x) || 0, y: Number(vp.y) || 0, s: Number(vp.s) || 1 },
+      expanded: expanded,
+      themeOffsets: (MM.getTreeOffsets && MM.getTreeOffsets()) || {},
+      nodeOffsets: (MM.getNodeOffsets && MM.getNodeOffsets()) || {},
+      /* 写的是"**界面所见的盘上版本**"：外部改盘后与盘上比较就能判"这份视图态是在哪一版上做的" */
+      baseVersion: (state.project && state.project.version) || ''
+    };
+  }
+
+  let viewSaveTimer = 0;
+  let viewSaveInFlight = null;      // 最近一次已发出的 JSON（去抖：内容没变就不发）
+  let viewSaveSuppressed = false;   // 渲染/撤销重建期间不落（那一路会把 expanded 临时改成中间态）
+  const VIEW_SAVE_DEBOUNCE_MS = 800;
+
+  function flushViewState() {
+    if (viewSaveTimer) { clearTimeout(viewSaveTimer); viewSaveTimer = 0; }
+    if (viewSaveSuppressed) return false;
+    const api = window.desktop && window.desktop.project;
+    if (!api || !api.writeViewState) return false;
+    const vs = viewStateNow();
+    if (!vs.project || !vs.project.length) return false;
+    let sig;
+    try { sig = JSON.stringify(vs); } catch (e) { return false; }
+    if (sig === viewSaveInFlight) return false;   // 逐字节相同 ⇒ 不重复写盘
+    viewSaveInFlight = sig;
+    try { api.writeViewState({ project: vs.project, state: vs }); } catch (e) { return false; }
+    return true;
+  }
+
+  function scheduleViewStateSave(delay) {
+    if (viewSaveSuppressed) return;
+    if (viewSaveTimer) clearTimeout(viewSaveTimer);
+    viewSaveTimer = setTimeout(() => { viewSaveTimer = 0; flushViewState(); },
+      typeof delay === 'number' ? delay : VIEW_SAVE_DEBOUNCE_MS);
+  }
+
   function collapseBelowRoot(jm) {
     const root = MM.adapter.getRoot(jm);
     if (!root) return 0;
+    /* 【F-017 候选 G】库**没有**"暂停渲染"开关（`suspend_rendering` / `resume_rendering` / `begin_editing` /
+     * `end_editing` / `enable_rendering` / `apply_editing` 在 `renderer/vendor/jsmind.js` 里各 **0 处**），
+     * 但重排只有一个出口：`view.relayout()`（`JSMIND-INTERNALS.md:36`；它的 `_show()` 会**全量遍历 N 个节点**
+     * 写 style / display）。而 `collapse_node` 每次都会走
+     * `view.save_location → layout.toggle_node → view.relayout() → view.restore_location`
+     * （`layout.toggle_node` 里还有 `part_layout` + `set_visible`，各自递归该主题的整棵子树）
+     * ⇒ 50 个顶层主题 = **50 次全量重排**（1 万节点实测 `collapseBelowRoot` 140 s ÷ 50 ≈ 2.8 s/次，吻合）。
+     * 做法：循环期间把 `view.relayout` 临时换成空函数，循环后**恢复并只重排一次**。
+     * 等价性：`_show()` 完全由 `node.expanded` / 可见性标志重算 ⇒ 最终一次重排得到的 DOM 与
+     * "逐次重排后的最终态"相同；省掉的只是中间 49 次**中间态**的绘制。
+     * ⚠️ 只在 `n > 0`（真的折叠过）时才补那一次重排；本来就只展开根时一次都不多做（幂等不变）。 */
+    const view = jm && jm.view;
+    const origRelayout = (view && typeof view.relayout === 'function') ? view.relayout : null;
+    if (origRelayout) view.relayout = function () { return true; };
     let n = 0;
-    (root.children || []).forEach((tp) => {
-      const node = MM.adapter.getNode(jm, tp.id);
-      if (!node || !node.children || !node.children.length) return;   // 没有子节点：没有可收的东西
-      if (node.expanded === false) return;                            // 已经收起：不动它（少一次重排）
-      MM.adapter.collapseNode(jm, tp.id);
-      n++;
-    });
+    try {
+      (root.children || []).forEach((tp) => {
+        const node = MM.adapter.getNode(jm, tp.id);
+        if (!node || !node.children || !node.children.length) return;   // 没有子节点：没有可收的东西
+        if (node.expanded === false) return;                            // 已经收起：不动它（少一次重排）
+        MM.adapter.collapseNode(jm, tp.id);
+        n++;
+      });
+    } finally {
+      if (origRelayout) view.relayout = origRelayout;
+    }
+    if (origRelayout && n > 0) origRelayout.call(view);
     return n;
   }
 
@@ -240,6 +743,12 @@
     //     每按一次 Ctrl+Z 就把视野收一遍，而且会让 `snapshot()` 与撤销栈里那份**不再相等**
     //     ⇒ 判脏口径跟着漂 ✓ ⇒ 显式传 `{collapseToRoot:false}` 关掉它。
     const collapseToRoot = !opts || opts.collapseToRoot !== false;
+    /* 渲染期间**不许**落视图态：中间态（建树 → 归一 → 还原视野）会被写成"用户的视野"。 */
+    viewSaveSuppressed = true;
+    /* 【视图态旁路】`applyViewStateToData` 已经把用户的展开态铺进这份数据 ⇒ **不再**做
+     * "只展开根"的归一（那会把用户上次的折叠/展开收掉 —— 而"记住"正是本卡要的）。
+     * 只有旁路缺位/外部改盘（见 applyViewStateToData 的边界②）时才走原归一。 */
+    const viewRestored = !!(data && data.meta && data.meta.__viewRestored);
     // 「关联笔记」随项目数据一起进来，在这里统一接管（renderMind 是打开项目与
     // undo/redo 两条路径的唯一入口，故这一处即可覆盖两者）。
     // 它是项目级集合、不在节点树里，只有靠 state 持有 + serializeTree 写回才能存活。
@@ -256,6 +765,23 @@
     if (collapseToRoot) {
       capGraph = (data && data.graph && typeof data.graph === 'object' && !Array.isArray(data.graph))
         ? data.graph : null;
+    }
+    /* 连线层（`edgeGraph`，**可写**副本）也在这里接管，但**判据不同**（别把两条合成一条）：
+     *   · `collapseToRoot` = "从盘上载入一份新数据" ⇒ 无条件跟着盘上那份走（有就拷、没有就 null）；
+     *   · 快照**自带 `graph` 键** = 撤销/重做带回来的那一版里就有图。`serializeTree` 只在有边时才产
+     *     这个键 ⇒ 快照里带 `graph` 恰好等于"用户刚连过边"。若只认 `collapseToRoot`，
+     *     按一次 Ctrl+Z（`collapseToRoot:false`）就会把刚连的边从内存里抹掉，而盘上还没保存 ⇒ 静默丢边；
+     *   · 其余情况（快照里没有这个键）⇒ **保持不动**，不许无条件清空（清空 = 上面那条同样的丢边）。
+     * 深拷贝是硬要求：`data.graph` 是 jsMind 数据对象里的一份引用，直接改它等于绕过
+     * `serializeTree` 的字段白名单去污染数据，撤销栈里的快照也会跟着变。 */
+    if (collapseToRoot || (data && Object.prototype.hasOwnProperty.call(data, 'graph'))) {
+      edgeGraph = edgeCloneGraph(data && data.graph);
+      /* 路由结果**跟着数据一起作废**：`edgeRoutes` 里的 `points` 是"上一次渲染按当时的节点几何量出来的
+       * 屏幕像素"，换了项目（或撤销/重做换了一版树）就不再对应当前节点 ⇒ 留着只会画出**贴错节点**的旧线。
+       * 清成空数组后，`installEdgeLayer` 末尾那次 `edgeSyncLayer()` 会把边层一起清空（"不留残影"）。
+       * ⚠️ 这里清的是**视图侧记账**，`edgeGraph` 与盘上的 `graph.edges` 一个字节都不动。 */
+      edgeRoutes = [];
+      edgeRoutesLogical = [];
     }
     // 载入时那份 `meta.formatVersion`（载入时没有 ⇒ 2）—— serializeTree 据此写回，
     // 不许写死（见 metaFormatVersion 的说明）。这里是打开项目与 undo/redo 的共同入口 ✓。
@@ -307,14 +833,84 @@
     jm.view.zoom_in = function (point) { this.set_zoom(fdView.s + 0.1, point); };
     jm.view.zoom_out = function (point) { this.set_zoom(fdView.s - 0.1, point); };
 
+    /* 【默认只展开一层 · 2026-11-05 · 圆钮（`jmexpander`）这条漏网的路】
+     * 现象：老板报「打开 comnet/课程笔记 一下子全部展开了」。实测口径（离线复述 jsMind 规则，
+     * 见 `.review/20261105-默认只展开一层/probe-open-visible.js`）：打开 comnet 可见 9 个
+     * （根 + 8 个顶层主题），点一下「课程笔记」的圆钮 ⇒ **可见 720 个**；而双击/右键同一节点
+     * 只有 13 个。
+     * 成因：圆钮的点击不经过本工程，走的是库自己的 `click_handle` → `toggle_node` →
+     * `layout.expand_node` → `set_visible(children, true)`，而 `set_visible` **递归穿过所有
+     * `expanded` 的后代**（vendor/jsmind.js @20618）⇒ 一棵"预展开"过的子树会整片亮出来。
+     * 双击与右键早在 2026-11-02 就改成了"只展开一级"（app-actions.js 的 `expandOneLevel`），
+     * **圆钮漏了** ⇒ 这里把库的 `toggle_node` 接到同一个产品实现上（单源），
+     * 使「双击 / 右键 / 圆钮」三条入口同一语义：**一次只多出一层**。
+     * 为什么覆盖库方法而不是自己绑 click：库的点击是 e_nodes 上的委托，绕开它就得复述
+     * "命中 jmexpander 且取 nodeid"那一套判定（第二份实现）；覆盖 `toggle_node` 对**任何**
+     * 调用者都成立（含将来若有快捷键/脚本调它）。
+     * 边界：`MM.toggleNodeExpanded` 定义在 app-actions.js（本文件之后加载）⇒ 这里**惰性取**，
+     * 不缓存函数引用；取不到时退回库的行为（不静默变成"点了没反应"）。 */
+    jm.toggle_node = function (idOrNode) {
+      const n = MM.adapter.getNode(jm, idOrNode);
+      if (!n) return false;
+      const fn = MM.toggleNodeExpanded;
+      if (typeof fn === 'function') return fn(n.id);
+      return false;
+    };
+
     // 主题布局：依 meta.layout 在 show 前给顶层主题标 direction（jsMind 左右分侧），
     // 未列出的主题保持默认右侧。方向唯一真源是 meta.layout（序列化不带 direction）。
     applyThemeLayout(data);
-    MM.adapter.loadTree(jm, data);
+    /* 【F-017 D′】**分段计时（零行为改变）**：只取时间戳，不动任何分支、不改顺序、不删调用。
+     * 字段名固定：`{loadTree, collapseBelowRoot, applyTopicMarkup, setTreeOffsets, observeNodeLayer, centerOnRoot, total, unaccounted}`。
+     * 为什么需要它：域 60 端到端显示**超线性**（1 万节点 194–213 s、每节点 19–21 ms，k≈1.6–2.6），
+     * 但端到端只能证明"有东西在重复做无谓工作"，指不到是哪一段 ⇒ 先拆开，只对**最贵的那一段**动手。
+     * ⚠️ `centerOnRoot` 只计**同步那一次**；`:341` 的 `setTimeout(…, 80)` 里那次是异步的，落在 `total` 之外（见 unaccounted 的说明）。 */
+    const __f017Now = () => ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
+    const __f017T0 = __f017Now();
+    const __f017Seg = {};
+    const __f017Ms = (t) => Math.round((__f017Now() - t) * 10) / 10;
+    let __f017T = __f017Now();
+    /* 【懒建树 · tmw503qph #4】只把前两层交给 jsMind 建 DOM，其余进 `state.pendingSubtrees`（内存）。
+     * 数据结构与文件格式一个字节都不变：serializeTree 在遍历里合并 pending（纯读）。
+     * 开关 `MM.lazyOpen`（默认 true；`MM.setLazyOpen(false)` 退回全量，对照用）。 */
+    const lazyOn = (typeof MM.lazyOpen === 'boolean') ? MM.lazyOpen : true;
+    let prunedLazy = null;
+    if (lazyOn && MM.lazyPrune) {
+      prunedLazy = MM.lazyPrune(data, 2);
+      if (prunedLazy && prunedLazy.pendingCount > 0) {
+        state.pendingSubtrees = prunedLazy.pending;
+        MM.adapter.loadTree(jm, prunedLazy.shown);
+        MM.lazyInstallHooks(jm);
+      } else { state.pendingSubtrees = null; MM.adapter.loadTree(jm, data); }
+    } else { state.pendingSubtrees = null; MM.adapter.loadTree(jm, data); }
+    __f017Seg.loadTree = __f017Ms(__f017T);
     // 【折叠默认】打开项目 ⇒ **只展开根**（视图归一，不写数据）。改这里之前先读 collapseBelowRoot 的注释：
     // 它只收顶层主题、不碰深层的展开态 —— 那一条是"手动展开不许被打开动作抹掉"的判据所在。
     // 撤销/重做走 `rebuildFromJson`（`collapseToRoot:false`）⇒ 不会在这里被收一遍（见 renderMind 的 opts 说明）。
-    if (collapseToRoot) collapseBelowRoot(jm);
+    __f017T = __f017Now();
+    let __collapsedThemes = 0;
+    if (collapseToRoot && !viewRestored) __collapsedThemes = collapseBelowRoot(jm);
+    __f017Seg.collapseBelowRoot = __f017Ms(__f017T);
+    /* 【2026-11-05 · "默认只展开一层"的**可程序判定读数**】
+     * 老板报「comnet/课程笔记 我打开的时候怎么一下子全部展开了」—— 要分清是"打开没归一"还是
+     * "跳转/手动展开把祖先链摊开了"，就必须有一个**打开这一刻**的读数，而不是靠人眼看。
+     * 三样都记（只读，不改任何行为）：
+     *   · `collapseToRoot`：这一次走的是不是"从盘上载入新数据"那一档（撤销/重做是 false）；
+     *   · `collapsedThemes`：`collapseBelowRoot` 真正收掉了几个顶层主题（0 = 本来就只展开根）；
+     *   · `visible`：**此刻**屏上可见的 jmnode 数 ⇒ "只展开根"的定义值 = `1 + 根的直接子节点数`。
+     * ⚠️ 计数口径：`display !== 'none'`（jsMind 收起就是切 none，见 vendor 的 `_show()`）；
+     *   不用 offsetParent（本页有滚动容器，会让口径漂）。
+     * 读数出口：`MM.openViewReport()` —— 真帧/冒烟直接读，别去猜。 */
+    lastOpenView = {
+      collapseToRoot: !!collapseToRoot,
+      viewRestored: viewRestored,
+      collapsedThemes: __collapsedThemes,
+      expected: 1 + (((MM.adapter.getRoot(jm) || {}).children) || []).length,
+      /* ⚠️ 必须**显式把 jm 传进去**：`state.jm = jm` 在本行之后（见下面 `state.jm = jm;`），
+       * 靠缺省参数会读到**上一个项目**的树（首开时是 null ⇒ 恒 0）。这不是口径问题，是读数取错对象。 */
+      visible: countVisibleNodes(jm),
+      definition: '根 + 根的全部直接子节点（其余层不可见）'
+    };
     // 重排锚点保持：包住 view.relayout()，让"刚被展开/收起的那个节点"在屏幕上原地不动
     //（jsMind 会把每个父节点的子节点栈重新居中 ⇒ 不动手就是"页面跳来跳去"；见 app-view.js）。
     if (MM.wrapLayoutAnchor) MM.wrapLayoutAnchor(jm);
@@ -324,21 +920,41 @@
     // 才找到东西。这一条至今不变；**变的是"打开那一刻的初始视野"**：上面那次
     // `collapseBelowRoot(jm)` 把视图归一成"只展开根"（用户反馈：新开的树/新编辑的子树应当默认折叠），
     // 但它只改顶层的显示 + 顶层主题的 `expanded`，**深层的展开态与盘上数据都不动** ✓。
+    __f017T = __f017Now();
     applyTopicMarkup(jm);
+    /* 节点形状贴到新 DOM 上（`data.shape` → 类 + `data-mm-shape`）。必须在节点 DOM 建好之后、
+     * 且在 `installEdgeLayer()` 之前 —— 那条路会**量节点**，量的时候读的就是 `data-mm-shape`。 */
+    MM.applyNodeShapes(jm);
+    /* 内嵌块贴到新 DOM 上（`data.embed` → 宿主节点里一个绝对定位的块元素）。
+     * 同样必须在 `installEdgeLayer()` 之前 —— 带 embed 的节点，`measureNodes` 量的是**块的盒子**，
+     * 于是边的端点（四条边中点=锚点）与收据里的 overlap/edgesCrossNodes 自动按块算。 */
+    if (MM.embedSyncBlocks) MM.embedSyncBlocks(jm);
+    __f017Seg.applyTopicMarkup = __f017Ms(__f017T);
     state.jm = jm;
     applyRootMode(jm, data);
     // 树偏移：**数据 → 视图**。顺序有讲究：必须在 `state.jm` 就位、节点 DOM 建好之后
     // （setTreeOffsets 要按当前树筛掉不存在的主题/节点），且在 centerOnRoot 之前 ——
     // 偏移只动子树、不动根节点，先落偏移再定视口少闪一下 ✓。
     // 两个键一起交给**同一个**恢复入口（一次清空 + 一次应用；第二参缺省 ⇒ 与从前逐项相同）。
+    __f017T = __f017Now();
     if (MM.setTreeOffsets) {
       MM.setTreeOffsets((data.meta && data.meta.themeOffsets) || null,
         (data.meta && data.meta.nodeOffsets) || null);
     }
+    __f017Seg.setTreeOffsets = __f017Ms(__f017T);
     bindViewportControls(); // 视口滚轮缩放 / 中键平移 / 滚动吸收（全局只绑一次）
     // 打开即把根节点摆到视口正中；再延迟一次以覆盖 jsMind 的异步布局
+    __f017T = __f017Now();
     centerOnRoot();
-    setTimeout(() => { if (state.jm === jm) { neutralizeScroll(); centerOnRoot(); } }, 80);
+    __f017Seg.centerOnRoot = __f017Ms(__f017T);
+    /* 【视图态旁路】视野（平移/缩放）也一并还原 —— 它**覆盖**刚才那次"打开即居中"。
+     * 没有可还原的视野 ⇒ 保持原语义（居中 + 延迟一次以覆盖 jsMind 的异步布局）。 */
+    const restoredView = (viewRestored && data.meta && data.meta.view) ? data.meta.view : null;
+    if (restoredView && MM.setViewTransform) {
+      try { MM.setViewTransform(restoredView); } catch (e) { /* 还原失败不阻断打开 */ }
+    } else {
+      setTimeout(() => { if (state.jm === jm) { neutralizeScroll(); centerOnRoot(); } }, 80);
+    }
 
     fdStartWatch();
 
@@ -349,9 +965,16 @@
     // addEventListener 对应 0 个 removeEventListener），表现为点击一次触发 N 次
     // showDetail、详情框重复定位、内存持续增长。
     bindContainerControls();
+    __f017T = __f017Now();
     observeNodeLayer(jm);
+    __f017Seg.observeNodeLayer = __f017Ms(__f017T);
 
     window.__mindReady = true;
+    /* 渲染结束 ⇒ 放开视图态落盘，并把"这一版视野"记一次（旁路缺位时，这就是下一回要还原的那份）。
+     * 放在最后：渲染中间态（先建树、再归一、再还原视野）一次都不该被写进旁路。 */
+    viewSaveSuppressed = false;
+    viewSaveInFlight = null;          // 渲染后内容整体变了 ⇒ 不做"没变就不写"的判等
+    scheduleViewStateSave(0);
     setStatus('已加载：' + (data.meta ? data.meta.name : ''));
     /* 载入之后重算"本项目带图附加层"那句（`graph` 只在这一刻刚被捕获）。
      * 剖面本身**不在这里改**：它是会话级的选择，切项目不重置（否则"两剖面交替打开同一个项目"
@@ -361,6 +984,36 @@
      * （树形档这一跳是 no-op：`refreshDiagram` 先按能力判，判不是图就只清一层空壳）。
      * ⚠️ 它**只读** `serializeTree()`：派生结果不落盘，所以"重画"不会让 `isDirty()` 变 true。 */
     refreshDiagram();
+    /* 【自由画布·拖拽连线】装手势层：位置放在 `state.jm` 就位、节点 DOM 建好**之后**
+     * （`installGrips` 要按 `[nodeid]` 找元素），也因此必须在 `refreshDiagram()` 之后 ——
+     * 图档会把树容器藏起来，但节点 DOM 还在，把手照样要补（切回树档立刻可见）。
+     * ⚠️ 这一跳**不写盘、不动数据**；它顺手调 `edgeSyncLayer()` 把边层补回来（重画或清空）——
+     * 重渲染会把挂在那里的 `<svg>` 连同 jmnode 一起清掉（jsMind 的 `clear_nodes`），所以必须每次补。
+     * ⚠️ 每次渲染都调是**对的**：jsMind 会重建节点 DOM（旧把手随之消失），容器也是新的； */
+    installEdgeLayer();
+    /* 【F-032】视口裁剪：**每棵新树装一次**（换项目 / 撤销重做都从这里过）。
+     * 位置必须在 `installEdgeLayer()` 之后 —— 那时节点 DOM、形状类（`applyNodeShapes`）、
+     * 内嵌块（`embedSyncBlocks`）、边层都已就位，摘/挂都不会漏掉这三样东西。
+     * 它只做三件事：① 重置记账（旧 jm 的定时器作废）② 包住 `view.remove_node/update_node`
+     * （脱离文档的元素在那两处会踩空，见 `renderer/viewport-cull.js` 的 wrapView）
+     * ③ 排一次首屏裁剪（下一拍）。布局、数据、绘制一个字节都不改。 */
+    if (MM.cullInstall) MM.cullInstall(jm);
+    /* 【tmw4yy6yt】画布键盘可达性：每棵新树装一次（幂等）—— 给挂载着的节点补
+     * `data-node-id` + `tabindex=-1`，并让方向键/Home/End 能在层级里移动焦点。
+     * 位置在这里的理由与裁剪相同：节点 DOM 已就位；裁剪会换元素，那边挂载后会再补属性。 */
+    if (MM.bindCanvasKeyboard) { try { MM.bindCanvasKeyboard(); } catch (e) { /* 键位装不上不影响渲染 */ } }
+    /* 【F-017 D′】收口：`total` = 本函数整体（含未计时段），`unaccounted` = total − 六段之和。
+     * 只挂一个全局对象、**不参与任何判定**（D′ 是测量件，不是功能）。 */
+    const __f017Total = Math.round((__f017Now() - __f017T0) * 10) / 10;
+    const __f017Sum = ['loadTree', 'collapseBelowRoot', 'applyTopicMarkup', 'setTreeOffsets', 'observeNodeLayer', 'centerOnRoot']
+      .reduce((a, k) => a + (typeof __f017Seg[k] === 'number' ? __f017Seg[k] : 0), 0);
+    const __f017Out = {
+      loadTree: __f017Seg.loadTree, collapseBelowRoot: __f017Seg.collapseBelowRoot,
+      applyTopicMarkup: __f017Seg.applyTopicMarkup, setTreeOffsets: __f017Seg.setTreeOffsets,
+      observeNodeLayer: __f017Seg.observeNodeLayer, centerOnRoot: __f017Seg.centerOnRoot,
+      total: __f017Total, unaccounted: Math.round((__f017Total - __f017Sum) * 10) / 10
+    };
+    if (typeof window !== 'undefined') window.__F017 = Object.assign(window.__F017 || {}, { segments: __f017Out, segmentsAt: new Date().toISOString() });
   }
 
   function rebuildFromJson(json) {
@@ -451,6 +1104,9 @@
       window.__dshSidebarBandW = sidebarWidth;
       window.__dshSidebarVisible = visible;
       // 折叠圆钮（🤖 重开入口）：侧栏可见时藏、折叠时显示
+      /* 【tmw8qhzxv】➖/❌ 浮按钮**已删除**：DSH 自己顶部就有 ➖/✕（老板实拍 x≈860–880），
+       * 我们这对重复、落在画布区、点了没反应 ⇒ 不修，直接删。
+       * 通道 `dsh-sidebar:minimize` / `:close` 保留（DSH 自己的按钮还在用）。 */
       const fab2 = document.getElementById('dsh-restore-fab');
       if (fab2) fab2.style.display = visible ? 'none' : 'flex';
       // ── 只有"扰动视图"这件事需要守卫 ──
@@ -531,7 +1187,7 @@
    *   · 新加 `#err-toast`（`index.html` 里有一段长注释说明它为什么不在工具栏、为什么让位给侧栏）：
    *     报错写进去后**一直留着**，直到用户点 ✕ 或下一条报错替换它。不做"几秒后自动消失"——
    *     那只是把"被灰字盖掉"换成"被计时器删掉"，同样是静默。
-   *   · 非报错状态把 color 交还给 CSS（`var(--ink-3)` = 4.62:1），不再写死 `#86909c`（3.24:1）。
+   *   · 非报错状态把 color 交还给 CSS（`var(--ink-3)` = 4.62:1），不再写死 `var(--ink-3)`（3.24:1）。
    */
   function setStatus(text, isErr) {
     const el = $('#status-text');
@@ -542,9 +1198,10 @@
       /* ⚠️ 这个字面量**不许**换成 token / var()：域 40 按 `style.color` 判失败态
        * （`scripts/smoke/40-heat-bars.js` 用 /245,\s*63,\s*63|f53f3f/i 匹配读回来的值），
        * 换成 var(--danger-ink) 会读出 rgb(196,36,42) ⇒ 该域假红。理由与取舍见
+       * （token-ok：域 40 按字面量匹配，改 token 会假红）
        * `.review/20261062-UI优化/诊断.md` §4「与三条硬约束的对照」。
        * 对比度补救在**持久载体**上：`#err-toast` 用的是 5.78:1 的 `--danger-ink`。 */
-      el.style.color = '#f53f3f';
+      el.style.color = 'var(--danger-ink)';
       el.title = msg;                 // 状态栏会省略，原文挂 title（悬停可看全）
       showErrToast(msg);
     } else {
@@ -621,21 +1278,26 @@
   const CAP_CONTROLS = Object.freeze([
     /* 折叠/展开（`C-F7-05`）：缺省 ✓ 于 complex / mindmap / path，✗ 于 logic / module
      *（那两处"隐藏节点会让路径/依赖断成一截且看不出来"，理由在文档 §3.3.4 / §3.3.5） */
-    { id: 'fold-expand', cap: 'C-F7-05', target: '#btn-expand' },
-    { id: 'fold-collapse', cap: 'C-F7-05', target: '#btn-collapse' },
+    /* 【tmw6x0in6 裁决 A】**收起全部**与**径向/向日葵**额外打 `graphHidden`：
+     * 它们作用的是树布局（`children[].expanded` / 树偏移表），而 `complex` / `logic` / `module`
+     * 三档走的是**图渲染器** ⇒ 点了不产生可观察变化（域 71 ④b 实测：收起 45→45、径向 status 不变）。
+     * 能力矩阵判 ✓ 说的是"树里支持"，这里判的是"**当前渲染器下点了有没有用**"——两条判据，别混。
+     * 处置：图渲染器激活时把它们 `display:none`（复用 `[data-cap-off]`，不占位）；不改能力矩阵、不删功能。 */
     /* 搜索定位（`C-F7-04`）：mindmap 是 ○（"只有用户抱怨面板找不到树里的位置时才补画布内定位"）
      * ⇒ 那一档里搜索框**看得见但按不动**，不是消失。 */
     { id: 'search-locate', cap: 'C-F7-04', target: '#search-box' },
     /* 缩放与平移（`C-F7-01`）：五个剖面全 ✓（唯一的"哪一档都在"的那条）⇒ 这条是控件面判据的
      * **恒在项**：任何剖面里它都该在（少了它就说明过滤逻辑整个坏了，而不是某个剖面特别）。 */
     { id: 'view-reset', cap: 'C-F7-01', target: '#btn-reset-view' },
-    /* 缩放的两颗按钮（`C-F7-01`）：**同一能力**，所以哪个剖面都在、都按得动 ——
-     * 树视图走既有 `zoomViewAt`（那套视图变换的唯一实现），图形档走图渲染层（`diagramZoomBy`）。
-     * 为什么不各给一条能力：缩放与平移本来就是一条（矩阵里也是）⇒ 拆成两条等于改矩阵。 */
-    { id: 'zoom-out', cap: 'C-F7-01', mount: true, label: '缩小',
-      title: '缩小画布（Ctrl+滚轮也行）', run: function () { canvasZoom(-1); } },
-    { id: 'zoom-in', cap: 'C-F7-01', mount: true, label: '放大',
-      title: '放大画布（Ctrl+滚轮也行）', run: function () { canvasZoom(1); } },
+    /* 【2026-11-05】左下角那两颗「缩小 / 放大」按钮**已按老板要求删掉**（它们原先挂在这里，
+     * 靠 `mount: true` 生成到 `#cap-bar`）。
+     *   · 为什么可以直接删：**能力 `C-F7-01` 不是这两颗按钮**。缩放那套交互的唯一实现是
+     *     树视图的 `zoomViewAt` / 图形档的 `diagramZoomAt`，滚轮手势两个渲染器都接了
+     *     （`app-view.js` 的 document wheel 捕获 + 本文件图形宿主那条 Ctrl/⌘+wheel）；
+     *   · 删掉按钮**不放松任何判据**：冒烟 59 己⑦ 仍判「缩放后两节点屏幕间距 === s × 原间距、
+     *     容差 ≤1px、s>1.01」，只把**驱动**从"点按钮"换成"Ctrl+滚轮"（同一条手势，同一套读数），
+     *     并**新增**一条「页脚不再有 `zoom-in/zoom-out` 按钮」的断言（删干净了才算过）；
+     *   · `C-F7-01` 在控件面上仍由 `view-reset`（回到中心）代表 —— 恒在项没丢。 */
     /* 手工拖动写回 + 微调（`C-F4-05`）：✓ complex / module，○ logic，✗ mindmap / path
      *（那一档"位置是布局的输出，不是人的输入"⇒ 连"清掉手工位置"这件事都不该存在）。 */
     { id: 'offsets-clear', cap: 'C-F4-05', mount: true, label: '回到自动布局',
@@ -647,6 +1309,47 @@
         if (MM.clearTreeOffsets) MM.clearTreeOffsets();          // 不传参 = 全清（唯一实现，app-view.js）
         setStatus(n ? ('已回到自动布局：清掉 ' + n + ' 处手工位置（保存后生效）')
           : '本来就在自动布局上：没有手工位置要清');
+      } },
+    /* 【F-017 / C-F4-09】径向·向日葵：`complex` 是 ○（支持但默认关）⇒ 只在那一档出现、由能力算，
+     * **本文件不写任何剖面名字面量**（剖面轴按能力判）。实现是纯函数 `renderer/radial-layout.js`
+     * （同深度同半径 + 角距判据 + 放不下返回 ok:false），这里只做"取当前坐标 → 算目标 → 写偏移"。
+     * 复用既有手工偏移机制（`MM.setTreeOffsets`）⇒ 连线会跟着重画（`app-view.js` 的 show_lines override），
+     * 不新增第二条渲染路；"回到自动布局"按钮即可复原。 */
+    { id: 'radial-sunflower', cap: 'C-F4-09', mount: true, label: '径向/向日葵', graphHidden: true,
+      title: '把顶层主题排成一圈花瓣（概览=花；同深度同半径 + 相邻角距判据，放不下会报出来、不硬画）',
+      run: function () {
+        const jm = state.jm;
+        if (!jm || typeof MM.radialLayout !== 'function') { setStatus('径向布局不可用：renderer/radial-layout.js 没加载', true); return; }
+        const root = MM.adapter.getRoot(jm);
+        const groups = (root && root.children) ? root.children : [];
+        const view = function (n) { const v = n && n._data && n._data.view; return v ? { x: v.abs_x, y: v.abs_y, w: v.width, h: v.height } : null; };
+        const items = [];
+        groups.forEach(function (g) {
+          const a = view(g); if (!a) return;
+          items.push({ id: g.id, depth: 1, parent: 'root', w: a.w, h: a.h, ax: a.x, ay: a.y });
+          (g.children || []).forEach(function (c) { const b = view(c); if (b) items.push({ id: c.id, depth: 2, parent: g.id, w: b.w, h: b.h, ax: b.x, ay: b.y }); });
+        });
+        if (!items.length) { setStatus('径向布局：当前树没有可排的顶层主题（先展开一层）', true); return; }
+        /* 【2026-11-25 · 第④项：把**展开层**接上】布局函数一直支持 `expandedGroups`（见 `radial-layout.js`
+         *  第 56–75 行：被点开的那几组，叶子按扇区内的小束排到外环），但这里过去**没有传** ⇒ 用户只能看到概览层
+         *  （根 + 花瓣），"点开一组看它的叶子"这条路**算得出来却没人接**。
+         *  选择口径：**用户已经在树上展开的顶层主题** = 要排到外环的组（不新引入"选组"这种 UI 概念 ——
+         *  用户本来就会用双击展开，那是现成的意图表达）。一个都没展开 ⇒ 只排概览层，与从前逐字节一致。 */
+        const expandedGroups = groups.filter(function (g) { return g.expanded === true; }).map(function (g) { return g.id; });
+        const res = MM.radialLayout(items, {
+          widthOf: function (id) { const it = items.find(function (x) { return x.id === id; }); return it ? it.w : 0; },
+          gap: 10, spanRatio: 0.7, expandedGroups: expandedGroups
+        });
+        if (!res.ok) { setStatus('径向布局放不下：' + res.reason, true); return; }   // **不画半成品**
+        const offs = {};
+        res.positions.forEach(function (p) {
+          const it = items.find(function (x) { return x.id === p.id; });
+          if (!it) return;
+          const rad = p.thetaDeg * Math.PI / 180;
+          offs[p.id] = { x: Math.round(Math.cos(rad) * p.r - it.ax), y: Math.round(Math.sin(rad) * p.r - it.ay) };
+        });
+        if (MM.setTreeOffsets) MM.setTreeOffsets(null, offs);
+        setStatus('径向/向日葵已应用：' + Object.keys(offs).length + ' 个节点（保存后生效；"回到自动布局"可复原）');
       } }
   ]);
 
@@ -763,19 +1466,24 @@
       return { ok: false, profile: capProfileName, shown: 0, optional: 0, reason: String((err && err.message) || err) };
     }
     capProfileName = profile;
+    /* 【tmw6x0in6 裁决 A】当前渲染器是不是"图"：图渲染器下，标了 `graphHidden` 的树专属控件
+     * （收起全部 / 径向）**点了没有可观察效果** ⇒ 一并藏掉（不占位）。这是**渲染器**这一层的判据，
+     * 与能力矩阵（"树里支不支持"）是两件事 —— 只加这一处，不改矩阵、不删功能。 */
+    const graphNow = capDrawsGraph(profile);
     const shownIds = new Set(res.shown.map(function (c) { return c.id; }));
     let nShown = 0, nOptional = 0;
     CAP_CONTROLS.forEach(function (c) {
       const inSurface = shownIds.has(c.id);
-      const isOn = inSurface && P.markOf(profile, c.cap) === P.ENABLED;
-      if (inSurface) { nShown++; if (!isOn) nOptional++; }
+      const hiddenByRenderer = !!(c.graphHidden && graphNow);
+      const isOn = inSurface && !hiddenByRenderer && P.markOf(profile, c.cap) === P.ENABLED;
+      if (inSurface && !hiddenByRenderer) { nShown++; if (!isOn) nOptional++; }
       if (c.mount) {
-        if (inSurface) mountCapControl(c, isOn); else unmountCapControl(c);
+        if (inSurface && !hiddenByRenderer) mountCapControl(c, isOn); else unmountCapControl(c);
         return;
       }
       const el = document.querySelector(c.target);
       if (!el) return;               // 这个窗口没有该控件（草稿窗等）⇒ 不是错误，也不是"漏了"
-      if (inSurface) showCapTarget(el, c, isOn); else hideCapTarget(el);
+      if (inSurface && !hiddenByRenderer) showCapTarget(el, c, isOn); else hideCapTarget(el);
     });
     /* 换渲染器（MS3）：**唯一**的切换点 —— 上面那一次 `controlsFor` 决定"有哪些控件"，
      * 这里决定"画布用哪套渲染器"。判决**按能力**算（`capDrawsGraph`），不按剖面名。 */
@@ -993,14 +1701,27 @@
    *    · 根                     ⇒ `cylinder`（汇总 / 数据源）
    *    · 有条目层（`items[]`）    ⇒ `row`（它本身就是"逐条清单"，画成行卡）
    *    · 带标签（`tags[]`）       ⇒ `pill`
-   *    · 带 AI 问答（`qa[]`）     ⇒ `diamond`（"这里是个待判断的问题"）
+   *    · 带 AI 问答（v2 的 `qa[]`，或 v3 条目层里 `type:'qa'` 的那一条） ⇒ `diamond`（"这里是个待判断的问题"）
    *    · 有子节点                ⇒ `round`
    *    · 其余（叶子）             ⇒ `rect`
-   *  三段式（`C-F1-02`）：主标题 = 节点标题；副标题 = 详情正文的前几十字；徽标 = 子节点数。 */
+   *  三段式（`C-F1-02`）：主标题 = 节点标题；副标题 = 详情正文的前几十字；徽标 = 子节点数。
+   *
+   *  ⚠️ `diamond` 的判据必须**排在 `items ⇒ row` 之前**：v3 把 `qa[]` 收敛成了
+   *  `items[type:'qa']`，若先判 `Array.isArray(n.items)`，条目化的问答节点就永远被画成行卡
+   *  —— 几何对、语义错（`docs/DIAGRAM-MODES.md` §2.1 的「端到端不可达」块记录过这次事故）。
+   *  ⇒ 判据是"条目里有 qa"（`hasQaItem`），不是"有 items"。 */
+  function hasQaItem(n) {
+    if (!Array.isArray(n.items)) return false;
+    for (let i = 0; i < n.items.length; i++) {
+      if (n.items[i] && n.items[i].type === 'qa') return true;
+    }
+    return false;
+  }
   function diagramNodeOf(n, depth) {
     const kids = Array.isArray(n.children) ? n.children : [];
     let type = 'rect';
     if (depth === 0) type = 'cylinder';
+    else if (hasQaItem(n)) type = 'diamond';
     else if (Array.isArray(n.items)) type = 'row';
     else if (Array.isArray(n.tags) && n.tags.length) type = 'pill';
     else if (Array.isArray(n.qa) && n.qa.length) type = 'diamond';
@@ -1121,6 +1842,16 @@
       if (typeof l.label === 'string') one.label = l.label;
       if (l.labelSide === 'left' || l.labelSide === 'top') one.labelSide = l.labelSide;
       if (typeof l.fill === 'string' && l.fill) one.fill = l.fill;
+      /* 水印（`C-F2-06` 第三档）：**必须搬**。内核的 schema 认 `watermark{text,rotate,opacity}`，
+       * 但桥接不搬 ⇒ 数据里写了、画布上 0 条（`docs/DIAGRAM-MODES.md` §2.2 的「端到端不可达」块）。
+       * 只搬合法的子字段（空 text 等于没写；rotate/opacity 走数值守卫，越界交给内核报错）。 */
+      if (l.watermark && typeof l.watermark === 'object' && !Array.isArray(l.watermark)
+        && typeof l.watermark.text === 'string' && l.watermark.text) {
+        const wm = { text: l.watermark.text };
+        if (numOr(l.watermark.rotate) !== null) wm.rotate = l.watermark.rotate;
+        if (numOr(l.watermark.opacity) !== null) wm.opacity = l.watermark.opacity;
+        one.watermark = wm;
+      }
       parts.layers.push(one);
     });
     (Array.isArray(stored.containers) ? stored.containers : []).forEach(function (c) {
@@ -1129,12 +1860,18 @@
       const kids = (Array.isArray(c.children) ? c.children : [])
         .map(function (id) { return dIdOf.get(id); }).filter(Boolean);
       if (!kids.length) return;                     // 子项全被折叠掉 ⇒ 这个框没有对象
-      parts.containers.push({
+      const box = {
         id: 'ct-s' + parts.containers.length,
         label: typeof c.label === 'string' ? c.label : '',
         layout: c.layout === 'stack' ? 'stack' : 'free',
         rect: c.rect.slice(), children: kids
-      });
+      };
+      /* 容器的 `padding` / `gap`（`C-F2-02`）：内核与 schema 都认，桥接不搬 ⇒ 写多少行距都恒为
+       * 内核缺省 8px（`docs/DIAGRAM-MODES.md` §2.2 的「端到端不可达」块）。范围交给内核 schema 判，
+       * 这里只挡"不是数"的值（挡了就等于没写，而不是把 NaN 灌进几何）。 */
+      if (numOr(c.padding) !== null) box.padding = c.padding;
+      if (numOr(c.gap) !== null) box.gap = c.gap;
+      parts.containers.push(box);
     });
     (Array.isArray(stored.annotations) ? stored.annotations : []).forEach(function (a) {
       if (!a || typeof a.text !== 'string' || !a.text) return;
@@ -1542,6 +2279,15 @@
 
     /* 缩放：Ctrl/⌘ + 滚轮（与既有画布的滚轮缩放同一手势；不按修饰键的滚轮不动，留给页面） */
     host.addEventListener('wheel', function (e) {
+      /* 【2026-11-05 · 读数】轮子到底有没有落到宿主上、落上来时 ctrl 在不在 —— 两件事分开记：
+       * `data-wheel-n` 计数（0 ⇒ 事件根本没到，先查上层有没有被吞）、`data-wheel-ctrl` 最近一次的修饰键。
+       * 为什么要它：页脚两颗缩放按钮删掉后，图形档缩放只能走这一条；出问题时要能当场分清
+       * 「没送到」/「送到了但没有 ctrl」/「都满足但缩不动」——否则只能猜。
+       * 纯读数：不参与任何判断（判据读它，产品逻辑一个字不看它）。 */
+      try {
+        host.dataset.wheelN = String((Number(host.dataset.wheelN) || 0) + 1);
+        host.dataset.wheelCtrl = (e.ctrlKey || e.metaKey) ? '1' : '0';
+      } catch (err) { /* 读数失败不影响缩放本身 */ }
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       const hr = host.getBoundingClientRect();
@@ -1578,16 +2324,11 @@
     host.addEventListener('pointercancel', endPan);
   }
 
-  /** 页面那两颗缩放按钮的**唯一实现**：图形档走图渲染层，树视图走**既有** `zoomViewAt`
-   *  （那套视图变换的唯一实现，`jm.view.set_zoom` 也转它）—— 不新造第二套坐标系。 */
-  function canvasZoom(dir) {
-    if (diagramState.on) return diagramZoomBy(dir);
-    const cont = diagramContainerEl();
-    if (!cont) return null;
-    const r = cont.getBoundingClientRect();
-    zoomViewAt(r.width / 2, r.height / 2, dir > 0 ? 1.15 : (1 / 1.15), 0.15, 4);
-    return null;
-  }
+  /* 【2026-11-05 删除】`canvasZoom(dir)` 曾是左下角那两颗「缩小 / 放大」按钮的唯一实现。
+   * 按钮按老板要求删掉之后它再无调用方（`grep -n "canvasZoom" renderer/` 为空）⇒ 连同函数一起删，
+   * 不留"没有入口的缩放路径"（那会是第二套坐标系，本工程明令禁止）。
+   * 缩放本身没丢：树视图走 `zoomViewAt`（`app-view.js` 的 document wheel 捕获），
+   * 图形档走 `diagramZoomAt`（本文件图形宿主那条 Ctrl/⌘+wheel）。 */
 
   /* —— 只转发「定义在其他文件」的函数（其他模块后加载，故用包装函数而非解构）—— */
   const fdIsThemeMode = (data) => MM.fdIsThemeMode(data);
@@ -1602,20 +2343,474 @@
   const bindContainerControls = () => MM.bindContainerControls();
   const observeNodeLayer = (jm) => MM.observeNodeLayer(jm);
 
+  /* ================= 自由画布·拖拽连线：把三个 `edge-*` 模块接进本文件 =================
+   * 分工（各自的头注释里都写了，这里只说**接线口径**）：
+   *   · `edge-store.js`：边的**落盘形状**（`addEdge` / `removeEdge` / `listEdges` / `stripEmptyGraph`）—— 纯函数；
+   *   · `edge-router.js`：**正交路由 + 收据门禁**（`routeEdges`）—— 纯函数；
+   *   · `edge-interact.js`：**手势**（把手 → 拖 → 松手）。它是 DOM 层，但**不碰本文件的状态**，
+   *     一切都从下面这几个钩子进出 ⇒ "接线"就是这几个函数，**别处不许再写第二套**。
+   *
+   * ⚠️ 四条纪律（每条都对应一个会被判据抓住的坏结果）：
+   *   ① **落盘只在 `edgeCommit`**：它写 `edgeGraph`，别的任何地方都不许写；
+   *   ② `edgeCommit` **不调 `refreshDiagram()`**：图渲染层是"现读 `serializeTree()` 派生"，
+   *     连一条边就重画整张图既慢，又会把用户的平移/缩放（`diagramState` 里的视图态）打回原位；
+   *   ③ **画只在 `edgeDraw`，而且只往"已经带变换"的那一层画**：边层 `#mm-edge-layer` 挂在 jsMind 的
+   *     `<jmnodes>` 里（`fdViewEls()` 唯一变换的那几层之一）⇒ 平移/缩放**零重算**，复用同一次坐标变换；
+   *     反过来，若把边层挂到不参与变换的容器上，就得自己再算一套平移缩放 —— 那是第二套坐标系（本项目
+   *     "放大后显示不全"的老病因），**不许**。层本身由 `renderer/edge-draw.js` 建/搬运，本文件只负责
+   *     "记账 + 屏幕像素 → 画布逻辑坐标 + 调它画"；
+   *   ④ 装不上时（`edge-interact.js` 没加载）**只喊一次**（`edgeWarned`），且只喊、不抛。
+   */
+
+  /** `graph` 的**可写副本**：深拷贝一份（只认对象；数组 / 标量一律当"没有"）。 */
+  function edgeCloneGraph(g) {
+    if (!g || typeof g !== 'object' || Array.isArray(g)) return null;
+    try { return JSON.parse(JSON.stringify(g)); } catch (e) { return null; }
+  }
+
+  /** 屏幕坐标 → 节点 id（`null` = 空白）。**命中测试的唯一实现**：
+   *  `elementFromPoint` 取"用户眼睛看到的最上面那一层"，再往上找最近的带 `nodeid` 的元素 ——
+   *  这样节点的缩放/平移（`fdView` 的 transform 作用在节点层上）与浮在节点上的把手都不会让命中错位。
+   *  ⚠️ 不用 jsMind 的 `get_node_at()` 一类库内接口：那套按"数据坐标"算，与 `fdView` 的视图变换不同源。 */
+  function edgeNodeAt(x, y) {
+    if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return null;
+    const el = document.elementFromPoint(x, y);
+    const host = el && el.closest ? el.closest('[nodeid]') : null;
+    return host ? host.getAttribute('nodeid') : null;
+  }
+
+  /** `edge-interact` 取 graph 的口子：**必须**回 `{ graph }`（那边的契约是 `getGraph().graph`）。 */
+  function edgeGetGraph() {
+    return { graph: edgeGraph || {} };
+  }
+
+  /** ★ 本文件内部要**真的那张 graph**（不是给 edge-interact 的那个 `{graph}` 包壳）。
+   *
+   *  为什么单列一个（2026-11-06 真帧抓到的**既有缺陷**）：`edgeConnectNodes` 原来写的是
+   *  `const graph = edgeGetGraph();` 然后 `MM.addEdge(graph, …)` —— 传进去的是**包壳**，
+   *  于是 `addEdge` 在包壳上挂 `edges`，得到 `{graph:{…}, edges:[新边]}`：
+   *    · **旧边全丢**（`listEdges(包壳)` 恒空）⇒ 界面上连第二条边，第一条就消失；
+   *    · 盘上多出一个 `graph.graph` 嵌套键 ⇒ `validate` 判"graph 有未知字段 graph" ⇒ **保存失败**。
+   *  它的坏形态极隐蔽：**连一条边完全正常**，只有连第二条 / 保存时才炸（域 64 的 ①②③ 三条一起才抓到）。 */
+  function edgeGraphNow() {
+    return edgeGraph || {};
+  }
+
+  /** 拖拽的每一种落地都从这里说出去（三档措辞、两种颜色）：
+   *   · `ok:true` ⇒ 普通状态栏；
+   *   · "落在空白 / 拖到自己身上" ⇒ **也是普通状态**：那是用户主动取消，
+   *     染红等于把"取消"报成"故障"（`setStatus(…, true)` 还会把它塞进持久错误条）；
+   *   · 其余（边已存在 / dir 非法 / 放不下 / 端点为空）⇒ 真失败，染红 + 进持久错误条。 */
+  function edgeStatus(info) {
+    const it = info || {};
+    const reason = (it.reason === undefined || it.reason === null) ? '' : String(it.reason);
+    if (it.ok) { setStatus(reason || '已连一条边'); return; }
+    const soft = !reason || /取消|忽略/.test(reason);
+    if (soft) { setStatus(reason || '已取消'); return; }
+    setStatus(reason, true);
+  }
+
+  /** **唯一的写入口**：`edge-interact` 过完路由门禁才把新 graph 交来。
+   *  只写 `edgeGraph` + 刷那一行剖面提示（`refreshProfileNote`）；**不调 `refreshDiagram()`**（纪律②）。
+   *  判脏不必另外动手：`serializeTree()` 现在会把"有边的 `graph`"带进快照 ⇒ `isDirty()` 自己就变 true。 */
+  function edgeCommit(nextGraph) {
+    edgeGraph = edgeCloneGraph(nextGraph) || { edges: [] };
+    refreshProfileNote();
+  }
+
+  /** 【F-034】**菜单路径**的"连一条边"（右键块内条目用它）。
+   *
+   *  为什么必须有这一支：手势那条路（`edge-interact` 的松手）不在菜单的调用栈里，
+   *  而"提交"只能经 `edgeCommit`（唯一写入口）、"画"只能经 `edgeDraw`。
+   *  所以这里把**同样的四步**按**同样的顺序**走一遍 —— 不是第二套实现，是同一序列的另一个调用点：
+   *    ① 加边（`MM.addEdge`：就地校验 from/to/dir/重复）
+   *    ② 路由门禁（`MM.edgeRouteNow`；`ok === false` ⇒ **不提交、不画**，状态栏报「放不下（原因）」）
+   *    ③ 提交（`edgeCommit`：写 `edgeGraph`；脏标记由 `serializeTree` 自带）
+   *    ④ 画（`edgeDraw(rt.routes)`）
+   *  ⚠️ 端点模型**只到节点**（`graph.edges[].from/to.node`）。条目粒度没有字段可存 ——
+   *     与其在边里藏一个"条目端点"（那等于新开一套边模型），不如让这一项明确是
+   *     "连到这个**块所属的节点**"：界面上由条目触发，语义写在菜单的 `title` 与状态栏里。
+   *  @returns {{ok:boolean, wrote?:boolean, reason?:string, edge?:object, routes?:number}} */
+  function edgeConnectNodes(fromId, toId) {
+    if (!fromId || !toId) return { ok: false, reason: '端点不完整（from/to 都要有）' };
+    if (String(fromId) === String(toId)) return { ok: false, reason: '两端是同一个节点' };
+    if (!MM.addEdge) return { ok: false, reason: '缺 MM.addEdge（edge-store.js 没加载）' };
+    const graph = edgeGraphNow();          // ★ 要的是真 graph，不是 {graph} 包壳（见 edgeGraphNow 注释）
+    const added = MM.addEdge(graph, { from: String(fromId), to: String(toId), dir: 'forward' });
+    if (!added || added.ok === false) {
+      const r = added || { ok: false, reason: '加边失败' };
+      edgeStatus(r);                    // 已有边 / 端点为同一节点 等 ⇒ 原样报（不把"取消"类染红）
+      return r;
+    }
+    const nextGraph = added.graph || graph;
+    const container = (state.jm && state.jm.view && state.jm.view.e_panel)
+      || (typeof document !== 'undefined' ? document.getElementById('jsmind_container') : null);
+    const rt = MM.edgeRouteNow ? MM.edgeRouteNow({ container: container, graph: nextGraph }) : { ok: true, routes: [] };
+    if (!rt || rt.ok === false) {
+      const why = (rt && rt.reason) || '路由失败';
+      /* **不提交**：盘上不留一条穿块的边（与手势同一档纪律：放不下就报，不硬连）。 */
+      edgeStatus({ ok: false, reason: '放不下（' + why + '）' });
+      return { ok: false, wrote: false, reason: why };
+    }
+    edgeCommit(nextGraph);
+    if (rt.routes && rt.routes.length && typeof edgeDraw === 'function') edgeDraw(rt.routes);
+    edgeStatus({ ok: true, reason: '已连一条边：' + fromId + '→' + toId });
+    return { ok: true, wrote: true, edge: added.edge || null, routes: (rt.routes || []).length };
+  }
+
+  /** 边层的**宿主**：唯一带画布 `translate+scale` 的那一层 —— jsMind 的 `<jmnodes>`。
+   *  为什么必须是它：`app-view.js` 的 `fdViewEls()` 只对 `canvas.jsmind / #mm-rel-layer / jmnodes /
+   *  #mm-rel-hit-layer` 施加同一个变换（由 `fdApplyView` 落到 DOM）。把边层挂进其中**已经带变换**的那一层
+   *  ⇒ 平移/缩放**零重算** —— 这就是"复用画布的坐标变换"，不另写第二套。
+   *  退回顺序：容器里的 `jmnodes` → 全页 `jmnodes`（图档把树容器藏起来时它仍在）→ 容器本身
+   *  （最后一档线不跟平移，已记进 README 的已知风险）。 */
+  function edgeLayerHost(container) {
+    const jmnodes = (container && container.querySelector && container.querySelector('jmnodes'))
+      || document.querySelector('jmnodes');
+    return jmnodes || container || null;
+  }
+
+  /** 取/补边层（幂等）：**每次画之前都补一次**，不在建好那天记一辈子 ——
+   *  因为 `renderMind` 会重开 jsMind，而 jsMind 的 `view.clear_nodes()` 是 `e_nodes.innerHTML = ""`，
+   *  挂在那里的边层会连同一堆 jmnode 一起被清掉（这是它的正常行为，不是我们的 bug）。 */
+  function edgeCanvasLayer() {
+    if (!MM.edgeEnsureLayer) return document.getElementById('mm-edge-layer') || null;   // 模块没加载：别抛
+    const jm = state.jm;
+    const container = (jm && jm.view && jm.view.e_panel) || document.getElementById('jsmind_container');
+    if (!container) return null;
+    return MM.edgeEnsureLayer(edgeLayerHost(container));
+  }
+
+  /** **屏幕像素 → 画布逻辑坐标**：把 `fdApplyView` 落的那次变换
+   *  （`translate(fdView.x, fdView.y) scale(fdView.s)`，`transform-origin: 0 0`）反向用一次。
+   *  为什么必须有这一跳：`route.points` 由 `edge-interact` 用 `getBoundingClientRect()` 现量，
+   *  天生是"面板内、已按 s 缩放"的像素；而边层挂在 `jmnodes` 里，会被同一个 transform **再变换一次**
+   *  ⇒ 不除掉那一次，缩放 2 倍时线会整体偏一倍（端点贴不住节点）。
+   *  ⚠️ 读 `MM.getPanState()`：它与 `fdApplyView` 用的是**同一个** `fdView`（app-view.js 那个共享槽位），
+   *  所以这里没有新增坐标真源。拿不到（模块没加载 / 桩测）⇒ 原样返回，不静默画到别处去。 */
+  function edgeToLogical(points) {
+    const pts = Array.isArray(points) ? points : [];
+    const ps = (MM.getPanState && MM.getPanState()) || null;
+    const s = ps && isFinite(ps.s) && ps.s ? Number(ps.s) : 0;
+    if (!ps || !s) return pts.map((p) => [Number(p && p[0]), Number(p && p[1])]);
+    const dx = Number(ps.x) || 0, dy = Number(ps.y) || 0;
+    return pts.map((p) => [(Number(p && p[0]) - dx) / s, (Number(p && p[1]) - dy) / s]);
+  }
+
+  /** 过门禁的路由结果：记进 `edgeRoutes`，并**真的画到画布上**（画由 `renderer/edge-draw.js` 承担）。
+   *  幂等由那一边保证（**先清空整层再画**）；这里只做三件事：记账 → 换算坐标 → 调画。
+   *  顺手把结果挂到边层的 `data-routes`（JSON）：判据可以直接读它，不必反解析 SVG。
+   *  任一环节没就位（模块没加载 / DOM 还没起来）⇒ **不抛**：交互与落盘都不该被"画"拖下水。 */
+  function edgeDraw(routes) {
+    edgeDrawCount++;
+    edgeRoutes = Array.isArray(routes) ? routes : [];
+    /* 换算一次就**缓存**下来（`edgeRoutesLogical`）：`renderMind` 会把 `fdView` 复位成 `{0,0,1}`
+     * （见那里那句 `fdView = {x:0,y:0,s:1}`），若重渲染时按"当前" fdView 再换算一次，
+     * 旧点会被按新视图搬一遍 —— 线就贴不到节点上了。点属于**那一刻的画布**，换算是一次性的。
+     * ⚠️ `label` / `kind` 必须原样带过去：真正画进 SVG 的是**这一份**，不是 `edgeRoutes` ——
+     * 少搬一个字段的后果是"数据里设了含义、画面上没有字"，且没有任何东西会红（域 64 真帧抓到）。 */
+    edgeRoutesLogical = edgeRoutes.map((r) => ({
+      id: r && r.id, from: r && r.from, to: r && r.to,
+      label: (r && r.label) || '', kind: (r && r.kind) || '',
+      points: edgeToLogical(r && r.points)
+    }));
+    const layer = edgeCanvasLayer();
+    if (!layer) return edgeRoutes;                       // 画不上：记账已完成，交互不受影响
+    edgeStampRoutes(layer);
+    edgePaintInto(layer);
+    return edgeRoutes;
+  }
+
+  /** 把"这一次的路由"以 JSON 挂到边层上（判据直读；挂不上不影响画）。 */
+  function edgeStampRoutes(layer) {
+    if (!layer) return;
+    try { layer.setAttribute('data-routes', JSON.stringify(edgeRoutes)); }
+    catch (e) { /* 挂不上去不影响交互：路由已经记在 edgeRoutes 里了 */ }
+  }
+
+  /** 把**已换算**的 `edgeRoutesLogical` 画进边层（幂等在 `edge-draw.js` 那一侧：整层清空后再画）。 */
+  function edgePaintInto(layer) {
+    if (!layer || !MM.edgeDrawInto) return 0;
+    try { return MM.edgeDrawInto(layer, edgeRoutesLogical); }
+    catch (e) { return 0; }                              // 画失败不回滚边数据：过了门禁的边该在就还在
+  }
+
+  /** 清空画布上的边：**只清视图侧的记账与边层内容**，不碰 `edgeGraph` —— 删边要走 `MM.removeEdge` 那条路。
+   *  记账在这里清、层由 `renderer/edge-draw.js` 的 `MM.edgeClear()` 清（"找层 + 清内容 + 摘 data-routes"都在那边，
+   *  这样同一段逻辑在桩测里可以逐字驱动，不必起 Electron）。 */
+  /* ================= 【2026-11-06 · 块参与布局】重排的唯一出口 =================
+   * 背景：块是宿主的绝对定位子元素 ⇒ **不进** `clientWidth`，jsMind 布局仍按"节点只有文字那么大"算
+   * ⇒ 一个 220 高的设备框只占 38 高的位置，压住上下邻居（2026-11-05「块不许叠」那张卡的根因）。
+   * 本批把块的渲染尺寸写成宿主的**足迹**（`MM.adapter.setNodeFootprint`：`min-width/min-height` +
+   * 库的缓存尺寸），然后在这里重排一次。
+   *
+   * 三条纪律：
+   *   ① **单一出口**：全工程重排只有 `view.relayout()` 这一个入口（`app-view.js` 还包着"锚点保持"），
+   *      所以这里不写第二套，只做**重入保护 + 记账**；
+   *   ② **重入保护**：`syncBlocks` 会在重排后的回调里再次被调到（渲染链是环）⇒ 不加锁就是死循环；
+   *   ③ **不静默**：返回布尔（这次到底排了没有），并由 `syncBlocks` 记进 `embedStats().footprint` ——
+   *      判据读它，而不是靠"看着像排过了"。 */
+  let embedLayoutGuard = false;
+  let embedLayoutCount = 0;
+  function embedRequestLayout(jm) {
+    const map = jm || state.jm;
+    if (embedLayoutGuard) return false;
+    if (!map || !MM.adapter || typeof MM.adapter.relayout !== 'function') return false;
+    embedLayoutGuard = true;
+    try {
+      const ok = MM.adapter.relayout(map);
+      if (ok !== false) embedLayoutCount++;
+      return ok !== false;
+    } catch (e) {
+      return false;
+    } finally {
+      embedLayoutGuard = false;
+    }
+  }
+  /** 只读读数：重排出口被真正执行过几次（判据/调试用；不是业务状态）。 */
+  function embedLayoutState() {
+    return { count: embedLayoutCount, inLayout: embedLayoutGuard };
+  }
+
+  function edgeClearEdges() {
+    edgeRoutes = [];
+    edgeRoutesLogical = [];
+    if (MM.edgeClear) { try { MM.edgeClear(); } catch (e) { /* 清不掉也不该抛：交互优先 */ } return; }
+    const layer = document.getElementById('mm-edge-layer');       // 模块没加载：退回老做法
+    if (!layer) return;
+    try { layer.removeAttribute('data-routes'); } catch (e) { /* 无副作用兜底 */ }
+  }
+
+  /* ================= 【边带含义 · 2026-11-06】右键一条边：命中 / 设类型 =================
+   * 为什么命中测试要自己实现：边层是 `pointer-events:none` 的（它不许挡节点点击 —— 那条纪律
+   * 在 `renderer/edge-draw.js` 的口径③里），所以 `event.target` **永远不是那条线**。
+   * ⇒ 只能在"屏幕坐标 × 已画出来的路由点"上算点到折线的距离（`edgeRoutes` 里就是**屏幕**点，
+   *    与 `clientX/Y` 同一坐标系，不用换算，也就不会与 `fdView` 的平移缩放各说各话）。 */
+  function edgePointSegDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const cx = ax + t * dx, cy = ay + t * dy;
+    return Math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+  }
+
+  /** 屏幕坐标（`clientX/Y`）**命中哪条边**（容差默认 6px；没命中/没有边 ⇒ null）。
+   *
+   *  ⚠️ **坐标系要说清**：`edgeRoutes` 里的点不是屏幕坐标 —— 路由量的是
+   *  "节点相对**画布容器**的中心"（`edge-interact.measureNodes` 减掉了容器 `getBoundingClientRect`），
+   *  所以这里必须先把 `clientX/Y` 换成**同一个容器内坐标**再算距离。
+   *  第一版直接拿 client 坐标去比，真帧里恒不命中（容器不在窗口左上角）—— 而"右键打不到线"
+   *  恰好会被"直接调 `MM.edgeSetKind` 的断言"掩盖过去（域 64 的 ② 就是为此才真派发 contextmenu）。
+   *  @returns {{id:string, from:string, to:string, kind:string, label:string, dist:number}|null} */
+  function edgeHitAt(clientX, clientY, tol) {
+    const limit = (tol === undefined) ? 6 : Number(tol);
+    const wx = Number(clientX), wy = Number(clientY);
+    if (!isFinite(wx) || !isFinite(wy) || !(limit >= 0)) return null;
+    const box = (state.jm && state.jm.view && state.jm.view.e_panel)
+      || (typeof document !== 'undefined' ? document.getElementById('jsmind_container') : null);
+    const cr = (box && box.getBoundingClientRect) ? box.getBoundingClientRect() : { left: 0, top: 0 };
+    const px = wx - (Number(cr.left) || 0), py = wy - (Number(cr.top) || 0);
+    let best = null;
+    (Array.isArray(edgeRoutes) ? edgeRoutes : []).forEach((r) => {
+      const pts = (r && Array.isArray(r.points)) ? r.points : [];
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        if (!a || !b) continue;
+        const d = edgePointSegDist(px, py, Number(a[0]), Number(a[1]), Number(b[0]), Number(b[1]));
+        if (!best || d < best.dist) best = { dist: d, route: r };
+      }
+    });
+    if (!best || !(best.dist <= limit)) return null;
+    const g = edgeGraphNow();
+    const route = best.route || {};
+    const hit = (MM.findEdge && route.id) ? MM.findEdge(g, String(route.id)) : null;
+    return {
+      id: String((hit && hit.id) || route.id || ''),
+      from: String((hit && hit.from && hit.from.node) || route.from || ''),
+      to: String((hit && hit.to && hit.to.node) || route.to || ''),
+      kind: String((hit && hit.kind) || route.kind || ''),
+      label: String((hit && hit.label) || route.label || ''),
+      dist: Math.round(best.dist * 10) / 10
+    };
+  }
+
+  /** **给一条边设/改/清语义类型**（界面右键的唯一落点；与 CLI `edge-set` 共用 `MM.updateEdge` 的规则）。
+   *  四步与 `edgeConnectNodes` 同序：改 → 重路由（只为重画）→ 提交（唯一写入口 `edgeCommit`）→ 画。
+   *  · `kind:null` / `''` ⇒ 删键（回到"没有含义"）；
+   *  · `label` 给了就一起改（`custom` 的说明文字放这里，不新开第二个文本字段）；
+   *  · **没有变化 ⇒ 不提交**（不产生空写入，也不让"改了个寂寞"变成一次保存）。
+   *  @returns {{ok:boolean, wrote?:boolean, edge?:object, reason?:string, routes?:number}} */
+  function edgeSetKind(edgeId, kind, label) {
+    if (!edgeId) return { ok: false, reason: '缺边 id' };
+    if (!MM.updateEdge) return { ok: false, reason: '缺 MM.updateEdge（edge-store.js 没加载）' };
+    const graph = edgeGraphNow();
+    const patch = { kind: (kind === undefined) ? undefined : kind };
+    if (label !== undefined) patch.label = String(label);
+    const res = MM.updateEdge(graph, String(edgeId), patch);
+    if (!res.ok) { edgeStatus({ ok: false, reason: res.reason }); return res; }
+    if (!res.changed) {
+      edgeStatus({ ok: true, reason: '这条边的含义没变化（未写盘）' });
+      return { ok: true, wrote: false, edge: res.edge };
+    }
+    const nextGraph = res.graph || graph;
+    const container = (state.jm && state.jm.view && state.jm.view.e_panel)
+      || (typeof document !== 'undefined' ? document.getElementById('jsmind_container') : null);
+    const rt = MM.edgeRouteNow ? MM.edgeRouteNow({ container: container, graph: nextGraph }) : { ok: true, routes: [] };
+    if (!rt || rt.ok === false) {
+      /* 放不下 ⇒ **不提交**（与连边同一档纪律：宁可还保持原样，也不留一条画不出来的边）。 */
+      edgeStatus({ ok: false, reason: '放不下（' + ((rt && rt.reason) || '路由失败') + '）' });
+      return { ok: false, wrote: false, reason: (rt && rt.reason) || 'route' };
+    }
+    edgeCommit(nextGraph);
+    if (rt.routes && rt.routes.length && typeof edgeDraw === 'function') edgeDraw(rt.routes);
+    const k = res.edge && res.edge.kind;
+    const zh = (k && MM.edgeKindLabel) ? MM.edgeKindLabel(k) : '';
+    edgeStatus({ ok: true, reason: k ? ('边的含义：' + (zh || k)) : '已清除这条边的含义' });
+    return { ok: true, wrote: true, edge: res.edge, routes: (rt.routes || []).length };
+  }
+
+  /** 重渲染之后的一次同步（`installEdgeLayer` 开头调）：
+   *  · 有 route（本会话刚连过边、且这一版树没换）⇒ 用**缓存的逻辑坐标**重画一次（幂等）；
+   *  · 没有 route（刚打开 / 切了项目 / 撤销到另一版 —— 见 loadData 里那次 `edgeRoutes = []`）
+   *    ⇒ **清空**，不留旧线。 */
+  function edgeSyncLayer() {
+    if (!edgeRoutes.length) { edgeClearEdges(); return 0; }
+    const layer = edgeCanvasLayer();
+    if (!layer) return 0;
+    edgeStampRoutes(layer);
+    edgePaintInto(layer);
+    return edgeRoutes.length;
+  }
+
+  /** jsMind 的折叠圆钮（`jmexpander`）**也带 `nodeid`** ⇒ `installGrips` 会顺手给它也装一个把手，
+   *  于是"点 +/− 展开"的位置上多出一个可连线的蓝点，鼠标一拖就误连一条边。
+   *  这里把**我们加的**那些把手从圆钮上摘掉（只 `removeChild` 那个 `span`，圆钮本身一个字节都不动）。
+   *  @param {HTMLElement} [container] 给了就只在这一层里找；不给就扫整页（两者效果相同，给了更快）。 */
+  function edgePruneExpanderGrips(container) {
+    const cls = (MM.EDGE_GRIP_CLASS || 'mm-edge-grip');
+    const grips = (container || document).querySelectorAll('jmexpander .' + cls);
+    let n = 0;
+    Array.prototype.forEach.call(grips, (g) => {
+      const p = g.parentNode;
+      if (!p) return;
+      try { p.removeChild(g); n++; } catch (e) { /* 已经被摘掉：不算失败 */ }
+    });
+    return n;
+  }
+
+  /** 装手势层（`renderMind` 末尾调）：装交互 + **幂等**补把手 + **同步边层**（重画或清空）。
+   *  容器取 `jm.view.e_panel`（节点层所在，与 `applyTopicMarkup` 同一取法），退一步用 `#jsmind_container`。
+   *  每次渲染 jsMind 都会重建节点 DOM（容器也是新的、旧监听随之作废）⇒ "每次渲染都装"是正确行为；
+   *  但若容器没换（退路那一支），靠下面那次判等挡住重复绑定。
+   *  ⚠️ `edgeSyncLayer()` 必须放在**所有 early return 之前**：重渲染会把边层连节点一起清掉
+   *  （jsMind 的 `clear_nodes` 是 `innerHTML=""`），而"手势装不上"不该连"把旧线清干净"一起跳过。 */
+  function installEdgeLayer() {
+    const jm = state.jm;
+    const container = (jm && jm.view && jm.view.e_panel) || document.getElementById('jsmind_container');
+    if (!container) return { ok: false, reason: '没有画布容器' };
+    edgeSyncLayer();                               // ① 边层：有 route 重画、没 route 清空（幂等）
+    /* ② **重渲染之后重算一次**（本任务修的那条 bug）：`edgeSyncLayer` 上面画的是**上一次缓存的**
+     * 逻辑坐标，而 `renderMind` 刚换了整棵树 / 刚把 fdView 复位成 `{0,0,1}` ⇒ 那份缓存可能已经
+     * 不对应当前布局。这里只**排一次队**（`delayMs=0`，下一拍算），重算与画都走
+     * `MM.edgeRouteNow` + 注入的 `edgeDraw`（**不是**第二套测量）。
+     * 放在 early return 之前：后面的"装手势失败"不该连"把线摆对"一起跳过。 */
+    if (MM.edgeScheduleRoute) MM.edgeScheduleRoute(0, 'render');
+
+    if (!MM.installEdgeInteract) {                 // 模块没加载 ⇒ 只喊一次，不影响其它功能
+      if (!edgeWarned) {
+        edgeWarned = true;
+        setStatus('拖拽连线不可用：edge-interact.js 没加载（检查 index.html 的 script 顺序）', true);
+      }
+      return { ok: false, reason: 'edge-interact 未加载' };
+    }
+    if (edgeInteract && edgeInteract.host === container) {   // 同一个容器：只补把手，不重复装
+      if (MM.installEdgeGrips) MM.installEdgeGrips(container);
+      edgePruneExpanderGrips(container);
+      return edgeInteract;
+    }
+    const r = MM.installEdgeInteract({
+      container: container,
+      nodeAt: edgeNodeAt,
+      getGraph: edgeGetGraph,
+      onCommit: edgeCommit,
+      onStatus: edgeStatus,
+      drawEdges: edgeDraw,
+      clearEdges: edgeClearEdges
+    });
+    if (r && r.ok) r.host = container;             // 幂等记号（判等用，不进任何产物）
+    edgeInteract = r || null;
+    edgePruneExpanderGrips(container);             // 装完立刻把圆钮上的把手摘掉（见那个函数的说明）
+    return r || { ok: false, reason: '装不上手势层' };
+  }
+
   /* —— 本文件定义的东西挂到共享命名空间 —— */
   MM.$ = $;
   MM.UndoStack = UndoStack;
   MM.state = state;
   MM.getState = getState;
+  /* 项目资源基址的**唯一取用入口**（启动时已自动调过一次；导出是给判据与"重取一次"用的）。
+   * 取不到 ⇒ resolve `''`（`rendererUrlOf` 走回落支）并已在控制台说明。 */
+  MM.loadAssetBase = loadAssetBase;
   MM.serializeTree = serializeTree;
   MM.findJsonNode = findJsonNode;   // 工程 JSON 里按 id 找节点（**唯一实现**，见函数说明）
   MM.renderMind = renderMind;
+  /* 【tmw78u9jy】渲染完成后刷一次**热度徽标**（fire-and-forget：不阻塞首屏、失败只报状态栏）。
+   * 为什么挂在这里：renderMind 是"树真的画到画布上"的唯一出口（打开项目 / 重画 / 排序都走它），
+   * 徽标挂在这个出口 ⇒ 不新增第二条渲染路，也不会出现"树重画了、徽标还停在上一棵树"。 */
+  (function hookHeatBadges() {
+    const orig = MM.renderMind;
+    MM.renderMind = function (data, opts) {
+      const r = orig.call(this, data, opts);
+      try { if (MM.heatBadgesRefresh) MM.heatBadgesRefresh(); } catch (e) { /* 徽标失败不影响渲染 */ }
+      return r;
+    };
+  })();
+  /* 「默认只展开一层」的读数出口（只读）：返回**最近一次 renderMind 那一刻**的
+     `{collapseToRoot, collapsedThemes, expected, visible, definition}`。
+     · `expected` = 1 + 根的直接子节点数（= "根 + 一层" 的**定义值**；comnet = 9）；
+     · `visible` = 那一刻按 jsMind 规则**应可见**的节点数（从模型算，见 countVisibleNodes 的说明）；
+     · `collapseToRoot=false`（撤销/重做/保存后合并重建）**本来就不归一**，此时 visible≈全量是预期；
+     · `collapseToRoot=true` 而 `visible !== expected` ⇒ 归一没生效（或读数被改坏）—— **这一条就是判据**。
+     ⚠️ 它是**快照**，不是现算 —— 现算请用 `MM.visibleNodeCount()`（同一口径的同一个实现）。 */
+  MM.openViewReport = function () {
+    if (!lastOpenView) return null;
+    const r = Object.assign({}, lastOpenView);
+    r.ok = r.collapseToRoot ? (r.visible === r.expected) : null;   // null = 这一档不该用本条判
+    return r;
+  };
+  MM.visibleNodeCount = countVisibleNodes;
+  /* 视图态旁路的四个出口（见 viewStateNow / applyViewStateToData 那一节）：
+   *   · applyViewStateToData —— openProject 把旁路铺进数据（**唯一**入口）；
+   *   · viewStateNow          —— 旁路要写的形状（**唯一**构造处）；
+   *   · scheduleViewStateSave —— 视图变了：尾随落一次（不写项目 JSON、不置脏）；
+   *   · flushViewState        —— 关页/切项目：立刻落一次。 */
+  MM.applyViewStateToData = applyViewStateToData;
+  MM.viewStateNow = viewStateNow;
+  MM.scheduleViewStateSave = scheduleViewStateSave;
+  MM.flushViewState = flushViewState;
   MM.rebuildFromJson = rebuildFromJson;
   MM.escHtml = escHtml;
   // Markdown 渲染的**唯一两个口**（行内 / 整段）—— 见文件里 mdInline/mdBlock 的说明 ✓
   MM.mdInline = mdInline;
   MM.mdBlock = mdBlock;
+  /** 选中一个「块」（把块所属节点选上 —— 与 Ctrl+点节点同一套选区状态）。
+   *  为什么走 `MM.applySelection`：选区只有一份真源，块只是「长得不一样的节点」。
+   *  清除不在这里 —— app-view 的「按下框外 ⇒ clearSelection」就是那条路。
+   *  @returns {{ok:boolean, id?:string, kept?:Array<string>, reason?:string}} */
+  function selectEmbedBlock(nodeId) {
+    const id = (nodeId === undefined || nodeId === null) ? '' : String(nodeId);
+    if (!id) return { ok: false, reason: '缺节点 id' };
+    if (typeof MM.applySelection !== 'function') {
+      return { ok: false, reason: '选区模块没加载（缺 MM.applySelection）' };
+    }
+    const r = MM.applySelection([id], [id], { hideBox: true });
+    /* 上色本来由选区那一侧的同一条钩子负责；这里再补一次是**幂等**保险。 */
+    if (MM.embedPaintSelection) { try { MM.embedPaintSelection(); } catch (e) { /* 纯视觉 */ } }
+    return { ok: true, id: id, kept: (r && r.kept) ? r.kept.slice() : [id] };
+  }
   MM.topicMarkup = topicMarkup;          // 单源：行内 Markdown → HTML（供详情框标题等复用）
+  MM.selectEmbedBlock = selectEmbedBlock;   // 块选中（块点击与自检用）
   MM.applyTopicMarkup = applyTopicMarkup;
   MM.nodeImages = nodeImages;
   MM.nodeFiles = nodeFiles;
@@ -1642,5 +2837,45 @@
   MM.diagramCenter = diagramCenter;
   MM.diagramRead = diagramRead;
   MM.deriveDiagramDoc = deriveDiagramDoc;     // 派生规则的唯一实现（纯读；冒烟可拿它复算一遍）
+  /* —— 自由画布·拖拽连线：**只读出口**（写只走边自己那条路：拖拽 → `edgeCommit`）——
+   * 判据读它们；界面其它模块**不许**把 `getEdgeGraph()` 的返回值改一改再塞回去
+   * （那样就绕过了 `serializeTree` 的条件写回，旧文件会凭空多出 `graph` 键）。 */
+  MM.installEdgeLayer = installEdgeLayer;     // 装手势层 + 同步边层（renderMind 末尾已自动调；冒烟可手动补一次，幂等）
+  MM.edgeToLogical = edgeToLogical;           // 屏幕像素 → 画布逻辑坐标（边层那一跳的**唯一实现**；判据可复算）
+  /* 连线重算的读数（**只读数**，不参与业务）：`draws` = `edgeDraw` 被调过几次，
+   * `routes` = 当前记账里几条边，`recompute` = `edge-interact` 那侧的调度读数（算了/合并了几次）。 */
+  MM.edgeRedrawStats = function () {
+    return {
+      draws: edgeDrawCount,
+      routes: edgeRoutes.length,
+      recompute: MM.edgeRouteStats ? MM.edgeRouteStats() : null
+    };
+  };
+  /* —— 节点形状（`rect | diamond | round`）：**唯一写入口** + 读形状 ——
+   * 几何口径（形状 → 多边形/类名）在 `renderer/render-receipt.js`，"贴到 DOM"在 `renderer/node-shape.js`
+   * （它自己做 `MM.applyNodeShapes` / `MM.applyShapeToEl` 两个导出行 —— 本文件**不再导出**，
+   * 否则同一个名字有两条赋值路，下一个人分不清哪份是真的）。 */
+  MM.NODE_SHAPES = NODE_SHAPES;
+  MM.setNodeShape = setNodeShape;             // 右键菜单「节点形状 ▸ …」的唯一落点
+  MM.nodeShapeOf = nodeShapeOf;               // 读形状（菜单打"（当前）"标记用）
+  /* —— 内嵌块：**唯一写入口**（画/消毒/几何都在 `renderer/embed-block.js`）—— */
+  MM.setNodeEmbed = setNodeEmbed;
+  /* 收纳态的唯一读写入口（块里的「展开」按钮调它；它再走 `setNodeEmbed`） */
+  MM.toggleEmbedCollapsed = toggleEmbedCollapsed;
+  /* 【F-034】菜单路径"连一条边"（右键块内条目）：同样的四步序列，见函数头注释 */
+  MM.edgeConnectNodes = edgeConnectNodes;
+  MM.edgeHitAt = edgeHitAt;         // 右键一条边：屏幕上命中哪条（边层 pointer-events:none ⇒ 只能算距离）
+  /* 【2026-11-06 块参与布局】给 `embed-block.js` 的**唯一重排出口**（重入保护 + 次数记账） */
+  MM.embedRequestLayout = embedRequestLayout;
+  MM.embedLayoutState = embedLayoutState;
+  MM.edgeSetKind = edgeSetKind;     // 设/改/清**边的语义类型**（支持/反驳/关联/自定义说明）
+  MM.getEdgeGraph = function () { return edgeGraph; };
+  /* `edgeRoutes` 必须用**取值器**导出：`edgeDraw` / `edgeClearEdges` 会**整体重新赋值**这个数组，
+   * 若在加载时按值导出，外面读到的永远是那个初始空数组 —— 那是假读数。 */
+  Object.defineProperty(MM, 'edgeRoutes', {
+    enumerable: true,
+    configurable: true,
+    get: function () { return edgeRoutes; }
+  });
   MM.bindDshSidebar = bindDshSidebar;
 })();

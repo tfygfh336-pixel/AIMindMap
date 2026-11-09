@@ -27,6 +27,7 @@
 'use strict';
 
 const fs = require('fs');
+const SG = require('./sync-guard.js');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
@@ -75,7 +76,7 @@ function copyTreeMaterialized(src, dst, onFile) {
       }
       copyTreeMaterialized(s, d, onFile);
     } else if (est.isFile()) {
-      fs.copyFileSync(s, d);
+      SG.copyGuarded(s, d);
       if (onFile) onFile(d);
     } else {
       throw new Error('非常规文件（不复制）: ' + s);
@@ -149,13 +150,13 @@ function buildStaging(args) {
   if (process.platform !== 'win32') fail('当前脚本仅支持 Windows（node.exe）');
   if (!fs.existsSync(nodeExe)) fail('node 发行目录里没有 node.exe: ' + nodeSrc);
   fs.mkdirSync(path.join(staging, 'node'), { recursive: true });
-  fs.copyFileSync(nodeExe, path.join(staging, 'node', 'node.exe'));
+  SG.copyGuarded(nodeExe, path.join(staging, 'node', 'node.exe'));
   const nodeLicense = args.nodeLicense
     ? path.resolve(args.nodeLicense)
     : [path.join(nodeSrc, 'LICENSE'), path.join(nodeSrc, 'LICENSE.txt'), path.join(nodeSrc, 'license.txt')]
       .find((f) => fs.existsSync(f));
   if (!nodeLicense) fail('未提供 Node 许可证（--node-license 或发行目录内 LICENSE）— 许可证缺失直接失败');
-  fs.copyFileSync(nodeLicense, path.join(staging, 'node', 'LICENSE'));
+  SG.copyGuarded(nodeLicense, path.join(staging, 'node', 'LICENSE'));
 
   // 2) DSH 实现（物化整个包：package.json + lib + node_modules）
   const dshSrc = path.resolve(args.from);

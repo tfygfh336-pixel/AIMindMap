@@ -1,7 +1,14 @@
 /* ============================================================
  * scripts/smoke/55-草稿图.js — 草稿图 / 临时导图窗口（功能代号 `DM` · 台账 `W11`）
  * ------------------------------------------------------------
- * 七条，全部是**机制**判据（不判"看起来做了"）：
+ * 十一条，全部是**机制**判据（不判"看起来做了"）：
+ *   7–10) 【2026-11-05 追加】图表四型（line / area / pie / scatter）在**小窗里**真的画出来了：
+ *      `svg[data-chart=<型>]` + `data-chart-ok="1"` + `data-chart-points` + 该型该有的图元计数
+ *      （line=1 条 `path[data-line]`；area 再加 1 块 `path[data-area]`；pie=3 个 `path[data-slice]`；
+ *      scatter=3 个 `circle[data-point]`），且块相位 `data-mm-chart="rendered"`、无失败态。
+ *      **bar 不在这里判**（域 61 ⑤ 已判）；这里判的是"块挂进草稿窗 DOM"这条接线，
+ *      与"chart.js 生成的字符串对不对"（`tests/chart-svg.test.js` 那一层）不是同一件事。
+ *      形态照域 61：DOM 同构 + 读数，**不做帧差**（帧差会被字体/抗锯齿/缩放漂）。
  *   1) 人那半的入口：主图选中一个节点 ⇒ 菜单「新建草稿图（从选中节点）」⇒ 草稿窗出现；
  *      **置顶**（`isAlwaysOnTop`）、**没有父窗**（`getParentWindow()===null` —— child window 会随主窗
  *      最小化一起隐藏，那就是 a–e 的 a 被破坏的结构形状）、页面里根节点**真的画出来了**
@@ -100,6 +107,82 @@ let SIZE_BIG = null;
 let BIG_NODES = 0;           // BIG 那棵子树有几个节点（= 并入后盘上应当新增几个）
 let MERGED_ID = '';          // 并入后新建的根节点 id（清场用）
 
+/* ── 图表四型（line / area / pie / scatter）的夹具与读数面（2026-11-05 追加）──────────
+ * 为什么在这（域 55 = 草稿窗渲染的唯一域；域 56 是"编辑"）：
+ *   主画布那一半已有域 61 ⑤（bar，树形剖面里 `svg[data-chart=bar]` + 3 根柱）；
+ *   小窗这一半**一条都没有** —— 块在小窗里能不能画出来与主窗是**两条不同的接线**
+ *   （小窗 `draft-map.html` 自己加载 `embed-block.js`/`chart.js`，共享的是文件、不是运行期）。
+ *   bar 不在这里重复判（域 61 已判），本批只补 line / area / pie / scatter。
+ *
+ * 判据形态照域 61：**DOM 同构 + 读数**（读 `svg[data-chart=*]` / `path[data-line]` /
+ *   `path[data-area]` / `path[data-slice]` / `circle[data-point]`），**不做帧差**
+ *   —— 帧差会被字体/抗锯齿/缩放漂。
+ * 夹具写在**沙箱** `AI_MINDMAP_PROJECTS_DIR`（同域 61 的做法），不碰仓库里的真实项目。 */
+const CHART_PROJ = 'zz-smoke-55-charts';
+let FP_CHART = '';           // 图表夹具开出来的那张草稿窗指纹（4 条断言共用，本域内顺序依赖）
+
+function chartSandboxRoot() {
+  const dir = process.env.AI_MINDMAP_PROJECTS_DIR;
+  if (!dir) throw new Error('域 55 的图表夹具需要 AI_MINDMAP_PROJECTS_DIR（应由 --smoke 注入）');
+  if (!/smoke/.test(dir)) throw new Error('域 55 的 projects 目录不像沙箱（' + dir + '）⇒ 拒绝');
+  return dir;
+}
+
+/** 四张图各 3 个数据点：点数写死，判据才能同时判"画出来了"与"点数对得上"（不空转）。 */
+function chartFixtureData() {
+  const pts = [{ label: 'A', value: 32 }, { label: 'B', value: 58 }, { label: 'C', value: 41 }];
+  const one = (id, topic, chart, data) => ({
+    id: id, topic: topic, children: [],
+    embed: { kind: 'chart', chart: chart, title: chart, w: 360, h: 240, data: data }
+  });
+  return {
+    meta: { name: CHART_PROJ, author: 'smoke-55', version: '0.0.0', formatVersion: 2 },
+    format: 'node_tree',
+    data: {
+      id: 'root', topic: '草稿图表夹具', expanded: true,
+      /* ★ 必须包一层 `cap` 再选它：菜单入口 `newDraftFromSelection` 对 **root** 是**响亮拒绝**的
+       * （"整张图就是根节点 —— 请选一个分支再建草稿"，main.js 里那一行）⇒ 直接选根，窗口根本不会开，
+       * 断言只会看到"草稿窗数量=2（期望 3）"这种看起来像"开窗逻辑坏了"的读数（实测踩到）。
+       * 包一层之后：草稿根 = `cap`，四张图仍是它的子节点，判据要的 DOM 一点没变。 */
+      children: [{
+        id: 'cap', topic: '图表夹具（cap）', expanded: true,
+        children: [
+          one('c-line', '折线', 'line', pts),
+          one('c-area', '面积', 'area', pts),
+          one('c-pie', '饼图', 'pie', pts),
+          one('c-scatter', '散点', 'scatter', [{ x: 1, y: 2 }, { x: 2, y: 5 }, { x: 3, y: 3 }])
+        ]
+      }]
+    }
+  };
+}
+
+/** 写夹具：**带重试**（沙箱目录偶尔被句柄/ACL 占着 ⇒ rmSync/mkdirSync 报 EPERM；
+ *  失败时把 `code` 与真实路径一起抛出来 —— "EPERM" 三个字本身说明不了是哪一只目录）。
+ *  ⚠️ 这里**不吞异常**：写不出夹具 = 本域这条判据没跑，必须让调用方看见并计入失败。 */
+async function writeChartFixture() {
+  const dir = path.join(chartSandboxRoot(), CHART_PROJ);
+  const file = path.join(dir, CHART_PROJ + '.json');
+  let lastErr = null;
+  for (let i = 1; i <= 3; i++) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 60 });
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(chartFixtureData(), null, 2) + '\n', 'utf8');
+      return file;
+    } catch (e) {
+      lastErr = e;
+      if (i < 3) await new Promise((r) => setTimeout(r, 200 * i));
+    }
+  }
+  const code = (lastErr && lastErr.code) || '未知';
+  throw new Error('写夹具失败（' + code + '）三试都不过：' + (lastErr && lastErr.message ? lastErr.message.split('\n')[0] : lastErr)
+    + ' ｜ 路径=' + dir);
+}
+function removeChartFixture() {
+  try { fs.rmSync(path.join(chartSandboxRoot(), CHART_PROJ), { recursive: true, force: true, maxRetries: 2, retryDelay: 60 }); } catch (e) { /* 删不掉不影响判据 */ }
+}
+
 function execJson(ctx, js) {
   return ctx.exec(js).then((raw) => {
     try { return JSON.parse(raw); } catch (e) { return { ok: false, text: String(raw).slice(0, 300) }; }
@@ -177,6 +260,125 @@ async function openProject(ctx, name) {
   })()`);
   await new Promise((res) => setTimeout(res, 400));
   try { return JSON.parse(r); } catch (e) { return { ok: false, text: String(r).slice(0, 200) }; }
+}
+
+/** 开/复用那张图表草稿窗（四张图都在同一棵子树里 ⇒ 一张窗判四条）。 */
+async function ensureChartDraft(ctx) {
+  if (FP_CHART) {
+    const alive = ctx.draft.list().some((x) => x.fp === FP_CHART);
+    if (alive) return { ok: true, fp: FP_CHART, reused: true };
+  }
+  try { await writeChartFixture(); }
+  catch (e) { return { ok: false, text: '夹具没写成（**这条没验**，不是产品红）：' + ((e && e.message) || e) }; }
+  const opened = await openProject(ctx, CHART_PROJ);
+  if (!opened.ok) return { ok: false, text: '切不到夹具项目 ' + CHART_PROJ + '：' + opened.text };
+  /* 选 **cap** 节点（草稿 = 选中节点的整棵子树）。
+   * ⚠️ 不能选 root：菜单入口对根节点是**响亮拒绝**的（"整张图就是根节点 —— 请选一个分支再建草稿"），
+   *    窗口根本不会开，断言只会看到"草稿窗数量=2（期望 3）"—— 看起来像开窗逻辑坏了，其实是选错了节点（实测踩到）。 */
+  const picked = await execJson(ctx, `(function () {
+    var st = window.MMApp.getState(); var ad = window.MM.adapter;
+    var root = ad.getRoot(st.jm);
+    if (!root) return JSON.stringify({ ok: false, text: '拿不到根节点' });
+    var cap = null;
+    (function walk(n) { if (!n || cap) return; if (String(n.id) === 'cap') { cap = n; return; } (n.children || []).forEach(walk); })(root);
+    if (!cap) return JSON.stringify({ ok: false, text: '树里没有 cap 节点（夹具没写进去？）' });
+    if (window.MM.expandAncestors) { try { window.MM.expandAncestors(st.jm, 'cap'); } catch (e) { /* 不影响 */ } }
+    ad.selectNode(st.jm, 'cap');
+    var now = ad.getSelected(st.jm);
+    return JSON.stringify({ ok: !!(now && String(now.id) === 'cap'), id: 'cap',
+      selected: now ? String(now.id) : '', topic: now ? String(now.topic || '') : '' });
+  })()`);
+  if (!picked.ok) return { ok: false, text: '选不中夹具的 cap 节点：' + JSON.stringify(picked).slice(0, 160) };
+  const before = ctx.draft.list().length;
+  const clicked = clickNewDraftMenu();
+  if (!clicked.ok) return { ok: false, text: clicked.text };
+  const list = await waitDraftCount(ctx, before + 1);
+  if (list.length !== before + 1) {
+    /* 没开出来时**带诊断**：选区到底是谁、菜单点了没、现在几张窗 —— 别让人去猜"为什么少一张" */
+    return { ok: false, text: '草稿窗数量=' + list.length + '（期望 ' + (before + 1) + '）｜' + clicked.text
+      + ' ｜ 选中=' + picked.selected + '（' + (picked.topic || '?') + '）'
+      + ' ｜ 现有=' + JSON.stringify(list.map((x) => ({ fp: x.fp, nodes: x.nodes }))) };
+  }
+  const w = list[list.length - 1];
+  FP_CHART = w.fp;
+  /* 等块真的画出来（相位 = rendered）。**这是判据的前提**：没画出来要判红并说清，不许当"没图"。
+   * ⚠️ 这里**按"块的数量"判，不按节点 id 判**：草稿窗的节点 id 是**页面重新编号**的（`d0…`），
+   *    与项目里的 id（`c-line` 等）不是同一套 —— 拿项目 id 去查 `jmnode[nodeid]` 只会得到 no-node（实测踩到）。 */
+  const phase = await waitDraft(ctx, FP_CHART, `(function () {
+    var blocks = document.querySelectorAll('.mm-embed-block');
+    var rendered = document.querySelectorAll('[data-mm-chart="rendered"]').length;
+    var failed = document.querySelectorAll('[data-embed-error]').length;
+    var kinds = [];
+    Array.prototype.forEach.call(document.querySelectorAll('svg[data-chart]'), function (s) { kinds.push(s.getAttribute('data-chart')); });
+    var want = ['line', 'area', 'pie', 'scatter'];
+    var miss = want.filter(function (k) { return kinds.indexOf(k) < 0; });
+    return JSON.stringify({ ok: blocks.length === 4 && rendered === 4 && failed === 0 && miss.length === 0,
+      blocks: blocks.length, rendered: rendered, failed: failed, kinds: kinds, missingKinds: miss });
+  })()`, 80);
+  if (!phase.ok) {
+    return { ok: false, text: '图表块没进渲染完成相位：' + JSON.stringify({ blocks: phase.blocks, rendered: phase.rendered,
+      failed: phase.failed, kinds: phase.kinds, missing: phase.missingKinds }) };
+  }
+  return { ok: true, fp: FP_CHART, phases: phase.kinds };
+}
+
+/** 草稿窗里**按 topic** 找节点 id：`MM.draftPageTreeIds()` 是页面自己的带 id 树（2026-11-05 新开的只读口）。
+ *  为什么不能直接用项目 id：草稿窗把节点**重新编号**成 `d0…`（见上面那段注释）。 */
+async function resolveChartIds(ctx, fp, topics) {
+  const r = await draftJson(ctx, fp, `(function () {
+    if (typeof window.MM.draftPageTreeIds !== 'function') return JSON.stringify({ ok: false, text: '本页没有 MM.draftPageTreeIds' });
+    var t = window.MM.draftPageTreeIds();
+    var map = {};
+    (function walk(n) { if (!n) return; map[String(n.topic || '')] = String(n.id); (n.children || []).forEach(walk); })(t);
+    return JSON.stringify({ ok: true, map: map });
+  })()`);
+  if (!r.ok) return { ok: false, text: '取不到草稿窗节点 id：' + (r.text || '') };
+  const out = {};
+  const miss = [];
+  topics.forEach((t) => { if (r.map[t]) out[t] = r.map[t]; else miss.push(t); });
+  return { ok: miss.length === 0, map: out, miss: miss, all: r.map };
+}
+
+/** 读某个节点的图表 DOM（域 61 同款：属性即读数，不引第三方内部状态）。 */
+function chartReadJs(nodeId) {
+  return `(function () {
+    var n = document.querySelector('jmnode[nodeid="${nodeId}"]');
+    if (!n) return JSON.stringify({ ok: false, text: '页面里没有节点 ${nodeId}' });
+    var blk = n.querySelector('.mm-embed-block');
+    if (!blk) return JSON.stringify({ ok: false, text: '节点 ${nodeId} 上没有块' });
+    var svg = blk.querySelector('svg[data-chart]');
+    if (!svg) return JSON.stringify({ ok: false, text: '块里没有 svg[data-chart]（块可能在失败态）' });
+    return JSON.stringify({
+      ok: true,
+      chart: svg.getAttribute('data-chart'),
+      chartOk: svg.getAttribute('data-chart-ok'),
+      points: Number(svg.getAttribute('data-chart-points') || 0),
+      phase: blk.getAttribute('data-mm-chart') || '',
+      envErr: !!blk.getAttribute('data-embed-error'),
+      lines: svg.querySelectorAll('path[data-line]').length,
+      areas: svg.querySelectorAll('path[data-area]').length,
+      slices: svg.querySelectorAll('path[data-slice]').length,
+      dots: svg.querySelectorAll('circle[data-point]').length
+    });
+  })()`;
+}
+
+/** 四条判据共用的骨架：开窗 → 按 **topic** 解析出草稿窗里的节点 id → 读该节点的 DOM → 按 kind 断言。 */
+async function chartAssert(ctx, topic, chart) {
+  const d = await ensureChartDraft(ctx);
+  if (!d.ok) return { ok: false, text: d.text };
+  const ids = await resolveChartIds(ctx, d.fp, [topic]);
+  if (!ids.ok) {
+    return { ok: false, text: '草稿窗里找不到节点「' + topic + '」：' + JSON.stringify({ miss: ids.miss, 现有: ids.all }).slice(0, 240) };
+  }
+  const nodeId = ids.map[topic];
+  const r = await waitDraft(ctx, d.fp, chartReadJs(nodeId), 40);
+  const read = 'chart=' + (r.chart || '') + ' 点数=' + (r.points === undefined ? '?' : r.points)
+    + ' 线=' + (r.lines === undefined ? '?' : r.lines) + ' 面=' + (r.areas === undefined ? '?' : r.areas)
+    + ' 扇=' + (r.slices === undefined ? '?' : r.slices) + ' 点=' + (r.dots === undefined ? '?' : r.dots)
+    + ' 相位=' + (r.phase || '') + ' 失败态=' + (r.envErr ? '有' : '无') + ' 节点=' + nodeId;
+  if (!r.ok) return { ok: false, text: read + ' ｜ ' + (r.text || '读不到') };
+  return { ok: true, read: read, r: r, fp: d.fp };
 }
 
 /** 在界面里挑一棵尺寸落在 [lo,hi]、**深度 ≥ 2** 的子树（从深处往上找），选中它并回读数。
@@ -537,6 +739,73 @@ const assertions = [
           + ' ｜ md 首行=' + JSON.stringify((mdText.split(/\r?\n/)[0] || '').slice(0, 40))
           + ' ｜ 字节 md=' + rmd.bytes + ' json=' + rjson.bytes
       };
+    }
+  },
+  {
+    name: '图表块 · line：小窗里 `svg[data-chart=line]` + 1 条折线 + 3 个点（DOM 同构 + 读数，不帧差）',
+    run: async (ctx) => {
+      if (!ctx.draft) return { ok: false, text: 'ctx.draft 不可用（主进程没挂上草稿图读数面）' };
+      const a = await chartAssert(ctx, '折线', 'line');
+      if (!a.ok) return { ok: false, text: a.text };
+      const r = a.r;
+      const ok = r.chart === 'line' && r.chartOk === '1' && r.phase === 'rendered'
+        && r.lines === 1 && r.areas === 0 && r.dots === 3 && r.slices === 0 && r.points === 3 && !r.envErr;
+      return { ok: ok, text: a.read + (ok ? ' ｜ 期望 chart=line / 线=1 / 点=3 / 扇=0' : ' ｜ **与期望不符**：chart=line / 线=1 / 点=3 / 扇=0') };
+    }
+  },
+  {
+    name: '图表块 · area：小窗里 `svg[data-chart=area]` + 1 块面积 + 1 条折线 + 3 个点',
+    run: async (ctx) => {
+      if (!ctx.draft) return { ok: false, text: 'ctx.draft 不可用（主进程没挂上草稿图读数面）' };
+      const a = await chartAssert(ctx, '面积', 'area');
+      if (!a.ok) return { ok: false, text: a.text };
+      const r = a.r;
+      const ok = r.chart === 'area' && r.chartOk === '1' && r.phase === 'rendered'
+        && r.lines === 1 && r.areas === 1 && r.dots === 3 && r.points === 3 && !r.envErr;
+      return { ok: ok, text: a.read + (ok ? ' ｜ 期望 chart=area / 面=1 / 线=1 / 点=3' : ' ｜ **与期望不符**：chart=area / 面=1 / 线=1 / 点=3') };
+    }
+  },
+  {
+    name: '图表块 · pie：小窗里 `svg[data-chart=pie]` + 3 个扇形（`path[data-slice]`），且不画折线/散点',
+    run: async (ctx) => {
+      if (!ctx.draft) return { ok: false, text: 'ctx.draft 不可用（主进程没挂上草稿图读数面）' };
+      const a = await chartAssert(ctx, '饼图', 'pie');
+      if (!a.ok) return { ok: false, text: a.text };
+      const r = a.r;
+      const ok = r.chart === 'pie' && r.chartOk === '1' && r.phase === 'rendered'
+        && r.slices === 3 && r.lines === 0 && r.areas === 0 && r.dots === 0 && r.points === 3 && !r.envErr;
+      return { ok: ok, text: a.read + (ok ? ' ｜ 期望 chart=pie / 扇=3 / 线=0 / 点=0' : ' ｜ **与期望不符**：chart=pie / 扇=3 / 线=0 / 点=0') };
+    }
+  },
+  {
+    name: '图表块 · scatter：小窗里 `svg[data-chart=scatter]` + 3 个散点，且不画折线/面积/扇形；顺带清夹具',
+    run: async (ctx) => {
+      if (!ctx.draft) return { ok: false, text: 'ctx.draft 不可用（主进程没挂上草稿图读数面）' };
+      const a = await chartAssert(ctx, '散点', 'scatter');
+      let restored = '（未做）';
+      /* 收掉**本批自己开的那一扇**：本域末尾"关窗即弃"那条要求 closeAll 之前最多剩 1 张（前两条留下的），
+       * 多开出来的窗必须自己关 —— 否则它会被我这批拖红（实测读数："丢弃后剩 2 张 ⇒ closeAll 后 0 张"，
+       * 看起来像产品没丢弃，其实是探针没收拾）。只关这一扇，不动别人的。 */
+      let closed = '（没开过）';
+      if (FP_CHART && ctx.draft.list().some((x) => x.fp === FP_CHART)) {
+        try { await ctx.draft.exec(FP_CHART, '(function () { document.getElementById("btn-discard").click(); return 1; })()'); }
+        catch (e) { /* 已经没了也算 */ }
+        await new Promise((r) => setTimeout(r, 600));
+        closed = ctx.draft.list().some((x) => x.fp === FP_CHART) ? '**没关掉**' : '已丢弃';
+        FP_CHART = '';
+      }
+      if (a.ok) {
+        const r = a.r;
+        const ok = r.chart === 'scatter' && r.chartOk === '1' && r.phase === 'rendered'
+          && r.dots === 3 && r.lines === 0 && r.areas === 0 && r.slices === 0 && r.points === 3 && !r.envErr;
+        // 清场：切回本域样本项目 + 删掉沙箱夹具（草稿窗里是内存副本，删盘不影响它）
+        removeChartFixture();
+        const back = await openProject(ctx, PROJ);
+        restored = back.ok ? '已切回 ' + PROJ : ('切回失败：' + back.text);
+        return { ok: ok && closed !== '**没关掉**', text: a.read + (ok ? ' ｜ 期望 chart=scatter / 点=3 / 线=0 / 面=0' : ' ｜ **与期望不符**：chart=scatter / 点=3 / 线=0 / 面=0') + ' ｜ 收窗=' + closed + ' ｜ 清场=' + restored };
+      }
+      removeChartFixture();
+      return { ok: false, text: a.text + ' ｜ 收窗=' + closed + ' ｜ 清场=' + restored };
     }
   },
   {

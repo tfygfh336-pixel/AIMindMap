@@ -23,6 +23,19 @@
 
   /** 五个剖面（顺序即矩阵列序；改序 = 改所有格子的含义，别改） */
   const PROFILES = Object.freeze(['complex', 'mindmap', 'path', 'logic', 'module']);
+  /* 【T-072】**展示字段**：某个剖面出不出现在**选择器**里（`primary` = 进；`hidden` = 撤入口、能力全保留）。
+   * 为什么放数据侧而不是在 renderer 里写白名单数组：剖面轴**只许按数据判** —— `renderer/` 里出现剖面名字面量
+   * 会被既有判据判红（"剖面名字面量 === 0"）。放这里，`renderer/app.js` 只写 `selectorOf(p) === 'primary'`，
+   * 一个剖面名都不认识 ✓
+   * **未登记/未知 id 一律 `hidden`**（不抛错：旧档归一可能读到历史值，抛错会把人卡在启动异常上）。
+   * 将来新增剖面**必须显式登记**，否则默认不可见 ⇒ 判据⑤会红并提示"请决定它是否进选择器"。
+   * ⚠️ 与能力矩阵无关：`expandProfile` / `controlsFor` / `supports` / `markOf` 一字不动，本表只影响"入口"。 */
+  const SELECTOR = Object.freeze({ complex: 'primary', mindmap: 'primary' });
+  /** 该剖面是否进选择器：**只认 `primary`**；未登记、未知、非字符串一律 `hidden`（不猜、不抛） */
+  function selectorOf(profile) {
+    const k = (typeof profile === 'string') ? profile : String(profile === undefined || profile === null ? '' : profile);
+    return SELECTOR[k] === 'primary' ? 'primary' : 'hidden';
+  }
   /** 三种记号（封闭集合：出现第四种记号 ⇒ `profileIssues` 判红） */
   const MARKS = Object.freeze(['\u2713', '\u25cb', '\u2717']);
   const ENABLED = MARKS[0];
@@ -378,6 +391,9 @@
     profileIssues: profileIssues,
     allCapabilities: allCapabilities,
     capabilityCount: capabilityCount,
+    // ---- 【T-072】选择器可见性（**展示字段**，与能力矩阵无关）----
+    SELECTOR: SELECTOR,
+    selectorOf: selectorOf,
     // ---- §4.2 取值收窄（形状）----
     ALL_SHAPES: ALL_SHAPES,
     SHAPES_BY_PROFILE: SHAPES_BY_PROFILE,

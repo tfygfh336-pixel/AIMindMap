@@ -196,3 +196,94 @@ describe('草稿图 · 导出', () => {
     expect(d.data.topic).toContain('空草稿');
   });
 });
+
+/* ================================================================== *
+ * 形状 / 内嵌块进契约（2026-11-05 · 地基三步的第三步）
+ * ------------------------------------------------------------------
+ * 为什么这一组必须有：`KEEP` 是**白名单**，少一个字段就会被 normalize 静默丢掉，而且丢的时候
+ * 只在 `dropped[]` 里留一行英文键名 —— 界面照旧画得出来，并入之后块与形状就没了。
+ * 所以这里逐条钉：**留住了 / 非法要响亮拒绝 / 三条出口（视图、ops、指纹）都带上了**。
+ * 期望值手写（不调产品同一函数算期望），判据才不会与实现一起错。
+ * ================================================================== */
+describe('草稿图 · 形状与内嵌块（契约白名单）', () => {
+  const blocky = () => ({
+    topic: '带块的根',
+    shape: 'diamond',
+    children: [
+      {
+        topic: '一张流程图',
+        embed: { kind: 'mermaid', src: 'graph TD; A-->B', w: 360, h: 240 }
+      },
+      { topic: '普通节点' }
+    ]
+  });
+
+  it('normalize：shape / embed **留住**，且不再出现在 dropped[] 里', () => {
+    const r = draft.normalize(blocky());
+    expect(r.ok).toBe(true);
+    expect(r.tree.shape).toBe('diamond');
+    expect(r.tree.children[0].embed).toEqual({ kind: 'mermaid', src: 'graph TD; A-->B', w: 360, h: 240 });
+    expect(r.dropped).not.toContain('shape');
+    expect(r.dropped).not.toContain('embed');
+    // 没给的那一项**不写键**（缺省档与从前逐字段相同）
+    expect('shape' in r.tree.children[0]).toBe(false);
+    expect('embed' in r.tree.children[1]).toBe(false);
+  });
+
+  it('normalize：deep copy —— 调用方事后改自己的对象，草稿那份不许跟着变', () => {
+    const src = blocky();
+    const r = draft.normalize(src);
+    src.children[0].embed.src = 'graph TD; X-->Y';
+    expect(r.tree.children[0].embed.src).toBe('graph TD; A-->B');
+  });
+
+  it('normalize：不认识的 shape ⇒ 响亮拒绝（点名合法取值，不静默降成 rect）', () => {
+    const r = draft.normalize({ topic: 'a', shape: 'hexagon' });
+    expect(r.ok).toBe(false);
+    expect(r.tree).toBe(null);
+    expect(r.errors.join(' / ')).toContain('shape 只认');
+    expect(r.errors.join(' / ')).toContain('hexagon');
+  });
+
+  it('normalize：embed 缺 w ⇒ 响亮拒绝（块的尺寸直接进 CSS/包围盒，坏值界面上只是"看不见"）', () => {
+    const r = draft.normalize({ topic: 'a', embed: { kind: 'svg', src: '<svg/>', h: 100 } });
+    expect(r.ok).toBe(false);
+    expect(r.errors.join(' / ')).toContain('embed.w 必须是正数');
+  });
+
+  it('normalize：embed.kind 不认识 ⇒ 拒绝（取值表只有一份：src/schema.js）', () => {
+    const r = draft.normalize({ topic: 'a', embed: { kind: 'html', src: '<b>x</b>', w: 200, h: 100 } });
+    expect(r.ok).toBe(false);
+    expect(r.errors.join(' / ')).toContain('embed.kind 只认');
+  });
+
+  it('toJsMind：形状/块进视图数据（渲染层认 `node.data.shape` / `node.data.embed`）', () => {
+    const d = draft.toJsMind(draft.normalize(blocky()).tree, 'x');
+    expect(d.data.shape).toBe('diamond');
+    expect(d.data.children[0].embed.kind).toBe('mermaid');
+    expect(d.data.children[0].embed.w).toBe(360);
+  });
+
+  it('toOps：shape / embed 跟着进 add op（并入手 = 并入之后还是同一棵树）', () => {
+    const ops = draft.toOps(draft.normalize(blocky()).tree, { parent: 'root', idPrefix: 'k' });
+    expect(ops[0].shape).toBe('diamond');
+    expect(ops[0].embed).toBe(undefined);
+    expect(ops[1].embed).toEqual({ kind: 'mermaid', src: 'graph TD; A-->B', w: 360, h: 240 });
+    // 深拷贝：ops 与草稿树不共享引用
+    expect(ops[1].embed).not.toBe(draft.normalize(blocky()).tree.children[0].embed);
+  });
+
+  it('canonical：形状不同 ⇒ 指纹不同（同一份草稿的判据，不把"带块"与"不带块"当同一份）', () => {
+    const a = draft.normalize({ topic: 'a' }).tree;
+    const b = draft.normalize({ topic: 'a', shape: 'round' }).tree;
+    const c = draft.normalize({ topic: 'a', embed: { kind: 'svg', src: '<svg/>', w: 200, h: 100 } }).tree;
+    expect(draft.canonical(b)).not.toBe(draft.canonical(a));
+    expect(draft.canonical(c)).not.toBe(draft.canonical(a));
+  });
+
+  it('canonical：embed 的**键序**不影响指纹（同一份内容只有一个指纹）', () => {
+    const a = draft.normalize({ topic: 'a', embed: { kind: 'svg', src: '<svg/>', w: 200, h: 100 } }).tree;
+    const b = draft.normalize({ topic: 'a', embed: { h: 100, w: 200, src: '<svg/>', kind: 'svg' } }).tree;
+    expect(draft.canonical(a)).toBe(draft.canonical(b));
+  });
+});

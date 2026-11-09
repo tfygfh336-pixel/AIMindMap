@@ -35,6 +35,7 @@
  *   环境/负载脆弱性）。数降下来 + 小并发（4 路）之后余量足够。
  * ============================================================ */
 import { describe, it, expect } from 'vitest';
+import { SLOW } from './helpers/tristate.js';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -145,7 +146,7 @@ describe('命令行参数：单一来源 + 未知参数必红（参数层判据�
     expect(all).not.toContain('--version');
   });
 
-  it('② 无参数启动：**不因"未知参数"退出**（行为与改动前一致：放行去起应用）', async () => {
+  it('② 无参数启动：**不因"未知参数"退出**（行为与改动前一致：放行去起应用）', SLOW, async () => {
     await assertNotRejected([]);
   });
 

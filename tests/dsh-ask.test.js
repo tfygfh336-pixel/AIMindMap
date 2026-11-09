@@ -18,6 +18,7 @@ const require = createRequire(import.meta.url);
 const dshAsk = require('../src/dsh-ask.js');
 const askCmd = require('../cli/commands/dsh-ask.js');
 const core = require('../cli/core.js');
+const invokeSync = require('../cli/main.js').invokeSync;   // 端到端走真入口（--dry-run 不调模型）
 
 const CTX_INFO = {
   project: 'comnet', projectRoot: 'D:\\proj', nodeId: 'tcp-handshake', topic: 'TCP 连接管理',
@@ -231,9 +232,9 @@ describe('CLI 命令：--dry-run 必须真的不调模型（实测教训）', ()
   });
 
   it('--dry-run（驼峰 dryRun）⇒ 打印提示词，且**一次都不调用** askOnce', () => {
-    const orig = dshAsk.askOnce;
+    const orig = askCmd.runAskThroughChannel;
     let called = 0;
-    dshAsk.askOnce = () => { called++; throw new Error('dry-run 不该调用模型 ✗'); };
+    askCmd.runAskThroughChannel = () => { called++; throw new Error('dry-run 不该调用模型 ✗'); };
     try {
       const ctx = ctxStub({ _: ['ask', 'tcp-handshake'], kind: 'explain', dryRun: true });
       askCmd.ask(ctx);
@@ -242,13 +243,13 @@ describe('CLI 命令：--dry-run 必须真的不调模型（实测教训）', ()
       expect(text).toContain('没有调用模型');
       expect(text).toContain('【情境】');
       expect(text).toContain('DSH_HOME');
-    } finally { dshAsk.askOnce = orig; }
+    } finally { askCmd.runAskThroughChannel = orig; }
   });
 
   it('不带 --dry-run ⇒ 确实会调用（对照组：证明上一条不是因为没接线才"没调用"）', () => {
-    const orig = dshAsk.askOnce;
+    const orig = askCmd.runAskThroughChannel;
     let called = 0;
-    dshAsk.askOnce = () => { called++; return { ok: true, text: '答案', ms: 1, code: 0 }; };
+    askCmd.runAskThroughChannel = () => { called++; return { ok: true, text: '答案', ms: 1, code: 0 }; };
     try {
       const ctx = ctxStub({ _: ['ask', 'tcp-handshake'], kind: 'explain' });
       askCmd.ask(ctx);
@@ -258,7 +259,7 @@ describe('CLI 命令：--dry-run 必须真的不调模型（实测教训）', ()
       expect(ctx.visits.length).toBe(1);
       expect(ctx.visits[0].ch).toBe('ai-ask');
       expect(ctx.visits[0].ids).toEqual(['tcp-handshake']);
-    } finally { dshAsk.askOnce = orig; }
+    } finally { askCmd.runAskThroughChannel = orig; }
   });
 
   it('--dry-run 那条路**不记**访问（没调模型、没有内容被消耗）', () => {
@@ -268,13 +269,13 @@ describe('CLI 命令：--dry-run 必须真的不调模型（实测教训）', ()
   });
 
   it('模型答失败（ok:false）⇒ **也不记**（"叫了模型但没读到东西"不算一次访问）', () => {
-    const orig = dshAsk.askOnce;
-    dshAsk.askOnce = () => ({ ok: false, text: '', ms: 1, code: 2, error: '超时' });
+    const orig = askCmd.runAskThroughChannel;
+    askCmd.runAskThroughChannel = () => ({ ok: false, text: '', ms: 1, code: 2, error: '超时' });
     try {
       const ctx = ctxStub({ _: ['ask', 'tcp-handshake'], kind: 'explain' });
       expect(() => askCmd.ask(ctx)).toThrow(/提问失败/);
       expect(ctx.visits.length).toBe(0);
-    } finally { dshAsk.askOnce = orig; }
+    } finally { askCmd.runAskThroughChannel = orig; }
   });
 
   it('--kind ask 不给问题 ⇒ 报错（不许发一个没有问题的空问题）', () => {
@@ -286,5 +287,116 @@ describe('CLI 命令：--dry-run 必须真的不调模型（实测教训）', ()
     const ctx = ctxStub({ _: ['ask', 'nope'], kind: 'explain', dryRun: true });
     ctx.tree.find = () => null;
     expect(() => askCmd.ask(ctx)).toThrow(/节点不存在/);
+  });
+});
+
+/* ==========================================================================
+ * J. 按节点取证回答（--evidence）—— 卡 tmw4uyqjs
+ * ------------------------------------------------------------
+ * 三条口径：
+ *   ① 证据**只来自本次检索结果**（模型产出永不进证据段）；
+ *   ② 检索为空 ⇒ 明确写「未检索到强相关节点」，**不拿相似标题充数**（不许编）；
+ *   ③ 每条证据给 project/nodeId + 标题 + 命中的那句话 + 能否点开（id 在树里真的存在）。
+ * 这里用 --dry-run 跑（不调模型、不烧额度），证据段的构造与"没东西就说没有"都能验。
+ * ======================================================================== */
+describe('按节点取证回答（--evidence）', () => {
+  it('有命中：证据条数 = 检索条数，每条带 id/标题/命中句/可点开，文本档有「依据」段', () => {
+    const r = invokeSync(['ask', 'comnet', '--question', 'TCP 三次握手', '--evidence', '--dry-run', '--json']);
+    const j = JSON.parse(r.stdout + r.stderr);
+    expect(j.dryRun).toBe(true);
+    expect(j.evidence.none).toBe(false);
+    expect(j.evidence.count).toBeGreaterThan(0);
+    j.evidence.items.forEach((e) => {
+      expect(e.project).toBe('comnet');
+      expect(typeof e.id).toBe('string');
+      expect(e.id.length).toBeGreaterThan(0);
+      expect(typeof e.topic).toBe('string');
+      expect(typeof e.snippet).toBe('string');
+      expect(e.openable).toBe(true);          // id 真的能在树里找到
+    });
+  });
+
+  it('无命中：evidence.none=true 且文本档**明确写没有**（不编证据）', () => {
+    const r = invokeSync(['ask', 'comnet', '--question', '量子纠缠退相干与超导约瑟夫森结', '--evidence', '--dry-run']);
+    expect(r.code).toBe(0);
+    const txt = r.stdout + r.stderr;
+    expect(txt).toContain('未检索到强相关节点');
+    expect(txt).toContain('不拿相似标题充数');
+  });
+});
+
+/* ==========================================================================
+ * K. 【tmw85uywi】中文问句的召回兜底（汉字连续窗口）
+ * ------------------------------------------------------------
+ * 实测（`.review/20261109-召回修复/probe-windows.mjs`）：
+ *   q2「这本书里讲拥塞控制的是哪几节？…」整句 0 命中；
+ *   旧切词把整句粘成一个 10 字词「这本书里讲拥塞控制」⇒ 0 命中 ⇒ 证据为空（**召回不足**，不是取证断）；
+ *   汉字 4 字窗口「拥塞控制」命中 1（`td-ch3-cc`）。
+ * 修法：第一层 0 命中时按连续汉字窗口（8→3，长→短）兜底，且窗口必须**字面连续**出现在
+ *       节点标题/正文里 —— 引擎的谓词是"非连续子序列"，8 字窗口也能"散落命中"，那不是词。
+ * 四条锁死（缺一条这个修法就会退回去或变成硬凑）：
+ *   ① 粘连问句 ⇒ 拿到 `td-ch3-cc`（修好了）；
+ *   ② 本来就有命中的问题（q1）**逐字节不变** —— 兜底是救援层，不是重排；
+ *   ③ 反例：库里确实没有的主题（Tokio）**仍然没有依据**（不许为了非空硬凑）；
+ *   ④ 同一问题两次 ⇒ 同一集合（确定性，靠"长度降序 + 出现顺序"）。
+ * ======================================================================== */
+describe('中文问句召回兜底（汉字连续窗口）', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const BOOK = path.join(process.cwd(), 'projects', 'book-net-topdown', 'book-net-topdown.json');
+  const dryAsk = (question) => {
+    const r = invokeSync(['ask', 'book-net-topdown', '--question', question, '--kind', 'ask',
+      '--evidence', '--no-skill-rules', '--verify-first', '0', '--dry-run', '--json']);
+    return JSON.parse(r.stdout + r.stderr);
+  };
+
+  it('① 粘连问句（qq："这本书里讲拥塞控制的是哪几节？"）⇒ 兜底拿到 td-ch3-cc', () => {
+    if (!fs.existsSync(BOOK)) return;   // 语料不在（瘦克隆）⇒ 不假装验过，直接跳过这条
+    const j = dryAsk('这本书里讲拥塞控制的是哪几节？把节点标题和节点 id 列出来。');
+    expect(j.presearch.fallback.used).toBe(true);
+    expect(j.presearch.fallback.windowLen).toBe(4);
+    expect(j.presearch.fallback.windows).toEqual(['拥塞控制']);   // 长→短取第一层连续命中的长度
+    expect(j.presearch.fed).toEqual(['td-ch3-cc']);
+    expect(j.evidence.none).toBe(false);
+    expect(j.evidence.items.map((e) => e.id)).toEqual(['td-ch3-cc']);
+    expect(j.evidence.items[0].openable).toBe(true);
+  });
+
+  it('② 本来就有命中的问题（q1）**不退化**：集合与顺序都不变，且兜底一次都没开', () => {
+    if (!fs.existsSync(BOOK)) return;
+    const j = dryAsk('TCP 三次握手为什么是三次，不是两次？');
+    expect(j.presearch.fallback.used).toBe(false);            // 救援层没被启用 = 排序没被动过
+    expect(j.presearch.fed).toEqual(['td-ch3-cc', 'td-ch3-tcp', 'td-ch8-tls']);
+  });
+
+  it('③ 反例：库里确实没有的主题（Tokio）⇒ 仍然「没有依据」，兜底也不许硬凑', () => {
+    if (!fs.existsSync(BOOK)) return;
+    const j = dryAsk('这本书里有没有讲 Rust 异步运行时 Tokio 的调度器？给出节点 id；没有就说没有。');
+    expect(j.presearch.fallback.used).toBe(false);            // 3..8 字窗口都没有"字面连续"命中
+    expect(j.presearch.fed).toEqual([]);
+    expect(j.evidence.none).toBe(true);
+    expect(j.evidence.count).toBe(0);
+  });
+
+  it('④ 确定性：同一问题跑两次 ⇒ 同一 id 集合', () => {
+    if (!fs.existsSync(BOOK)) return;
+    const q = '这本书里讲拥塞控制的是哪几节？把节点标题和节点 id 列出来。';
+    expect(dryAsk(q).presearch.fed).toEqual(dryAsk(q).presearch.fed);
+  });
+
+  it('⑤ 核验层同一把尺：兜底召回的节点不许被 verifyRetrieval 再按"粘连词"判不支持', () => {
+    if (!fs.existsSync(BOOK)) return;
+    /* 核验只在前 N 次 ask 生效（计数在系统 TEMP 下）。想让这条可复跑，必须先把计数清零 ——
+     * 否则它会随"本机此前跑过几次 ask"时红时绿（那不是判据，是碰运气）。 */
+    const os = require('node:os');
+    try { fs.rmSync(path.join(os.tmpdir(), 'mm-ask-verify-count.txt'), { force: true }); } catch (e) { /* 清不掉就按默认走 */ }
+    const r = invokeSync(['ask', 'book-net-topdown', '--question', '这本书里讲拥塞控制的是哪几节？把节点标题和节点 id 列出来。',
+      '--kind', 'ask', '--evidence', '--no-skill-rules', '--verify-first', '5', '--dry-run', '--json']);
+    const j = JSON.parse(r.stdout + r.stderr);
+    expect(j.verify).not.toBeNull();
+    expect(j.verify.dropped).toBe(0);
+    expect(j.verify.kept.map((k) => k.id)).toEqual(['td-ch3-cc']);
+    expect(j.verify.kept[0].evidence).toBe('title');
+    expect(j.evidence.items.map((e) => e.id)).toEqual(['td-ch3-cc']);
   });
 });

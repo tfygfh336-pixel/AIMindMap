@@ -11,17 +11,89 @@
  *      保存闸门会拒绝**此后所有**保存，而界面没有改成员的入口（用户被卡死）
  *
  * 数据来源：关联**没有界面创建入口**（设计如此：它由 AI/CLI 写入，界面只负责展示与编辑）。
- * 故本域先用 ctx.runCli 在**冒烟沙箱副本**里造一篇关联笔记，再验证界面。
- * ctx.runCli 走的是同一个 runCli，已被 AI_MINDMAP_PROJECTS_DIR 指向沙箱 —— 不碰真实数据。
+ * 故本域先用 ctx.runCli 造两篇关联笔记，再验证界面。
+ *
+ * 【2026-11-12 夹具化】本域原来 `PROJ = 'comnet'`：它**自己不 openProject**，直接吃"前一个域打开的
+ * 那个真实项目"（`tcp-handshake` / `tcp-reliable` / `dns` 都来自 comnet 的真实内容）⇒ 单独跑必红，
+ * 且真实项目内容一变就假失败。现在改成**自带夹具** `zz-smoke-10-assoc`：
+ *   · 写进冒烟沙箱（`AI_MINDMAP_PROJECTS_DIR`，`main.js` 在 `--smoke` 下注入；指向真 `projects/` 就抛）；
+ *   · 断言里用到的**节点 id 逐字不变**（`tcp-handshake` / `tcp-reliable` / `dns`）⇒ 断言文案与判据一条没改；
+ *   · 第 1 条断言负责"写夹具 + 打开 + seed 两篇关联"；后续断言只 `ensureOpen`（不重写夹具，否则会抹掉前面的状态）；
+ *   · **最后一条断言的出口删掉夹具并核 `gone`**（放在出口是为了不新增断言 ⇒ `smoke-assertions.js` 的 `.length` 一个数不变）。
  * ============================================================ */
 'use strict';
 
-const PROJ = 'comnet';
+const fs = require('fs');
+const path = require('path');
+const { writeFileAtomic } = require('../../src/data-store.js');
+
+/** 夹具项目名（`zz-` 前缀：一眼看出是夹具，且不与真实项目撞名） */
+const FIXTURE = 'zz-smoke-10-assoc';
+const PROJ = FIXTURE;
 const A1 = 'tcp-handshake';
 const A2 = 'tcp-reliable';
 const TITLE = '冒烟探针：三次握手与可靠传输';
 /** 第二篇探针：**故意不含 A1**，用来验证"打开 A1 详情"不会用子集覆盖全量集合 */
 const TITLE2 = '冒烟探针二：不引用握手节点';
+
+/* ================= 夹具（沙箱项目；收尾删干净） =================
+ * 树只要满足三件事：三个成员 id 都在树里；`tcp-handshake` 有正文（详情框有内容可渲染）；
+ * 根有子节点（最后一条断言要找一个"有子节点的节点"当父节点造删除探针）。
+ * 展开态：**只展开根** —— 与产品"打开只展开根"一致；本域断言全靠 `showDetail()` 走 API、
+ * 不靠点节点，所以深层节点不需要在 DOM 里。 */
+function fixtureData() {
+  return {
+    meta: { name: FIXTURE, author: '', version: '0.0.0', formatVersion: 2 },
+    format: 'node_tree',
+    data: {
+      id: 'root', topic: '根（冒烟夹具 · 关联笔记）', expanded: true,
+      children: [
+        { id: A1, topic: '三次握手（冒烟夹具）', detail: '<p>夹具正文：用来验证关联笔记二级页面。</p>', children: [] },
+        { id: A2, topic: '可靠传输（冒烟夹具）', children: [] },
+        { id: 'dns', topic: 'DNS（冒烟夹具）', children: [] }
+      ]
+    }
+  };
+}
+
+/** 冒烟沙箱根。**只认** `main.js` 在 `--smoke` 下注入的 `AI_MINDMAP_PROJECTS_DIR`；
+ *  缺失或指向真 `projects/` ⇒ 抛（宁可红，也不许悄悄写进真实数据）。 */
+function sandboxRoot() {
+  const raw = process.env.AI_MINDMAP_PROJECTS_DIR;
+  if (!raw) throw new Error('没有 AI_MINDMAP_PROJECTS_DIR（不在 --smoke 沙箱路径里？）⇒ 拒绝落夹具');
+  const root = path.resolve(raw);
+  const real = path.resolve(__dirname, '..', '..', 'projects');
+  if (root === real) throw new Error('AI_MINDMAP_PROJECTS_DIR 指向真实项目根（' + root + '）⇒ 拒绝写夹具项目');
+  return root;
+}
+
+/** 写夹具（幂等：先删后写 ⇒ 每次都是同一份字节）。写盘走唯一出口 `writeFileAtomic`。 */
+function writeFixture() {
+  const dir = path.join(sandboxRoot(), FIXTURE);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  writeFileAtomic(path.join(dir, FIXTURE + '.json'), JSON.stringify(fixtureData(), null, 2) + '\n');
+  return path.join(dir, FIXTURE + '.json');
+}
+
+/** 删夹具并核 `gone`（收尾用；不抛 —— 环境缺失时返回 false，由断言把话说出来） */
+function removeFixture() {
+  try {
+    fs.rmSync(path.join(sandboxRoot(), FIXTURE), { recursive: true, force: true });
+    return !fs.existsSync(path.join(sandboxRoot(), FIXTURE));
+  } catch (e) {
+    return false;
+  }
+}
+
+/** 确认"当前打开的就是夹具"；不是就打开它。**不重写夹具** —— 重写会抹掉前一条断言留下的关联/编辑结果。 */
+async function ensureOpen(ctx) {
+  const cur = await ctx.exec('(function () { var s = window.MMApp.getState(); return (s && s.project && s.project.name) || ""; })()');
+  if (String(cur).trim() === FIXTURE) return { opened: false, current: FIXTURE };
+  await ctx.exec('window.MMApp.openProject(' + JSON.stringify(FIXTURE) + ')');
+  await new Promise((r) => setTimeout(r, 300));
+  return { opened: true, current: FIXTURE };
+}
 
 /** 造数据：在沙箱副本里新增两篇关联笔记 */
 function seed(ctx) {
@@ -46,10 +118,13 @@ async function waitFor(ctx, js, tries) {
   return last;
 }
 
-module.exports = [
+const assertions = [
   {
     name: '关联笔记：节点详情的「相关知识点」区出现关联入口（这是二级页面唯一入口）',
     run: async (ctx) => {
+      writeFixture();                                  // 幂等：先删后写，落进冒烟沙箱（指向真 projects/ 就抛）
+      await ctx.exec('window.MMApp.openProject(' + JSON.stringify(FIXTURE) + ')');
+      await new Promise((r) => setTimeout(r, 300));
       const seeded = seed(ctx);
       if (!seeded) return { ok: false, text: 'seed 失败：assoc-add 未能写入沙箱副本' };
       // 选中成员节点 → 等关联入口出现
@@ -79,6 +154,7 @@ module.exports = [
   {
     name: '关联笔记：点入口打开二级页面（kind=assoc），标题与笔记正文按 HTML 渲染',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 打开二级页面并验证内容。
       // **必须锚定本域自己造的那篇探针笔记（TITLE）**，不能盲取"第一个入口"：
       // 真实项目里可能已经有 AI/用户写的关联笔记（本轮就给 comnet 建了 5 篇），
@@ -129,6 +205,7 @@ module.exports = [
     //   ② AI/CLI 在界面打开期间新写的笔记，渲染层内存里根本没有 —— 保存时同样会被抹掉。
     name: '【数据安全】查看节点详情不丢别的关联笔记（子集不覆盖全量；外部新写的也不被保存抹掉）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 两步走，否则测不到：A2 同属两篇探针（先看它，内存里才有两篇），
       // 而 A1 只属第一篇 —— 再看 A1 时"该节点的子集"才 ≠ 内存里的集合。
       const showAndWait = async (nodeId) => {
@@ -188,6 +265,7 @@ module.exports = [
   {
     name: '关联笔记：二级页面与节点详情同款特性（可拖动/改大小把手/📌/🖥 齐备）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const chk = await ctx.exec(
         `(function () {
            var boxes = document.querySelectorAll('.float-detail');
@@ -215,6 +293,7 @@ module.exports = [
   {
     name: '关联笔记：可上锁（大锁后大小与位置冻结）—— 与节点详情同一套机制',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const chk = await ctx.exec(
         `(function () {
            var app = window.MMApp;
@@ -249,6 +328,7 @@ module.exports = [
   {
     name: '【数据安全】界面保存不会抹掉关联笔记（assoc 不属于节点树，必须被 serializeTree 带出）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 关键回归：先确认盘上有 assoc，再触发一次界面保存，最后从盘上重新读回。
       // 若 serializeTree 漏掉 assoc，这一步会把它删掉 —— 而且是**静默**删掉。
       const before = ctx.runCli(['assoc-list', PROJ, '--json']);
@@ -277,6 +357,7 @@ module.exports = [
     // 而不是直接调 IPC —— 后者会绕过渲染层的内存同步逻辑，测不到真正的行为。
     name: '关联笔记：页面内编辑经 CLI 落盘（Markdown → HTML），并同步进内存',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 1) 打开**探针那篇**的二级页面（按 TITLE 定位入口，不盲取第一个 —— 见首条断言的说明）
       await ctx.exec(
         `(function () {
@@ -344,6 +425,7 @@ module.exports = [
   {
     name: '关联笔记：编辑后再保存界面不回退（内存与磁盘一致），且数据里不混入视图派生字段',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       await ctx.exec('window.MMApp.save()');
       await new Promise((r) => setTimeout(r, 800));
       const out = ctx.runCli(['assoc-list', PROJ, '--json', '--raw']);
@@ -378,6 +460,7 @@ module.exports = [
     // 所以必须走**真实 UI 路径**（MM.deleteNode → 确认 → 剪枝 → 保存）验证整条链是通的。
     name: '关联笔记：界面删被引用的节点会先确认、并同步剪掉成员（不留悬挂成员 → 保存不被闸门拒）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       // 前置：盘上确实有一篇引用 tcp-reliable 的关联（成员恰好 2 个 → 剪掉一个就整篇删除）
       const before = ctx.runCli(['assoc-list', PROJ, '--json', '--node', A2]);
       let beforeCount = -1;
@@ -454,6 +537,7 @@ module.exports = [
     name: '状态栏文案：主窗删掉一个节点后读到的文本是「已删除：<删前的真标题>」，不是「已删除：undefined」'
       + '（判据 = `#status-text` 的真实 textContent）',
     run: async (ctx) => {
+      await ensureOpen(ctx);   // 夹具化：不再依赖"前一个域打开的是哪个项目"
       const mm = require('../smoke-assertions.js');
       const PROBE = 'smoke-del-probe';
       const TITLE = '冒烟删除探针';
@@ -509,15 +593,40 @@ module.exports = [
       const want = '已删除：' + TITLE;
       const statusOk = got === want;
       const noUndef = got.indexOf('undefined') < 0;
+      /* 收尾：删掉本域夹具并核 gone。放在**最后一条断言的出口**（不新增断言 ⇒ 冒烟断言总数不变）；
+       * 收尾失败并入 ok —— 夹具留在沙箱里会让下一域读到"不该存在"的项目，那是跨域污染，必须说出来。 */
+      const fixtureGone = removeFixture();
+      /* 【2026-11-05 跨域契约】删完夹具**把界面交还**一个还在盘上的项目 —— 否则下一个用到
+       * "当前项目"的域会拿 "zz-smoke-10-assoc" 去 openProject，报「项目不存在」（与域 03 同一坑，
+       * 实测：过滤跑 06–15 时域 11 的第一条就红在这里）。 */
+      let handed10 = '';
+      try {
+        const cur = await ctx.exec('(function () { var s2 = window.MMApp.getState(); return (s2 && s2.project && s2.project.name) || ""; })()');
+        if (String(cur) === FIXTURE) {
+          const root = sandboxRoot();
+          const t = fs.existsSync(path.join(root, 'comnet', 'comnet.json')) ? 'comnet' : '';
+          if (t) { await ctx.exec('window.MMApp.openProject(' + JSON.stringify(t) + ')'); handed10 = t; }
+        }
+      } catch (e) { /* 不掩盖主判据 */ }
       return {
-        ok: gone && statusOk,
+        ok: gone && statusOk && fixtureGone,
         text: '删前页面上的真标题=' + JSON.stringify(sTopic)
           + ' ｜ 节点已从树里消失=' + gone
           + ' ｜ 状态栏（#status-text 的真实 textContent）=' + JSON.stringify(got)
           + ' ⇒ 严格等于 ' + JSON.stringify(want) + ' = ' + statusOk
           + ' ｜ 不含 "undefined" = ' + noUndef
           + ' ｜ 本段收尾关掉的模态数=' + closed.n
+          + ' ｜ 夹具已删=' + fixtureGone + ' ｜ 交还项目=' + (handed10 || '(无需/失败)')
       };
     }
   }
 ];
+
+/* 夹具元信息（与 `01-core.js` 同形）：一份数据 / 一处写盘 / 一处删除；供自检与文档引用，不参与断言。 */
+assertions.fixture = {
+  name: FIXTURE, node: A1, members: [A1, A2, 'dns'],
+  data: fixtureData, write: writeFixture, remove: removeFixture, sandboxRoot: sandboxRoot
+};
+
+module.exports = assertions;
+

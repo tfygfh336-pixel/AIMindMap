@@ -145,7 +145,7 @@ describe('W21-A 控制通道 cmd 白名单（`KNOWN_CMDS` 是"认得出什么"�
   it('A3 白名单是**冻结**的（运行时改不动 ⇒ 没有"临时放行一条"的暗道）', () => {
     expect(Object.isFrozen(control.KNOWN_CMDS)).toBe(true);
     expect(Object.isFrozen(control.POINT_MODES)).toBe(true);
-    expect(control.POINT_MODES).toEqual(['note', 'related']);
+    expect(control.POINT_MODES).toEqual(['note', 'related', 'highlight']);
   });
 });
 
@@ -188,12 +188,13 @@ async function runPlan(plan, win) {
 }
 
 describe('W21-B `planPointAction`：规划期就拒绝掉的那几种（不进渲染层）', () => {
-  it('B1 未知 mode ⇒ 拒绝并列出支持的两个（**不许**静默退化成 note）', () => {
-    const p = controlPlan.planPointAction({ project: 'proj', node: 'n-a', mode: 'highlight' });
+  it('B1 未知 mode ⇒ 拒绝并列出支持的三个（**不许**静默退化成 note）', () => {
+    const p = controlPlan.planPointAction({ project: 'proj', node: 'n-a', mode: 'nope' });
     expect(p.ok).toBe(false);
-    expect(p.reason).toContain('highlight');
+    expect(p.reason).toContain('nope');
     expect(p.reason).toContain('note');
     expect(p.reason).toContain('related');
+    expect(p.reason).toContain('highlight');
   });
 
   it('B2 缺 project / 缺 node ⇒ 各自点名（不是一句"参数不对"）', () => {
@@ -412,12 +413,19 @@ function startFakeApp(behavior, captureFile) {
   return new Promise((resolve) => child.on('exit', (code) => resolve(code)));
 }
 
-/** 跑一次命令：把 APPDATA 指到沙箱（通道目录就落在沙箱里），跑完恢复 */
+/** 跑一次命令：把通道目录钉到沙箱，跑完恢复。
+ *  【tmw4rj1xh】除了 APPDATA，还要显式给 `AI_MINDMAP_USER_DATA` ——
+ *  CLI 现在的优先级是 env > --user-data-dir > **工程内 .appdata** > 旧默认 %APPDATA%，
+ *  而仓库里确实有 `.appdata/`（应用数据目录搬进工程了）⇒ 只改 APPDATA 会被第 ③ 档顶掉，
+ *  测试就测不到沙箱。显式给 env 才是"钉死目录"的正确做法。 */
 function withAppData(fn) {
-  const prev = process.env.APPDATA;
+  const prevA = process.env.APPDATA;
+  const prevU = process.env.AI_MINDMAP_USER_DATA;
   process.env.APPDATA = APPDATA;
+  process.env.AI_MINDMAP_USER_DATA = USERDATA;
   try { return fn(); } finally {
-    if (prev === undefined) delete process.env.APPDATA; else process.env.APPDATA = prev;
+    if (prevA === undefined) delete process.env.APPDATA; else process.env.APPDATA = prevA;
+    if (prevU === undefined) delete process.env.AI_MINDMAP_USER_DATA; else process.env.AI_MINDMAP_USER_DATA = prevU;
   }
 }
 

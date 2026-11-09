@@ -344,11 +344,12 @@
       if (!t) { i++; continue; }
       // 围栏代码块
       if (/^```/.test(t)) {
+        const lang = String(t.replace(/^```/, '').trim().split(/\s+/)[0] || '').replace(/[^\w+-]/g, '');
         const code = [];
         i++;
         while (i < lines.length && !/^```/.test(deQuote(lines[i]).trim())) { code.push(deQuote(lines[i])); i++; }
         i++;
-        out.push('<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>');
+        out.push('<pre><code' + (lang ? ' class="language-' + lang + '"' : '') + '>' + escapeHtml(code.join('\n')) + '</code></pre>');
         continue;
       }
       // 表格（GFM：表头 + 分隔行 + 数据行）
@@ -407,7 +408,11 @@
       out.push('<p>' + inline(escapeHtml(t)) + '</p>');
       i++;
     }
-    return out.join('\n');
+    let htmlOut = out.join('\n');
+    // 折叠块：Markdown 里的原始 <details>/<summary> 先被转义成实体；这里只把它们还原成标签
+    // （属性一律不带，安全由渲染期消毒链负责：白名单允许 details/summary，其它一律删）。
+    htmlOut = htmlOut.replace(/&lt;(\/?)(details|summary)&gt;/g, '<$1$2>');
+    return htmlOut;
   }
 
   /** 节点 detail（HTML）→ 导出用的 Markdown 引用块 */

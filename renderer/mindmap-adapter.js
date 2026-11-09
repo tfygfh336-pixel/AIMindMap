@@ -72,6 +72,78 @@
    *  返回**布尔**；原写法返回的是方法本身，但只被当条件用 ⇒ 语义相同。 */
   function available(jm) { return !!(jm && typeof jm.get_node === 'function'); }
 
+  /* ---------------- 节点盒（布局输入） ----------------
+   * 【2026-11-06 块参与布局】这三条是**碰库内部**的唯一一处（`_data.view.width/height`），
+   * 与文件头"库接触面收在适配层"的纪律一致：调用点（`embed-block.js`）只说"这个节点要占多大"。
+   *
+   * 为什么要改库的缓存尺寸：库的 `init_nodes_size()` 只在建节点 / `update_node` 时量一次，
+   * 而 `layout.get_node_point()` 用的是**缓存**的 `w/h`。块是绝对定位子元素 ⇒ **不进入** `clientWidth`，
+   * 于是"块比节点大"时布局仍按文字大小算 ⇒ 邻居不让位（一张 220 高的设备框只按 38 高的节点排）。
+   * ⇒ 给宿主写 `min-width/min-height`（让 `clientWidth` 真的变大）+ 同步缓存尺寸，再重排一次。
+   *
+   * @returns {boolean} 缓存尺寸**真的变了**（调用方据此决定要不要重排 —— 幂等，不变就一次都不排）
+   */
+  function setNodeFootprint(jm, idOrNode, w, h) {
+    const node = (jm && typeof jm.get_node === 'function') ? jm.get_node(idOrNode) : null;
+    if (!node) return false;
+    const ww = Math.max(1, Math.round(Number(w) || 0));
+    const hh = Math.max(1, Math.round(Number(h) || 0));
+    if (!node._data) node._data = {};
+    if (!node._data.view) node._data.view = {};
+    const v = node._data.view;
+    const el = v.element || null;
+    if (el && el.style) {
+      el.style.minWidth = ww + 'px';
+      el.style.minHeight = hh + 'px';
+    }
+    /* 量一次**真实**盒子：节点文字比块宽时以文字为准（否则布局会比肉眼看到的窄）。
+     * 脱离文档（视口裁剪摘下来的子树）量到 0 ⇒ 退回目标值，不拿 0 当尺寸。 */
+    let cw = 0, ch = 0;
+    try { cw = Number(el && el.clientWidth) || 0; ch = Number(el && el.clientHeight) || 0; } catch (e) { cw = 0; ch = 0; }
+    const nw = Math.max(ww, cw), nh = Math.max(hh, ch);
+    const changed = v.width !== nw || v.height !== nh;
+    v.width = nw;
+    v.height = nh;
+    return changed;
+  }
+
+  /** 撤掉足迹（块被删掉时）：清掉那两个 min-* 并**重新量**一次缓存尺寸。
+   *  ⚠️ 不这么做的话，删块之后节点还是"块那么大"，邻居永远回不到原位（静默的永态）。 */
+  function clearNodeFootprint(jm, idOrNode) {
+    const node = (jm && typeof jm.get_node === 'function') ? jm.get_node(idOrNode) : null;
+    if (!node) return false;
+    const v = (node._data && node._data.view) || null;
+    if (!v) return false;
+    const el = v.element || null;
+    if (el && el.style) { el.style.minWidth = ''; el.style.minHeight = ''; }
+    let cw = 0, ch = 0;
+    try { cw = Number(el && el.clientWidth) || 0; ch = Number(el && el.clientHeight) || 0; } catch (e) { cw = 0; ch = 0; }
+    const changed = (cw > 0 && v.width !== cw) || (ch > 0 && v.height !== ch);
+    if (cw > 0) v.width = cw;
+    if (ch > 0) v.height = ch;
+    return changed;
+  }
+
+  /** 重排一次（**真的重算坐标**，不是只重摆）。
+   *
+   *  ⚠️ 这一条是踩出来的：本库的 `view.relayout()` 只做 `expand_size() + _show()`，
+   *  而 `_show()` 里的 `show_nodes()` 读的是**上一次 `layout.layout()` 算出来的** `abs_x/abs_y`
+   *  ⇒ 只调 `view.relayout()` 时，节点尺寸变了、位置**不会跟着重算**（实测：块参与布局后
+   *  n1 宿主高 272、邻居中心距仍是 58 ⇒ "邻居没让位"）。
+   *  所以"排一次" = `layout.layout()`（重算坐标） + `view.relayout()`（重摆 DOM），两步都跑。
+   *  @returns {boolean} 至少跑成一步（拿不到库内部结构 ⇒ false，不假装排过） */
+  function relayout(jm) {
+    if (!jm) return false;
+    let ok = false;
+    if (jm.layout && typeof jm.layout.layout === 'function') {
+      try { jm.layout.layout(); ok = true; } catch (e) { /* 重算失败 ⇒ 至少还能重摆 */ }
+    }
+    if (jm.view && typeof jm.view.relayout === 'function') {
+      try { jm.view.relayout(); ok = true; } catch (e) { /* 重摆失败：位置保持上一次的 */ }
+    }
+    return ok;
+  }
+
   /* ---------------- 写 ---------------- */
 
   /** 选中：把库自己的**单选游标**移过去（不影响本工程的多选模型）。
@@ -116,6 +188,10 @@
     selectNode, addNode, updateNode, removeNode,
     expandNode, collapseNode, expandAll, loadTree,
     // 视图
-    resize
+    resize,
+    /* 【2026-11-06 块参与布局】节点盒（布局输入）三条 —— 碰库内部 `_data.view` 的**唯一一处**。
+     * `setNodeFootprint` / `clearNodeFootprint` 返回"缓存尺寸有没有真的变"（幂等：没变就别重排）；
+     * `relayout` 是本工程唯一的重排出口（`view.relayout()`）的适配。 */
+    setNodeFootprint, clearNodeFootprint, relayout
   };
 })();

@@ -1,0 +1,386 @@
+/* ============================================================
+ * renderer/embed-block.css — **内嵌块**（`node.data.embed`）的画法，主窗与草稿窗共用这一份
+ * ------------------------------------------------------------
+ * 为什么单独成文件（而不是并进 `node-visual.css`）：块这一组规则与形状那一组**变化的原因不同** ——
+ * 形状是"节点盒子长什么样"，块是"节点里挂了一个带尺寸的替身"（定位、收纳态、展开按钮、选中描边）。
+ * 分开之后，"改块的外观"与"改形状"各自只有一张表要动，评审时也不会互相淹没。
+ * 位置：`index.html` 引它（排在 `node-visual.css` 之后）；草稿页经 `node-visual.css` 的 `@import` 拿到
+ * 同一份（本步按要求**不动**草稿页的引用清单，接线在下一步）。
+ *
+ * ⚠️ 规则正文是从 `renderer/style.css` **逐行搬**出来的（2026-11-05），一个字节没改；
+ *    判据 `tests/node-visual-css.test.js` 钉住"两页都拿得到 + 规则没有第二份"。
+ * ⚠️ 依赖 `tokens.css` 的变量（`--surface` / `--r-card` / `--fs-meta` …）。
+ * ============================================================ */
+/* ---------------- 内嵌块（`node.data.embed`，2026-11-05）----------------
+ * 块是 jmnode 的**绝对定位子元素**（`renderer/embed-block.js` 建它），三条几何纪律：
+ *   ① **位置自动跟随**：`left/top:50%` + `translate(-50%,-50%)` ⇒ 以节点盒中心为中心 ⇒
+ *      jsMind 挪节点（改 left/top）或拖子树（改 jmnode 的 transform）时块自己跟着走，
+ *      **不需要"布局后重算块位置"这套第二份坐标**；
+ *   ② **尺寸不写回节点盒**：宽高来自 `embed.w/h` ⇒ jsMind 量到的 `clientWidth/Height` 一个像素不变
+ *      ⇒ **布局算法一行未改**（代价：块比节点大时不会让邻居让位，收据会判 red，见
+ *      `.review/20261105-内嵌块/DESIGN.md` 的「下一单：让布局给块让位」）；
+ *   ③ **宿主节点的圆角矩形与文字看不见**（块才是它的视觉替身），但节点仍在布局里：
+ *      透明底 / 无边框 / 无投影 / `color: transparent`，并且 **`overflow: visible` 是必需的** ——
+ *      vendor 的 `.jmnode-overflow-hidden jmnode { overflow: hidden }` 会把超出节点的块裁掉。
+ * ⚠️ `!important` 是必需的：上面那些 vendor 规则（含 `jmnode.selected` 的蓝底、`jmnode:hover` 的灰底）
+ *    优先级更高，不加就会"块画出来了、节点原来的圆角矩形还压在上面"。
+ * ⚠️ 选择器带 tag `jmnode`：`.jmnodes` 这个类不存在（同一个坑，见 mm-sel-raw）。 */
+jmnode.mm-embed-host {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  color: transparent !important;
+  overflow: visible !important;
+}
+jmnode.mm-embed-host > .mm-embed-block {
+  position: absolute;
+  left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  background: var(--surface);
+  color: var(--ink);                 /* 宿主的 color:transparent 会继承，这里必须显式收回 */
+  border: 1px solid var(--control);
+  border-radius: var(--r-card);
+  overflow: hidden;
+  cursor: default;
+  /* 静止的东西不加投影（house rules）；层级压在节点之上，免得被后面的兄弟节点盖住 */
+  z-index: 1;
+}
+.mm-embed-block-title {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mm-embed-block-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 【tmw589wkx】块内可滚：内容比块高时出现滚动条（此前 hidden ⇒ 永远滚不动，滚轮只能缩放画布）。
+   * 滚动判据在 app-view.js 的 wheelRouteOf() 里，靠 scrollHeight/clientHeight，不靠"阻止默认"。 */
+  overflow: auto;
+}
+.mm-embed-block-body > svg { max-width: 100%; max-height: 100%; }
+/* 渲染失败：**不许静默变空白** —— 块里明确写出原因（文字由 embed-block.js 填） */
+.mm-embed-block-body-fail {
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 8px;
+  text-align: left;
+  font-size: var(--fs-meta);
+  color: var(--danger-ink);
+  background: var(--danger-bg);
+}
+
+/* ---------------- 收纳态（`embed.collapsed:true`）：一行摘要 + 「展开」（2026-11-13）----------------
+ * 几何纪律：摘要**挤不掉按钮**。块的宽是数据给的（可能很窄），而「展开」是折起来以后**唯一**的出口
+ * ⇒ 摘要 `flex: 1 1 auto; min-width: 0`（会缩、且能缩到 0 以下才算真缩），按钮 `flex: 0 0 auto`（不缩）。
+ * 文字截断的**主口径在 JS**（`embed-block.js` 的 `summaryOf`：按估算宽度截 + 省略号 + 全文进 title）——
+ * 这里的 `text-overflow` 是第二道兜底：真机字形比估算宽时也只是"再省略一点"，不会爬出块外。 */
+.mm-embed-block-body-summary {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;                 /* = `SUMMARY_SIDE.padPx` 的一半（左右各 8） */
+  overflow: hidden;
+}
+.mm-embed-summary {
+  flex: 1 1 auto;
+  min-width: 0;                   /* 缺它会按内容宽撑开 ⇒ 省略号与"挤不掉按钮"同时失效 ✗ */
+  font-size: var(--fs-meta);
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mm-embed-expand {
+  flex: 0 0 auto;
+  min-width: 44px;                /* 与 `SUMMARY_SIDE.btnPx`（含 gap 的占位）对齐 */
+  height: 20px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: var(--fs-meta);
+  line-height: 1;
+  color: var(--accent-ink);
+  background: var(--surface);
+  border: 1px solid var(--control);
+  border-radius: var(--r-control);
+  cursor: pointer;
+}
+.mm-embed-expand:hover { background: var(--accent-bg); border-color: var(--accent-border); }
+/* 键盘可达：`tabindex="0"` 的焦点圈由上面那条全局 `[tabindex]:focus-visible` 统一给（不改盒子尺寸）*/
+
+/* ③ 块被**选中**：宿主上的 `data-selected`（选中状态本身在 app-view 的选区里，这里只管画）。
+ * 用 outline 而不是 border：不变量盒子尺寸 ⇒ 块的几何（连线锚点 / 收据 / 裁剪）一个像素不动。 */
+jmnode[data-selected] > .mm-embed-block {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ============================================================
+ * 【F-027 体验补齐】Mermaid 块的四件事：工具条 / 代码视图 / 全屏浮层 / 深色适配
+ * ------------------------------------------------------------
+ * 为什么工具条用 absolute 覆盖在标题行右侧：块的包围盒 = 连线锚点 / 收据 / 裁剪的几何，
+ * 往**盒子里面**加一根常驻工具条会把标题挤出去、还会让"块比节点大"的收据抖动；
+ * 覆盖层不参与布局，块的尺寸一个像素不变。
+ * 可见性：默认半透明，悬停/键盘聚焦时全亮（触屏/无 hover 时由 `:focus-within` 兜底）。
+ * ============================================================ */
+.mm-embed-tools {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  gap: 2px;
+  z-index: 3;
+  opacity: 0.35;
+  transition: opacity 120ms ease;
+}
+.mm-embed-block:hover .mm-embed-tools,
+.mm-embed-block:focus-within .mm-embed-tools { opacity: 1; }
+.mm-embed-tool {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: var(--fs-meta);
+  line-height: 1;
+  color: var(--ink-2);
+  background: var(--surface);
+  border: 1px solid var(--control);
+  border-radius: var(--r-control);
+  cursor: pointer;
+}
+.mm-embed-tool:hover { color: var(--accent-ink); background: var(--accent-bg); border-color: var(--accent-border); }
+
+/* 代码视图：等宽、可滚、不撑破块（块体本身 overflow:hidden） */
+.mm-embed-src {
+  margin: 0;
+  padding: 8px;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--sunken);
+  white-space: pre;
+}
+
+/* 深色块体：Mermaid 的 dark 主题是透明底 + 浅色字 ⇒ 块体必须给深底，否则"白底割裂"原样还在 */
+.mm-embed-block[data-mm-theme="dark"] .mm-embed-block-body { background: var(--surface); }
+
+/* 全屏浮层（只读；克隆块里的 SVG，不搬原件） */
+.mm-mermaid-fs {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  background: var(--embed-overlay);
+  backdrop-filter: blur(2px);
+}
+.mm-mermaid-fs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  color: var(--embed-overlay-ink);
+  background: color-mix(in srgb, var(--ink) 35%, transparent);
+}
+.mm-mermaid-fs-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-body);
+}
+.mm-mermaid-fs-btn {
+  height: 28px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: var(--fs-meta);
+  color: var(--embed-overlay-ink);
+  background: var(--embed-overlay-btn);
+  border: 1px solid var(--embed-overlay-border);
+  border-radius: var(--r-control);
+  cursor: pointer;
+}
+.mm-mermaid-fs-btn:hover { background: var(--embed-overlay-btn-hover); }
+.mm-mermaid-fs-stage {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 24px;
+}
+.mm-mermaid-fs-svg { background: var(--surface); border-radius: var(--r-card); padding: 16px; }
+.mm-mermaid-fs-svg > svg { display: block; }
+
+/* ============================================================
+ * 交互组件块（`embed.kind:'ui'`）—— 2026-11-06
+ * 硬约束落地：**固定尺寸 + 内部滚动**（块自己不撑破画布：外框还是 w×h，内容超了在块内滚），
+ * 不用外部资源（无网络字体/图标，色与字号全走 token）。
+ * 失败态（`[data-mm-ui-error]`）沿用 `.mm-embed-block-body-fail` 那套"写得出来"，不白屏。
+ * ============================================================ */
+.mm-embed-block-body[data-mm-ui-body] { align-items: stretch; justify-content: flex-start; }
+.mm-ui {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;              /* ← 内部滚动：内容再多也不改块的包围盒 */
+  padding: 8px;
+  font-size: var(--fs-meta);
+  color: var(--ink);
+  box-sizing: border-box;
+}
+.mm-ui-title { font-weight: 600; color: var(--ink-2); font-size: var(--fs-meta); }
+.mm-ui-items { display: flex; flex-wrap: wrap; gap: 6px; }
+.mm-ui-item {
+  /* 【tmw4zxxd2】命中区下限：与 tokens 的 --hit-min（32px）同值；低于它的按钮/页签判观感不合格 */
+  min-height: var(--hit-min, 32px);
+  font: inherit;
+  font-size: var(--fs-meta);
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.mm-ui-item[data-mm-ui-on="1"],
+.mm-ui-item.is-active {
+  border-color: var(--accent);
+  background: var(--accent-weak, var(--surface));
+  color: var(--accent);
+  font-weight: 600;
+}
+.mm-ui-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mm-ui-panes { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.mm-ui-pane { display: none; white-space: pre-wrap; color: var(--ink-2); }
+.mm-ui-pane[data-mm-ui-on="1"], .mm-ui-pane.is-active { display: block; }
+.mm-ui-slider { display: flex; align-items: center; gap: 8px; }
+.mm-ui-slider input[type="range"] { flex: 1 1 auto; min-height: var(--hit-min, 32px); accent-color: var(--accent); }
+.mm-ui-readout { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); }
+.mm-ui-ticks { color: var(--ink-3); font-size: var(--fs-tiny, var(--fs-meta)); }
+.mm-ui-error { color: var(--danger-ink); background: var(--danger-bg); padding: 6px; border-radius: 4px; }
+
+/* ============================================================
+ * 【tmw4satru】简单动效（纯 CSS；位移只发生在"不被量"的那一层）
+ * ------------------------------------------------------------
+ * 为什么块根只做 opacity、位移放在 body：
+ *   块的包围盒 = 连线锚点 / 收据 / 视口裁剪的几何；若给块根加 translate，
+ *   动画这 160ms 里量到的 rect 会漂，边与收据可能按动画中间态算死。
+ *   body 不进任何测量 ⇒ 淡入 + 6px 上浮放在它身上是零风险的。
+ * ============================================================ */
+@keyframes mm-embed-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mm-embed-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mm-embed-block { animation: mm-embed-in 160ms ease-out both; }
+  .mm-embed-block-title { animation: mm-embed-rise 160ms ease-out both; }
+  .mm-embed-block-body { animation: mm-embed-in 160ms ease-out both; }
+}
+
+/* 内容更新：块体被重建（表格/图源变了）时，新内容从半透明淡入；不写 JS、不重启动画 */
+.mm-embed-block-body { transition: opacity 140ms ease-out; }
+
+/* 降级：系统要求减少动效 ⇒ 全部关掉（含过渡与入场动画） */
+@media (prefers-reduced-motion: reduce) {
+  .mm-embed-block,
+  .mm-embed-block-title,
+  .mm-embed-block-body,
+  .mm-embed-tool { animation: none !important; transition: none !important; }
+}
+
+/* ============================================================
+ * 沙箱 HTML 块（`embed.kind:'sandbox'`）—— 2026-11-06
+ * 口径＝安全评审 TM-4TXV3E 的 A 方案：iframe sandbox(allow-scripts) + 帧级 CSP。
+ * 这里只管"盒子"：外框恒为 w×h（父容器），iframe 撑满，超出**在帧内滚** ⇒ 不撑破画布。
+ * ============================================================ */
+.mm-embed-block-body[data-mm-sandbox-body] { align-items: stretch; justify-content: flex-start; }
+.mm-sandbox {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;              /* 兜底：帧内滚不动时外层还能滚，块本身不变大 */
+  background: var(--surface);
+  border-radius: var(--r-card, 4px);
+}
+.mm-sandbox-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+.mm-sandbox-error {
+  padding: 8px;
+  font-size: var(--fs-meta);
+  color: var(--danger-ink);
+  background: var(--danger-bg);
+  border-radius: 4px;
+  white-space: pre-wrap;
+}
+
+/* ============================================================
+ * P2 / M4 · reduced-motion 降级
+ * ------------------------------------------------------------
+ * 用户把系统设成「减少动态效果」时，块里**一切**动效都要停：
+ *   · SMIL：由 embed-block.js 的 syncSmilMotion() 用 pauseAnimations() 停（读数 data-mm-smil=paused）；
+ *   · CSS 动画（受控 @keyframes，见 sanitizeMotionRules）：**CSS 这一层兜底** —— 即使脚本没跑到，
+ *     `animation:none` 也让它静止。两条路互为保险，判据也分开量（属性 + 计算样式）。
+ * 不进 `@media` 的动效（比如过渡）同样关掉：块是画布上的静态替身，动效只该是点缀。
+ * ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  .mm-embed-block,
+  .mm-embed-block *,
+  .mm-overlay-body,
+  .mm-overlay-body * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* 块的三态（empty / error / over）：判据读 data-block-state，颜色全走 token（深色自动跟随） */
+[data-block-state] { padding: 8px; border-radius: var(--r-chip); font-size: var(--fs-meta); line-height: 1.5; }
+[data-block-state="empty"] { color: var(--ink-2); background: var(--sunken); border-left: 3px solid var(--control); }
+[data-block-state="error"] { color: var(--danger-ink); background: var(--danger-bg); border-left: 3px solid var(--danger-ink); }
+[data-block-state="over"] { color: var(--warn-ink); background: var(--warn-bg); border-left: 3px solid var(--warn-ink); }
+
+/* 长文本：块内长段落/超长无空格串一律断行（卡 tmw58zq8i；说明见 docs/DIAGRAM-MODES.md § 长文本排版） */
+.mm-embed-block-body { overflow-wrap: anywhere; word-break: break-word; }
+
+/* ---------------- 框块 frame（卡 tmw6sq5b9）----------------
+ * 默认是"自由格"（行高随内容，列不等宽也没关系）；点「对齐成表格」加 `data-mm-frame-aligned="1"`
+ * ⇒ 等宽列 + 等高行（表格形态）。两种形态都只改 CSS，不动数据。 */
+.mm-frame { display: flex; flex-direction: column; width: 100%; height: 100%; gap: 4px; padding: 6px; box-sizing: border-box; }
+.mm-frame-grid { flex: 1 1 auto; display: grid; grid-template-columns: auto auto; gap: 4px; min-height: 0; overflow: auto; }
+.mm-frame-cell {
+  min-width: 28px; min-height: 22px; padding: 4px 6px; border: 1px dashed var(--control); border-radius: var(--r-chip);
+  background: var(--surface); color: var(--ink); font-size: var(--fs-meta); line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mm-frame[data-mm-frame-aligned="1"] .mm-frame-grid { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, 28px); }
+.mm-frame[data-mm-frame-aligned="1"] .mm-frame-cell { border-style: solid; border-radius: 0; display: flex; align-items: center; }
+.mm-frame-bar { flex: 0 0 auto; display: flex; justify-content: flex-end; }
+.mm-frame-align { font: inherit; font-size: var(--fs-meta); padding: 2px 8px; border: 1px solid var(--control); border-radius: var(--r-chip); background: var(--surface); color: var(--accent); cursor: pointer; }

@@ -21,6 +21,10 @@ import * as tree from '../src/tree-utils.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.join(HERE, '..', 'renderer', 'app-tag-view.js'), 'utf8');
+/* 【F-018】高亮/虚化的实现已抽到 renderer/highlight.js（判定在 src/highlight-model.js）⇒ 桩里也要装那两份，
+ * 否则 app-tag-view 的 paint() 会调不到 MM.highlight（那不是退化，是缺依赖）。 */
+const HL_MODEL_SRC = fs.readFileSync(path.join(HERE, '..', 'src', 'highlight-model.js'), 'utf8');
+const HL_SRC = fs.readFileSync(path.join(HERE, '..', 'renderer', 'highlight.js'), 'utf8');
 
 /** 一棵小树（节点带 tags；`work` 用的就是它） */
 function mkTree() {
@@ -101,6 +105,8 @@ function mount() {
   // 下一帧立即执行（只为把 rAF 里的补色跑到，测的就是"补色有没有发生"）
   const raf = (fn) => { fn(); return 1; };
   // eslint-disable-next-line no-new-func
+  new Function('window', 'self', 'document', HL_MODEL_SRC)(win, win, doc);
+  new Function('window', 'document', HL_SRC)(win, doc);
   const factory = new Function('window', 'document', 'requestAnimationFrame', SRC);
   factory(win, doc, raf);
   panelEl.style.display = 'none';

@@ -87,7 +87,9 @@ describe('A 名册表的解析（形状与结构性判定）', () => {
     expect(ap.cells.length).toBe(7);
     // 承载列里那句 `[--mode note\|related]` 必须**留在承载列里**（切错列时它会跑到状态列）
     expect(ap.carrier.indexOf('note\\|related')).toBeGreaterThanOrEqual(0);
-    expect(ap.status).toBe('未实现（部分）');            // 状态列读的是第 5 列，不是承载列的后半截
+    // 【F-018】highlight（point 的 highlight 档）2026-11-06 落地 ⇒ AP 从「未实现（部分）」改成「已实现」。
+    // 这条钉的仍是**真实文档**那一行：状态再变，这里要同批改。
+    expect(ap.status).toBe('已实现');                    // 状态列读的是第 5 列，不是承载列的后半截
   });
 
   it('A4 splitCells：转义竖线留在同一格，普通竖线才切', () => {

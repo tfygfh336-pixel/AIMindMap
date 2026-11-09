@@ -32,6 +32,10 @@
     };
     el.style.maxWidth = 'none';   // 解除初始尺寸上限，允许自由改大小
     el.style.maxHeight = 'none';
+    /* 【2026-11-05】人一动手改大小 ⇒ 这个框从此**不再**自动宽度（`app-detail-content.js` 的
+     * `fitFdWidth` 读这个标记）。为什么是"整框一次"而不是"改到哪一侧就锁哪一侧"：
+     * 宽度自适应是**默认表现**，人手改过就是人的显式意图 ⇒ 两者只能有一个说了算，人手优先。 */
+    if (el.dataset) el.dataset.fdAutoOff = '1';
     el.classList.add('resizing');
     bringFdBoxToFront(box);
   }
@@ -89,6 +93,132 @@
     positionFdBox(box);
   }
 
+  /* ================= 拖浮框到侧栏（2026-11-05） =================
+   * 手势：按住浮框**标题行**拖到右侧 DSH 侧栏上松手 ⇒ 把这块浮框的内容送进侧栏输入框
+   *   （节点详情 ⇒ 那个节点；关联笔记 ⇒ 那条关联），**并且框回到拖拽前的位置**（投喂 ≠ 移动，
+   *   与"把节点拖到侧栏"同一条规格），最后把画布鼠标状态复位（虚线框 0 / 光标默认 / 手势标志清）。
+   *
+   * 为什么借"选区拖拽"那条通道（`desktop.dsh.selDragStart` / `selDragEnd`）：
+   *   侧栏是主进程的原生 WebContentsView，指针进它之后渲染层**收不到 mouseup/mousemove** ⇒
+   *   "在哪松的手"只有主进程知道。那条通道已经带着 40ms 轮询 + 终点判定（`src/drop-target.js`）
+   *   + 侧栏页 mouseup 上报 ⇒ **不新开第二套**。
+   * 拖的是什么：用一个**合成 id**（`fdbox:node:<id>` / `fdbox:assoc:<id>`）上报；主进程不需要认识它，
+   *   只把"在这批 id 上松手了 / 没松手"回执回来。渲染层见到带前缀的 id ⇒ 走 `fdDropFromSidebarIds`
+   *   （**不许**进 `sendNodesToSidebar`：那不是节点 id）。
+   * 两个终点都要能收：① 页面内松手 ⇒ `selDragEnd` 回执（本文件问）；② 松在原生侧栏上 ⇒ 主进程
+   *   `dsh-sidebar:sel-drop`（`renderer/app-view.js` 收到后**先问本文件**）。两条路都只投一次（`fed` 闸）。 */
+  const FD_DROP_PREFIX = 'fdbox:';
+  let fdDropArmed = null;      // { box, l, t, synthetic, fed }
+  const fdDropCounts = { armed: 0, feeds: 0, normalEnds: 0, alreadyEnded: 0, feedsBy: { sidebar: 0, page: 0 } };
+
+  /** 起势时调（`renderer/app-detail.js` 的 `createFdBox` 里、`fdDrag` 建好之后）：
+   *  记下原位 + 上报起点。没有桌面通道（纯浏览器）⇒ 返回 null：框照旧能拖，只是拖不出去。 */
+  function fdDragArm(box, pos) {
+    fdDropArmed = null;
+    if (!box || !window.desktop || !desktop.dsh || !desktop.dsh.selDragStart) return null;
+    const synthetic = FD_DROP_PREFIX + (box.kind === 'assoc'
+      ? ('assoc:' + String((box.assoc && box.assoc.id) || ''))
+      : ('node:' + String((box.node && box.node.id) || '')));
+    fdDropArmed = { box: box, l: Number(pos && pos.l) || 0, t: Number(pos && pos.t) || 0, synthetic: synthetic, fed: false };
+    fdDropCounts.armed++;
+    try {
+      desktop.dsh.selDragStart([synthetic], {
+        kind: 'single', count: 1,
+        label: (box.kind === 'assoc' ? '关联笔记' : ((box.node && box.node.topic) || '节点详情')),
+        toDsh: true, look: null
+      });
+    } catch (e) { /* 没有通道 ⇒ 退化：框照旧能拖（不静默报成功） */ }
+    return synthetic;
+  }
+
+  /** 投喂一次（调用方负责 `fed` 闸）。节点详情走 `sendNodesToSidebar`、关联笔记走 `sendAssocToSidebar`
+   *  —— 两条都已有唯一实现，这里只做**分发**，不重写文本。 */
+  function fdFeedBox(box) {
+    if (!box) return null;
+    if (box.kind === 'assoc' && box.assoc && MM.sendAssocToSidebar) return MM.sendAssocToSidebar(box.assoc);
+    if (box.node && box.node.id && MM.sendNodesToSidebar) return MM.sendNodesToSidebar([box.node.id]);
+    return null;
+  }
+
+  /** 这一次拖拽以"投喂"收尾：位置回原位 → 正常收尾（上小锁 / 重锚 / 定位）→ 投喂 → 复位鼠标状态。 */
+  function fdDropToSidebar(armed, why) {
+    if (!armed || armed.fed) return false;
+    armed.fed = true;
+    const box = armed.box;
+    /* 投喂 ≠ 移动：先把框摆回拖拽前（松手瞬间它停在光标下面，不回来的话就像"被吞了"） */
+    if (box && box.el && box.el.style) {
+      box.el.style.left = Math.round(armed.l) + 'px';
+      box.el.style.top = Math.round(armed.t) + 'px';
+    }
+    if (fdDrag && fdDrag.box === box) fdEndDrag();      // 用原位收尾：上锁 / 重锚 / 定位
+    fdDropArmed = null;
+    const p = fdFeedBox(box);
+    fdDropCounts.feeds++;
+    if (why === 'sidebar') fdDropCounts.feedsBy.sidebar++; else fdDropCounts.feedsBy.page++;
+    setStatus('已把「' + ((box && (box.kind === 'assoc' ? '关联笔记' : (box.node && box.node.topic))) || '详情框')
+      + '」送进侧栏输入框 —— 到右边按发送 ✓');
+    if (MM.resetCanvasMouseState) MM.resetCanvasMouseState();
+    if (MM.syncFdSatellites) MM.syncFdSatellites();
+    return p || true;
+  }
+
+  /** 松手（页面内这条）：先问主进程"是不是松在侧栏上"，再决定投喂还是普通收尾。
+   *  ⚠️ 回执是异步的（P7 的既有做法）⇒ 收尾逻辑必须在 `.then` 里，不能在调用点同步收。 */
+  function fdEndDragSmart(e) {
+    const d = fdDrag;
+    const armed = fdDropArmed;
+    if (!d) { fdDropArmed = null; return false; }
+    /* 松手点：优先用**这次事件**的坐标（最准），没有就回落到拖拽过程中记下的最后一点。
+     * ⚠️ 终点判定在主进程（屏幕坐标）⇐ 这里报的是**页面内坐标**，换算由主进程按客户区矩形做
+     *    （与选区拖拽 `sel-drag-end` 的既有口径逐字相同，不另写一套）。 */
+    const pt = (e && typeof e.clientX === 'number')
+      ? { x: e.clientX, y: e.clientY }
+      : { x: d.x, y: d.y };
+    let p = null;
+    try {
+      if (armed && MM.requestSelDropVerdict) p = MM.requestSelDropVerdict(pt);
+    } catch (err) { p = null; }
+    const normal = () => {
+      fdDropArmed = null;
+      fdDropCounts.normalEnds++;
+      fdEndDrag();
+      if (MM.resetCanvasMouseState) MM.resetCanvasMouseState();
+      return false;
+    };
+    if (!p || typeof p.then !== 'function') return normal();
+    Promise.resolve(p).then((v) => {
+      if (v && v.ok && v.hit && armed) { fdDropToSidebar(armed, 'page'); return; }
+      if (v && v.reason === 'already-ended' && armed && !armed.fed) fdDropCounts.alreadyEnded++;
+      normal();
+    }).catch(() => { normal(); });
+    return true;
+  }
+
+  /** 主进程报"松手在原生侧栏上"（`sel-drop` 带合成 id）⇒ 投喂 + 收尾。
+   *  只认**自己报上去的那一个** id（别把别人的拖拽认成自己的）。 */
+  function fdDropFromSidebarIds(ids) {
+    const first = (ids && ids.length) ? String(ids[0]) : '';
+    if (first.indexOf(FD_DROP_PREFIX) !== 0) return false;
+    const armed = fdDropArmed;
+    if (!armed || armed.synthetic !== first) return true;   // 认领（不让它掉进"节点投喂"），但无框可投
+    if (armed.fed) return true;
+    fdDropToSidebar(armed, 'sidebar');
+    return true;
+  }
+
+  /** **"这次拖拽结束了，但没有投喂"**（主进程的 `sel-drop` 空载荷 / 30s 兜底超时都会走到）。
+   *  为什么必须有这一档：松手落在**原生视图**上时渲染层收不到 mouseup ⇒ 若只处理"投喂"那一半，
+   *  没有投喂的收尾就永远不到，`fdDrag` 与 `dragging` 类会一直挂着（用户回来一点就"粘住"）。
+   *  返回 true = 确实收掉了一次浮框拖拽（调用方据此不再走节点那一路的还原逻辑）。 */
+  function fdEndDragIfArmed() {
+    if (!fdDropArmed || !fdDrag) return false;
+    fdDropArmed = null;
+    fdDropCounts.normalEnds++;
+    fdEndDrag();
+    if (MM.resetCanvasMouseState) MM.resetCanvasMouseState();
+    return true;
+  }
+
   /** 详情框拖动 / 改大小（全局只绑一次）
    *  · 拖动**不夹取**：允许把框拖到导图容器之外（可以只显示一部分），
    *    这样不会因为"必须完整显示"而只能在上图画面范围内拖动；
@@ -109,22 +239,23 @@
         return;
       }
       if (!fdDrag) return;
+      fdDrag.x = e.clientX; fdDrag.y = e.clientY;    // 松手回执要"最后这一点"（终点判定的输入）
       if (e.clientX < 0 || e.clientY < 0
         || e.clientX > window.innerWidth || e.clientY > window.innerHeight) {
-        fdEndDrag(); // 指针拖出软件界面 → 就地钉住
+        fdEndDragSmart(e);       // 拖出软件界面 ⇒ 收尾；若正是"拖到侧栏"则走投喂（见 fdDropToSidebar）
         return;
       }
       e.preventDefault();
-      fdDrag.box.el.style.left = Math.round(fdDrag.l + (e.clientX - fdDrag.x)) + 'px';
-      fdDrag.box.el.style.top = Math.round(fdDrag.t + (e.clientY - fdDrag.y)) + 'px';
+      fdDrag.box.el.style.left = Math.round(fdDrag.l + (e.clientX - fdDrag.x0)) + 'px';
+      fdDrag.box.el.style.top = Math.round(fdDrag.t + (e.clientY - fdDrag.y0)) + 'px';
       if (MM.syncFdSatellites) MM.syncFdSatellites();
     });
-    document.addEventListener('mouseup', () => { fdEndResize(); fdEndDrag(); });
+    document.addEventListener('mouseup', (e) => { fdEndResize(); fdEndDragSmart(e); });
     // 真拖拽时指针移出窗口后浏览器可能不再派发 mousemove → 用 mouseout 兜底
     window.addEventListener('mouseout', (e) => {
       if (e.relatedTarget) return; // 仍是在窗口内元素间移动
       fdEndResize();
-      fdEndDrag();
+      fdEndDragSmart(null);
     });
   }
 
@@ -160,6 +291,17 @@
   MM.applyFdResize = applyFdResize;
   MM.fdEndDrag = fdEndDrag;
   MM.fdEndResize = fdEndResize;
+  MM.fdDragArm = fdDragArm;                       // 起势：给"拖浮框到侧栏"上报起点（app-detail.js 调）
+  MM.fdDropToSidebar = fdDropToSidebar;           // 投喂 + 回原位 + 复位（判据可单独驱动）
+  MM.fdDropFromSidebarIds = fdDropFromSidebarIds; // app-view 的 sel-drop 收到后**先问它**（合成 id 前缀）
+  MM.fdEndDragIfArmed = fdEndDragIfArmed;         // 空载荷（结束但没投喂）也要收掉浮框拖拽
+  MM.fdDropState = () => ({                       // 只读读数（冒烟断言读它，别去猜内部变量）
+    armed: !!fdDropArmed,
+    fed: !!(fdDropArmed && fdDropArmed.fed),
+    synthetic: fdDropArmed ? fdDropArmed.synthetic : null,
+    counts: { armed: fdDropCounts.armed, feeds: fdDropCounts.feeds, normalEnds: fdDropCounts.normalEnds, alreadyEnded: fdDropCounts.alreadyEnded, by: fdDropCounts.feedsBy }
+  });
+  MM.FD_DROP_PREFIX = FD_DROP_PREFIX;
   MM.bindFdGlobalDrag = bindFdGlobalDrag;
   MM.showFdImgTip = showFdImgTip;
   MM.moveFdImgTip = moveFdImgTip;

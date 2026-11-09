@@ -1358,3 +1358,526 @@ describe('【批10】add-image / add-file 那条路补上同一道唯一性闸�
       + ' ⇒ 甲的内容静默消失（T1 的"名字不同/两份内容"那批断言在这一状态下必红；本用例就是那个红状态的确定性复现）');
   });
 });
+
+/* ============================================================================
+ * M.【20261001】行内引用：`前文 ![图：x](assets/y.png) 后文`
+ * ==========================================================================
+ * 修的是什么（实测，改前）：md 里两条图引用 —— 一张单独成行、一张夹在文字中间 ——
+ * `import-project` 的读数是 `资源引用（共 1 条）：已复制 1 个文件进项目`、`assets/` 只有 1 个文件，
+ * 而项目 json 的 `node.detail` 里留着 `<img src="assets/y.png">`（该路径 `fs.existsSync`=false）
+ * ⇒ **裂图**，`validate` 照样通过。根因见 `src/markdown.js` 的 `splitResourceRefs` 上方那段
+ * （`parseResource` 只认整行 ⇒ 行内的那条既没进 `images/files`，也没被 `collectResourceRefs` 扫到）。
+ *
+ * 本组守的可观测后果（**不是**"命令没报错"）：
+ *   M0 判据本体（纯函数）：哪一行算/不算行内引用（含反引号代码区与 `<code>` 的负对照）；
+ *   M1 三张引用**全都复制到盘上** + 报告条数 == md 里真实的引用条数；
+ *   M2 每条 `file` 都指到项目内**真实存在**的文件（不是原样字符串）；
+ *   M3 详情里**不许**留下指不到文件的相对 `<img>`（"打不开"的唯一可观测判据）+ 前后文字还在；
+ *   M4 行内那张图的说明（caption）不丢；
+ *   M5 `import-md` 走同一条路（同一计数、同样复制）；
+ *   M6 行内引用解析不到 ⇒ 与整行**同一口径**：拒绝整份导入 + 点名 + 零写盘；
+ *   M7 负对照：反引号/`<code>` 里的字面**不认**（防过度提取）；
+ *   M8 判别力（自带注入）：把 `markdownToTree` 包成旧形状 ⇒ M1/M3 的同一批判据必红。
+ * ========================================================================== */
+describe('【20261001】M. 行内引用（夹在文字中间的图片/附件）：也复制、也计数、不再裂图', () => {
+  /** 详情里每条**相对** `<img src="…">` 都必须指到项目里真实存在的文件。
+   *  这就是"打不开"的可观测判据：`validate` 看不见它（schema 只校验 `images[].file` 是非空字符串），
+   *  而渲染层会把相对路径换成 `../projects/<项目>/<src>` 直接 <img> 出去。 */
+  function deadDetailImgs(name) {
+    const out = [];
+    (function w(n) {
+      if (!n) return;
+      const html = String(n.detail || '');
+      const re = /<img[^>]*\ssrc="([^"]+)"/g;
+      let m;
+      while ((m = re.exec(html)) !== null) {
+        const src = m[1];
+        if (/^[a-z][a-z0-9+.-]+:/i.test(src)) continue;      // 远程 / data: 不在此判（E 组另有口径）
+        if (!fs.existsSync(path.join(projDir(name), src))) out.push({ topic: n.topic, src: src });
+      }
+      (n.children || []).forEach(w);
+    })(readProj(name).data);
+    return out;
+  }
+
+  /** M1/M3 的**判据本体**（正向与注入证明共用同一个函数 ⇒ 打桩回旧行为时它必须红） */
+  function assertInlineLanded(name, r, want) {
+    expect(r.code, r.stdout).toBe(0);
+    expect(listDir(path.join(projDir(name), 'assets')) || [], 'assets/ 里的文件').toHaveLength(want.assets);
+    expect(listDir(path.join(projDir(name), 'attachments')) || [], 'attachments/ 里的文件').toHaveLength(want.attachments);
+    expect(r.stdout, '报告条数必须等于 md 里真实的引用条数').toContain('资源引用（共 ' + want.total + ' 条）');
+    expect(r.stdout).toContain('已复制 ' + want.total + ' 个文件进项目');
+    expect(run(['validate', name]).code, 'validate 必须通过').toBe(0);
+    const refs = refsOf(name);
+    expect(refs.length).toBe(want.total);
+    refs.forEach((x) => {
+      expect(x.file, '引用必须是项目内相对路径: ' + x.file).toMatch(/^(assets|attachments)\//);
+      expect(fs.existsSync(path.join(projDir(name), x.file)), '引用指向的文件必须真的在: ' + x.file).toBe(true);
+    });
+    expect(danglingOf(name), '不许有悬空引用').toEqual([]);
+    expect(deadDetailImgs(name), '详情里不许有指不到文件的相对 <img>（那就是"打不开"）').toEqual([]);
+  }
+
+  /* ---- M0：判据本体（纯函数级，先钉"哪一行算引用"） ---- */
+  it('M0 `splitResourceRefs`：整行/行内都认；普通链接、反引号、字面 `<code>` 一律不认（原样返回）', () => {
+    const whole = markdown.splitResourceRefs('![图：单独成行的](assets/x.png)');
+    expect(whole.refs).toEqual([{ kind: 'image', file: 'assets/x.png', caption: '单独成行的' }]);
+    expect(whole.text).toBe('');
+
+    const inline = markdown.splitResourceRefs('正文里夹一张 ![图：行内的](assets/y.png) 然后继续。');
+    expect(inline.refs).toEqual([{ kind: 'image', file: 'assets/y.png', caption: '行内的' }]);
+    expect(inline.text, '只摘掉图本身，前后文字原样留下').toBe('正文里夹一张 然后继续。');
+
+    const att = markdown.splitResourceRefs('见附件 [📎 旁注 — attachments/side.md](attachments/side.md) 这一句。');
+    expect(att.refs).toEqual([{ kind: 'file', file: 'attachments/side.md', caption: '旁注' }]);
+    expect(att.text).toBe('见附件 这一句。');
+
+    // 不认的三档：必须**逐字节原样返回**（宁可漏一条，也不许改动文字）
+    ['普通链接 [文字](https://example.com/a.png) 结尾',
+      '写法是 `![图](assets/not-here.png)`（示例，不是引用）',
+      '<code>![图](assets/a.png)</code>'].forEach((s) => {
+      const r = markdown.splitResourceRefs(s);
+      expect(r.refs, '不该认的写法：' + s).toEqual([]);
+      expect(r.text, '认不出来就必须逐字节原样返回：' + s).toBe(s);
+    });
+  });
+
+  /* ---- M1..M4：import-project 端到端 ---- */
+  describe('M1–M4 `import-project`：三条引用（两条图，一条夹在文字中间；一条附件夹在文字中间）', () => {
+    let mdFile;
+    beforeAll(() => {
+      const src = mkSource('m-inline');
+      fs.writeFileSync(path.join(src, 'assets', 'x.png'), pngBytes('x'));
+      fs.writeFileSync(path.join(src, 'assets', 'y.png'), pngBytes('y'));
+      fs.writeFileSync(path.join(src, 'attachments', 'side.md'), textBytes('side'));
+      mdFile = writeMd(src, 'inline.md', [
+        '# 第一章', '',
+        '![图：单独成行的](assets/x.png)', '',
+        '正文里夹一张 ![图：行内的](assets/y.png) 然后继续。', '',
+        '见附件 [📎 旁注 — attachments/side.md](attachments/side.md) 这一句。', ''
+      ]);
+    });
+
+    it('M1 三条引用**全都复制到盘上**，且报告条数 == md 里真实的引用条数（改前是 1 条）', () => {
+      const r = run(['import-project', 'm-inline-a', mdFile]);
+      assertInlineLanded('m-inline-a', r, { assets: 2, attachments: 1, total: 3 });
+    });
+
+    it('M2 复制的是**那一份**文件（字节逐字节相同），不是空壳/占位', () => {
+      const refs = refsOf('m-inline-a').filter((x) => x.kind === 'image');
+      const bodies = refs.map((x) => bytesInProject('m-inline-a', x.file).toString('latin1'));
+      expect(bodies.sort()).toEqual([pngBytes('x').toString('latin1'), pngBytes('y').toString('latin1')].sort());
+      const att = refsOf('m-inline-a').filter((x) => x.kind === 'file')[0];
+      expect(bytesInProject('m-inline-a', att.file)).toEqual(textBytes('side'));
+    });
+
+    it('M3 行内那张图**不再以裂图留在详情里**；前后文字一个字不丢；原样路径不再出现在数据里', () => {
+      expect(deadDetailImgs('m-inline-a')).toEqual([]);
+      const det = detailsOf('m-inline-a');
+      expect(det).toContain('正文里夹一张');
+      expect(det).toContain('然后继续');
+      const json = fs.readFileSync(projFile('m-inline-a'), 'utf8');
+      expect(json, '旧行为的残渣：原样字符串不许再出现').not.toContain('"assets/y.png"');
+      expect(json).not.toContain('"attachments/side.md"');
+    });
+
+    it('M4 行内那张图的**说明（caption）不丢**：它现在是 images[] 里的一条', () => {
+      const caps = refsOf('m-inline-a').filter((x) => x.kind === 'image').map((x) => x.caption).sort();
+      expect(caps).toEqual(['单独成行的', '行内的']);
+    });
+  });
+
+  /* ---- M5：import-md 同一条路 ---- */
+  it('M5 `import-md --json`：同一处实现 ⇒ 同一计数（total=3/copy=3）、同样复制、同样不裂图', () => {
+    const src = mkSource('m-inline-md');
+    fs.writeFileSync(path.join(src, 'assets', 'x.png'), pngBytes('x'));
+    fs.writeFileSync(path.join(src, 'assets', 'y.png'), pngBytes('y'));
+    const md = writeMd(src, 'inline.md', [
+      '# 第二章', '',
+      '前言一句 ![图：行内的](assets/y.png) 收尾。', '',
+      '![图：单独成行的](assets/x.png)', ''
+    ]);
+    expect(run(['init', 'm-inline-b']).code).toBe(0);
+    const r = run(['import-md', 'm-inline-b', md, '--parent', 'root', '--json']);
+    expect(r.code, r.stdout).toBe(0);
+    const j = JSON.parse(r.stdout.trim());
+    expect(j.resourceRefs).toMatchObject({ total: 2, copy: 2, missing: 0, inProject: 0 });
+    expect(listDir(path.join(projDir('m-inline-b'), 'assets')) || []).toHaveLength(2);
+    expect(deadDetailImgs('m-inline-b')).toEqual([]);
+    expect(run(['validate', 'm-inline-b']).code).toBe(0);
+  });
+
+  /* ---- M6：行内坏引用 ⇒ 同一口径（拒绝 + 点名 + 零写盘） ---- */
+  it('M6 行内引用**解析不到** ⇒ 与整行同一口径：拒绝整份导入 + 点名 + 一个字节都不写', () => {
+    const dir = mkSource('m-inline-bad');
+    const md = writeMd(dir, 'bad.md', ['# 第一章', '', '正文 ![图：丢了的](assets/nope.png) 结尾。', '']);
+    expect(run(['init', 'm-inline-c']).code).toBe(0);
+    const before = fs.readFileSync(projFile('m-inline-c'), 'utf8');
+    const r = run(['import-md', 'm-inline-c', md, '--parent', 'root']);
+    assertRefused(r);                                   // 复用既有判据：exit 1 + `源文件不存在` + `没有写盘`
+    expect(r.stdout, '点名要指到那条行内引用').toContain('（图片）assets/nope.png');
+    expect(fs.readFileSync(projFile('m-inline-c'), 'utf8'), '拒绝必须干净').toBe(before);
+    expect(listDir(path.join(projDir('m-inline-c'), 'assets')), '连目录都不许建').toBe(null);
+  });
+
+  /* ---- M7：负对照（防过度提取） ---- */
+  it('M7 反引号里的 `![…](…)` 是**字面**：不复制、不计数、原文保留', () => {
+    const dir = mkSource('m-inline-code');
+    const md = writeMd(dir, 'code.md', [
+      '# 第一章', '',
+      '写法是 `![图](assets/not-here.png)`（这行是示例，不是引用）。', ''
+    ]);
+    const r = run(['import-project', 'm-inline-d', md]);
+    expect(r.code, r.stdout).toBe(0);
+    expect(listDir(path.join(projDir('m-inline-d'), 'assets')), '不许复制任何东西').toBe(null);
+    expect(refsOf('m-inline-d'), '不许挂进 images/files').toEqual([]);
+    expect(detailsOf('m-inline-d'), '字面要原样留着').toContain('assets/not-here.png');
+  });
+
+  /* ---- M8：判别力（自带注入，不碰产品文件） ---- */
+  describe('M8 判别力：把 `markdownToTree` 包成**旧形状** ⇒ M1/M3 的同一批判据必红', () => {
+    /** 旧行为替身：把 tree 里已经登记好的引用**退回详情**（= 改前"行内引用落进 detail"的形状）。
+     *  说明（如实）：重建的是**可判据的那一半**（detail 里一条 `src` 指向源路径的 `<img>`），
+     *  不是逐字节复原旧产物 —— 判据 M3 判的正是"这条 `<img>` 指不到文件"，够了。
+     *  注入点是**模块导出项**（`cli/commands/project.js` / `src/doc-import.js` 都是属性调用），
+     *  所以在 finally 里还原即可，产品文件一个字节都不动。 */
+    it('M8 旧形状下：exit 0、一个文件都没复制、detail 里留下指不到文件的 <img> ⇒ 同一批判据必红', () => {
+      const convert = require('../src/convert.js');
+      const dir = mkSource('m-inline-inject');
+      fs.writeFileSync(path.join(dir, 'assets', 'y.png'), pngBytes('y'));
+      const md = writeMd(dir, 'inj.md', ['# 甲', '', '正文里夹一张 ![图：行内的](assets/y.png) 然后继续。', '']);
+      const real = markdown.markdownToTree;
+      markdown.markdownToTree = function (text, parentId, genId) {
+        const r = real(text, parentId, genId);
+        (function w(n) {
+          if (!n || typeof n !== 'object') return;
+          const back = [];
+          (n.images || []).forEach((i) => back.push(markdown.resourceLine('image', i.file, i.caption)));
+          (n.files || []).forEach((f) => back.push(markdown.resourceLine('file', f.file, f.caption)));
+          if (back.length) {
+            delete n.images; delete n.files;
+            const html = convert.markdownToHtml(back.join('\n'));
+            n.detail = n.detail ? n.detail + '\n' + html : html;
+          }
+          (n.children || []).forEach(w);
+        })(r.data);
+        return r;
+      };
+      let r = null;
+      try { r = run(['import-project', 'm-inline-e', md]); }
+      finally { markdown.markdownToTree = real; }
+
+      expect(markdown.markdownToTree, '注入必须已还原').toBe(real);
+      expect(r.code, '旧形状下命令照样"成功" —— 这正是最坏的一种').toBe(0);
+      expect(listDir(path.join(projDir('m-inline-e'), 'assets')), '旧形状：一个文件都没复制').toBe(null);
+      const dead = deadDetailImgs('m-inline-e');
+      expect(dead, '旧形状：detail 里留下指不到文件的 <img>').not.toEqual([]);
+      expect(dead[0].src).toBe('assets/y.png');
+      // 同一批判据：M1/M3 那一组在旧形状下**必然抛**
+      expect(() => assertInlineLanded('m-inline-e', r, { assets: 1, attachments: 0, total: 1 })).toThrow();
+      // 反证：只判"内容还在"是**抓不到**这个缺陷的（所以判据必须判盘上的文件）
+      expect(detailsOf('m-inline-e'), '内容都还在 —— 单看内容保留会误判成绿灯').toContain('正文里夹一张');
+    });
+
+    it('M8b 打桩已复原：同一份夹具在真实现下恢复"复制 + 不裂图"', () => {
+      const dir = mkSource('m-inline-restore');
+      fs.writeFileSync(path.join(dir, 'assets', 'y.png'), pngBytes('y'));
+      const md = writeMd(dir, 'ok.md', ['# 甲', '', '正文里夹一张 ![图：行内的](assets/y.png) 然后继续。', '']);
+      const r = run(['import-project', 'm-inline-f', md]);
+      assertInlineLanded('m-inline-f', r, { assets: 1, attachments: 0, total: 1 });
+    });
+  });
+});
+
+/* ============================================================================
+ * N.【20261001·连带面】`--dry-run` 的报告口径：**没复制就不许说"已复制"**
+ * ==========================================================================
+ * 缺陷形态（PM 在另一个环境实测到）：`import-dir --dry-run` 的报告里出现"**已**复制 2 个文件进项目"，
+ * 而那一次**一个字节都没写**。措辞从前是 `(dry ? '将复制 ' : '已复制 ')` —— **由参数决定**，
+ * 于是任何调用点把 `dry` 传错（少传 / 传字面量 / 新加调用点忘了穿），报告就会在"什么都没复制"时
+ * 说"已复制"；而 `--dry-run` 的承诺恰恰是"我说没写盘就是没写盘"。
+ *
+ * 修法（`cli/commands/project.js` 的 `copiedWording`）：判据换成**事实** —— `resolveImportRefs`
+ * 只在**真复制成功之后**才给那条引用写 `dest`，`dest` 齐 = 已复制、缺一个 = 还没复制（预告）。
+ * ⇒ 传错开关也骗不了人，将来新加的调用点天然正确。
+ *
+ * 本组两条判据（都判**可观测后果**，不是"命令没报错"）：
+ *   N1 端到端：`import-dir --dry-run` 的输出**含"将复制"且全文不含"已复制"**、并且项目目录没被建；
+ *   N2 判据本体：把 `resolveImportRefs` 打桩成"调用方以为在真导、但一条都没有 `dest`" ⇒ 仍必须说
+ *      "将复制"；对照（`dest` 齐）⇒ 才允许说"已复制"。
+ *
+ * ⚠️ 为什么写在本文件而不是 `tests/import-dir-refs.test.js`：`tests` 资源当前由**工程与性能组**
+ *    持有租约（`lease.js --status` 读到 HELD），本组不抢 —— 判的是 `cli/commands/project.js` 里
+ *    两条导入命令共用的措辞（`printRefReport` / `printDirRefReport` 是同一判据的两个出口）。
+ * ========================================================================== */
+describe('【20261001·连带】N. `--dry-run` 的报告口径：没复制就不许说"已复制"', () => {
+  it('N1 `import-dir --dry-run`：含"将复制"、全文不含"已复制"、项目目录没被建', () => {
+    const lib = mkSource('n-dry');
+    fs.writeFileSync(path.join(lib, 'assets', 'x.png'), pngBytes('x'));
+    writeMd(lib, 'note.md', [
+      '# 甲', '',
+      '![图：整行](assets/x.png)', '',
+      '正文夹一张 ![图：行内](assets/x.png) 收尾。', ''      // 同一份文件、行内再出现一次
+    ]);
+    const r = run(['import-dir', 'n-dry', lib, '--dry-run']);
+    expect(r.code, r.stdout).toBe(0);
+    expect(r.stdout, '预览必须说"将复制"').toContain('将复制');
+    expect(r.stdout, '一个字节都没复制，就不许说"已复制"').not.toContain('已复制');
+    expect(fs.existsSync(projDir('n-dry')), '--dry-run 不许建项目目录').toBe(false);
+    // 顺带钉住这条路上的条数口径：1 条整行 + 1 条行内（同一份源文件）= 共 2 条
+    expect(r.stdout).toContain('资源引用（共 2 条，来自 1 个文件）');
+  });
+
+  it('N2 措辞由**事实**决定：说"真导"却一条都没 dest ⇒ 仍说"将复制"；dest 齐 ⇒ 才说"已复制"', () => {
+    const lib = mkSource('n-fact');
+    fs.writeFileSync(path.join(lib, 'assets', 'x.png'), pngBytes('x'));
+    writeMd(lib, 'note.md', ['# 甲', '', '![图：整图](assets/x.png)', '']);
+    const real = markdown.resolveImportRefs;
+    /** 打桩：`dest` 有/无 只影响"复制成了没有"这一件事（其余字段齐，免得触发别的分支） */
+    const stub = (dest) => (roots, opts) => {
+      const node = Array.isArray(roots) ? roots[0] : roots;
+      const entry = { file: 'assets/x.png', caption: '整图' };
+      const rec = {
+        node: node, nodeId: node && node.id, nodeTopic: node && node.topic, entry: entry,
+        kind: 'image', raw: 'assets/x.png', caption: '整图', file: 'assets/x.png',
+        srcPath: path.join(lib, 'assets', 'x.png'), dest: dest, candidates: [],
+        status: 'copy', reason: '将复制进 assets/'
+      };
+      return {
+        ok: true, applied: !!dest, dryRun: !dest, onMissing: 'detail', baseDir: opts && opts.baseDir,
+        refs: [rec], blocked: [], copied: [rec], inProject: [], remote: [], dropped: []
+      };
+    };
+    try {
+      markdown.resolveImportRefs = stub(null);          // 调用方说"真导"，却一条都没落盘（= dry 传错的现场）
+      const a = run(['import-dir', 'n-fact-a', lib]);
+      expect(a.code, a.stdout).toBe(0);
+      expect(a.stdout, '没有 dest ⇒ 只能说"将复制"').toContain('将复制 1 个文件进项目');
+      expect(a.stdout, '没有 dest 就绝不许说"已复制"').not.toContain('已复制');
+      markdown.resolveImportRefs = stub('assets/abc.png');   // 对照：真复制了（dest 齐）
+      const b = run(['import-dir', 'n-fact-b', lib, '--force']);
+      expect(b.code, b.stdout).toBe(0);
+      expect(b.stdout, 'dest 齐 ⇒ 才允许说"已复制"').toContain('已复制 1 个文件进项目');
+    } finally {
+      markdown.resolveImportRefs = real;
+    }
+    expect(markdown.resolveImportRefs, '注入必须已还原').toBe(real);
+  });
+});
+
+/* ============================================================================
+ * O.【F-025】`import-dir`：**前导区**（第一个标题之前）那张图真的被复制
+ * ==========================================================================
+ * 病灶：前导区的 `![图](assets/cover.png)` 不进 `images/files` ⇒ `resolveImportRefs` 扫不到
+ * ⇒ 不复制、不进报告（`total=0`）、而 `preamble` 把它渲成 `<img src="assets/cover.png">` 落进
+ * 文件节点的 detail ⇒ **盘上没有那个文件**（裂图），`validate` 还 exit 0。
+ * 修法（两跳）：`src/markdown.js` 认定并交出（`preambleRefs`）+ 从正文摘掉；
+ * `src/doc-import.js` 把它挂到**文件节点**（该节点已在 `refTargets` 里 ⇒ 现有
+ * `resolveDirImportRefs` 自动复制/改名/计数）。
+ *
+ * 本组四条判据全是**可观测后果**（一条都不判"字段有没有值"）：
+ *   ① 盘上真有那个文件，且字节与源逐字节相同；
+ *   ② `images/files` 里那条 `file` 在项目目录里**指得到**（不是源目录相对路径）；
+ *   ③ `detail` 里**一个**指不到文件的 `<img>` 都不剩（这条是"打不开"的唯一判据）；
+ *   ④ 报告计数与真实条数一致（`total=1 / copy=1`），且 `validate` 通过。
+ * ========================================================================== */
+describe('【F-025】O. `import-dir`：前导区的图真被复制（盘上在 / 指得到 / 计数一致 / 不留裂图）', () => {
+  function libWithPreambleImage(label) {
+    const lib = mkSource(label);
+    fs.mkdirSync(path.join(lib, '笔记', 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(lib, '笔记', 'assets', 'cover.png'), pngBytes('cover'));
+    writeMd(path.join(lib, '笔记'), '第一章.md', [
+      '![图：封面](assets/cover.png)', '',        // ← 前导区：第一个标题之前
+      '前言文字一段。', '',
+      '# 第一章', '', '正文。', ''
+    ]);
+    return lib;
+  }
+
+  it('O1 前导区那条被复制进 assets/（字节相同）、images 指得到、detail 里 0 个裂图、计数 total=1/copy=1', () => {
+    const lib = libWithPreambleImage('o-pre');
+    const r = run(['import-dir', 'o-pre', lib, '--json']);
+    expect(r.code, r.stdout).toBe(0);
+    const j = JSON.parse(r.stdout.trim());
+    expect(j.resourceRefs, '报告计数必须与真实条数一致（改前是 0）')
+      .toMatchObject({ total: 1, copy: 1, missing: 0, inProject: 0 });
+
+    const assets = listDir(path.join(projDir('o-pre'), 'assets')) || [];
+    expect(assets, '盘上必须真有那个文件').toHaveLength(1);
+
+    const refs = refsOf('o-pre');
+    expect(refs, '引用要挂成一条 image').toHaveLength(1);
+    expect(refs[0].kind).toBe('image');
+    expect(refs[0].file, '必须是项目内相对路径（不是源目录里的写法）').toMatch(/^assets\/[0-9a-z]{4,}\.png$/);
+    expect(fs.existsSync(path.join(projDir('o-pre'), refs[0].file)), '这条引用要**指得到**文件').toBe(true);
+    expect(bytesInProject('o-pre', refs[0].file), '复制的是那一份').toEqual(pngBytes('cover'));
+
+    // ③ 裂图的唯一判据：detail 里每个相对 <img src> 都要指得到项目里的文件；本用例期望**一个都没有**
+    const dead = [];
+    const details = (function collect(n, acc) {
+      if (!n) return acc;
+      if (n.detail) acc.push(String(n.detail));
+      (n.children || []).forEach((c) => collect(c, acc));
+      return acc;
+    })(readProj('o-pre').data, []);
+    details.join('\n').replace(/<img[^>]*\ssrc="([^"]+)"/g, (_m, src) => {
+      if (!/^[a-z][a-z0-9+.-]+:/i.test(src) && !fs.existsSync(path.join(projDir('o-pre'), src))) dead.push(src);
+      return _m;
+    });
+    expect(dead, '正文里不许留指不到文件的 <img>').toEqual([]);
+    expect(details.join('\n'), '资源语法已摘掉（不再渲成 <img>）').not.toContain('<img');
+    expect(details.join('\n'), '前导正文的文字一个不丢').toContain('前言文字一段');
+
+    expect(run(['validate', 'o-pre']).code, 'validate 必须通过').toBe(0);
+  });
+
+  it('O2 负对照：同一份正文把图放在标题**之后** ⇒ 也照样复制、计数 1（两条路的判据是同一条）', () => {
+    const lib = mkSource('o-after');
+    fs.writeFileSync(path.join(lib, 'assets', 'x.png'), pngBytes('x'));
+    writeMd(lib, 'note.md', ['# 第一章', '', '![图：正文里的](assets/x.png)', '']);
+    const r = run(['import-dir', 'o-after', lib, '--json']);
+    expect(r.code, r.stdout).toBe(0);
+    expect(JSON.parse(r.stdout.trim()).resourceRefs).toMatchObject({ total: 1, copy: 1, missing: 0 });
+    expect(refsOf('o-after')).toHaveLength(1);
+    expect(listDir(path.join(projDir('o-after'), 'assets')) || []).toHaveLength(1);
+  });
+});
+
+/* ============================================================================
+ * P.【F-025·第②跳】`import-md` / `import-project`：前导区的图也复制、也计数、不留裂图
+ * ==========================================================================
+ * 第②跳要解决的是"落点是**父/根节点**"这一档：`resolveImportRefs(added | themes)` 看不到那些节点
+ * ⇒ 前导区引用既不会被复制、也不会进报告。修法见 `cli/commands/project.js`：
+ * `preambleWrapNode()`（包一个一次性占位节点过**同一条**流水线）+ `mergeRefReports()`
+ * （计数**必须并入同一份报告** —— 否则盘上多复制了、报告只说一半 = 报告说谎）。
+ *
+ * 本组两条判据（全是可观测后果）：
+ *   P1 `import-project`：前导区 1 条 + 标题后 1 条 ⇒ 报告 `total=2/copy=2`、盘上 2 个文件、
+ *      根节点 `images` 指得到、`detail` 里 0 个裂图、`validate` 通过；**坏引用照样拒绝并点名**。
+ *   P2 `import-md`：前导区 1 条 ⇒ `total=1/copy=1`、父节点 `images` 指得到、`detail` 无 `<img>`。
+ * ========================================================================== */
+describe('【F-025·第②跳】P. `import-md` / `import-project`：前导区引用也复制 + 计数并入', () => {
+  /** 一条引用是不是"能打开"：file 是项目内相对路径**且**盘上真有它 */
+  function landsInProject(name, file) {
+    return /^(assets|attachments)\//.test(file) && fs.existsSync(path.join(projDir(name), file));
+  }
+  /** 收集整棵树 detail 里每个相对 `<img src>`，返回**指不到文件**的那些 */
+  function deadDetailImgs(name) {
+    const dead = [];
+    const joiner = [];
+    (function w(n) {
+      if (!n) return;
+      if (n.detail) joiner.push(String(n.detail));
+      (n.children || []).forEach(w);
+    })(readProj(name).data);
+    joiner.join('\n').replace(/<img[^>]*\ssrc="([^"]+)"/g, (m, src) => {
+      if (!/^[a-z][a-z0-9+.-]+:/i.test(src) && !fs.existsSync(path.join(projDir(name), src))) dead.push(src);
+      return m;
+    });
+    return { dead: dead, text: joiner.join('\n') };
+  }
+
+  it('P1 `import-project`：前导区 1 条 + 标题后 1 条 ⇒ 报告 total=2/copy=2、盘上 2 个、根节点指得到、无裂图', () => {
+    const src = mkSource('p-proj');
+    fs.writeFileSync(path.join(src, 'assets', 'cover.png'), pngBytes('cover'));
+    fs.writeFileSync(path.join(src, 'assets', 'body.png'), pngBytes('body'));
+    const md = writeMd(src, 'note.md', [
+      '![图：封面](assets/cover.png)', '', '前言文字。', '',
+      '# 第一章', '', '![图：章节图](assets/body.png)', '', '正文。', ''
+    ]);
+    const r = run(['import-project', 'p-proj', md]);
+    expect(r.code, r.stdout).toBe(0);
+    // `import-project` 的真导没有 `--json` 分支（只有 dry-run 有）⇒ 用**文本回档**判计数，
+    // 这两句就是"报告与盘上一致"的可观测判据（盘上文件数下面另外数）。
+    expect(r.stdout, '前导区那条必须并进**同一份**报告（改前它是 0）').toContain('资源引用（共 2 条）');
+    expect(r.stdout).toContain('已复制 2 个文件进项目');
+    expect(listDir(path.join(projDir('p-proj'), 'assets')) || []).toHaveLength(2);
+
+    const root = readProj('p-proj').data;
+    expect(root.images || [], '前导区那张挂在**根节点**上（与 detail 同一条落点规则）').toHaveLength(1);
+    expect(landsInProject('p-proj', root.images[0].file), '根节点那条要指得到文件: ' + root.images[0].file).toBe(true);
+    refsOf('p-proj').forEach((x) => {
+      expect(landsInProject('p-proj', x.file), '每条引用都要指得到: ' + x.file).toBe(true);
+    });
+    const d = deadDetailImgs('p-proj');
+    expect(d.dead, '正文里不许留指不到文件的 <img>').toEqual([]);
+    expect(d.text, '前导正文的文字一个不丢').toContain('前言文字');
+    expect(run(['validate', 'p-proj']).code, 'validate 必须通过').toBe(0);
+  });
+
+  it('P2 `import-md`：前导区 1 条 ⇒ total=1/copy=1、父节点 images 指得到、detail 无裂图', () => {
+    const src = mkSource('p-md');
+    fs.writeFileSync(path.join(src, 'assets', 'cover.png'), pngBytes('cover2'));
+    const md = writeMd(src, 'note.md', ['![图：封面](assets/cover.png)', '', '前言。', '', '# 甲', '', '正文。', '']);
+    expect(run(['init', 'p-md']).code).toBe(0);
+    const r = run(['import-md', 'p-md', md, '--parent', 'root', '--json']);
+    expect(r.code, r.stdout).toBe(0);
+    expect(JSON.parse(r.stdout.trim()).resourceRefs, '前导区那条必须并进报告')
+      .toMatchObject({ total: 1, copy: 1, missing: 0 });
+    const root = readProj('p-md').data;
+    expect(root.images || [], '挂到 `--parent` 指的那个节点上').toHaveLength(1);
+    expect(landsInProject('p-md', root.images[0].file)).toBe(true);
+    expect(bytesInProject('p-md', root.images[0].file), '复制的是那一份').toEqual(pngBytes('cover2'));
+    expect(deadDetailImgs('p-md').dead, 'detail 里不许留裂图').toEqual([]);
+    expect(run(['validate', 'p-md']).code).toBe(0);
+  });
+
+  /* 【F-025】这条**改过口径**（2026-10-31，实测回归买来的）：前导区引用落不了地时
+   * **不许**升级成"整份拒绝" —— 一份笔记开头那张图没带过来，不该让整篇进不去。
+   * 现在的口径（前导区通道**恒 `detail` 档**，见 `src/markdown.js` 的 `resolveImportRefs` 函数头）：
+   * 导入继续 + 报告**逐条点名**（哪个引用 / 原样路径 / 为什么 / 试过哪些路径）+ 盘上不留坏引用。
+   * ⚠️ 它**不往正文里留字**是有意的：`tests/import-md-landing.test.js` 的 B1 + 剥壳②钉着
+   * "落盘前导文本与原文逐字相等 / 图片行不给正文贡献文本"⇒ 可见性全部由报告（和 `--json`）承担。 */
+  it('P3 前导区引用**解析不到** ⇒ 导入照样成功 + 报告逐条点名 + 盘上无坏引用（不升级成整份拒绝）', () => {
+    const src = mkSource('p-bad');
+    fs.writeFileSync(path.join(src, 'assets', 'good.png'), pngBytes('good'));
+    const md = writeMd(src, 'bad.md', [
+      '![图：丢了的封面](assets/nope.png)', '', '前言文字。', '',
+      '# 甲', '', '![图：正文里的](assets/good.png)', '', '正文。', ''
+    ]);
+    expect(run(['init', 'p-bad']).code).toBe(0);
+    const r = run(['import-md', 'p-bad', md, '--parent', 'root']);
+    expect(r.code, '前导区坏引用**不许**阻断整份导入: ' + r.stdout).toBe(0);
+    expect(r.stdout).not.toContain('没有写盘');                       // 没有走"整份拒绝"那条
+    // ① 逐条点名（哪条引用 + 什么原因 + 处置）
+    expect(r.stdout).toContain('assets/nope.png');
+    expect(r.stdout).toContain('源文件不存在');
+    expect(r.stdout).toContain('前导区：未落地、不阻断导入');
+    // ② 盘上：正文那条照常落地；坏的那条**不进 images/files**
+    const refs = refsOf('p-bad');
+    expect(refs, '只有正文那条').toHaveLength(1);
+    expect(refs[0].file).toMatch(/^assets\//);
+    expect(fs.existsSync(path.join(projDir('p-bad'), refs[0].file)), '正文那条要指得到').toBe(true);
+    expect(refs.some((x) => /nope\.png/.test(x.file)), '坏引用不许挂进 images/files').toBe(false);
+    // ③ 盘上**没有坏引用**：detail 里一个指不到文件的 `<img>` 都不许有
+    const dead = [];
+    (function w(n) {
+      if (!n) return;
+      String(n.detail || '').replace(/<img[^>]*\ssrc="([^"]+)"/g, (_m, s) => {
+        if (!/^[a-z][a-z0-9+.-]+:/i.test(s) && !fs.existsSync(path.join(projDir('p-bad'), s))) dead.push(s);
+        return _m;
+      });
+      (n.children || []).forEach(w);
+    })(readProj('p-bad').data);
+    expect(dead, 'detail 里不许留裂图').toEqual([]);
+    // 内容不丢：前导文字还在
+    expect(detailsOf('p-bad')).toContain('前言文字');
+    expect(run(['validate', 'p-bad']).code, 'validate 必须通过').toBe(0);
+  });
+
+  it('P4 前导区**好**引用与标题后**坏**引用并存 ⇒ 坏的照样拒绝（两条通道的档位各归各的）', () => {
+    const src = mkSource('p-mix');
+    fs.writeFileSync(path.join(src, 'assets', 'cover.png'), pngBytes('cover3'));
+    const md = writeMd(src, 'mix.md', [
+      '![图：封面](assets/cover.png)', '', '前言。', '',
+      '# 甲', '', '![图：正文里丢了的](assets/gone.png)', '', '正文。', ''
+    ]);
+    expect(run(['init', 'p-mix']).code).toBe(0);
+    const before = fs.readFileSync(projFile('p-mix'), 'utf8');
+    const r = run(['import-md', 'p-mix', md, '--parent', 'root']);
+    assertRefused(r);                                    // 正文通道仍是"整份拒绝"
+    expect(r.stdout).toContain('（图片）assets/gone.png');
+    expect(fs.readFileSync(projFile('p-mix'), 'utf8'), '拒绝必须干净').toBe(before);
+    expect(listDir(path.join(projDir('p-mix'), 'assets')), '拒绝时一个文件都不许复制').toBe(null);
+  });
+});

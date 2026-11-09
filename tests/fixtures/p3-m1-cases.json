@@ -1,0 +1,206 @@
+{
+  "_note": "P3·M1 检索尺子用例集：20 条「该找到的」。12 条术语/直给，8 条换说法或冷门。target 是 nodeId；命中判定 = 该 nodeId 出现在 top-10（search-all、--no-heat）。（v2：扩到 40 条 = 12 术语 + 8 换说法 + 10 冷门 + 10 换说法）",
+  "limit": 10,
+  "cases": [
+    {
+      "q": "TCP 拥塞控制",
+      "target": "td-ch3-cc",
+      "kind": "term"
+    },
+    {
+      "q": "拥塞控制框架 慢启动",
+      "target": "n-mv9d1vc0v2a5",
+      "kind": "term"
+    },
+    {
+      "q": "DCF 退避",
+      "target": "wg-ch03-dcf",
+      "kind": "term"
+    },
+    {
+      "q": "隐藏节点",
+      "target": "wg-ch03-hidden",
+      "kind": "term"
+    },
+    {
+      "q": "一条TCP连接消耗多大内存",
+      "target": "ch07-tcp-memory",
+      "kind": "term"
+    },
+    {
+      "q": "网络层概述",
+      "target": "td-ch4-overview",
+      "kind": "term"
+    },
+    {
+      "q": "运输层概述",
+      "target": "td-ch3-overview",
+      "kind": "term"
+    },
+    {
+      "q": "链路层概述",
+      "target": "td-ch6-overview",
+      "kind": "term"
+    },
+    {
+      "q": "sysfs 文件系统",
+      "target": "md-m1-week2-day3-02-sysfs",
+      "kind": "term"
+    },
+    {
+      "q": "netlink 套接字",
+      "target": "md-m1-week2-day3-03-netlink",
+      "kind": "term"
+    },
+    {
+      "q": "mmap 内存映射",
+      "target": "md-m1-week2-day3-07-mmap",
+      "kind": "term"
+    },
+    {
+      "q": "字符设备",
+      "target": "md-m1-week2-day3-05",
+      "kind": "term"
+    },
+    {
+      "q": "网络服务与移动性支持",
+      "target": "wg-ch02-services",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "可靠传输靠什么",
+      "target": "2-mw01uaj4h74n",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "网堵了怎么降速",
+      "target": "n-mv9d1vc0v2a5",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "地址翻译",
+      "target": "netfilter-mv9d1vc0p769",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "来回三次握手",
+      "target": "tcp-mv9d1vc0yuq1",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "省电怎么做的",
+      "target": "wg-ch03-powersave",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "怎么防撞车",
+      "target": "wg-ch03-dcf",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "内存不够挪走页面",
+      "target": "n-mumupmkv6pmg",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "proc 文件系统",
+      "target": "md-m1-week2-day3-01-proc",
+      "kind": "cold"
+    },
+    {
+      "q": "sysfs_example.c",
+      "target": "code-02-sysfs-example-c",
+      "kind": "cold"
+    },
+    {
+      "q": "netlink_example.c",
+      "target": "code-03-netlink-example-c",
+      "kind": "cold"
+    },
+    {
+      "q": "ioctl 示例",
+      "target": "code-04-ioctl-example-c",
+      "kind": "cold"
+    },
+    {
+      "q": "fanotify 示例",
+      "target": "code-09-fanotify-example-c",
+      "kind": "cold"
+    },
+    {
+      "q": "块设备",
+      "target": "md-m1-week2-day3-06",
+      "kind": "cold"
+    },
+    {
+      "q": "信号",
+      "target": "md-m1-week2-day3-08",
+      "kind": "cold"
+    },
+    {
+      "q": "快速重传",
+      "target": "3-fast-retransmit-mw01uaj7k39j",
+      "kind": "cold"
+    },
+    {
+      "q": "超时重传",
+      "target": "3-4-mw01sut1vbew",
+      "kind": "cold"
+    },
+    {
+      "q": "重传超时计算",
+      "target": "4-2-3-1-retransmission-timeout-calculation-mw01tczhz8mb",
+      "kind": "cold"
+    },
+    {
+      "q": "网络卡顿",
+      "target": "td-ch3-cc",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "为什么发之前要等一会儿",
+      "target": "wg-ch03-dcf",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "同一个包重发怎么办",
+      "target": "3-fast-retransmit-mw01uaj7k39j",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "怎么省电",
+      "target": "wg-ch03-powersave",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "看不见对方在发",
+      "target": "wg-ch03-hidden",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "路由器怎么转发",
+      "target": "td-ch4-overview",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "发送方一次能发多少",
+      "target": "n-mv9d1vc0v2a5",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "网络层和运输层有啥不一样",
+      "target": "td-ch3-overview",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "链路层的服务",
+      "target": "td-ch6-overview",
+      "kind": "paraphrase"
+    },
+    {
+      "q": "连接开到一半断了",
+      "target": "tcp-mv9d1vc0yuq1",
+      "kind": "paraphrase"
+    }
+  ]
+}

@@ -137,8 +137,20 @@ module.exports = [
            // ① 用**真手势**产生偏移：选中顶层主题 → 进入拖动模式 → mousedown / mousemove / mouseup
            app.applySelection([top.id]);
            app.dragSelection();
-           var el = document.querySelector('jmnode[nodeid="' + top.id + '"]');
-           if (!el) return { ok: false, text: '找不到顶层主题的 jmnode 元素' };
+           /* 【2026-11-06 前置修复】批量跑里前序域（08）会把视野平移走（实测 pan={x:-705,y:205.5}、
+            * 顶层主题屏幕矩形 [-459,3697] 在视口外），applySelection/dragSelection 触发一次视口裁剪后
+            * 该元素被**摘出 DOM** ⇒ querySelector 拿不到。原写法把这句当成产品判据的红，
+            * 其实产品那半（拖动→保存→重开）一次都没执行。
+            * 修法：取元素前先把目标摆进视口（centerOnNode 内部会 flushCull，元素当场挂回）；
+            * 仍拿不到就先 resetView 再试一次；两次都失败 ⇒ 明确报「前置失败」，不伪装成产品判据。 */
+           function pickTopEl() { return document.querySelector('jmnode[nodeid="' + top.id + '"]'); }
+           if (!pickTopEl() && window.MM.centerOnNode) { try { window.MM.centerOnNode(top.id); } catch (e) { /* 下面再判 */ } }
+           if (!pickTopEl()) {
+             try { app.resetView(); } catch (e) { /* 复位失败也继续试 */ }
+             try { if (window.MM.centerOnNode) window.MM.centerOnNode(top.id); } catch (e) { /* 同上 */ }
+           }
+           var el = pickTopEl();
+           if (!el) return { ok: false, text: '前置失败：顶层主题（' + top.id + '）的 jmnode 元素拿不到（视图/裁剪问题）—— 本次「拖动→保存→重开」判据没有执行，不能算产品结论' };
            var fire = function (type, x, y) {
              el.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true }));
            };
@@ -153,6 +165,7 @@ module.exports = [
            await app.openProject(name);
            var back = app.getTreeOffsets()[top.id];
            var dirty = app.isDirty();
+           if (window.MM.centerOnNode) { try { window.MM.centerOnNode(top.id); } catch (e) { /* 读数用，不阻断 */ } }
            var nodeEl = document.querySelector('jmnode[nodeid="' + top.id + '"]');
            var tf = nodeEl ? String(nodeEl.style.transform || '') : '';
            // ③ 收尾：清掉偏移并保存 ⇒ 磁盘回到"无偏移"，后续断言不受影响

@@ -1145,7 +1145,8 @@ const assertions = [
    * -------------------------------------------------------------------- */
   {
     name: 'smoke-52 站内链接（`aimm://项目/节点id`）**真鼠标**点得动：目标节点被选中 + 被带进视野 + '
-      + '真帧里命中它自己（复用 R7-0 的唯一实现 MM.followNodeRef，不切项目）',
+      + '真帧里命中它自己（复用 R7-0 的唯一实现 MM.followNodeRef，不切项目）'
+      + ' **且**同一下点击把节点浮层开在那个目标上（`.mm-overlay` 根恒 1、真帧可见、关得掉）',
     run: async (ctx) => {
       if (!ctx.input) return { ok: false, text: '真输入/截图底座不在（ctx.input 为空）⇒ 采不到真鼠标，判红 ✗' };
       const fx = ensureFixture(ctx);
@@ -1186,12 +1187,38 @@ const assertions = [
       await ctx.input.click(pt.pt, []);
       await WAIT.frames(ctx, { delayMs: 360 });
 
+      /* B+C 步3 的**真帧**：点完站内链接，浮层必须真的在窗口里（不是只有 DOM 读数）。
+       * 取完这一帧再关 —— 遮罩会盖住画布，后面"真帧命中目标"那一步得在没有遮罩的帧上判。 */
+      const ovCap = await captureUntil(ctx, `(function () {
+        var MM = window.MM;
+        var ov = (MM.overlayView && MM.overlayView.info) ? MM.overlayView.info() : null;
+        var box = document.querySelector('.mm-overlay-box');
+        var body = document.querySelector('.mm-overlay-body');
+        var r = box ? box.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+        var ae = document.activeElement;
+        return JSON.stringify({ ok: !!(ov && ov.open), nodeId: ov ? ov.nodeId : null,
+          kind: ov ? ov.kind : null,
+          rects: { box: { x: r.left, y: r.top, width: r.width, height: r.height } },
+          activeClass: ae ? String(ae.className || '') : '',
+          bodyText: body ? String(body.textContent || '') : '',
+          roots: document.querySelectorAll('.mm-overlay').length });
+      })()`, (r0) => ({ pass: !!(r0.ok && r0.rects.box.width > 2 && r0.rects.box.height > 2) }), 3);
+      const ovShot = (ovCap && ovCap.ok) ? saveShot('52-5-aimm-overlay.png', ovCap.img) : null;
+      const ovRead0 = (ovCap && ovCap.ok) ? ovCap.rects : null;
+
       const after = await execJson(ctx, `(function () {
         var MM = window.MM, st = window.MMApp.getState();
         var sel = MM.adapter.getSelected(st.jm);
         var proj = (st.project || {}).name || '';
+        /* B+C 步3：点站内链接**还会开节点浮层**（renderer/overlay-view.js）。这里先取读数，
+         * 再把它关掉 —— 浮层是全屏遮罩，留着它下面那帧"真帧命中目标"只会拍到遮罩。 */
+        var ov = (MM.overlayView && MM.overlayView.info) ? MM.overlayView.info() : null;
+        var ovRoots = document.querySelectorAll('.mm-overlay').length;
+        if (MM.overlayView && MM.overlayView.close) MM.overlayView.close();
         if (MM.closeAllFloatDetail) MM.closeAllFloatDetail();
         return JSON.stringify({ ok: true, selected: sel ? sel.id : null, project: proj,
+          overlay: ov, overlayRoots: ovRoots,
+          overlayClosed: MM.overlayView ? !MM.overlayView.isOpen() : null,
           boxes: document.querySelectorAll('.float-detail').length });
       })()`);
       const cap = await captureUntil(ctx, `(function () {
@@ -1221,13 +1248,23 @@ const assertions = [
       const ink = (cap.ok && cap.judged && cap.judged.ink) ? cap.judged.ink : { ok: false, hits: 0 };
       const ok = after.selected === N_AIM_FAR && after.project === PROJ
         && r0.inside === true && r0.hit === true && ink.ok === true && ink.hits > 0
-        && pt.dangling === false;
+        && pt.dangling === false
+        /* B+C 步3：这一下点击**必须同时**把浮层打开在那个目标上（且连开不叠层 ⇒ 根恒 1） */
+        && !!(after.overlay && after.overlay.open === true && after.overlay.nodeId === N_AIM_FAR)
+        && after.overlayRoots === 1 && after.overlayClosed === true
+        && !!ovRead0 && ovRead0.rects.box.width > 2 && ovRead0.rects.box.height > 2
+        && ovRead0.nodeId === N_AIM_FAR && ovRead0.roots === 1;
       return {
         ok: ok,
         text: '链接=' + JSON.stringify(pt.href) + '（文案 ' + JSON.stringify(pt.text) + '，坏引用态='
           + pt.dangling + '）⇒ 点后选中=' + JSON.stringify(after.selected) + '（应 ' + N_AIM_FAR + '）· 当前项目='
           + after.project + ' · 目标在面板内=' + r0.inside + ' · 真帧命中它自己=' + r0.hit
           + ' · 墨像素=' + (ink.hits || 0)
+          + ' · 浮层=' + JSON.stringify(after.overlay) + '（根数 ' + after.overlayRoots + '，关闭后 '
+          + after.overlayClosed + '）'
+          + (ovRead0 ? ' · 浮层真帧=' + Math.round(ovRead0.rects.box.width) + '×'
+            + Math.round(ovRead0.rects.box.height) + ' 焦点在=' + JSON.stringify(ovRead0.activeClass) : ' · 浮层真帧=取不到')
+          + (ovShot ? ' 帧=' + path.basename(ovShot.file) + ' sha256:' + ovShot.sha256 : '')
           + (shot ? ' · 帧=' + path.basename(shot.file) + ' sha256:' + shot.sha256 : '') + ' ｜ 重拍 ' + (cap.attempts || 0) + ' 次'
       };
     }

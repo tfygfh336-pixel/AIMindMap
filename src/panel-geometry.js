@@ -96,13 +96,24 @@
     var railWidth = Math.max(0, Math.round(num(i.railWidth, 0)));
     var dshOnly = !!i.dshOnly;
     var sidebarVisible = !!i.sidebarVisible;
+    /* 【2026-11-07 · tmw5aubfd】控制栏改成**叠加**（overlay）：
+     *   原来 rail 占一列 ⇒ page = 窗宽 − 侧栏带 420 = 1004px；
+     *   叠加后 rail 压在 DSH 页面左缘、不再占宽 ⇒ 侧栏带 = 420 − 30 = 390，page = 1034px（门槛 1032）。
+     *   默认 false ⇒ 老行为一字不改（单测按这个档位分）。 */
+    var railOverlay = !!i.railOverlay;
     var notes = [];
 
-    // ── 侧栏带（**既有语义一字不改**）：整窗铺满（dshOnly）或 min(侧栏宽, 窗口宽) ──
+    // ── 侧栏带：整窗铺满（dshOnly）或 min(侧栏宽, 窗口宽)；叠加档里 rail **不计入**带宽 ──
     var sidebarBand = 0;
     if (sidebarVisible) {
-      sidebarBand = dshOnly ? winWidth : Math.min(Math.max(0, num(i.sidebarWidth, 0)), winWidth);
-      if (dshOnly) notes.push('dsh-only：侧栏铺满整窗（既有语义）⇒ 停靠面板没有位置');
+      if (dshOnly) {
+        sidebarBand = winWidth;
+        notes.push('dsh-only：侧栏铺满整窗（既有语义）⇒ 停靠面板没有位置');
+      } else {
+        var wantBand = Math.min(Math.max(0, num(i.sidebarWidth, 0)), winWidth);
+        /* 叠加档：用户给的 sidebarWidth 仍是"含控制栏的总宽"，减掉 rail 才是真正占位的带宽 */
+        sidebarBand = railOverlay ? Math.max(0, wantBand - railWidth) : wantBand;
+      }
     }
     var bandX = winWidth - sidebarBand;
 
@@ -123,14 +134,19 @@
       notes.push('面板已低于它的下限 ' + panelMin + 'px（窗口太窄；仍如实给宽度，不做静默隐藏以外的动作）');
     }
 
-    // ── 三条矩形的顺序：面板 → 控制栏 → 侧栏内容（都贴齐，中间不留缝）──
-    var railEff = Math.min(railWidth, sidebarBand);
-    var viewW = Math.max(0, sidebarBand - railEff);
+    // ── 三条矩形：面板 → 控制栏 → 侧栏内容 ──
+    //    叠加档（railOverlay）：rail **压在**侧栏内容的左缘上（两者同 x 起），
+    //    ⇒ 不占宽、不参与 occupied；页面因此多出 railWidth 的宽度。
+    var railEff = railOverlay ? Math.min(railWidth, winWidth) : Math.min(railWidth, sidebarBand);
+    var viewW = railOverlay ? sidebarBand : Math.max(0, sidebarBand - railEff);
     var panelRect = panelEff > 0 ? rect(bandX - panelEff, 0, panelEff, winHeight) : null;
     var railRect = railEff > 0 ? rect(bandX, 0, railEff, winHeight) : null;
-    var viewRect = viewW > 0 ? rect(bandX + railEff, 0, viewW, winHeight) : null;
+    var viewRect = viewW > 0 ? rect(bandX + (railOverlay ? 0 : railEff), 0, viewW, winHeight) : null;
 
-    var occupied = panelEff + railEff + viewW;
+    var occupied = panelEff + (railOverlay ? 0 : railEff) + viewW;
+    if (railOverlay && railEff > 0) {
+      notes.push('控制栏叠加：rail ' + railEff + 'px 压在侧栏内容左缘（不再占列）⇒ 页面多出 ' + railEff + 'px');
+    }
     return {
       windowWidth: winWidth,
       windowHeight: winHeight,
@@ -139,7 +155,9 @@
       rail: railRect,
       view: viewRect,
       panel: panelRect,
-      sidebarBandWidth: railEff + viewW,
+      /* 叠加档：rail 不占列 ⇒ 带宽只算 view（390），否则会把"画出来的 30px"又当占位加回去，
+       * 让报告出来的带宽（420）与真实占位（390）不一致 —— 那种不一致正是假绿的温床。 */
+      sidebarBandWidth: railOverlay ? viewW : (railEff + viewW),
       panelWidth: panelEff,
       occupiedWidth: occupied,
       pageWidth: Math.max(0, winWidth - occupied),

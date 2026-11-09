@@ -231,9 +231,10 @@
       bound: 2,
       boundWhy: '一跳=直接相关，两跳=经由一个中介；三跳起关系只剩"同在一个库里"',
       /* 【W4b】这一路**能扩召回**（`recall: true`）+ 它接回来的命中报哪个 `matchIn` 取值。
-       * 为什么只有它：另外几路（trust / time / semantic）都只对**已经进来的候选**打分，它们
-       * 手上没有"一条新候选"这个概念；而这一路手上有那张跳数表（`graphHopsFrom`），
-       * 表里的近邻本来就已经排好了顺序 —— 扩召回只是把"从前被丢掉的那半张表"接回来。 */
+       * 能扩召回的路由现在有三条（`graph` / `expand` / `semantic`），共同点是"手上有自己的候选表"；
+       * `trust` / `time` 不在此列：它们只对**已经进来的候选**打分，手上没有"一条新候选"这个概念。
+       * 这一路手上有那张跳数表（`graphHopsFrom`），表里的近邻本来就已经排好了顺序 —— 扩召回只是
+       * 把"从前被丢掉的那半张表"接回来。 */
       recall: true, recallHit: 'near',
       /* 【W3-do】候选来源的名字（`src/item-index.js` 按它分派实现；认不出就**响亮报错**，不静默跳过）。
        * `graph` = **跳数表**（从头名出发）—— 没有字面命中就没有候选（`W3` 实测 18 条漏检 0/18）。 */
@@ -241,8 +242,10 @@
     Object.freeze({ id: 'expand', label: '候选生成',
       /* ⚠️ 这一路**不是"语义"、不是向量、也没有模型**：它比的是查询与标题的**最长公共片段**
        * （≥ EXPAND_MIN_SHARED 字，纯字符串比较）。名字如实叫"候选生成"（`W3-do` 的裁决：
-       * 这一半是"把候选都没有的查询接回结果"，不是"按意思找"）；向量那一半仍在下一行
-       * `semantic` 里 `installed: false`（没有落地）。 */
+       * 这一半是"把候选都没有的查询接回结果"，不是"按意思找"）。
+       * 它与下一行 `semantic` 的分工：`expand` 的门槛是"**连续**片段 ≥2 字"（解释性最强，候选少）；
+       * `semantic` 是"**词袋** BM25"（同义词/词序不敏感，候选多）。两者都能接回非字面命中，
+       * 同时点名时按各自的 `recallHit` 分区、跨路去重（见 `src/item-index.js` 的扩召回段）。 */
       source: '查询与**节点标题**的最长公共片段（≥ ' + EXPAND_MIN_SHARED + ' 字；纯字符串、零词表、零向量）',
       installed: true,
       /* 这一路没有"跳数"上界；它的门槛是**最短公共片段**（唯一一处：`EXPAND_MIN_SHARED`）。
@@ -265,11 +268,21 @@
       installed: true,
       recall: false }),
     Object.freeze({ id: 'semantic', label: '语义近似',
-      source: 'W3（向量 / 语义）——**未安装**；它的"生成候选"那一半已由 `expand` 那一路落地（词法片段，不是向量）',
-      installed: false, recall: false,
-      why: 'W3 的**向量**那一半仍未落地：它要引入模型与运行库（新增一条必需依赖 + 一份随数据重建的产物）'
-        + '—— 那一半的账写在 `.review/20261020-W3-semantic-do/10-方案.md` §2；'
-        + '能接回漏检的"生成候选"那一半已由 `expand` 落地' })
+      /* 【W3 落地 · 2026-11-05】这一行的 `installed` 翻成 true 的是**词法向量引擎**，不是模型：
+       * `src/vector-index.js` 用 char-bigram 倒排 + BM25 给"查询 → 标题"排序，零依赖、两跑逐字节相同。
+       * ⚠️ 它**按字面相近，不按意思** —— `engine: 'lexical'` 就是给读 `--explain` 的人看的那一格，
+       * 别把 "semantic" 这个产品名读成 "它懂了"。真·语义（预训练嵌入）仍是 `T-041` 的条件项，
+       * 落地时同一行再加 `engine: 'model'`（或新增一个引擎字段的取值），不改路由 id。
+       * `why` 只说"还缺什么"，不重复上面这段。 */
+      source: 'W3（向量 / 语义）：**词法向量**（char-bigram 倒排 + BM25，实现 `src/vector-index.js`）'
+        + ' —— 不是模型，按字面相近，不按意思',
+      installed: true, recall: true, recallHit: 'semantic', recallSource: 'vector', engine: 'lexical',
+      /* 这一路的"门槛"是**取前 N 名**（不是分数阈值、也不是跳数/片段字数）：
+       * 候选池里越往后越不可能进前 10，取太多只会把无关候选塞进结果、撑大预算。
+       * 数值与 `BOUND` 一类同放路由表（唯一一处），`src/item-index.js` 现取。 */
+      topN: 200, topNWhy: '取前 200 名：再往后排也进不了前 10，只会撑大候选池',
+      why: '真·语义（预训练嵌入）未落地：它要引入模型与运行库（新增一条必需依赖 + 可卸载的模型包）'
+        + '—— 账在 `.review/20261105-semantic/10-方案与基线.md`；本行现在跑的是词法向量' })
   ]);
   const ROUTE_IDS = Object.freeze(ROUTES.map((r) => r.id));
 
@@ -292,6 +305,7 @@
    */
   function boundText(row) {
     const r = row || {};
+    if (Number(r.topN) > 0) return '取前 ' + Number(r.topN) + ' 名';
     if (Number(r.minShared) > 0) return '最短公共片段 ≥ ' + Number(r.minShared) + ' 字';
     if (Number(r.bound) > 0) return '上界 ' + Number(r.bound) + ' 跳';
     return '这一路没有声明门槛';
@@ -344,7 +358,13 @@
      *  【W3-do】`expand` 取 **0.5 = 与 text 相等**（不是 1）：概念档允许"片段候选"追平字面，
      *  **不许压过**它 —— 实测 w=1 时片段候选会排在字面第 1 名之前（`1/(k+1) > 0.5/(k+1)`），
      *  那会直接打坏 T1 的前 10 率。 */
-    conceptual: Object.freeze({ text: 0.5, graph: 1, expand: 0.5, trust: 0.2, time: 0, semantic: 0 })
+    conceptual: Object.freeze({ text: 0.5, graph: 1, expand: 0.5, trust: 0.2, time: 0, semantic: 0 }),
+    /** 【W3 落地 · 2026-11-05】语义档：**词法向量**当主信号、字面降一半。
+     *  用途只有一个：用户"知道大概意思、但不知道库里用哪个词"时，让向量候选排上来。
+     *  ⚠️ 这是**唯一**允许 `semantic > text` 的档；其余三档里 `semantic` 恒为 0
+     *  （不给 `--mode` 就不启用这一层，输出与从前逐字节相同）。
+     *  ⚠️ 它不改变"字面优先"的默认口径 —— 要它生效必须**显式** `--mode semantic`。 */
+    semantic: Object.freeze({ text: 0.5, graph: 0.2, expand: 0.5, trust: 0.1, time: 0, semantic: 1 })
   });
   const DEFAULT_MODE = 'balanced';
 
@@ -424,7 +444,7 @@
    *
    * 口径（三条，理由都写在报文里，免得读的人猜）：
    *   · 取值只能是 `ROUTES` 里标了 `recall: true` 的路由（现取 `RECALL_ROUTE_IDS`）；
-   *   · 认得出但**不能**扩召回的路由（trust / time / semantic）**不静默忽略**：它们是"排序信号"，
+   *   · 认得出但**不能**扩召回的路由（trust / time）**不静默忽略**：它们是"排序信号"，
    *     只在既有候选内部定序，手上没有"一条新候选"这件事 ⇒ 点名说清，并给出能用的那几路；
    *   · 同一个路由写两遍 ⇒ 报错（同 `parseWeights` 的纪律：别让"后写的赢"决定候选集）。
    *
@@ -500,7 +520,15 @@
     if (hasMode) {
       const m = parseMode(o.mode);
       if (!m.ok) return { ok: false, message: m.message };
-      return { ok: true, spec: { enabled: true, mode: m.mode, weights: MODES[m.mode], k: rrfKOf(), recall: recall } };
+      /* 【W3 落地】`--mode semantic` **隐含**点名它自己的候选来源（等价于同时给 `--recall semantic`）。
+       * 为什么这不是"隐性口径"：这一档的唯一用途就是让**语义候选**排上来；而语义那一路在候选集里
+       * 本来就没有位子（它只给自己接回的候选定名次）⇒ 光给 `--mode semantic` 是**结构上什么都不会发生**
+       * （实测：hitCount 0）。所以"隐含"兑现的不是权重，而是这个预设的**前置条件**。
+       * 与 W4 那条"只给 --recall 就等于替你偷偷挑预设"**方向相反**：那里是替你挑权重，这里是让预设
+       * 真的可用；`--explain` 的 `recall.asked` 会如实写 `['semantic']`，读的人看得见。 */
+      const effectiveRecall = (!hasRecall && m.mode === 'semantic')
+        ? { on: true, routes: ['semantic'] } : recall;
+      return { ok: true, spec: { enabled: true, mode: m.mode, weights: MODES[m.mode], k: rrfKOf(), recall: effectiveRecall } };
     }
     const w = parseWeights(o.weights);
     if (!w.ok) return { ok: false, message: w.message };

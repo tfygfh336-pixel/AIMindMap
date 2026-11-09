@@ -98,5 +98,35 @@
     }).join('\n');
   }
 
-  return { buildSidebarText, isSafeUnit, oneLine, REF_MAX, TRIGGER_CHARS };
+  /**
+   * **关联笔记**（`assoc`）也走同一条投喂口径：一行一个单位 `项目/标题（关联笔记）`。
+   * 为什么单独一个函数而不是复用 `buildSidebarText`：节点与关联笔记的**单位含义**不同
+   *   （一个是"节点"，一个是"多方的关联实体"）—— 同一个函数里塞两种语义，下一次改其中一种
+   *   就会连累另一种（本工程反复治的"一件事两处表达"）。
+   * 护栏与节点那一路**逐条相同**（不吃 `@`、行首不吃触发符、单行、截断）：复用 `oneLine` +
+   *   `isSafeUnit`，不另写一份。
+   * @param {string} projectName 项目名（进 `<项目>/` 那一段；缺省 ⇒ 只输出标题段）
+   * @param {{id?:string,title?:string,effectiveTitle?:string,members?:Array}} assoc 关联笔记
+   * @returns {string} 一行；没有可读标题也没有 id ⇒ 空串（由调用方报"没有内容"）
+   */
+  function buildAssocSidebarText(projectName, assoc) {
+    const a = assoc && typeof assoc === 'object' ? assoc : null;
+    if (!a) return '';
+    /* `oneLine('')` 会给占位词「(无标题)」⇒ 这里必须**先判空**再走它，否则"只有 id"的关联笔记
+     * 会被写成「(无标题)（关联笔记）」、把 id 兜底那条路彻底遮掉（单测② 就是这条的判据）。 */
+    const rawTitle = String(a.effectiveTitle || a.title || '').trim();
+    const title = rawTitle ? oneLine(rawTitle) : '';
+    const id = String(a.id == null ? '' : a.id).replace(/@/g, '').trim();
+    if (!title && !id) return '';
+    const proj = String(projectName == null ? '' : projectName).replace(/@/g, '').trim();
+    let line = (proj ? (proj + '/') : '') + (title || id) + '（关联笔记）';
+    if (!isSafeUnit(line)) line = line.replace(/^[@/]+/, '');
+    if (!line) line = '(无标题)';
+    if (line.length <= REF_MAX) return line;
+    return line.slice(0, REF_MAX - 1) + '…';
+  }
+
+  return {
+    buildSidebarText, buildAssocSidebarText, isSafeUnit, oneLine, REF_MAX, TRIGGER_CHARS
+  };
 }));

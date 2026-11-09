@@ -28,10 +28,10 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('path'), require('fs'), require('os'), require('child_process'),
-      require('./dsh-package.js'), process, __dirname);
+      require('./dsh-package.js'), require('./ai-entry.js'), process, __dirname);
   } else {
     root.MMDshAsk = factory(nodeTrap('path'), nodeTrap('fs'), nodeTrap('os'), nodeTrap('child_process'),
-      root.MMDshPackage, nodeGlobal('process'), nodeGlobal('__dirname'));
+      root.MMDshPackage, root.MMAiEntry, nodeGlobal('process'), nodeGlobal('__dirname'));
   }
   function nodeTrap(name) {
     const no = (prop) => function () {
@@ -48,7 +48,7 @@
       }
     });
   }
-})(typeof self !== 'undefined' ? self : this, function (path, fs, os, childProcess, dshPackage, process, __dirname) {
+})(typeof self !== 'undefined' ? self : this, function (path, fs, os, childProcess, dshPackage, aiEntry, process, __dirname) {
 
 const { spawnSync } = childProcess;
 
@@ -141,6 +141,16 @@ function buildContextBlock(info) {
     });
     return lines.join('\n');
   }
+  /* 【tmw4pbxid】回答前自动检索的结果：**已经过核验**（见 cli/commands/dsh-ask.js 的 verifyRetrieval），
+   * 没进这里的条目就是被核验剔除的。不要把这段当成"用户说的"，它是本机笔记里的原文。 */
+  if (Array.isArray(i.retrieval) && i.retrieval.length) {
+    lines.push('');
+    lines.push('【检索到的相关笔记】（本机库内检索，已核验：节点存在且标题/正文能支撑关键词；引用时请注明 id）');
+    i.retrieval.forEach((x, k) => {
+      lines.push('  ' + (k + 1) + '. [' + x.id + '] ' + x.topic + (x.matchIn ? '（命中：' + x.matchIn + '）' : '')
+        + (x.snippet ? '：' + String(x.snippet).slice(0, 120) : ''));
+    });
+  }
   if (i.nodeId) {
     lines.push('· 节点：' + (i.topic || '(无标题)') + '（id=' + i.nodeId + '）');
     if (i.pathText) lines.push('· 在树中的路径：' + i.pathText);
@@ -169,6 +179,11 @@ function buildAskPrompt(input) {
   const i = input || {};
   const kind = KINDS[i.kind] ? i.kind : 'ask';
   const parts = [];
+  /* 【tmw4mnvlo】人设从 `src/ai-entry.js` 取（唯一真源；web 平面渲染 preset 时读的是同一份）。
+   *  一次性问答走 headless 平面，那里**装不了 preset 插件** ⇒ 准则只能随提示词带进来。
+   *  ⚠️ 无条件挂：本函数每次产出一整份新提示词，不存在"上游已经挂过"的情形；
+   *     同一入参两次调用**逐字节相同**（稳定、不抖），这也是 D4 判据核对的那一条。 */
+  parts.push(aiEntry.personaBlock('aimindmap'));
   parts.push(i.projectLevel
     ? '你是「AI MindMap」里内置的助手，正在帮使用者处理他的思维导图应用（可以动手，不只是聊天）。'
     : (i.nodes && i.nodes.length > 1
@@ -179,6 +194,27 @@ function buildAskPrompt(input) {
   parts.push(buildContextBlock(i));
   parts.push('');
   parts.push('【要求】' + KINDS[kind]);
+  /* 【tmw84zhdg · EVIDENCE_SKELETON】--evidence 的**硬格式契约**：
+   *   有依据 ⇒ 首行 「依据 N 条：」，下面逐条 「1) <节点id> — <原文片段>」（id 必须来自下面的清单，逐字照抄）
+   *   无依据 ⇒ **只写**「没有依据」四个字（不许换成"未检索到""无法回答"等任何别的说法）
+   * 为什么把它写进提示词而不是事后解析：跨会话一致率 0/3 的断点就在这里（产品侧没约束）。 */
+  if (i.evidence) {
+    const ev = i.evidence;
+    parts.push('');
+    parts.push('【回答格式（硬约束，必须逐字遵守）】');
+    parts.push('· 若本次有依据：第一行必须是「依据 N 条：」（N = 下面清单的条数），随后逐条一行：');
+    parts.push('    1) <节点id> — <原文片段>');
+    parts.push('· 若本次没有依据：整篇**只写**「没有依据」四个字，不许出现别的措辞；');
+    parts.push('· 引用 id 必须来自下面清单、逐字照抄；不许新增、不许省略、不许改写顺序。');
+    if (ev && ev.count) {
+      parts.push('');
+      parts.push('【本次依据清单（N=' + ev.count + '，按顺序引用）】');
+      ev.items.forEach(function (e, idx) { parts.push((idx + 1) + ') ' + e.id + ' — ' + String(e.snippet || '').slice(0, 120)); });
+    } else {
+      parts.push('');
+      parts.push('【本次依据清单】空 —— 所以回答只能写「没有依据」。');
+    }
+  }
   if (i.question) {
     parts.push('');
     parts.push('【用户的问题】' + String(i.question).trim());
@@ -188,10 +224,17 @@ function buildAskPrompt(input) {
 
 /** 运行包子命令参数：`dsh headless "<prompt>"`（多行提示词原样作为**一个** argv 传递 ✓ 不经 shell）
  *  给了 patchFile ⇒ 前面加 `--patch <文件>`（启动器的全局参数，在子命令之前 ✓） */
+/** 一次性问答走**哪个平面**：唯一判定在 src/ai-entry.js（别再在这里写死平面名）。
+ *  为什么必须收敛：6 个入口各写各的平面名，于是"侧栏带预设、一次性问答不带"就成了谁都说不清的现状。
+ *  判据 tests/ai-entry.test.js 会**静态**把守：本函数体里不再出现平面名字面量。 */
+const ASK_PLANE = aiEntry.planeOf('one-shot').id;
+
+/** 运行包子命令参数：`dsh <平面> "<prompt>"`（多行提示词原样作为**一个** argv 传递，不经 shell）
+ *  给了 patchFile 就在前面加 `--patch <文件>`（启动器的全局参数，在子命令之前） */
 function buildAskArgs(prompt, opts) {
   const o = opts || {};
-  const p = ['headless', String(prompt)];
-  return o.patchFile ? ['--profile', 'headless', '--patch', String(o.patchFile)].concat(p) : p;
+  const p = [ASK_PLANE, String(prompt)];
+  return o.patchFile ? ['--profile', ASK_PLANE, '--patch', String(o.patchFile)].concat(p) : p;
 }
 
 /** 子进程环境：DSH_HOME 指向应用自己的数据目录（**不覆盖**其它变量，只增） */
@@ -203,7 +246,9 @@ function buildAskEnv(baseEnv, home) {
 function resolveAskRuntime(opts) {
   const o = opts || {};
   const repoRoot = o.repoRoot || path.resolve(__dirname, '..');
-  const userDataPath = o.userDataPath || path.join(process.env.APPDATA || '', 'AI MindMap');
+  /* 【M3】允许用工程内 userData（AI_MINDMAP_USER_DATA）：默认仍是 %APPDATA%\AI MindMap，
+   * 但那个目录常被正在运行的实例锁住（ask 会 EPERM）⇒ 给了环境变量就用它，便于自检/多实例。 */
+  const userDataPath = o.userDataPath || String(process.env.AI_MINDMAP_USER_DATA || '') || path.join(process.env.APPDATA || '', 'AI MindMap');
   const r = dshPackage.resolveRuntime({
     bundledRoot: path.join(repoRoot, 'vendor', 'dsh'),
     userDataPath: userDataPath,
@@ -233,7 +278,8 @@ function askOnce(opts) {
   let patchFile = null, effortNote = '';
   if (o.effort) {
     try {
-      const dump = spawn(rt.node, [rt.dsh, '--profile', 'headless', '--dump-config'],
+      /* 【tmw4orpwk】平面名从 aiEntry 取（ASK_PLANE 在本文件顶部已经解析过）—— 这里曾是最后一处字面量 */
+      const dump = spawn(rt.node, [rt.dsh, '--profile', ASK_PLANE, '--dump-config'],
         { encoding: 'utf8', windowsHide: true, timeout: 20000, env: buildAskEnv(o.env, rt.home) });
       const agentModel = parseAgentModel(String((dump && dump.stdout) || ''));
       const text = buildEffortPatch(o.effort, agentModel);
@@ -287,6 +333,6 @@ function askOnce(opts) {
 return {
   DEFAULT_TIMEOUT_MS, KINDS,
   EFFORTS, DEFAULT_EFFORT, parseAgentModel, buildEffortPatch,
-  buildContextBlock, buildAskPrompt, buildAskArgs, buildAskEnv, resolveAskRuntime, askOnce
+  buildContextBlock, buildAskPrompt, buildAskArgs, ASK_PLANE, buildAskEnv, resolveAskRuntime, askOnce
 };
 });

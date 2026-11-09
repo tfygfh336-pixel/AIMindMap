@@ -347,7 +347,9 @@ module.exports = {
     const selfCache = new Map();                       // 已经读过的项目数据（库级模式复用）
     const dataOf = (name) => {
       if (selfCache.has(name)) return selfCache.get(name);
-      const d = ctx.store.read(name).data;
+      /* 【T-091】路径形态（`health <绝对路径.json>`）⇒ 走**唯一入口**（`ctx.read()`）；
+       * 只读命令不该因为"存储层只认名"而拒绝路径（那会让 50 处描述里的承诺落空）。 */
+      const d = ctx.projectFile ? ctx.read().data : ctx.store.read(name).data;
       selfCache.set(name, d);
       return d;
     };

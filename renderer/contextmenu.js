@@ -231,6 +231,207 @@
     ];
   }
 
+  /* ---------------- 节点形状（`rect | diamond | round`，2026-11-05）----------------
+   * 用户要的是「节点形状 ▸ 矩形 / 菱形 / 圆角」一组。**没有做成真正的子菜单**，理由：
+   *   `openMenu` 只支持**一层**（`{label, action, danger?}` + `'---'`），加子菜单要改它的渲染
+   *   **和**它那段"先显示、量真实尺寸、再夹进视口"的定位逻辑（见上面 openMenu 的长注释），
+   *   而全部调用点也都得跟着长一层 —— 收益只是菜单少两行。⇒ 用「`节点形状 ▸ …` 前缀 +
+   *   当前项打「（当前）」+ 前面一条分隔线」表达分组：语义一样，菜单也不会被撑爆。
+   * 落点**唯一**：`MM.setNodeShape`（形状 → 类名/视觉多边形的单源在 `renderer/render-receipt.js`）。
+   * 缺那个入口 ⇒ **三项全不显示**：宁可没有菜单项，也不要一个点了没反应的项（那比没有更糟）。 */
+  function shapeItems(nodeId) {
+    const set = window.MM && window.MM.setNodeShape;
+    if (typeof set !== 'function') return [];
+    const cur = (window.MM.nodeShapeOf && window.MM.nodeShapeOf(nodeId)) || 'rect';
+    const mk = (shape, label) => ({
+      label: '节点形状 ▸ ' + label + (cur === shape ? '（当前）' : ''),
+      action: () => {
+        const r = set(nodeId, shape);
+        /* 失败要**响亮说**（照 themeSideItems 的写法）；成功那句状态栏由 setNodeShape 自己出。 */
+        if (r && r.ok === false && window.MMApp && window.MMApp.setStatus) {
+          window.MMApp.setStatus('改形状没生效：' + (r.reason || '未知原因'), true);
+        }
+      }
+    });
+    return [mk('rect', '矩形（缺省）'), mk('diamond', '菱形'), mk('round', '圆角')];
+  }
+
+  /** 【F-033】分层块（`embed.kind='layered'`）的菜单项 —— **插入 / 编辑**两档文案。
+   *  判定：节点当前有没有 `layered` 块（`MM.embedOf`，唯一校验实现）。
+   *  入口不存在（`MM.showLayeredEditor` 没载入）⇒ 返回 null：**宁可没有菜单项，也不要一个点了没反应的项**
+   *  （与 `shapeItems` 同一条纪律）。 */
+  function layeredMenuItem(nodeId, node) {
+    if (!window.MM || typeof window.MM.showLayeredEditor !== 'function') return null;
+    const info = (window.MM.embedOf && node) ? window.MM.embedOf(node) : null;
+    const has = !!(info && info.present && info.kind === 'layered');
+    return {
+      label: has ? '编辑分层块…' : '插入分层块…',
+      action: () => {
+        const r = window.MM.showLayeredEditor(nodeId);
+        if (!r && window.MM.setStatus) {
+          window.MM.setStatus('打开分层块编辑框失败（节点不在当前树里？）', true);   // 不静默 ✗
+        }
+      }
+    };
+  }
+
+  /** 【F-027】Mermaid 块（`embed.kind='mermaid'`）的菜单项 —— **插入 / 编辑**两档文案。
+   *  判定同样走 `MM.embedOf`（块形状的**唯一**校验实现，不在这里判 `info.kind` 之外的东西）。
+   *  入口不存在（`MM.showMermaidEditor` / `MM.setNodeEmbed` 没载入）⇒ 返回 null：
+   *  **宁可没有菜单项，也不要一个点了没反应的项**（与上面的 `layeredMenuItem` 同一条纪律）。
+   *  插入后**立刻进入编辑**（老板 2026-11-23 的口径）：先写一段**最小可渲染示例**
+   *  （`MM.EMBED_MERMAID_DEFAULT_SRC` = 渲染层那一份，唯一，别在这里写死 `flowchart LR`），
+   *  再打开源码编辑框 —— 用户看到的是"画布上已经有一张图 + 光标在源码里"。
+   *  ⚠️ 一个节点只有**一个**块：已有别的 kind 的块时，菜单文案里**点名"会替换"**，
+   *     不静默覆盖（覆盖本身仍是同一个写入口 `setNodeEmbed`，数据层没有第二份语义）。 */
+  function mermaidMenuItem(nodeId, node) {
+    if (!window.MM || typeof window.MM.showMermaidEditor !== 'function'
+      || typeof window.MM.setNodeEmbed !== 'function') return null;
+    const info = (window.MM.embedOf && node) ? window.MM.embedOf(node) : null;
+    const isMermaid = !!(info && info.present && info.kind === 'mermaid');
+    const other = (info && info.present && info.kind !== 'mermaid') ? info.kind : '';
+    return {
+      label: isMermaid ? '编辑 Mermaid 块…'
+        : (other ? '插入 Mermaid 块（替换现有 ' + other + ' 块）…' : '插入 Mermaid 块…'),
+      action: () => {
+        if (!isMermaid) {
+          const d = window.MM.EMBED_DEFAULT_SIZE || { w: 320, h: 200 };
+          /* 最小示例**只有渲染层那一份**（`MM.EMBED_MERMAID_DEFAULT_SRC`）。这里**不写**兜底字符串：
+           * 兜底就等于在界面上存第二份"什么算最小可渲染"—— 改一次漏一处，两边就漂了。
+           * 真缺了它（= embed-block.js 老了）⇒ 空图源，保存时编辑框会当场拒并说清原因。 */
+          const src = window.MM.EMBED_MERMAID_DEFAULT_SRC || '';
+          const r = window.MM.setNodeEmbed(nodeId, { kind: 'mermaid', src: src, w: d.w, h: d.h });
+          /* 写不进去（形状/白名单/渲染层没载入）⇒ **响亮说**，并且**不开**编辑框：
+           * 让用户先在编辑框里改一堆字、最后保存失败，比当场说清楚差得多。 */
+          if (r && r.ok === false) {
+            if (window.MM.setStatus) window.MM.setStatus('插入 Mermaid 块失败：' + (r.reason || '未知原因'), true);
+            return;
+          }
+        }
+        const ed = window.MM.showMermaidEditor(nodeId);
+        if (!ed && window.MM.setStatus) {
+          window.MM.setStatus('打开 Mermaid 编辑框失败（节点不在当前树里？）', true);   // 不静默 ✗
+        }
+      }
+    };
+  }
+
+  /* ================= 【2026-11-05】图表块（`embed.kind='chart'`）入口 =================
+   * 本批只做"插入一份**能看见**的示例"（柱/线/饼…的数据编辑走 CLI `embed-set --chart --data`，
+   * 或后续再补编辑框）。判定走 `MM.embedOf`（块形状的唯一校验实现）。
+   * 已有图表块时**不重复插入**（= 会静默覆盖同一份数据，宁可没有这一项）。
+   * 入口不存在（`MM.setNodeEmbed` 没载入）⇒ null：宁可没有菜单项，也不要一个点了没反应的项。 */
+  /* 【P2/M3】块在**浮层里打开**的入口：节点有块时才出现（没有块 ⇒ 返回 null，不给点了没反应的项）。
+   * 打开/关闭/销毁都由 embed-block.js 的 MM.embedOpenFullscreen 负责，这里只做入口。 */
+  function fullscreenBlockItem(nodeId, node) {
+    if (!window.MM || typeof window.MM.embedOpenFullscreen !== 'function') return null;
+    const info = (window.MM.embedOf && node) ? window.MM.embedOf(node) : null;
+    if (!info || !info.present) return null;
+    return {
+      label: '在浮层里打开块…',
+      action: () => {
+        const r = window.MM.embedOpenFullscreen(nodeId);
+        if (r && r.ok === false && window.MM.setStatus) {
+          window.MM.setStatus('浮层打开失败：' + (r.reason || '未知原因'), true);
+        }
+      }
+    };
+  }
+
+  function chartMenuItem(nodeId, node) {
+    if (!window.MM || typeof window.MM.setNodeEmbed !== 'function') return null;
+    const info = (window.MM.embedOf && node) ? window.MM.embedOf(node) : null;
+    const isChart = !!(info && info.present && info.kind === 'chart');
+    if (isChart) return null;
+    const other = (info && info.present) ? info.kind : '';
+    return {
+      label: other ? '插入图表块（替换现有 ' + other + ' 块）…' : '插入图表块（示例）…',
+      action: () => {
+        const d = window.MM.EMBED_DEFAULT_SIZE || { w: 320, h: 200 };
+        const r = window.MM.setNodeEmbed(nodeId, {
+          kind: 'chart', chart: 'bar', title: '示例图表',
+          data: [{ label: 'A', value: 32 }, { label: 'B', value: 58 }, { label: 'C', value: 41 }],
+          w: Math.max(320, d.w), h: Math.max(220, d.h)
+        });
+        if (r && r.ok === false && window.MM.setStatus) {
+          window.MM.setStatus('插入图表块失败：' + (r.reason || '未知原因'), true);
+        }
+      }
+    };
+  }
+
+  /* ================= 【2026-11-25】同屏混排：对齐 / 等间距 / 一键成表 =================
+   * **这里只出菜单项**：几何、基准、列数、写偏移**全部在**渲染层
+   * （`renderer/embed-block.js` 的 `MM.embedAlignBlocks` / `embedDistributeBlocks` / `embedGridBlocks`）。
+   * 为什么菜单里不算：菜单只负责"挑一个动作"；它一旦开始量盒子、算行列，工程里就出现**第二份几何**
+   * —— 两份坐标必然与连线/收据/视口裁剪漂（本工程反复治过的病）。
+   *
+   * 状态栏**只报一次**：三个动作内部已经说了"做了几块 / 基准在哪 / 为什么拒绝"，
+   * 这里再报一句就会把原因盖掉（与 `embedItemMenu` 里那条注释同一个理由）。
+   * 只有**抛异常**这条路才在这里报（异常在模块里没机会说话）。
+   *
+   * 入口没载入（老 `embed-block.js`）⇒ 返回 []：**宁可没有菜单项，也不要一个点了没反应的项**
+   * （与 `shapeItems` / `layeredMenuItem` 同一条纪律）。 */
+
+  /** 六种对齐各自的悬停说明（**只写"往哪边对齐"，不写几何数字** —— 基准是量出来的） */
+  const ALIGN_HINT = Object.freeze({
+    left: '各块左边 = 选区里最左那一块的左边',
+    right: '各块右边 = 选区里最右那一块的右边',
+    top: '各块上边 = 选区里最高那一块的上边',
+    bottom: '各块下边 = 选区里最低那一块的下边',
+    hcenter: '各块中心 x = 选区包围盒的中线（最外侧左/右两条边的中点）',
+    vcenter: '各块中心 y = 选区包围盒的中线（最外侧上/下两条边的中点）'
+  });
+
+  /** 这一组菜单项（对齐 6 / 等间距 2 / 成表 1；含分隔）。
+   *  @param {number} minCount 选区里至少要有几个**块**才给这一组（节点菜单用 2，框选菜单用 1）
+   *  @returns {Array} 可直接 push 进 `openMenu` 的条目 */
+  function arrangeMenuItems(minCount) {
+    if (!window.MM || typeof window.MM.embedAlignBlocks !== 'function'
+      || typeof window.MM.embedDistributeBlocks !== 'function'
+      || typeof window.MM.embedGridBlocks !== 'function') return [];
+    const ids = (typeof window.MM.embedSelectedIds === 'function') ? (window.MM.embedSelectedIds() || []) : [];
+    if (ids.length < (minCount || 1)) return [];       // 没有块（或不够）⇒ 这一组与这次右键无关
+    const modes = (window.MM.EMBED_ARRANGE && window.MM.EMBED_ARRANGE.alignModes) || [];
+    const axes = (window.MM.EMBED_ARRANGE && window.MM.EMBED_ARRANGE.axes) || [];
+    const label = window.MM.EMBED_ARRANGE_ALIGN_LABEL || {};
+    const gap = (window.MM.EMBED_ARRANGE && window.MM.EMBED_ARRANGE.gap) || 24;
+    /* 动作包装：**只吞异常**，正常/拒绝都由模块自己说（不在这里二次播报） */
+    const run = (what, fn) => () => {
+      try { fn(); } catch (e) {
+        if (window.MM.setStatus) window.MM.setStatus(what + '出错：' + ((e && e.message) || e), true);
+      }
+    };
+    const tail = '只改画布偏移（等价于自己把块一个个拖过去），保存时随 meta.nodeOffsets / meta.themeOffsets 落盘，「还原视图」可清掉';
+    const items = [];
+    modes.forEach((m) => {
+      items.push({
+        label: '对齐：' + (label[m] || m),
+        title: (ALIGN_HINT[m] || '') + '（按**渲染尺寸**算，基准取选区里最外侧那一块）\n' + tail,
+        action: run('对齐', () => window.MM.embedAlignBlocks(m))
+      });
+    });
+    if (axes.length) {
+      items.push('---');
+      axes.forEach((ax) => {
+        const zh = ax === 'h' ? '水平' : '垂直';
+        items.push({
+          label: '等间距：' + zh + '等距',
+          title: '首尾两块不动，中间按"块与块之间的空档相等"重新分配（至少选中 3 个块）\n' + tail,
+          action: run(zh + '等间距', () => window.MM.embedDistributeBlocks(ax))
+        });
+      });
+    }
+    items.push('---');
+    items.push({
+      label: '一键成表（行列网格）',
+      title: '列数：能整除就整除，不能整除按 ceil(√n) 排；每格尺寸 = 选区里最大的渲染尺寸；格间距 '
+        + gap + 'px\n行/列顺序 = 选区顺序（不重排）\n' + tail,
+      action: run('一键成表', () => window.MM.embedGridBlocks())
+    });
+    return items;
+  }
+
   function nodeMenu(nodeId) {
     const app = () => window.MMApp;
     const jm = app().getState().jm;
@@ -245,12 +446,61 @@
       { label: '新增子节点', action: () => app().addNode(nodeId) },
       { label: '新增同级节点', action: () => app().addSiblingNode(nodeId) },
       '---',
-      { label: '展开', action: () => { MM.adapter.expandNode(jm, nodeId); app().setStatus('已展开：' + node.topic); } },
+      /* 【2026-11-02 用户裁定】右键「展开」= **只展开一级**，与双击同一语义。
+       * 唯一实现在 `app-actions.js` 的 `MM.expandOneLevel`（它会先关掉直接子节点的展开态再重排一次）。
+       * 缺那个实现时退回裸 `expand_node`，并在状态栏如实说明只到旧语义 —— 不静默不分叉。 */
+      { label: '展开（一级）', action: () => {
+        const one = window.MM && window.MM.expandOneLevel;
+        if (typeof one === 'function') { one(nodeId); return; }
+        MM.adapter.expandNode(jm, nodeId); app().setStatus('已展开：' + node.topic + '（旧语义：可能露出整棵子树）');
+      } },
       { label: '收起', action: () => { MM.adapter.collapseNode(jm, nodeId); app().setStatus('已收起：' + node.topic); } },
       '---',
       { label: '添加图片…', action: () => window.MMEditor && window.MMEditor.openImageDialog(nodeId) },
       { label: '添加附件文件…', action: () => window.MMEditor && window.MMEditor.openFileDialog(nodeId) }
     ];
+    /* 【F-033】分层块入口（「插入分层块…」/ 已有块时「编辑分层块…」）——
+     * 单独一组：它是**块**的事，与上面"编辑/加节点/收展"不是一类。
+     * 【F-027】Mermaid 块紧挨着它（同一个块组，同一个构造方式 `{label, action}`）：
+     * 两者都是"这个节点的视觉替身"，放一组里用户一眼看到"块能是这两种"。 */
+    const layeredItem = layeredMenuItem(nodeId, node);
+    const mermaidItem = mermaidMenuItem(nodeId, node);
+    /* 【2026-11-06 · 统一入口】插入内嵌块**只从** `MM.embedMenu.items()` 生成（它读 schema 的
+     * EMBED_KINDS + EMBED_CHARTS）⇒ 右键菜单与命令面板同一个来源；schema 加一种 chart，
+     * 两个入口同时多一条，本文件一个字不用改。原 `chartMenuItem` 保留但不再挂上去。 */
+    let embedItems = [];
+    try {
+      const em = (window.MM && window.MM.embedMenu) ? window.MM.embedMenu.items() : [];
+      const has = (window.MM.embedOf && node) ? window.MM.embedOf(node) : null;
+      const cur = (has && has.present) ? has.kind : '';
+      embedItems = em.map((it) => ({
+        label: '插入内嵌块 · ' + it.label + (cur && it.kind === cur ? '（替换现有 ' + cur + ' 块）' : '') + '…',
+        action: () => {
+          const r = window.MM.embedMenu.insert(it, nodeId);
+          if (r && r.ok === false && window.MM.setStatus) {
+            window.MM.setStatus('插入内嵌块失败：' + (r.reason || '未知原因'), true);
+          }
+        }
+      }));
+    } catch (e) { embedItems = []; }
+    const chartItem = null;   // 已被同源清单取代（chartMenuItem 保留）
+    const fullscreenItem = fullscreenBlockItem(nodeId, node);
+    /* 【2026-11-25】对齐 / 等间距 / 一键成表（同屏混排的"对齐/成表"那一半）—— 与上面两项**同一个块组**：
+     * 都是"块"的事，用户一眼看到"块能插、还能排"。门槛 = 选区里 ≥2 个块（单块右键时这一组没意义，
+     * 只会把菜单撑长）；数量不够（如只选了 2 个就点"等间距"）由模块当场**响亮拒绝**。 */
+    const arrangeItems = arrangeMenuItems(2);
+    if (layeredItem || mermaidItem || chartItem || fullscreenItem || arrangeItems.length) {
+      items.push('---');
+      if (layeredItem) items.push(layeredItem);
+      if (mermaidItem) items.push(mermaidItem);
+      if (chartItem) items.push(chartItem);
+      embedItems.forEach((it) => items.push(it));   // 同源清单（右键菜单这一半）
+      if (fullscreenItem) items.push(fullscreenItem);
+      if (arrangeItems.length) {
+        items.push('---');
+        arrangeItems.forEach((it) => items.push(it));
+      }
+    }
     /* 本机链接（节点字段 `localPath`，见 `docs/DATA-FORMAT.md` §2.1）：有才显示，
      * 且**恰好四项**（打开 / 打开方式 / 在文件资源管理器中打开 / 取消链接）——
      * 用户 2026-10-31 明确说"只需要"这四个。
@@ -272,6 +522,9 @@
       if (clearOff) items.push(clearOff);
       sideItems.forEach((it) => items.push(it));
     }
+    /* 节点形状那一组（三项；入口只在 `MM.setNodeShape` 就位时才给，见 shapeItems 的说明） */
+    const shapeGroup = shapeItems(nodeId);
+    if (shapeGroup.length) { items.push('---'); shapeGroup.forEach((it) => items.push(it)); }
     openMenu(lastX, lastY, items);
   }
 
@@ -335,6 +588,52 @@
   let lastX = 0;
   let lastY = 0;
 
+  /** 【F-034】右键落在**块内某个条目**上 ⇒ 条目专用的极小菜单。
+   *
+   *  **这一项的真实语义**（必须说清，别让人以为是"条目端点"）：
+   *  边的端点在数据模型里**只到节点**（`graph.edges[].from/to.node`）。条目没有字段可存 ⇒
+   *  这一项做的是「把**当前选中的节点**连到**这个块所属的节点**」，条目只决定**点的是哪一条**，
+   *  并把"第 N 层第 M 条「文本」"写进菜单 `title` 与状态栏。与其在边里藏一个假端点，
+   *  不如让语义老实；真要做条目级端点，得先给边模型加字段（那是一件独立的事）。
+   *
+   *  起点从哪来：**选区**（`MM.getSelectionRaw()` 并上 `MM.getSelection().ids`）——
+   *  这是全工程"我正在弄哪个节点"的唯一状态；没有选区就**响亮说一句**，不猜、不自己乱连。
+   *  提交走 `MM.edgeConnectNodes`（与拖拽松手同一套四步：加边 → 路由门禁 → 提交 → 画）。 */
+  function embedItemMenu(hit) {
+    const src = embedItemSourceId(hit && hit.nodeId);
+    const at = '第 ' + ((hit.layer || 0) + 1) + ' 层第 ' + ((hit.item || 0) + 1) + ' 条「' + (hit.label || '') + '」';
+    openMenu(lastX, lastY, [{
+      label: '以此条目为终点连线',
+      title: '条目：' + at + '（块 ' + (hit.nodeId || '') + '）\n'
+        + '起点 = 当前选中的节点：' + (src || '（还没有选中任何节点）') + '\n'
+        + '终点 = 这个块所属的节点（边的端点只到节点，条目本身不存进数据）',
+      action: () => {
+        if (!src) {
+          if (MM.setStatus) MM.setStatus('先在画布上选中一个节点当起点，再右键条目（条目只能当终点）', true);
+          return { ok: false, reason: '没有起点' };
+        }
+        if (!MM.edgeConnectNodes) {
+          if (MM.setStatus) MM.setStatus('连线还没接线（缺 MM.edgeConnectNodes）', true);
+          return { ok: false, reason: '缺 edgeConnectNodes' };
+        }
+        /* 状态**只报一次**：`edgeConnectNodes` 内部已经用 `edgeStatus` 报了
+         * （成功"已连一条边：A→B"、失败"放不下（原因）"且染红）。这里再报一遍 = 同一件事两处表达，
+         * 而且后一句会**盖掉**失败原因 ⇒ 用户看到的反而是"成功"。触发的是哪一条，写在菜单 title 里（看得见）。 */
+        return MM.edgeConnectNodes(src, hit.nodeId);
+      }
+    }]);
+    return true;
+  }
+
+  /** 选区的第一个节点（**排除目标自己**）：返回空串 = 没有可当起点的 */
+  function embedItemSourceId(targetId) {
+    const raw = (MM.getSelectionRaw && MM.getSelectionRaw()) || [];
+    const ids = (MM.getSelection && (MM.getSelection() || {}).ids) || [];
+    const all = raw.concat(ids.filter((x) => raw.indexOf(x) < 0));
+    const pick = all.filter((x) => x && String(x) !== String(targetId))[0];
+    return pick ? String(pick) : '';
+  }
+
   function onContextMenu(e) {
     const target = e.target;
     // 对话框 / 菜单自身区域内不拦截
@@ -349,6 +648,14 @@
     e.preventDefault();
     lastX = e.clientX;
     lastY = e.clientY;
+    /* 【F-034】**最先判"点在块内某个条目上"**：它是最具体的目标（比选区框、比节点菜单都具体）。
+     * `MM.embedHitTest` 是只读命中（上一批做的）；命中就弹条目菜单，其它菜单一概不出。
+     * 兜底：模块没载入 / 没命中 ⇒ 保持原样往下走（节点菜单 / 框选菜单 / 背景菜单）。 */
+    if (MM.embedHitTest) {
+      let hit = null;
+      try { hit = MM.embedHitTest(e.clientX, e.clientY); } catch (err) { hit = null; }
+      if (hit && hit.nodeId) { embedItemMenu(hit); return; }
+    }
     // 框选菜单（v0.16.3）：右键落在**选区虚线框内**（或选中的节点上）→
     // 「拖动所选 / 收起所选 / 展开所选」专属菜单；框外 → 普通节点/背景菜单。
     if (window.MMApp && window.MMApp.hasSelection && window.MMApp.hasSelection()
@@ -363,6 +670,13 @@
       if (jm && id) MM.adapter.selectNode(jm, id); // 先选中，保证菜单操作作用于该节点
       nodeMenu(id);
     } else {
+      /* 【边带含义 · 2026-11-06】**右键一条边 ⇒ 边菜单**。
+       * 边层是 `pointer-events:none`（不许挡节点点击 ⇒ `target` 永远不是那条线）⇒ 用几何命中
+       * `MM.edgeHitAt`（屏幕坐标 × 已画出来的路由点）。**排在节点判定之后**：
+       * 指针在节点上时先给节点菜单（线从节点底下过，用户点的显然是节点）。 */
+      let ehit = null;
+      if (MM.edgeHitAt) { try { ehit = MM.edgeHitAt(e.clientX, e.clientY, 6); } catch (err) { ehit = null; } }
+      if (ehit && ehit.id) { edgeMenu(ehit); return; }
       backgroundMenu();
     }
   }
@@ -396,6 +710,15 @@
     }
     items.push({ label: '收起所选', action: () => app().collapseSelection() });
     items.push({ label: '展开所选', action: () => app().expandSelection() });
+    /* 【2026-11-25】多选之后**真正会走到**的是这条菜单（右键落在选区框内 ⇒ 走 selectionMenu，
+     * 不是节点菜单）⇒ 对齐/等间距/一键成表必须**在这里**也出现，否则"选了 5 个块却没地方成表"。
+     * 门槛 = ≥1 个块（数量够不够由模块拒绝并说清"当前 1 个"）—— 选一个块也能看到这一组、
+     * 点了当场读到原因，比"菜单里压根没有这一项"清楚得多。 */
+    const arrangeItems = arrangeMenuItems(1);
+    if (arrangeItems.length) {
+      items.push('---');
+      arrangeItems.forEach((it) => items.push(it));
+    }
     items.push('---');
     items.push({ label: '清除框选', action: () => app().clearSelection() });
     openMenu(lastX, lastY, items);
@@ -426,6 +749,33 @@
      * ⚠️ 开详情**只经 `MM.showDetail`** —— 它是"打开详情框"的唯一入口（点线的"记访问"也挂在它里面）；
      *   这里**不许**新开第二条开详情的路。R1 的两击配对判别（app-detail-content.js 的 pendingClick /
      *   300ms 窗口 / `clickJudgeState`）本批一个字都没动：这条分岔只在 dblclick 这一拍上**选一个动作**。 */
+    /* 【F-033】双击**块**（不是节点本体）⇒ 编辑这个块。
+     *  · `kind:'layered'` ⇒ 开分层块编辑框（`MM.showLayeredEditor` = 右键菜单同一个入口，一份实现）；
+     *  · `kind:'mermaid'` ⇒ 开 Mermaid 源码编辑框（【F-027】同一个入口 `MM.showMermaidEditor`）；
+     *  · 其它 kind / 渲染失败的块 ⇒ **响亮说一句**，并且**不**落到下面的"展开 / 开详情"分岔
+     *    （否则双击一个 svg 块会去开详情框，用户以为"块能编辑"却得到另一件事 ✗）。
+     *  位置：必须在下面的父子分岔**之前** —— 块是 jmnode 的子元素，`isNodeEl` 对它是 true。
+     *  判定用 `closest('.mm-embed-block')`：块内部的 SVG/文字也算"点在块上"。 */
+    const blockEl = target.closest ? target.closest('.mm-embed-block') : null;
+    if (blockEl) {
+      e.preventDefault();
+      const info = (window.MM && window.MM.embedOf) ? window.MM.embedOf(node) : null;
+      if (info && info.present && info.kind === 'layered' && typeof window.MM.showLayeredEditor === 'function') {
+        window.MM.showLayeredEditor(id);
+        return;
+      }
+      if (info && info.present && info.kind === 'mermaid' && typeof window.MM.showMermaidEditor === 'function') {
+        window.MM.showMermaidEditor(id);
+        return;
+      }
+      if (window.MM && window.MM.setStatus) {
+        const kind = (info && info.kind) || '（无）';
+        window.MM.setStatus('这个块在界面里编辑不了：kind=' + kind
+          + (info && info.ok === false ? '（' + (info.reason || '渲染失败') + '）' : '')
+          + '；可编辑的是分层块（kind=layered）与 Mermaid 块（kind=mermaid）', true);
+      }
+      return;
+    }
     const hasChildren = !!(node.children && node.children.length);
     if (!hasChildren) {
       if (typeof MM.showDetail === 'function') {
@@ -449,6 +799,120 @@
     }
   }
 
+  /* ================= 【边带含义 · 2026-11-06】右键一条边：设/改/清**语义类型** =================
+   * 老板：「不只支持/反驳，也可以写普通有什么关联」⇒ 类型做成数据字段（`graph.edges[].kind`），
+   * 界面这里只负责"挑一个"：几何/提交/重画全在 `renderer/app-core.js` 的 `MM.edgeSetKind`
+   * （唯一写入口 `edgeCommit`，与连边同一条链）。**本文件不碰数据**。
+   *
+   * 为什么右键菜单里没有"当前是哪个"的单选项控件：`openMenu` 只有"一条一个动作"这一种形态，
+   * 加一套单选控件就是给菜单长第二套状态机。这里用 `✓` 前缀把当前值标出来（点同一条 = 幂等不写盘）。
+   */
+  /* 类型的清单**不在这里抄**：唯一源是 `renderer/edge-store.js` 的 `MM.EDGE_KINDS` / `MM.EDGE_KIND_LABELS`
+   * （与 `src/edges.js` 是同一份；`tests/edges-kind.test.js` 钉着三处逐字相同）。
+   * 拿不到（老 bundle）⇒ 空清单 ⇒ 菜单只剩"编辑说明 / 清除含义"两项 —— 宁可少两项，也不许写死第三份。 */
+  function edgeKindList() {
+    const ks = (window.MM && window.MM.EDGE_KINDS) || [];
+    const lb = (window.MM && window.MM.EDGE_KIND_LABELS) || {};
+    return ks.map((k) => [k, lb[k] || k]);
+  }
+
+  function edgeKindZh(kind) {
+    if (!kind) return '未设';
+    if (window.MM && window.MM.edgeKindLabel) {
+      const zh = window.MM.edgeKindLabel(kind);
+      if (zh) return zh;
+    }
+    const hit = edgeKindList().filter((k) => k[0] === kind)[0];
+    return hit ? hit[1] : String(kind);
+  }
+
+  /** 设类型（`kind:null` = 清除）。**只调产品出口**，并在返回值上如实播报。 */
+  function setEdgeKind(id, kind, label) {
+    const fn = window.MM && window.MM.edgeSetKind;
+    if (!fn) { if (window.MM && window.MM.setStatus) window.MM.setStatus('设边的含义还没接线（缺 MM.edgeSetKind）', true); return; }
+    try { fn(id, kind, label); } catch (e) {
+      if (window.MM && window.MM.setStatus) window.MM.setStatus('设边的含义出错：' + ((e && e.message) || e), true);
+    }
+  }
+
+  /** 一条边的右键菜单 */
+  function edgeMenu(info) {
+    const cur = info && info.kind ? String(info.kind) : '';
+    const id = info && info.id ? String(info.id) : '';
+    const items = [];
+    edgeKindList().forEach((k) => {
+      items.push({
+        label: (cur === k[0] ? '✓ ' : '') + k[1],
+        title: '把这条边的含义设为「' + k[1] + '」'
+          + (k[0] === 'custom' ? '（自定义说明的文字用下面「编辑边的说明…」写）' : '')
+          + (cur === k[0] ? '\n当前就是它 ⇒ 点它不会写盘' : ''),
+        action: () => setEdgeKind(id, k[0])
+      });
+    });
+    items.push('---');
+    items.push({
+      label: '编辑边的说明…',
+      title: '给这条边写一句说明（`custom` 自定义说明就是这句）。说明与类型分开存：清掉类型时说明还在',
+      action: () => openEdgeLabelDialog(info)
+    });
+    items.push({
+      label: '清除边的含义',
+      title: '删掉 `kind` 这个键（回到"没有语义类型"；说明文字不受影响）',
+      action: () => setEdgeKind(id, null)
+    });
+    openMenu(lastX, lastY, items);
+  }
+
+  /** 「编辑边的说明…」的小对话框（**现造 DOM，不新增 index.html 骨架** —— 它只有一个输入框，
+   *  为它铺一套静态骨架会让 index.html 多一处永远不用的节点）。
+   *  复用既有 `.overlay` / `.dialog-box` 的皮；关闭/取消/Esc 都不写盘。 */
+  let edgeLabelDlg = null;
+  function ensureEdgeLabelDialog() {
+    if (edgeLabelDlg && edgeLabelDlg.parentNode) return edgeLabelDlg;
+    const ov = document.createElement('div');
+    ov.id = 'mm-edge-label-dialog';
+    ov.className = 'overlay';
+    ov.style.display = 'none';
+    ov.innerHTML = '<div class="dialog-box" style="width:min(420px,86vw)">'
+      + '<div class="dialog-title">边的说明</div>'
+      + '<input id="mm-edge-label-input" type="text" style="width:100%;box-sizing:border-box" '
+      + 'placeholder="例如：这条线说明 A 只是普通关联，不是支持" />'
+      + '<div class="dialog-actions" style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">'
+      + '<button type="button" id="mm-edge-label-cancel">取消</button>'
+      + '<button type="button" id="mm-edge-label-ok">确定</button>'
+      + '</div></div>';
+    document.body.appendChild(ov);
+    edgeLabelDlg = ov;
+    const close = () => { ov.style.display = 'none'; edgeLabelDlgState.info = null; };
+    ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+    ov.querySelector('#mm-edge-label-cancel').addEventListener('click', close);
+    ov.querySelector('#mm-edge-label-ok').addEventListener('click', () => {
+      const st = edgeLabelDlgState.info;
+      const v = String((ov.querySelector('#mm-edge-label-input').value || '')).trim();
+      close();
+      if (!st || !st.id) return;
+      /* 说明与类型分开存：这里**只改 label**；类型没设时顺手记成 `custom`（"我写了一句自定义说明"），
+       * 否则用户会得到"有一句说明、线上却不显示类型"的怪状态。 */
+      setEdgeKind(st.id, st.kind || 'custom', v);
+    });
+    ov.querySelector('#mm-edge-label-input').addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') ov.querySelector('#mm-edge-label-ok').click();
+      if (e.key === 'Escape') close();
+    });
+    return ov;
+  }
+  const edgeLabelDlgState = { info: null };
+
+  function openEdgeLabelDialog(info) {
+    const ov = ensureEdgeLabelDialog();
+    edgeLabelDlgState.info = info || null;
+    const input = ov.querySelector('#mm-edge-label-input');
+    input.value = (info && info.label) ? String(info.label) : '';
+    ov.style.display = 'flex';
+    try { input.focus(); input.select(); } catch (e) { /* 拿不到焦点不致命 */ }
+  }
+
   function wire() {
     const container = document.getElementById('mindmap-container');
     if (!container) return;
@@ -463,7 +927,11 @@
     });
     document.addEventListener('wheel', closeMenu, { passive: true });
     window.addEventListener('blur', closeMenu);
-    window.MMContextMenu = { openMenu, closeMenu, isNodeEl, getBindedNodeId, localPathItems };
+    window.MMContextMenu = {
+      openMenu, closeMenu, isNodeEl, getBindedNodeId, localPathItems,
+      edgeMenu: edgeMenu,                 // 判据/冒烟可直接驱动"右键一条边"的菜单（不必真右键）
+      edgeKindZh: edgeKindZh
+    };
   }
 
   if (document.readyState === 'loading') {

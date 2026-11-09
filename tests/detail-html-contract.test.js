@@ -197,22 +197,34 @@ const VAR_NAME = '--note-link-ink';
 export function checkNoteLinkCss(css) {
   const reasons = [];
   const text = String(css);
-  const lines = text.split(/\r?\n/);
-  const inkLines = lines.filter((l) => l.indexOf(NOTE_LINK_INK) >= 0).length;
-  const inkCount = (text.match(new RegExp(NOTE_LINK_INK, 'g')) || []).length;
-  // 颜色变量：定义处只许一处（`--note-link-ink:` 后面跟着值）
-  const varDefs = (text.match(new RegExp(VAR_NAME + '\\s*:', 'g')) || []).length;
-  if (inkLines !== 1 || inkCount !== 1) {
-    reasons.push('约定色必须**单源**：本文件里它出现在 ' + inkLines + ' 行 / ' + inkCount + ' 次'
-      + '（要求各 1）—— 第二份副本一定会漂');
+  /* 去注释再找规则：注释里出现的 `a {` / 色值不算"实现"（踩过：注释里的示例把判据弄红）。 */
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, '');
+  const lines = code.split(/\r?\n/);
+
+  /* ① 颜色**单源**：变量定义恰好 1 处。值允许两种形态 ——
+   *    · `var(--warn-ink)`（token 化后的现形；真正单源在 tokens.css）
+   *    · 一个字面色值（老形态；此时该字面量在本文件里必须恰好 1 次）
+   *   判据不再要求"必须是某个十六进制"：token 化是**实现变更**，不是坏 CSS。 */
+  const defs = [...code.matchAll(new RegExp(VAR_NAME + '\\s*:\\s*([^;]+);', 'g'))];
+  const varDefs = defs.length;
+  const value = defs.length ? defs[0][1].trim() : '';
+  let inkLines = 0, inkCount = 0;
+  const isVar = /^var\(/.test(value);
+  if (!isVar && value) {
+    inkLines = lines.filter((l) => l.indexOf(value) >= 0).length;
+    inkCount = (code.split(value).length - 1);
+    if (inkLines !== 1 || inkCount !== 1) {
+      reasons.push('约定色必须**单源**：字面色值 ' + value + ' 出现在 ' + inkLines + ' 行 / ' + inkCount + ' 次（要求各 1）'
+        + '—— 第二份副本一定会漂');
+    }
   }
   if (varDefs !== 1) reasons.push('颜色变量 `' + VAR_NAME + '` 的定义处 = ' + varDefs + ' 处（要求 1）');
 
-  // `.fd-notelink` 的规则块
-  const rule = text.match(/\.fd-notelink\s*\{[^}]*\}/);
+  // ② `.fd-notelink` 的规则块
+  const rule = code.match(/\.fd-notelink\s*\{[^}]*\}/);
   if (!rule) reasons.push('找不到 `.fd-notelink { … }` 规则（笔记链接没有专属样式）');
   else {
-    if (rule[0].indexOf('var(' + VAR_NAME + ')') < 0) {
+    if (rule[0].indexOf('var(' + VAR_NAME + ')') < 0 && rule[0].indexOf(value) < 0) {
       reasons.push('`.fd-notelink` 的 color 必须用 `var(' + VAR_NAME + ')`（不许再写一遍色值）');
     }
     if (!/text-decoration\s*:\s*none/.test(rule[0])) {
@@ -221,14 +233,23 @@ export function checkNoteLinkCss(css) {
     }
   }
 
-  // 普通链接 = 浏览器默认：本文件不许给裸 `a` 定样式
-  const bareA = /(^|[\s,{}])(a|a:hover|a:visited|a:link|a:active|a:focus)\s*[,{]/;
-  const bareMix = /(^|[\s,])(a|a:hover|a:visited|a:link|a:active)\s*[,{]/;
-  if (bareA.test(text) || bareMix.test(text)) {
-    reasons.push('本文件出现了给裸 `a` 定样式的规则 ⇒ "普通链接 = 浏览器默认蓝 + 常驻下划线"'
+  /* ③ 普通链接 = 浏览器默认：本文件不许给**裸** `a` 定样式。
+   *    判"裸"要看**选择器本身**，不能用子串/前后字符猜：`.fd-detail-content a {}` 是派生选择器，合法；
+   *    只有选择器恰好是 `a` / `a:hover` / `a:visited` / `a:link` / `a:active` / `a:focus` 才算改默认。 */
+  const bare = [];
+  const ruleRe = /([^{}]+)\{[^}]*\}/g;
+  let m;
+  while ((m = ruleRe.exec(code))) {
+    const sel = m[1].replace(/\s+/g, ' ').trim();
+    for (const one of sel.split(',')) {
+      if (/^a(:hover|:visited|:link|:active|:focus)?$/.test(one.trim())) bare.push(one.trim());
+    }
+  }
+  if (bare.length) {
+    reasons.push('本文件出现了给裸 `a` 定样式的规则（' + bare.join(' / ') + '）⇒ "普通链接 = 浏览器默认蓝 + 常驻下划线"'
       + '这条约定被顺带改掉了（它是判据③的对照组）');
   }
-  return { ok: reasons.length === 0, inkLines: inkLines, inkCount: inkCount, varDefs: varDefs, reasons: reasons };
+  return { ok: reasons.length === 0, inkLines: inkLines, inkCount: inkCount, varDefs: varDefs, value: value, bare: bare.length, reasons: reasons };
 }
 
 describe('② 笔记链接配色约定（单源 + 显式去下划线 + 普通链接不动）', () => {
@@ -236,8 +257,11 @@ describe('② 笔记链接配色约定（单源 + 显式去下划线 + 普通链
     const r = checkNoteLinkCss(read(STYLE));
     expect(r.reasons, 'CSS 契约不成立：' + r.reasons.join(' ｜ ')).toEqual([]);
     expect(r.ok).toBe(true);
-    expect(r.inkLines).toBe(1);
-    expect(r.inkCount).toBe(1);
+    // 现形是 token 引用（单源在 tokens.css）⇒ 本文件里没有字面色值副本
+    expect(r.value).toBe('var(--warn-ink)');
+    expect(r.varDefs).toBe(1);
+    expect(r.inkLines).toBe(0);
+    expect(r.inkCount).toBe(0);
   });
 
   it('判别力：删掉 `text-decoration: none`（只解决一半）⇒ 必红', () => {
@@ -249,21 +273,47 @@ describe('② 笔记链接配色约定（单源 + 显式去下划线 + 普通链
     expect(r.reasons.join(' ')).toContain('text-decoration');
   });
 
-  it('判别力：在别处再写一遍同一个色值（第二份副本）⇒ 必红', () => {
+  /* 结构判据（不许断言中文措辞）：注入"第二份副本"这件事本身，看**计数**变没变。
+   * 两种副本形态都覆盖：再定义一次变量（varDefs 2）、以及用字面色值时再写一遍（inkCount 2）。 */
+  it('判别力：再定义一次 \`--note-link-ink\`（第二处定义）⇒ varDefs=2 且必红', () => {
     const real = read(STYLE);
-    const bad = real.replace('.fd-notelink { color: var(--note-link-ink);',
-      '.fd-notelink { color: ' + NOTE_LINK_INK + ';');
-    expect(bad).not.toBe(real);
+    const bad = real + '\n:root { --note-link-ink: var(--warn-ink); }\n';
     const r = checkNoteLinkCss(bad);
+    expect(r.varDefs).toBe(2);
     expect(r.ok).toBe(false);
-    expect(r.reasons.join(' ')).toContain('单源');
+  });
+
+  it('判别力：字面色值形态下再写一遍同一色值 ⇒ inkCount=2 且必红', () => {
+    const real = read(STYLE);
+    const hexed = real.replace(':root { --note-link-ink: var(--warn-ink); }',
+      ':root { --note-link-ink: ' + NOTE_LINK_INK + '; }');
+    const bad = hexed + '\n.fd-notelink:hover { color: ' + NOTE_LINK_INK + '; }\n';
+    const r = checkNoteLinkCss(bad);
+    expect(r.inkCount).toBe(2);
+    expect(r.ok).toBe(false);
+  });
+
+  it('老形态仍可用：字面色值只写 1 次 ⇒ PASS（不许为绿改 CSS，也别把老写法判死）', () => {
+    const hexed = read(STYLE).replace(':root { --note-link-ink: var(--warn-ink); }',
+      ':root { --note-link-ink: ' + NOTE_LINK_INK + '; }');
+    const r = checkNoteLinkCss(hexed);
+    expect(r.ok).toBe(true);
+    expect(r.inkCount).toBe(1);
+    expect(r.value).toBe(NOTE_LINK_INK);
+  });
+
+  it('判别力（反向）：\`.fd-detail-content a\` 这种派生选择器**不算**给裸 a 定样式', () => {
+    const r = checkNoteLinkCss(read(STYLE));
+    expect(r.ok).toBe(true);
+    const withDesc = read(STYLE) + '\n.fd-detail-content a { word-break: break-all; }\n';
+    expect(checkNoteLinkCss(withDesc).ok).toBe(true);
   });
 
   it('判别力：给裸 `a` 加一条颜色规则（普通链接被改样）⇒ 必红', () => {
     const real = read(STYLE);
     const r = checkNoteLinkCss(real + '\na { color: #1664ff; }\n');
     expect(r.ok).toBe(false);
-    expect(r.reasons.join(' ')).toContain('裸 `a`');
+    expect(r.bare).toBe(1);   // 结构读数：恰好抓到 1 条裸 a 规则（不靠中文措辞）
   });
 });
 

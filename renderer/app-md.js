@@ -28,7 +28,7 @@
  * | 常规 · 工程内相对路径 / 本机绝对路径 | 判据 = `src/path-chain.js`（`kind:'inline'` / `'localPath'`），出口 = 既有 `app:open-file`（经 `MM.openByChain`）|
  * | 常规 · `http(s)` | **交系统默认浏览器**（R7 设计稿 §4-1 的口径，本批补上真出口）：判据 = `src/path-chain.js` 的 **`kind:'externalUrl'`**（只放行 `http:`/`https:`、不许带凭据），出口仍是既有 `app:open-file`（经 `MM.openByChain`，`opts.kind` 一路传到主进程）|
  * | 常规 · 其他 scheme（`mailto:` 等） | 判据**同一档**判成 reject ⇒ **拦下导航 + 状态栏点名 URL 与该档的 `reason`**（不是静默、也不是"打不开就随便放行"）|
- * | 站内 · `aimm://项目/节点id[#条目id]` | `MM.followNodeRef(项目, 节点)`（同项目选中+滚到、跨项目切项目 —— **R7-0 的唯一实现**）；带 `#条目` 再 `MM.fdSelectItem` 高亮该条 |
+ * | 站内 · `aimm://项目/节点id[#条目id]` | ①`MM.followNodeRef(项目, 节点)`（同项目选中+滚到、跨项目切项目 —— **R7-0 的唯一实现**），带 `#条目` 再 `MM.fdSelectItem` 高亮该条；②**再开节点浮层**（B+C 步3，`MM.overlayView.open({nodeId,kind:'ref'})` —— 浮层只收"要看谁"，内容归步2 的沙箱块）|
  * | 独立笔记 · `.fd-notelink`（笔记锚点） | `MM.showAssocPage(assoc, 锚定节点)` —— **复用 `createFdBox()`**，不是新窗口 |
  * 点击一律用**事件委托**（`dc` 上一个监听器，绑一次）：既不为每个链接挂监听器，也不给正文加属性
  * ⇒ **默认档（没有 mermaid、没有链接、没有锚点的节点）正文逐字节不变** 这条判据不受影响 ✓
@@ -180,7 +180,221 @@
     return Promise.all(jobs).then(function () { out.reasons = out.reasons.slice(0, 3); return out; });
   }
 
+  /* ================= ①½ 公式（KaTeX）：正文里的 `$…$` / `$$…$$` =================
+   * 与 Mermaid 同一条纪律（懒加载、首屏永不等、失败可见、原文不丢、有上界）：
+   *   · 载荷 = 本地 `vendor-libs/katex/{katex.min.js,katex.min.css}`（**不从 CDN 取**）；
+   *   · 只在**第一次真的探测到公式**之后才加载（没有公式的正文零代价）；
+   *   · 失败 ⇒ 顶部一条可见的降级条（带原因），公式原文**原样留在正文里**；
+   *   · 跳过 `pre`/`code`/`a`/`script`/`style`/`textarea`/已渲染的 `.katex`（代码块里的 `$` 不是公式）；
+   *   · 上界：单次最多 40 条、单条 TeX ≤ 4KB（超了不渲染、计数进读数，不静默）。
+   * ⚠️ `throwOnError:false`：坏 TeX 由 KaTeX 画成红字（可见），而不是把整段正文炸掉。 */
+  const MATH = Object.freeze({
+    js: 'vendor-libs/katex/katex.min.js',
+    css: 'vendor-libs/katex/katex.min.css',
+    maxFormulas: 40,
+    maxTexChars: 4096,
+    timeoutMs: 15000
+  });
+  const mathState = { loader: null, loaderSrc: '', loaderErr: '', renders: 0, formulas: 0, failures: 0, skipped: 0 };
+
+  function katexGlobal() {
+    const k = root.katex;
+    return (k && typeof k.render === 'function') ? k : null;
+  }
+
+  /** 懒加载 KaTeX（同一时刻只加载一次；失败带非空 error） */
+  function loadKatex() {
+    if (mathState.loader) return mathState.loader;
+    const have = katexGlobal();
+    if (have) { mathState.loaderSrc = 'cache'; mathState.loader = Promise.resolve(have); return mathState.loader; }
+    mathState.loader = new Promise(function (resolve, reject) {
+      const done = { v: false };
+      const timer = setTimeout(function () {
+        if (done.v) return; done.v = true; mathState.loaderSrc = 'fail';
+        mathState.loaderErr = '加载超时（' + Math.round(MATH.timeoutMs / 1000) + 's）：' + MATH.js;
+        reject(new Error(mathState.loaderErr));
+      }, MATH.timeoutMs);
+      /* 先挂样式（画出来才知道对不对），再挂脚本 */
+      const css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = MATH.css;
+      css.setAttribute('data-mm-katex', 'css');
+      document.head.appendChild(css);
+      const s = document.createElement('script');
+      s.src = MATH.js;
+      s.async = true;
+      s.setAttribute('data-mm-katex', 'js');
+      s.onload = function () {
+        if (done.v) return; done.v = true; clearTimeout(timer);
+        const k = katexGlobal();
+        if (!k) {
+          mathState.loaderSrc = 'fail';
+          mathState.loaderErr = '脚本已加载但全局没有 katex（vendor 文件不是预期的 UMD 形态？）';
+          reject(new Error(mathState.loaderErr)); return;
+        }
+        mathState.loaderSrc = 'script';
+        resolve(k);
+      };
+      s.onerror = function () {
+        if (done.v) return; done.v = true; clearTimeout(timer); mathState.loaderSrc = 'fail';
+        mathState.loaderErr = '取不到本地库文件：' + MATH.js + '（file:// 下 script-src 里必须有 file:）';
+        reject(new Error(mathState.loaderErr));
+      };
+      document.head.appendChild(s);
+    });
+    return mathState.loader;
+  }
+
+  /** 这个文本节点是否在"不该解析公式"的祖先里 */
+  function mathSkipNode(n) {
+    let el = n.parentNode;
+    while (el && el.nodeType === 1) {
+      const tag = String(el.tagName || '').toLowerCase();
+      if (tag === 'pre' || tag === 'code' || tag === 'a' || tag === 'script'
+        || tag === 'style' || tag === 'textarea' || tag === 'button') return true;
+      if (el.classList && el.classList.contains('katex')) return true;
+      el = el.parentNode;
+    }
+    return false;
+  }
+
+  /** 收集候选文本节点（含 `$` 且不在跳过区） */
+  function mathTextNodes(dc) {
+    const doc = dc.ownerDocument || document;
+    const walker = doc.createTreeWalker(dc, 4 /* NodeFilter.SHOW_TEXT */, null);
+    const out = [];
+    let n;
+    while ((n = walker.nextNode())) {
+      const v = n.nodeValue || '';
+      if (v.indexOf('$') < 0) continue;
+      if (mathSkipNode(n)) continue;
+      out.push(n);
+    }
+    return out;
+  }
+
+  function mathFailBar(dc, reason) {
+    if (!dc.querySelector('.fd-math-fail')) {
+      const box = document.createElement('div');
+      box.className = 'fd-math-fail';
+      box.setAttribute('data-mm-math', 'fail');
+      box.title = reason;
+      box.textContent = '⚠️ 公式未渲染：' + reason + '（公式原文仍以文本显示）';
+      dc.insertBefore(box, dc.firstChild);
+    }
+  }
+
+  /** 把一个文本节点里的公式就地替换成 KaTeX 的结果；返回这一节点渲染了几条 */
+  function renderMathInNode(node, stats) {
+    const s = String(node.nodeValue || '');
+    const re = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+    let m;
+    let last = 0;
+    const parent = node.parentNode;
+    if (!parent) return 0;
+    const frag = (node.ownerDocument || document).createDocumentFragment();
+    let count = 0;
+    while ((m = re.exec(s))) {
+      const display = m[1] !== undefined;
+      const tex = String(display ? m[1] : m[2]).trim();
+      if (!tex) continue;
+      if (stats.formulas >= MATH.maxFormulas || tex.length > MATH.maxTexChars) {
+        stats.skipped += 1;
+        continue;
+      }
+      if (m.index > last) frag.appendChild((node.ownerDocument || document).createTextNode(s.slice(last, m.index)));
+      const span = (node.ownerDocument || document).createElement('span');
+      span.className = display ? 'mm-math mm-math-block' : 'mm-math';
+      span.setAttribute('data-mm-math', display ? 'block' : 'inline');
+      try {
+        katexGlobal().render(tex, span, { displayMode: display, throwOnError: false, strict: false, trust: false });
+        stats.formulas += 1;
+        count += 1;
+      } catch (e) {
+        /* 渲染器自己抛（不是语法错，语法错已被 throwOnError:false 画成红字）⇒ 原文退回 + 计数 */
+        span.textContent = m[0];
+        stats.failures += 1;
+      }
+      frag.appendChild(span);
+      last = m.index + m[0].length;
+    }
+    if (!count) return 0;
+    if (last < s.length) frag.appendChild((node.ownerDocument || document).createTextNode(s.slice(last)));
+    parent.replaceChild(frag, node);
+    return count;
+  }
+
+  /** 把正文里的公式**异步**渲染出来（首屏永不等；没有公式时零加载） */
+  function renderMath(dc) {
+    const out = { candidates: 0, formulas: 0, failures: 0, skipped: 0, loaderSrc: mathState.loaderSrc, error: '' };
+    if (!dc) return Promise.resolve(out);
+    const nodes = mathTextNodes(dc);
+    out.candidates = nodes.length;
+    if (!nodes.length) return Promise.resolve(out);
+    return loadKatex().then(function () {
+      nodes.forEach(function (n) {
+        /* 节点可能在等待加载期间被移除/替换（详情框关了）⇒ 跳过，不往死元素里写 */
+        if (!n.parentNode) return;
+        renderMathInNode(n, out);
+      });
+      mathState.renders += 1;
+      mathState.formulas += out.formulas;
+      mathState.failures += out.failures;
+      mathState.skipped += out.skipped;
+      if (out.skipped) {
+        const msg = '公式超过上限（单次 ' + MATH.maxFormulas + ' 条 / 单条 ' + MATH.maxTexChars + ' 字符）⇒ 有 '
+          + out.skipped + ' 条按原文显示';
+        mathFailBar(dc, msg);
+        out.error = msg;
+      }
+      return out;
+    }).catch(function (err) {
+      const msg = firstLine(String((err && err.message) || err)) || '未知原因';
+      mathState.loaderErr = msg;
+      mathFailBar(dc, msg);
+      out.error = msg;
+      out.loaderSrc = 'fail';
+      return out;
+    });
+  }
+
   /* ================= ② 三类链接（唯一一处点击分支） ================= */
+
+  /** 浮层正文里那两行（**纯文本**，不是节点内容：内容渲染归步2 的沙箱块）。
+   *  为什么这里也写一行：步2 没接上时浮层是个空框（截图上分不清"打不开"与"还没做"），
+   *  写清"引用的是谁 / 定位到哪一条"才让人能判断浮层真的收到这次点击。 */
+  function paintRefBody(cur) {
+    const body = document && document.querySelector ? document.querySelector('.mm-overlay-body') : null;
+    if (!body) return 0;
+    const p = (cur && cur.payload) || {};
+    const ref = String(p.project || '') + '/' + String((cur && cur.nodeId) || '');
+    const lines = ['站内引用：' + ref];
+    if (p.item) lines.push('定位到条目：#' + p.item);
+    lines.push('（内容渲染由步2 的沙箱块接管；这一层只证明点击到了这里）');
+    /* 换行要真显示成换行（`textContent` 里的 `\n` 在 HTML 里会被折成空格）；
+     * 样式归 `renderer/style.css` 的 `.mm-overlay-body`，这里只管文本。 */
+    body.textContent = lines.join('\n');
+    return lines.length;
+  }
+
+  /** 把一次 `aimm://` 点击交给浮层组件（`renderer/overlay-view.js`）。
+   *  ⚠️ 浮层是**附加结果**：它开不出来（组件没加载 / 抛错）时**画布那条路照走**
+   *  —— R7-0 的 `followNodeRef` 不废，关掉浮层后人就在目标上。
+   *  @returns {boolean} 是否真的打开了
+   */
+  function openRefOverlay(p, raw) {
+    const ov = MM.overlayView;
+    if (!ov || typeof ov.open !== 'function') return false;
+    try {
+      if (!ov._onOpen) ov._onOpen = [];
+      if (ov._onOpen.indexOf(paintRefBody) < 0) ov._onOpen.push(paintRefBody);
+      ov.open({ nodeId: p.id, kind: 'ref', payload: { project: p.project, item: p.item || '', href: raw } });
+      return true;
+    } catch (e) {
+      setStatus('浮层打不开：' + String((e && e.message) || e) + '｜' + raw, true);
+      return false;
+    }
+  }
 
   /** 站内链接的形状错误 / 目标状态都**响亮报**（绝不静默跳） */
   function followAim(raw, box, node) {
@@ -197,6 +411,9 @@
     }
     if (MM.followNodeRef && MM.followNodeRef(p.project || cur, p.id)) {
       if (p.item && MM.fdSelectItem && box) MM.fdSelectItem(box, p.item);
+      /* B+C 步3（1C「文字链接」那一半）：目标**存在**才开浮层 —— 失效目标照旧只报状态栏，
+       * 不拿一个空框假装"打开了"。顺序是"先跟到位、再开浮层"，关掉浮层后人就在目标上。 */
+      openRefOverlay(p, raw);
       return true;
     }
     setStatus('站内链接打不开：' + raw, true);
@@ -408,19 +625,92 @@
    * 对一个详情框的正文做增强（**同步部分立刻返回读数；mermaid 与坏引用态是异步的**）。
    * @returns {{links:number, anchors:object, mermaid:Promise|null}}
    */
+  /** 详情里的代码块：补语言标签 + 复制控件（**只操作 DOM，不执行代码**；内容走 textContent）。
+   *
+   * ⚠️ **装饰层的两条硬约束**（都来自"正文容器的文字/标签只能来自 `detail`"这条既有判据，
+   * 见 `scripts/smoke/52-详情渲染.js` 的"真实语料真渲染"）：
+   *   ① **不往 DOM 里写文字**：语言名与"复制/已复制"一律走 CSS `content: attr()/字符串`
+   *      —— 用 `textContent` 写就会让"可见文字 == stripHtml(detail)"判红（实测：多出"代码复制"四个字）。
+   *   ② **只用白名单里的标签**：复制控件是 `span[role=button]`（`button` 不在
+   *      `src/html-whitelist.js` 的 ALLOW_TAGS 里，写 `<button>` 会被"元素标签全在白名单内"判红）。
+   * 这两条不是为过判据而设的样式洁癖：判据守的是"渲染层有没有偷偷改用户内容"，装饰件就不该进那个面。
+   * 判据：`tests/code-copy.test.js`。 */
+  function decorateCodeBlocks(dc) {
+    let n = 0;
+    Array.prototype.slice.call(dc.querySelectorAll('pre > code')).forEach(function (code) {
+      const pre = code.parentNode;
+      if (!pre || pre.dataset.mmCodeDecorated === '1') return;
+      if (isMermaidBlock(code)) return;
+      pre.dataset.mmCodeDecorated = '1';
+      const doc = dc.ownerDocument;
+      const wrap = doc.createElement('div');
+      wrap.className = 'fd-code';
+      const cls = String(code.className || '');
+      /* ⚠️ 正则里的 `\w` 曾在一次批量改文件时被吃掉成 `[w+-]`（于是**任何语言名都取不到**，
+       * 标签恒定显示"代码"——而界面上看不出异常，所以一直没人报）。判据 `tests/code-copy.test.js`
+       * 现在钉着 `language-js ⇒ data-lang="js"`。 */
+      const m = /language-([\w+-]+)/.exec(cls);
+      const bar = doc.createElement('div');
+      bar.className = 'fd-code-bar';
+      /* 语言名放在属性上、由 CSS 画出来（`attr(data-lang)`）——**不进文字面** */
+      const lang = doc.createElement('span');
+      lang.className = 'fd-code-lang';
+      lang.setAttribute('data-lang', m ? m[1] : '代码');
+      lang.setAttribute('aria-label', m ? ('语言：' + m[1]) : '未标注语言');
+      const btn = doc.createElement('span');
+      btn.className = 'fd-code-copy';
+      btn.setAttribute('role', 'button');
+      btn.setAttribute('tabindex', '0');
+      btn.setAttribute('aria-label', '复制这段代码');
+      function doCopy() {
+        const text = code.textContent || '';
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text);
+          else {
+            const ta = doc.createElement('textarea');
+            ta.value = text;
+            doc.body.appendChild(ta);
+            ta.select();
+            doc.execCommand('copy');
+            ta.remove();
+          }
+          btn.classList.add('is-copied');
+          setTimeout(function () { btn.classList.remove('is-copied'); }, 1200);
+        } catch (e) {
+          btn.classList.add('is-failed');
+          setTimeout(function () { btn.classList.remove('is-failed'); }, 1800);
+        }
+      }
+      btn.addEventListener('click', doCopy);
+      btn.addEventListener('keydown', function (ev) {
+        if (ev && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); doCopy(); }
+      });
+      bar.appendChild(lang); bar.appendChild(btn);
+      pre.parentNode.insertBefore(wrap, pre);
+      wrap.appendChild(bar); wrap.appendChild(pre);
+      n += 1;
+    });
+    return n;
+  }
+
   function enhance(box) {
     const dc = box && box.el ? box.el.querySelector('.fd-detail-content') : null;
     const node = box ? box.node : null;
     if (!dc) return { links: 0, anchors: null, mermaid: null };
     wireLinks(box);
+    const codeCount = decorateCodeBlocks(dc);
     const links = dc.querySelectorAll('a[href], a.fd-link-blocked').length;
-    const rec = { links: links, anchors: null, mermaid: null, refStates: null, at: Date.now() };
+    const rec = { links: links, codeBlocks: codeCount, anchors: null, mermaid: null, math: null, refStates: null, at: Date.now() };
     state.renders.push(rec);
     // mermaid：**打开框之后异步**（照热度条的既有做法：首屏永不等渲染）
     setTimeout(function () {
       const p = renderMermaids(dc);
       rec.mermaid = p;
       p.catch(function () { /* 已在 renderMermaids 内部逐张降级 */ });
+      /* 公式与 mermaid **互不等待**：一个块卡住不该拖住另一个（各自有自己的上界与降级条） */
+      const q = renderMath(dc);
+      rec.math = q;
+      q.catch(function () { /* 已在 renderMath 内部降级（顶部一条可见的条） */ });
     }, 0);
     if (links) markRefStates(dc).then((r) => { rec.refStates = r; }).catch(() => {});
     return rec;
@@ -438,4 +728,21 @@
   MM.mdLimits = LIMITS;
   MM.mdVendorUrl = VENDOR_URL;
   MM.mdIsMermaidBlock = isMermaidBlock;        // 探测函数的只读出口（判据不复制正则）
+  /* —— 公式（KaTeX）：加载链与读数的只读出口（冒烟域直接调，判据不复制正则） —— */
+  MM.mdLoadKatex = loadKatex;
+  MM.mdMathStats = function () {
+    return {
+      loaderSrc: mathState.loaderSrc, loaderErr: mathState.loaderErr,
+      renders: mathState.renders, formulas: mathState.formulas,
+      failures: mathState.failures, skipped: mathState.skipped,
+      limits: { maxFormulas: MATH.maxFormulas, maxTexChars: MATH.maxTexChars },
+      url: { js: MATH.js, css: MATH.css }
+    };
+  };
+  /** 纯探测出口：这段文本里有没有公式（冒烟可判"没有公式就不该加载库"） */
+  MM.mdHasMath = function (text) { return /\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/.test(String(text || '')); };
+  /** 站内链接点击的**唯一实现**（`aimm://` ⇒ 画布 + 浮层）。判据直接调它，不复制一份分支。 */
+  MM.mdFollowAim = followAim;
+  /** 代码块装饰层（语言标签 + 复制控件）。判据直接调它 —— 验"不往正文塞文字 / 不用白名单外标签"。 */
+  MM.mdDecorateCode = decorateCodeBlocks;
 })(typeof window !== 'undefined' ? window : this);

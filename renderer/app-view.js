@@ -51,12 +51,96 @@
   function fdViewEls() {
     const p = fdPanel();
     if (!p) return [];
-    return ['canvas.jsmind', '#mm-rel-layer', 'jmnodes', '#mm-rel-hit-layer']
-      .map((sel) => p.querySelector(sel))
-      .filter(Boolean);
+    const out = [];
+    const push = (el) => { if (el && out.indexOf(el) < 0) out.push(el); };
+    ['canvas.jsmind', '#mm-rel-layer', 'jmnodes', '#mm-rel-hit-layer']
+      .forEach((sel) => push(p.querySelector(sel)));
+    /* 【2026-11-11 · 冒烟域 01 的"只缩放不平移"】**身份兜底**：
+     * 上面那四个是**选择器**。选择器找不到元素时（元素被包到别的层级 / 还没建 / 同名元素有两个而先命中了别的），
+     * 这一层就**永远不会**被写 transform，而且**没有声音** —— 表现正是"缩放了、但没跟着平移"。
+     * 所以：凡是"jsMind 视图对象上直接拿得到的那一层"，选择器漏了就按**对象身份**补上：
+     *   · `jm.view.e_nodes`   ↔ `jmnodes`（节点层；本工程本来就独占它的 transform）；
+     *   · `jm.view.graph.element()` ↔ `canvas.jsmind`（连线层；**只认 canvas** ——
+     *     图档里它是 `<svg>`，那一层有它自己的变换，不能在这里再叠一次）。
+     * 正常 DOM 下两个选择器都命中 ⇒ 这里一个都不加，行为与从前逐项相同（幂等）。 */
+    const jm = state.jm;
+    const v = jm && jm.view;
+    if (v && !p.querySelector('jmnodes') && v.e_nodes) push(v.e_nodes);
+    if (v && !p.querySelector('canvas.jsmind') && typeof v.graph === 'object' && v.graph
+      && typeof v.graph.element === 'function') {
+      let g = null;
+      try { g = v.graph.element(); } catch (e) { g = null; }
+      if (g && String(g.tagName || '').toUpperCase() === 'CANVAS') push(g);
+    }
+    return out;
+  }
+
+  /** 只读读数（给冒烟/诊断用）：**这一层到底落在哪些元素上**、以及页面上同名元素有几个。
+   *  为什么必须有：`fdApplyView` 写的是 `style.transform`，写错了/根本没写都看不出来 ——
+   *  2026-11-11 域 01「只缩放不平移」就是这一类：断言只说 alignOk=false，说不出哪一半、也说不出
+   *  "是不是页面上有两个 jmnodes/canvas.jsmind 而断言读的是另一个"。 */
+  function fdViewState() {
+    const p = fdPanel();
+    const sels = ['canvas.jsmind', '#mm-rel-layer', 'jmnodes', '#mm-rel-hit-layer'];
+    const resolved = {};
+    sels.forEach((sel) => { const el = p ? p.querySelector(sel) : null; resolved[sel] = el || null; });
+    const jm = state.jm;
+    const v = jm && jm.view;
+    let graphEl = null;
+    try { graphEl = (v && v.graph && typeof v.graph.element === 'function') ? v.graph.element() : null; } catch (e) { graphEl = null; }
+    const applied = fdViewEls();
+    return {
+      pan: getPanState(),
+      applied: applied.map((el) => ({
+        tag: String(el.tagName || '').toLowerCase(),
+        cls: el.className || '', id: (el.getAttribute && el.getAttribute('id')) || '',
+        tf: (el.style && el.style.transform) || '',
+        /* 这一层是**哪个选择器**捞到的（或 view 兜底捞到的） */
+        from: (function () {
+          const hit = sels.filter((sel) => p && p.querySelector(sel) === el)[0];
+          if (hit) return hit;
+          if (v && el === v.e_nodes) return 'view.e_nodes(兜底)';
+          if (graphEl && el === graphEl) return 'view.graph.element(兜底)';
+          return '?';
+        })()
+      })),
+      selectors: sels.map((sel) => ({ sel: sel, found: !!resolved[sel] })),
+      /* 页面上同名元素的个数：>1 = 有两棵/两个画布，断言读到的可能不是被变换的那一个 */
+      counts: {
+        jmnodes: document.querySelectorAll('jmnodes').length,
+        'canvas.jsmind': document.querySelectorAll('canvas.jsmind').length
+      },
+      view: {
+        hasENodes: !!(v && v.e_nodes),
+        eNodesSameAsSel: !!(v && v.e_nodes && p && p.querySelector('jmnodes') === v.e_nodes),
+        graphTag: graphEl ? String(graphEl.tagName || '').toLowerCase() : '',
+        graphSameAsSel: !!(graphEl && p && p.querySelector('canvas.jsmind') === graphEl)
+      }
+    };
   }
 
   function fdApplyView() {
+    /* 【tmw58opkh】平移边界：内容至少保留 50% 在视口内（数学在 renderer/view-bounds.js，纯函数）。
+     * 放在"唯一出口"这里 ⇒ 拖拽/缩放/复位/外部 API 走的都是同一道夹取。 */
+    if (MM.viewBounds && MM.exportTreeBounds) {
+      try {
+        const p = fdPanel();
+        const r = (p && p.getBoundingClientRect) ? p.getBoundingClientRect() : null;
+        const bb = r ? MM.exportTreeBounds() : null;
+        if (r && bb) {
+          const c = MM.viewBounds.clampTranslate(fdView, bb, r.width, r.height);
+          /* ⚠️【2026-11-07 真帧抓到】夹取结果**必须先验是有限数**再写回：
+           *  包围盒一旦有非有限字段（`bbox.x`/`w` 是 undefined 或 NaN），`clampTranslate` 里
+           *  `Math.max(lo, Math.min(hi, NaN))` 就是 NaN ⇒ 写回 `fdView.x = NaN` ⇒ 下面的
+           *  `translate(NaNpx,NaNpx) scale(s)` 是**非法 CSS**，浏览器静默丢弃这次赋值 ⇒
+           *  元素上 `style.transform` 读回空串，表现是"缩放/平移完全没落到 DOM"（域 01 那条红）。
+           *  NaN 在 JSON 里又显示成 null，所以读数看着像"x 是 null"。夹不了就不夹，别把好值写坏。 */
+          if (Number.isFinite(c.x) && Number.isFinite(c.y)) { fdView.x = c.x; fdView.y = c.y; }
+          else if (Number.isFinite(fdView.x) && Number.isFinite(fdView.y)) { /* 保留原值 */ }
+          else { fdView.x = 0; fdView.y = 0; }
+        }
+      } catch (e) { /* 夹取失败不挡绘制（宁可这次不夹，也不能白屏） */ }
+    }
     fdViewEls().forEach((el) => {
       el.style.transformOrigin = '0 0';
       // 连线层可能为覆盖负坐标而整体平移原点（dataset.ox/oy = 逻辑原点，s=1 空间）。
@@ -69,6 +153,16 @@
       }
       el.style.transform = 'translate(' + (fdView.x + ex) + 'px,' + (fdView.y + ey) + 'px) scale(' + fdView.s + ')';
     });
+    /* 【F-032 视口裁剪】这里是**平移与缩放的唯一出口**（所有平移/缩放都落在这一个 transform 上）
+     * ⇒ 也是"视口变了 ⇒ 该挂哪些节点要重算"的唯一钩子。用**尾随去抖**：
+     * 拖动/滚轮期间每帧都会进来一次，不断把触发点往后推，**停手 120ms 后才算一次**
+     * （"拖动中不重算、结束时算一次"因此是构造性的，不是靠记得别算）。
+     * 重算本身在 `renderer/viewport-cull.js`（唯一实现：量窗口 → 决定挂谁 → 搬家元素）。 */
+    if (MM.cullSchedule) MM.cullSchedule(MM.CULL_VIEW_DEBOUNCE_MS || 120, 'view');
+    /* 【视图态旁路·卡 tmw386o43】这里是**平移与缩放的唯一出口** ⇒ 也是"视野变了"的唯一钩子。
+     * 视野不是编辑（不置脏、不进撤销栈），但必须被记住 ⇒ 尾随落一次旁路文件。
+     * 拖动/滚轮期间每帧都会进来，`scheduleViewStateSave` 自带去抖 + "内容没变就不写"。 */
+    if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();
   }
 
   /** 吸收 jsMind 的任何滚动：平移只允许走 transform，杜绝双坐标系 */
@@ -117,6 +211,22 @@
     return null;
   }
 
+  /* —— 「布局变了」的**唯一通知口**（2026-11-05）——
+   * 这里**只通知、不算**：连线重算的唯一实现在 `renderer/edge-interact.js`（`MM.edgeScheduleRoute`），
+   * 量节点坐标、调路由、决定画不画，全在那一处。本文件**不许**自己量节点、也不许自己算路由
+   * （那样就是第二套测量 —— 两份必然漂，本工程已栽过多次）。
+   * 三类调用点，各有各的必要性（漏一个就有一类"线飘在旧位置"）：
+   *   ① `view.relayout`   —— 展开 / 折叠（jsMind 重排的**唯一入口**）；
+   *   ② `view.show`       —— 加节点 / 删节点 / 改标题 / 拖到同级重排：库里那条
+   *                          `layout.layout() + view.show(false)` 的路子**不经过** relayout
+   *                          （`renderer/vendor/jsmind.js` 读出来的）⇒ 只包 ① 会漏这一类；
+   *   ③ `applyTreeOffsets` —— 拖子树 / 拖节点只改节点的 `transform`，jsMind 根本不知道
+   *                          （它不重排）⇒ 只能在这里通知，而且必须**去抖**：
+   *                          拖动时每帧都会进来一次，每帧重算 100 条边是不可接受的。 */
+  function notifyLayoutChanged(reason, delayMs) {
+    if (MM.edgeScheduleRoute) MM.edgeScheduleRoute(typeof delayMs === 'number' ? delayMs : 0, reason);
+  }
+
   /** 安装"重排锚点保持"。每个 jm 实例一次；`__unwrapAnchor` 供断言做判别力证明 */
   function wrapLayoutAnchor(jm) {
     const view = jm && jm.view;
@@ -147,10 +257,36 @@
       // 「树偏移」transform 随旧元素一起丢 ⇒ 那棵树看着散架。relayout 是 jsMind 重排的
       // **唯一入口**，在这里补一次重施即可（无偏移时是空跑，零成本 ✓）。
       applyTreeOffsets();
+      /* ① 重排之后：节点形状要重贴（重排会重建节点元素，新元素上不会有 `mm-shape-*` 类），
+       * 连线要重算（布局变了，旧 `points` 已经飘了）。两个都只是**通知**，实现在别处。 */
+      if (MM.applyNodeShapes) MM.applyNodeShapes();
+      if (MM.embedSyncBlocks) MM.embedSyncBlocks();      // 内嵌块跟着新元素补/摘（幂等：签名没变就不碰 DOM）
+      notifyLayoutChanged('relayout');
+      /* ④【F-032】展开/折叠 ⇒ **可见集变了**（新露出来的兄弟/子节点要挂上，收进去的要摘掉）。
+       * 延迟取下一拍而不是 120ms：展开是**一次性**动作，用户必须当场看见新节点
+       * （延迟 120ms 会读成"点了没反应"）；批量折叠（如「收起所选」N 个）会在同一批里排 N 次，
+       * 尾随定时器被反复重置 ⇒ 真正只算 **1 次**。 */
+      if (MM.cullSchedule) MM.cullSchedule(MM.CULL_STRUCTURE_DEBOUNCE_MS || 0, 'relayout');
       return r;
     };
     view.__anchorWrapped = true;
     view.__unwrapAnchor = function () { view.relayout = origRelayout; view.__anchorWrapped = false; };
+    /* ② 同一个观测点顺手包住 `view.show` —— 加/删节点、改标题走的是
+     * `layout.layout() + view.show(false)`，**不经过 relayout**（见上面 `notifyLayoutChanged` 的说明）。
+     * 包在"装锚点"这一处（每个 jm 实例只装一次）而不是每次渲染都包：重复包会叠出多层通知。 */
+    if (typeof view.show === 'function' && !view.__edgeShowWrapped) {
+      const origShow = view.show;
+      view.show = function () {
+        const r = origShow.apply(this, arguments);
+        if (MM.applyNodeShapes) MM.applyNodeShapes();     // 新元素上补形状类（幂等）
+        if (MM.embedSyncBlocks) MM.embedSyncBlocks();     // 新元素上补内嵌块（幂等）
+        notifyLayoutChanged('view.show');
+        // 【F-032】加/删节点、改标题也可能改了可见集与几何 ⇒ 同一条结构变化的口径（下一拍算一次）
+        if (MM.cullSchedule) MM.cullSchedule(MM.CULL_STRUCTURE_DEBOUNCE_MS || 0, 'view.show');
+        return r;
+      };
+      view.__edgeShowWrapped = true;
+    }
     // 记录"这次操作的是哪个节点"，让锚点＝用户刚点的那个（jsMind 自己的 +/- 按钮也走这里）
     ['expand_node', 'collapse_node'].forEach((m) => {
       const orig = jm[m];
@@ -166,8 +302,52 @@
   /** 重建/切换项目时调用：新树换了元素，锚点作废 */
   function resetLayoutAnchor() { layoutAnchorId = ''; }
 
+  /** 离散视图命令（居中 / 跳转 / 精确设变换）⇒ **当场**把视口该挂的节点挂好。
+   *
+   *  为什么不能等 `fdApplyView` 里排的那个 120ms 尾随去抖：
+   *   ① 这类命令是**一次性**的（用户点「还原视图」/站内链接跳转），点完就要看见那个节点 ——
+   *      等 120ms 才挂，用户看到的是"跳过去一瞬间是空的"；
+   *   ② 更要紧的是**外部同步读**：冒烟、截图、`getBoundingClientRect()`、`elementFromPoint`
+   *      都在**同一个 tick** 里量。元素那时还摘着 ⇒ 量到的是 **0×0 / (0,0)**
+   *      （域 01「根节点不居中」那条真红就是这么来的：`centered=false`，而 pan 其实是对的）。
+   *  ⚠️ 只给**离散命令**用；滚轮/拖动仍走尾随去抖（连续手势每帧算一次才是浪费）。 */
+  function flushCull(reason) {
+    if (MM.cullCancel) { try { MM.cullCancel(); } catch (e) { /* 没装裁剪层 */ } }
+    if (MM.cullSweep) { try { MM.cullSweep(reason || 'view-command'); } catch (e) { /* 同上 */ } }
+  }
+
+  /** 修 `fdView` 里的坏值（NaN / 0 / 负数）。
+   *  `k = s2 / fdView.s` 遇上 `fdView.s === 0` 会变 Infinity，紧接着
+   *  `px - (px - fdView.x) * k` 在 `px === fdView.x` 时是 **0 × Infinity = NaN** ⇒
+   *  pan 直接变 NaN ⇒ transform 写成 `translate(NaNpx,NaNpx)` ⇒ **整块画布消失**，
+   *  而且之后每次缩放都还是 NaN（自己修不回来）。这类"静默变 NaN"最值得在入口处堵死。
+   *  ⚠️ 必须在**算倍率之前**修（调用方用的是 `fdView.s`）：否则 `factor = 3 / 0 = Infinity`
+   *  会让"这一次缩放"整个失效（表现：点了缩放没反应）。
+   *  @returns {boolean} 修过没有（只用于读数/诊断） */
+  function fixFdView() {
+    let fixed = false;
+    /* ⚠️【2026-11-07 真帧抓到】`isFinite(null) === true`（null 会隐式转成 0）⇒ 只写 `!isFinite(...)`
+     *  时 **null 修不掉**。而 `fdView.x/y` 一旦是 null，`fdApplyView` 拼出的
+     *  `translate(nullpx,nullpx) scale(3)` 是**非法 CSS**，浏览器会**静默丢弃这次赋值**
+     *  ⇒ 元素上 `style.transform` 读回来是空串 ⇒ 表现正是"缩放/平移完全没落到 DOM"，
+     *  而 `fdView.s`、`zoom_current` 都变了（域 01 那条红就是这么来的：zoom=3 但两层 tf 全空）。
+     *  所以这里必须按**类型**判：只接受真的有限数字。 */
+    const okNum = (v) => (typeof v === 'number' && isFinite(v));
+    if (!okNum(fdView.x)) { fdView.x = 0; fixed = true; }
+    if (!okNum(fdView.y)) { fdView.y = 0; fixed = true; }
+    if (!okNum(fdView.s) || fdView.s <= 0) { fdView.s = 1; fixed = true; }
+    return fixed;
+  }
+
   /** 以容器内点 (px,py) 为不动点缩放；factor 为缩放倍数 */
   function zoomViewAt(px, py, factor, min, max) {
+    fixFdView();
+    if (!isFinite(px) || !isFinite(py)) {
+      const p2 = fdPanel();
+      const r2 = (p2 && p2.getBoundingClientRect) ? p2.getBoundingClientRect() : null;
+      px = r2 ? r2.width / 2 : 0; py = r2 ? r2.height / 2 : 0;
+    }
+    if (!isFinite(factor) || factor <= 0) factor = 1;
     const s2 = Math.max(min, Math.min(max, fdView.s * factor));
     const k = s2 / fdView.s;
     fdView.x = px - (px - fdView.x) * k;
@@ -181,19 +361,20 @@
 
   /** 直接设置缩放（围绕面板中心），供外部/自检使用 */
   function setViewScale(s) {
+    fixFdView();               // 先修坏值：`s / fdView.s` 的除数是它 ⇒ 必须在算倍率之前
     const p = fdPanel();
     if (!p) return;
     const r = p.getBoundingClientRect();
-    zoomViewAt(r.width / 2, r.height / 2, s / fdView.s, 0.0001, 99);
+    zoomViewAt(r.width / 2, r.height / 2, (Number(s) || 0) / fdView.s, 0.0001, 99);
   }
 
   /** **精确**设置整个视图变换（缩放 + 平移），供"缩放到刚好框住这些节点"这类需求用。
    *  为什么必须有它：既有的 `setViewScale` 只围绕面板中心按倍率缩放，`zoomViewAt` 只做锚点缩放
    *  —— 两者都表达不了"我要 (s,x,y) 这**一个**目标值"（功能 2 的 fit 需要的正是后者）。
-   *  语义：屏幕坐标 = 逻辑坐标 × s + (x,y)，与 fdApplyView 完全一致；范围夹取 0.15–4（与滚轮缩放同区间）。 */
+   *  语义：屏幕坐标 = 逻辑坐标 × s + (x,y)，与 fdApplyView 完全一致；范围夹取 **0.1–4**（view-bounds.js 是唯一口径）。 */
   function setViewTransform(t) {
     if (!t) return getPanState();
-    const s = Math.max(0.15, Math.min(4, Number(t.s) || fdView.s));
+    const s = MM.viewBounds ? MM.viewBounds.clampScale(Number(t.s) || fdView.s) : Math.max(0.1, Math.min(4, Number(t.s) || fdView.s));
     if (typeof t.x === 'number' && isFinite(t.x)) fdView.x = t.x;
     if (typeof t.y === 'number' && isFinite(t.y)) fdView.y = t.y;
     fdView.s = s;
@@ -201,6 +382,7 @@
     if (jm && jm.view) jm.view.zoom_current = s; // 仅用于读数（同 setViewScale）
     neutralizeScroll();
     fdApplyView();
+    flushCull('setViewTransform');   // 同 centerOnNode：一次性的"框住这些节点"，当场挂好
     return getPanState();
   }
 
@@ -323,7 +505,7 @@
     el = document.createElement('div');
     el.id = RUBBER_ID;
     el.style.cssText = 'position:absolute;display:none;pointer-events:none;z-index:998;'
-      + 'border:1px dashed #1664ff;background:rgba(22,100,255,.06);box-sizing:border-box;';
+      + 'border:1px dashed var(--accent);background:var(--accent-a06);box-sizing:border-box;';
     const jmnodes = document.querySelector('jmnodes');
     if (jmnodes) jmnodes.appendChild(el);
     return el;
@@ -336,8 +518,8 @@
     el.id = SEL_OUTLINE_ID;
     // 与拖动树虚线框同款视觉（tree-drag-outline）
     el.style.cssText = 'position:absolute;display:none;pointer-events:none;z-index:999;'
-      + 'box-sizing:border-box;border:2px dashed #1664ff;border-radius:12px;'
-      + 'background:rgba(22,100,255,.06);';
+      + 'box-sizing:border-box;border:2px dashed var(--accent);border-radius:12px;'
+      + 'background:var(--accent-a06);';
     const jmnodes = document.querySelector('jmnodes');
     if (jmnodes) jmnodes.appendChild(el);
     return el;
@@ -363,6 +545,52 @@
       x0: Math.min(fdRubber.x0, fdRubber.x1), x1: Math.max(fdRubber.x0, fdRubber.x1),
       y0: Math.min(fdRubber.y0, fdRubber.y1), y1: Math.max(fdRubber.y0, fdRubber.y1)
     };
+  }
+
+  /* ================= 画布「鼠标拖拽残留状态」：唯一读数 + 唯一复位口（2026-11-05） =================
+   * 为什么要有它：拖**浮框**（节点详情 / 关联笔记）到右侧 DSH 侧栏之后，画布可能留在"手势没结束"
+   * 的状态里 —— 虚线框还画着、`body.mm-dragging` 让整页光标停在 grabbing、手势标志没清。
+   * 用户看得见的三样症状，恰好就是这三条判据（`scripts/smoke/61-fd-drop-sidebar.js` 逐条量）。
+   *
+   * 口径（别改成"看起来没有了"）：
+   *   · **虚线框元素数**只数**可见**的那两个（`display:none` 的不算 —— 元素本身留着复用，
+   *     删掉再加会与"框选期间每帧复用同一个 DOM"的既有做法打架）；
+   *   · 光标读 `getComputedStyle(document.body).cursor`（`mm-dragging` 那条 CSS 就在 body 上）；
+   *   · 两个手势标志：选区拖拽（`fdSelDrag`）与橡皮筋（`fdRubber`）。
+   * ⚠️ 复位**不替拖拽收尾**：选区拖拽的偏移还原只有一个入口（`restoreSelDragOffset`，在它自己的
+   *   收尾路径里调）。这里若也还原一次，就变成"两处表达同一件事"，删掉任何一处都还能绿 ——
+   *   那种恒绿正是本工程反复治的病。所以这里只调 `abortSelDrag`（它会清标志并让主进程知道这次拖拽结束了）。 */
+  function canvasMouseState() {
+    const vis = (id) => {
+      const el = document.getElementById(id);
+      if (!el || el.style.display === 'none') return false;
+      const r = (typeof el.getBoundingClientRect === 'function') ? el.getBoundingClientRect() : null;
+      return !!(r && r.width > 0 && r.height > 0);
+    };
+    const rubberVisible = vis(RUBBER_ID);
+    const outlineVisible = vis(SEL_OUTLINE_ID);
+    return {
+      rubberVisible: rubberVisible,
+      outlineVisible: outlineVisible,
+      dashedCount: (rubberVisible ? 1 : 0) + (outlineVisible ? 1 : 0),
+      draggingClass: !!(document.body && document.body.classList && document.body.classList.contains('mm-dragging')),
+      cursor: (typeof getComputedStyle === 'function' && document.body)
+        ? String(getComputedStyle(document.body).cursor || '') : '',
+      selectionDrag: !!fdSelDrag,
+      rubber: !!fdRubber
+    };
+  }
+
+  /** 把上面那三样**一次清干净**（幂等；没有残留时是空操作）。返回复位后的读数。 */
+  function resetCanvasMouseState() {
+    if (document.body && document.body.classList) document.body.classList.remove('mm-dragging');
+    [RUBBER_ID, SEL_OUTLINE_ID].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el && el.style) el.style.display = 'none';
+    });
+    fdRubber = null; fdRubberAdditive = false; fdRubberBase = null;
+    if (fdSelDrag) { try { abortSelDrag('画布鼠标状态复位'); } catch (e) { fdSelDrag = null; } }
+    return canvasMouseState();
   }
 
   /** 实时命中预览：拖动中给当前会命中的节点加临时视觉（outline 样式，
@@ -466,6 +694,11 @@
     // 大框只在**框选**时出现 ✓：opts.hideBox（Ctrl+点击加选 ✓）传 true 就把它藏起来 ✓
     fdSelectionBoxVisible = !(opts && opts.hideBox);
     refreshSelectionOutline();
+    /* 【本批 ③】选中的**块**靠这一条钩子上色：`data-selected` 只由 `embed-block.js` 写
+     * （它只读本文件的选区，不存第二份）⇒ 选中状态变了必须通知它一次（幂等、没有变化零写入）。
+     * 为什么钩在这里而不是在 `toggleNodeSelection`：本函数是**选区变更的唯一落点**
+     * （框选 / Ctrl 加选 / 点块 / 程序化设选区全都经过它）。 */
+    if (MM.embedPaintSelection) { try { MM.embedPaintSelection(); } catch (e) { /* 纯视觉，画不上不拦选区 */ } }
     if (MM.showNodeToolbar) MM.showNodeToolbar(null);   // 选区一变 ⇒ 工具条按**整批**刷新/出现 ✓
     return { kept: res.kept, dropped: res.dropped };
   }
@@ -548,6 +781,9 @@
     if (el) el.style.display = 'none';
     clearRubberPreview(); // 预览残留一并清
     paintRawSelection();  // ★ 把 mm-sel-raw 类从节点上摘掉（不是只把大框藏起来 ✓）
+    /* 【本批 ③】同上：选中的块那圈高亮（宿主上的 `data-selected`）必须跟着一起摘掉，
+     * 否则"点别处已清除选中"在画面上还留着一个亮着的块（静默的假状态）。 */
+    if (MM.embedPaintSelection) { try { MM.embedPaintSelection(); } catch (e) { /* 纯视觉 */ } }
   }
 
   /** 选中集按父分组；取最大组（框选设计：一次操作只针对同一父节点的节点）。
@@ -610,20 +846,30 @@
       if (node && node.children && node.children.length) { MM.adapter.collapseNode(jm, id); n++; }
     });
     refreshSelectionOutline();
+    if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();
     setStatus(n ? '已收起所选 ' + n + ' 个节点' : '所选节点没有可收起的子节点');
   }
 
-  /** 展开所选：与收起同语义（逐个展开一层），展开后虚线框重算跟随。 */
+  /** 展开所选：与收起同语义（**逐个展开一层**），展开后虚线框重算跟随。
+   *  ⚠️ 2026-11-05：这里原来直接调 `MM.adapter.expandNode`（裸 expand_node）—— 与本函数自己
+   *  声称的"展开一层"不符，也和 2026-11-02 的裁决（展开 = 只展开一级）不符。
+   *  裸 `expand_node` 走 `set_visible(children,true)`，会**递归穿过所有 `expanded` 的后代**
+   *  ⇒ 框选一串"预展开"过的节点再展开，等于把整片子树摊开（与圆钮漏网同一条成因）。
+   *  ⇒ 改走 `MM.expandOneLevelCore`（双击/右键/圆钮/跳转的同一个实现）；取不到时才退回库的
+   *  裸展开（不静默变成"点了没反应"）。 */
   function expandSelection() {
     const jm = state.jm;
     if (!jm) return;
     const groups = selectionByParent();
     if (!groups.length) { setStatus('框选为空'); return; }
     const g = groups[0];
+    const oneLevel = MM.expandOneLevelCore;
     let n = 0;
     g.ids.forEach((id) => {
       const node = MM.adapter.getNode(jm, id);
-      if (node && node.children && node.children.length) { MM.adapter.expandNode(jm, id); n++; }
+      if (!node || !node.children || !node.children.length) return;
+      if (typeof oneLevel === 'function') { if (oneLevel(jm, id)) n++; }
+      else { MM.adapter.expandNode(jm, id); n++; }
     });
     refreshSelectionOutline();
     setStatus(n ? '已展开所选 ' + n + ' 个节点' : '所选节点没有可展开的子节点');
@@ -668,6 +914,16 @@
     return (o && (o.x !== 0 || o.y !== 0)) ? o : null;
   }
 
+  /** 把**某一个**元素的树偏移落上去（`transform`）。
+   *  **唯一实现**：`applyTreeOffsets` 的循环体与视口裁剪的"挂回"（`renderer/viewport-cull.js` 的
+   *  `attachEl`）共用这一份 —— 元素摘掉期间没人贴 transform，挂回时必须补一次，
+   *  否则"那棵树看着散架"（这条注释所解释的记账在 F-032 之前只发生在重排时）。 */
+  function applyTreeOffsetTo(id, el) {
+    if (!id || !el || !el.style) return;
+    const o = treeOffsetFor(id);
+    el.style.transform = o ? 'translate(' + o.x + 'px,' + o.y + 'px)' : '';
+  }
+
   /** 把全部偏移落到 DOM（节点 transform）；没有偏移的节点清空 transform 防残留。
    *  遍历整棵树（不是只遍历顶层主题）—— 键域扩到任意子树根之后，跳过深层节点就会漏掉它们。 */
   function applyTreeOffsets() {
@@ -675,19 +931,45 @@
     if (!jm) return;
     const rootNode = MM.adapter.getNode(jm, 'root');
     if (!rootNode) return;
+    /* 【2026-11-26 · 性能：读数指着这里】实测（打开 comnet 当时 5429 节点）打开 6.0 s 中
+     *  **`setTreeOffsets` 占 4.05 s**、`loadTree` 1.86 s、其余各段合计 0.1 s 量级。
+     *  原因就是下面这一处：**每个节点各发一次 `querySelectorAll('jmnode[nodeid=…], jmexpander[…]')`**
+     *  ⇒ 5429 次全量选择器查询压在 5429 个元素的 DOM 上，**O(n²)**。
+     *  改法：**先扫一次**建 `nodeid → 元素` 索引，再按索引贴。语义不变 —— 贴的还是同一批元素
+     *  （jmnode + jmexpander）、同一个 `applyTreeOffsetTo`、同样的遍历顺序；只是"每节点各查一遍"
+     *  换成"查一遍给所有节点用"。附带好处：不再把 id 拼进选择器 ⇒ id 含引号/特殊字符也不会选不到。 */
+    const layer = (jm.view && jm.view.e_nodes) || document.getElementById('mindmap-container') || document;
+    const index = new Map();
+    if (layer.querySelectorAll) {
+      layer.querySelectorAll('jmnode, jmexpander').forEach((el) => {
+        const id = el.getAttribute ? el.getAttribute('nodeid') : null;
+        if (!id) return;
+        const arr = index.get(id);
+        if (arr) arr.push(el); else index.set(id, [el]);
+      });
+    }
+    const paint = (id) => {
+      const list = index.get(id);
+      if (list) list.forEach((el) => applyTreeOffsetTo(id, el));
+    };
     (rootNode.children || []).forEach(function walk(tp) {
-      const o = treeOffsetFor(tp.id);
-      const t = o ? 'translate(' + o.x + 'px,' + o.y + 'px)' : '';
       // jmexpander（折叠时的 +/− 号，nodeid 同为该节点）必须一起偏移，
       // 否则加减号留在原地、节点走了（用户反馈①）。jsMind 不写 expander 的
       // transform，relayout 后保留，无冲突。
-      document.querySelectorAll('jmnode[nodeid="' + tp.id + '"], jmexpander[nodeid="' + tp.id + '"]')
-        .forEach((el) => { el.style.transform = t; });
+      paint(tp.id);
       (tp.children || []).forEach(walk);
     });
     // 树被拖动/重排后**关系线的端点也变了** ⇒ 通知关联层重画（rAF 合并，拖动时每帧只画一次 ✓；
     // 关联层没在展示时是空操作，零成本）
     if (MM.scheduleRelatedRedraw) MM.scheduleRelatedRedraw();
+    /* ③ 连线同理（自由画布的边也按节点矩形量端点）：拖动时这一行**每帧**都会走到 ⇒
+     * 必须用**去抖**（`EDGE_REDRAW_DEBOUNCE_MS`，缺省 120ms），指针停下来才算一次；
+     * 结构变化那两处（relayout / view.show）走的是 `delayMs=0`，两者在同一个调度器里取**最早**的那次。 */
+    notifyLayoutChanged('tree-offset', MM.EDGE_REDRAW_DEBOUNCE_MS || 120);
+    /* 【F-032】拖动中的节点/子树**每帧都会换位置** ⇒ 该挂哪些节点也跟着变（拖出视口就该摘、
+     * 拖进来的该挂）—— 但拖动过程里一次都**不**算：同一个 120ms 尾随去抖，
+     * 指针停下才算一次（与上面那条连线重算同一档理由）。 */
+    if (MM.cullSchedule) MM.cullSchedule(MM.CULL_VIEW_DEBOUNCE_MS || 120, 'tree-offset');
   }
 
   /** 清空树偏移（切换项目/撤销重做重建由 renderMind 调；还原视图也复位）。
@@ -1002,7 +1284,7 @@
     ghost.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:1000;'
       + 'width:' + Math.round(sr.width) + 'px;height:' + Math.round(sr.height) + 'px;'
       + 'line-height:' + Math.round(sr.height) + 'px;text-align:center;'
-      + 'background:rgba(22,100,255,.10);border:1px dashed #1664ff;border-radius:6px;'
+      + 'background:var(--accent-a10);border:1px dashed var(--accent);border-radius:6px;'
       + 'font:inherit;color:inherit;opacity:.85;';
     ghost.style.transform = 'translate(' + Math.round(sr.left) + 'px,' + Math.round(sr.top) + 'px)';
     document.body.appendChild(ghost);
@@ -1023,7 +1305,7 @@
     const mark = document.createElement('div');
     mark.id = REORDER_MARK_ID;
     mark.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:1000;display:none;'
-      + 'height:0;border-top:2px dashed #1664ff;';
+      + 'height:0;border-top:2px dashed var(--accent);';
     document.body.appendChild(mark);
     return true;
   }
@@ -1187,10 +1469,13 @@
    *   （偏移本来就在 `serializeTree` 的载荷里 ⇒ **不新开写盘口**）。取消/不生效必须把偏移
    *   **恢复成拖拽前的值**（因为实时改过）⇒ 起势时先快照。 */
 
-  /** 用户 2026-10-31 明确规格：
-   *   单选 / 大虚线框 ⇒ 松在 DSH = **取消**（不修改位置）；只有多选才能拖给 DSH。
-   * 改这一行等于改用户拍板的规格 ⇒ 需要重新拍板，不许顺手改。 */
-  const SINGLE_SELECT_CAN_DROP_TO_DSH = false;
+  /** 【2026-11-02 用户重新拍板，替换 2026-10-31 那条】**单选也可以拖给 DSH**：
+   *   用户原话：「为什么出现了什么单个节点啥的不能拖进 dsh 侧边栏的限制？删除这些限制」。
+   *   ⇒ 单选 / 大虚线框 松在 DSH = **投喂**（与多选同一条路径、同一处实现），不再"取消"。
+   *   ⚠️ 这条只去掉"几个才算能投"的限制；**投喂本身的护栏一条不动**：
+   *      `@` 改写护栏、追加不覆盖、seq 幂等、目标闸（必须落在面板右缘）全部照旧。
+   *   改这一行等于改用户拍板的规格 ⇒ 需要重新拍板，不许顺手改。 */
+  const SINGLE_SELECT_CAN_DROP_TO_DSH = true;
   /** 只读读取口（给冒烟断言用；照 `MM.paintRawSelection` 的"给冒烟断言用"先例） */
   MM.singleSelectCanDropToDsh = () => SINGLE_SELECT_CAN_DROP_TO_DSH;
 
@@ -1232,9 +1517,15 @@
    *  见 main.js 的 `selDragFeed`；改规格只改这一处 + 上面那个常量）。 */
   function canDropToDsh(subject) {
     if (!subject) return false;
-    if (subject.kind === 'multi') return true;        // 多选 ⇒ 拖给 DSH（唯一允许的落点）
+    /* 【2026-11-02 用户第二次拍板】「还有其他什么节点不能拖进侧边栏的限制一并删除」：
+     *   框选出来的**大虚线框（outline）**也允许投给 DSH —— 它原来固定返回 false，是最后一条
+     *   "某类节点不许拖进侧栏"的限制。
+     *   现在**不再按"这是哪种拖拽形状"分流**：只要能起势（subject 存在）就能投；
+     *   能否落地仍由**位置闸**（松在面板右缘 24px 内）与投喂护栏（追加不覆盖 / @ 改写拒绝 / seq 幂等）决定。 */
+    if (subject.kind === 'multi') return true;
     if (subject.kind === 'single') return SINGLE_SELECT_CAN_DROP_TO_DSH;
-    return false;                                     // 'outline' ⇒ 松在 DSH = 取消
+    if (subject.kind === 'outline') return true;
+    return false;                                     // 未知形状（防御性兜底）
   }
 
   /* ================= 「拖的那个东西长什么样」（2026-10-38 用户真机反馈）=================
@@ -1435,6 +1726,10 @@
       e.preventDefault();
       e.stopPropagation();                                   // 吞掉这次点击 ⇒ 不再额外弹详情 ✓
       feedSelDrop(s.ids);
+      /* 【2026-11-02】单选/大虚线框现在也能投喂 ⇒ **投喂不等于移动**：把拖拽期间实时写下的偏移
+       * 恢复成拖拽前的值（原来是"可投的那批"才不恢复，因为那时可投的只有多选、而多选不实时移动）。
+       * 不恢复的后果实测到过：节点既被送进侧栏、又被挪了位置（域 30 G5-a 的 `Δ变=true`）。 */
+      restoreSelDragOffset(d);
       settleSelDrag(d, 'edge');
       return;
     }
@@ -1443,7 +1738,13 @@
       Promise.resolve(verdictP).then((v) => {
         const hit = !!(v && v.ok && v.hit);
         if (hit) {
-          if (droppable) { feedSelDrop(s.ids); settleSelDrag(d, 'sidebar'); }
+          if (droppable) {
+            feedSelDrop(s.ids);
+            /* 【2026-11-02】投喂 ≠ 移动：单选/大虚线框拖到侧栏后，位置必须回到拖拽前。
+             * 多选本来就不实时移动 ⇒ 这一步对它是空操作（同一处实现，不分叉）。 */
+            restoreSelDragOffset(d);
+            settleSelDrag(d, 'sidebar');
+          }
           else { restoreSelDragOffset(d); settleSelDrag(d, 'cancel-on-dsh'); }   // 规格：取消 = 位置不变
           return;
         }
@@ -1474,20 +1775,51 @@
   function bindViewportControls() {
     if (fdViewportBound) return;
     fdViewportBound = true;
+    /* ⚠️【2026-11-07 · qa 报的 P0】双击复位那条监听写在**函数体**里，却用了 `cont` ——
+     *  而 `cont` 原本只在下面那个 wheel 回调内部 `const` 声明（出回调即未定义）
+     *  ⇒ `bindViewportControls()` 一执行就抛 `cont is not defined` ⇒ 整个视图绑定链断掉，
+     *  真帧表现是「打开失败: cont is not defined」，连带 zoom/缩放全废（scaledCount=0）。
+     *  修法：容器在**函数级**取一次（用 `contEl` 这个名字，避免和回调里那次实时取值混淆）；
+     *  取不到就整段不绑（没有容器时绑出来的监听全是空转）。 */
+    const contEl = document.getElementById('mindmap-container');
+    if (!contEl) return;
 
     document.addEventListener('wheel', (e) => {
       const cont = document.getElementById('mindmap-container');
       if (!cont || !cont.contains(e.target)) return;
+      const route = MM.wheelRouteOf ? MM.wheelRouteOf({ ctrlKey: e.ctrlKey || e.metaKey, deltaY: e.deltaY, target: e.target, container: cont }) : 'zoom';
+      if (route === 'scroll') return;           // 块内还能滚 ⇒ 交给浏览器默认（不 preventDefault）
+      if (route === 'swallow') {                // 块内已到边 ⇒ 吞掉，不穿透成缩放
+        e.preventDefault(); e.stopPropagation(); return;
+      }
       if (e.target.closest && e.target.closest('.float-detail')) return; // 详情框内滚轮归详情框
+      /* 【2026-11-05 · 图形档缩放复活】这一条是**捕获阶段**的监听，且下面会 preventDefault + stopPropagation。
+       * 后果（实测，不是推测）：图形档画布宿主 `#diagram-host` 是 `#mindmap-container` 的子元素
+       * （`renderer/index.html:212/235`）⇒ 轮子先被这里吞掉，`renderer/app-core.js:2140` 那条
+       * 「Ctrl/⌘+滚轮 ⇒ diagramZoomAt」**永远收不到**。
+       * 症状：页脚两颗缩放按钮删掉之后，图形档**一个缩放入口都没有**（冒烟 59 己⑦ 读数 s=1）。
+       * 口径：图形档开着时这里**只看不管**（不吞、也不缩放树）—— 缩放任交图形档自己那一套；
+       * 判据用 `MM.diagramActive()`（唯一读数，`renderer/app-core.js:2535`），不另造状态。 */
+      if (MM.diagramActive && MM.diagramActive()) return;
       e.preventDefault();
       e.stopPropagation();
       const cr = cont.getBoundingClientRect();
       const px = e.clientX - cr.left, py = e.clientY - cr.top;
       // 步长 0.1（与 jsMind 语义一致），但锚点/位置全由统一 transform 承担
-      const target = Math.max(0.15, Math.min(4, fdView.s + (e.deltaY < 0 ? 0.1 : -0.1)));
-      zoomViewAt(px, py, target / fdView.s, 0.15, 4);
+      const target = MM.viewBounds ? MM.viewBounds.clampScale(fdView.s + (e.deltaY < 0 ? 0.1 : -0.1)) : Math.max(0.1, Math.min(4, fdView.s + (e.deltaY < 0 ? 0.1 : -0.1)));
+      zoomViewAt(px, py, target / fdView.s, 0.1, 4);
       positionFloatDetail();
     }, { capture: true, passive: false });
+
+    /* 【tmw58opkh】双击空白处 = 复位：scale 回 1、根居中。
+     * 只认"空白"：点到节点 / 块 / 详情框都不算（那些有各自的双击语义）。 */
+    contEl.addEventListener('dblclick', (e) => {
+      const t = e.target;
+      if (t && t.closest && (t.closest('jmnode') || t.closest('.mm-embed-block') || t.closest('.float-detail'))) return;
+      if (MM.diagramActive && MM.diagramActive()) return;   // 图形档有自己的复位
+      if (typeof setViewScale === 'function') setViewScale(1);
+      centerOnRoot();
+    });
 
     /* 鼠标**直接拖**（P4 起；2026-10-33 批3 扩成"任何节点都能拖 + 大虚线框也能拖 + 4px 阈值"）。
      * 三个捕获监听，**不阻断**其它行为 ✓：
@@ -1509,6 +1841,14 @@
       if (!cont || !cont.contains(e.target)) return;
       if ((e.target.closest && (e.target.closest('.float-detail') || e.target.closest('#mm-node-toolbar')))
         || (MM.fdIsSatelliteTarget && MM.fdIsSatelliteTarget(e.target))) return;
+      /* 【2026-11-24 块本体拖动】按在**块的空白处 / 块的改尺寸把手**上 ⇒ 这次按下属于块的手势
+       * （`renderer/embed-block.js` 的 `MM.embedPressOwnsGesture`），这里**不**挂"拖节点"：
+       * 两边推的是**同一份**树偏移（块 = 宿主节点的视觉替身）⇒ 都接管就是双倍位移。
+       * ⚠️ 摘要文字与「展开」按钮**不**接管（判据在 embed-block 那一处，与"点块本体"的排除项同源）：
+       *    按在它们上面仍旧是原来的行为（拖节点）—— 一行都没变。
+       * ⚠️ 这里只 `return`（不 `preventDefault`）：块的 mousedown 走自己的监听器，
+       *    点击语义（开详情 / 选中 / 展开）一个字节不动。 */
+      if (MM.embedPressOwnsGesture && MM.embedPressOwnsGesture(e.target)) return;
       const nodeEl = e.target.closest && e.target.closest('jmnode[nodeid]');
       // M1：多选里任一节点 / 单选（不在选区里也行）；M4：大虚线框内（非节点上）
       const subject = selDragSubjectAt(e.clientX, e.clientY, nodeEl);
@@ -1728,6 +2068,10 @@
     });
 
     document.addEventListener('mouseup', (e) => {
+      /* 【视图态旁路·卡 tmw386o43】任何一次拖动都在这里收尾（拖动树 / 拖动子树 / 平移），
+       * 而"拖动位置不是编辑，但必须被记住" ⇒ 松手后尾随落一次旁路。
+       * 去抖与"内容没变就不写"都在 `scheduleViewStateSave` 里 ⇒ 这里的代价≈0（普通点击也只排一个定时器）。 */
+      if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();
       // 【R2 期 3 · e】同级重排：**松手才写盘**（拖动期间盘上零写入由构造保证 —— 这一档
       // 一个偏移桶都不写、序列化文本也一个字不变）。写盘只经 MMApp.reorderNodeChild → CLI move。
       if (fdReorderStart) {
@@ -1887,16 +2231,40 @@
     neutralizeScroll();
     fdApplyView(); // 先让当前 fdView（含最新 s）落到 DOM，否则测量的是旧缩放下的矩形
     const p = fdPanel();
-    const nodeEl = document.querySelector('#jsmind_container jmnode[nodeid="' + id + '"]');
-    if (!p || !nodeEl) return false;
-    const nr = nodeEl.getBoundingClientRect();
+    if (!p) return false;
     const pr = p.getBoundingClientRect();
-    if (nr.width <= 0 || nr.height <= 0) return false;   // 折叠/未渲染的节点：几何是 0×0，挪了也没用
-    const inside = nr.left >= pr.left && nr.top >= pr.top && nr.right <= pr.right && nr.bottom <= pr.bottom;
+    /* 【F-032】按 **id** 取边框（挂载/未挂载同源），而不是"先查元素、查不到就放弃"：
+     * 视口裁剪把视口外的节点摘掉之后，"把某个节点摆进视口"这件事（站内链接跳转、搜索定位、
+     * AI 落盘后定位、详情框锚定）**必须照旧成立** —— 否则 5429 节点的图里绝大多数节点都点不过去。
+     * 逻辑坐标 → 屏幕：屏幕 = 面板左上 + fdView + 逻辑 × s（与 `panelPoint` 的逆变换同一套）。 */
+    const br = borderRectOfId(id);
+    if (!br) return false;
+    const sc = fdView.s || 1;
+    const left = pr.left + fdView.x + br.left * sc;
+    const top = pr.top + fdView.y + br.top * sc;
+    /* 盒子宽高：**两条来源都必须给**，但这里再做一次"缺了就从边上算"的兜底 ——
+     * 少这个兜底，缺 `w` 的来源会让 `w = NaN` 一路把 pan 变成 NaN（见 `nodeBorderRect` 的注释）。 */
+    const bw = (typeof br.w === 'number' && isFinite(br.w)) ? br.w
+      : ((isFinite(br.right) && isFinite(br.left)) ? br.right - br.left : 0);
+    const bh = (typeof br.h === 'number' && isFinite(br.h)) ? br.h
+      : ((isFinite(br.bottom) && isFinite(br.top)) ? br.bottom - br.top : 0);
+    const w = bw * sc, h = bh * sc;
+    if (!(w > 0) || !(h > 0)) return false;      // 折叠/未渲染的节点：几何是 0×0，挪了也没用
+    const inside = left >= pr.left && top >= pr.top && left + w <= pr.right && top + h <= pr.bottom;
     if (inside && !(opts && opts.always)) return false;   // 已经完整看得见 ⇒ 不动视野（见 @param）
-    fdView.x += (pr.left + pr.width / 2) - (nr.left + nr.width / 2);
-    fdView.y += (pr.top + pr.height / 2) - (nr.top + nr.height / 2);
+    /* 折叠分支里的节点**不该**被"摆进视口"（旧实现靠 `display:none ⇒ 0×0` 天然挡住这一档，
+     * 而现在宽度来自缓存、不会是 0）⇒ 这里显式补一次可见性判定，语义与从前逐项相同。 */
+    const jm = state.jm;
+    const node = MM.adapter.getNode(jm, id);
+    const vis = (jm.view && jm.view.layout && typeof jm.view.layout.is_visible === 'function' && node)
+      ? !!jm.view.layout.is_visible(node) : true;
+    if (!vis) return false;
+    fdView.x += (pr.left + pr.width / 2) - (left + w / 2);
+    fdView.y += (pr.top + pr.height / 2) - (top + h / 2);
     fdApplyView();
+    /* 摆好了 ⇒ **当场**挂上该挂的（否则同步量 `getBoundingClientRect` 会读到 0×0：
+     * 域 01 的 `centered=false` 正是这一条，见 `flushCull` 的注释）。 */
+    flushCull('centerOnNode');
     return true;
   }
 
@@ -1929,7 +2297,30 @@
     const x = parseFloat(el.style.left || '0') + tx;
     const y = parseFloat(el.style.top || '0') + ty;
     const w = el.offsetWidth || 0, h = el.offsetHeight || 0;
-    return { left: x, right: x + w, top: y, bottom: y + h, cx: x + w / 2, cy: y + h / 2 };
+    /* ⚠️ `w`/`h` **必须一起给**（2026-11-11 修）：这里原来只给 left/right/top/bottom/cx/cy，
+     * 而**未挂载**那条路（`MM.cullBorderRect`）是带 `w/h` 的 —— 两个"同一口径"的盒子形状不一致，
+     * 于是 `centerOnNode` 里的 `br.w` 对**挂载中**的节点是 `undefined`：
+     *   `w = undefined * s = NaN` ⇒ `w <= 0` 判不出（NaN 比较恒 false）⇒ `fdView.x += 400 - NaN`
+     *   ⇒ **pan 直接变 NaN** ⇒ `translate(NaNpx,NaNpx)` 被浏览器当非法值丢弃 ⇒ 根节点根本没被居中
+     *   （域 01 的 `centered=false` 就是这么来的；而且它只在"节点挂着"时才发生，
+     *   摘掉的节点反而正常 —— 典型的"两条路形状不一致"事故）。 */
+    return { left: x, right: x + w, top: y, bottom: y + h, cx: x + w / 2, cy: y + h / 2, w: w, h: h };
+  }
+
+  /** 按 id 取节点边框（**挂载/未挂载都能给**）—— 连线端点的"按 id 取值"入口。
+   *
+   *  为什么必须有它（F-032）：视口裁剪会把视口外的 `jmnode` 摘掉，而**线不能跟着消失** ——
+   *  "从视口内连到视口外"的那条线，两端必须都还能算出坐标。两条来源**口径完全一致**：
+   *    · 挂载中 ⇒ `nodeBorderRect(el, id)`（既有唯一真源，一个字节没改）；
+   *    · 未挂载 ⇒ `MM.cullBorderRect(id)`（裁剪层用 `style.left/top + _data.view.width/height`
+   *      + 树偏移复算的**同一个**盒子；jsMind 的 `show_nodes` 对脱离文档的元素照样写 left/top ⇒ 它是最新的）。
+   *  两者都拿不到 ⇒ `null`（调用方按"这条线这一帧画不出来"处理，计数进 `__mmLinesNoRect`，不静默）。 */
+  function borderRectOfId(id) {
+    if (!id) return null;
+    const panel = fdPanel();
+    const el = panel && panel.querySelector ? panel.querySelector('jmnode[nodeid="' + id + '"]') : null;
+    if (el) return nodeBorderRect(el, id);
+    return (MM.cullBorderRect ? MM.cullBorderRect(id) : null);
   }
 
   /* ================= 【R2 期 3 · d】线端**按子序分散**（连线不打架） =================
@@ -1974,15 +2365,28 @@
   /** 父→子 的**组**（同一侧、同一个父的孩子）与它们的父端落点。
    *  分组按"孩子在父的左/右"判（与既有的相邻侧判定逐字同源：`childRect.cx < parentRect.cx`）。
    *  返回 `{ [childId]: {x, y} }`；`x` 恒等于父的那条侧边（端点**仍在边框上** ✓）。
-   *  `unknown` = 取不到节点边框的孩子数（采不到真值 ⇒ 调用方如实报出来，不装作零）。 */
-  function lineParentPoints(parentEl, parentId, children) {
-    const pb = nodeBorderRect(parentEl, parentId);
+   *  `unknown` = 取不到节点边框的孩子数（采不到真值 ⇒ 调用方如实报出来，不装作零）。
+   *
+   *  `rectOf`（F-032 新增的**第 4 个可选形参**，缺省行为与从前**逐项相同**）：
+   *  按 id 取边框的函数。给了它，孩子边框就由它取 —— 于是**未挂载**的节点也能参与分散判定
+   *  （`show_lines` 传的是 `borderRectOfId`）。不给 ⇒ 仍按 `document.querySelector(...)` + 
+   *  `nodeBorderRect`（老口径），既有调用点/冒烟一个字节都不用改。 */
+  function lineParentPoints(parentEl, parentId, children, rectOf) {
+    const getRect = (typeof rectOf === 'function') ? rectOf
+      : function (id) {
+        const el = document.querySelector('jmnode[nodeid="' + id + '"]');
+        return el ? nodeBorderRect(el, id) : null;
+      };
+    const pb = parentEl ? nodeBorderRect(parentEl, parentId) : getRect(parentId);
     const groups = { left: [], right: [] };
     const unknown = [];
+    if (!pb) {                                   // 父都量不到 ⇒ 全部如实报 unknown（不假装零）
+      (children || []).forEach((t) => unknown.push(t.id));
+      return { points: {}, unknown: unknown, groups: { left: 0, right: 0 } };
+    }
     (children || []).forEach((t) => {
-      const el = document.querySelector('jmnode[nodeid="' + t.id + '"]');
-      if (!el) { unknown.push(t.id); return; }
-      const cb = nodeBorderRect(el, t.id);
+      const cb = getRect(t.id);
+      if (!cb) { unknown.push(t.id); return; }
       (cb.cx < pb.cx ? groups.left : groups.right).push({ id: t.id, cy: cb.cy, index: t.index });
     });
     const out = {};
@@ -2015,13 +2419,15 @@
       const nodes = this.jm.mind.nodes;
       const HM = this.opts.hmargin, VM = this.opts.vmargin;
       window.__mmSkippedLines = 0;
-      // 第一遍：线端 = 父子节点**相邻侧边框上的点**。直接读节点实际 DOM 边框（nodeBorderRect，
-      // 已含 view offset 与树偏移），**不再用** get_node_point_in/out 布局缓存、也不再加 off。
+      // 第一遍：线端 = 父子节点**相邻侧边框上的点**。边框一律走 `borderRectOfId`（挂载中 ⇒ `nodeBorderRect`
+      // 真量，已含 view offset 与树偏移；未挂载 ⇒ 裁剪层缓存的同一套盒子），
+      // **不再用** get_node_point_in/out 布局缓存、也不再加 off。
       // 【R2 期 3 · d】父端**按子序分散**（见 lineParentPoints 的头注释）：同一父同一侧的孩子
       // 各自落在这条边框的一个等分点上，不再共用同一个中点。子端仍是孩子的侧边中点。
       const lines = [];
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       window.__mmEndpointUnknown = [];
+      window.__mmLinesNoRect = 0;       // 两端都取不到边框的线数（只读数；0 = 没有线因未挂载而丢）
       const parents = [];
       for (const id in nodes) {
         const t = nodes[id];
@@ -2029,25 +2435,30 @@
         if (!this.layout.is_visible(t)) continue;
         if (fdHideRootLinks && t.parent && t.parent.isroot) { window.__mmSkippedLines += 1; continue; }
         if (!t.parent) continue;
-        const parentEl = document.querySelector('jmnode[nodeid="' + t.parent.id + '"]');
-        const childEl = document.querySelector('jmnode[nodeid="' + t.id + '"]');
-        if (!parentEl || !childEl) continue;
-        parents.push({ t: t, parentEl: parentEl, childEl: childEl });
+        /* 【F-032】按 **id** 取边框，而不是"先查元素、查不到就跳过"：
+         * 视口裁剪会把视口外的 `jmnode` 摘掉，而"从视口内连到视口外"的那条线必须照画
+         * （否则屏幕中间会凭空断一截）。`borderRectOfId` 对挂载/未挂载给**同一套**盒子
+         * （未挂载那份来自裁剪层缓存的 left/top/宽高 + 树偏移，见 viewport-cull.js 的 nodeBoxOf）。 */
+        const pb = borderRectOfId(t.parent.id);
+        const cb = borderRectOfId(t.id);
+        if (!pb || !cb) { window.__mmLinesNoRect += 1; continue; }
+        parents.push({ t: t, pb: pb, cb: cb });
       }
       // 同一父只算一次分组（分组要"这个父的**全部**可见孩子"，不是逐条各算各的）
       const byParent = {};
       parents.forEach((p) => { (byParent[p.t.parent.id] = byParent[p.t.parent.id] || []).push(p); });
       for (const pid in byParent) {
         const group = byParent[pid];
-        const pts = lineParentPoints(group[0].parentEl, pid, group.map((p, i) => ({
+        // 第 4 个实参 = 按 id 取边框（挂载/未挂载同源）；缺它时 lineParentPoints 会退回老口径。
+        const pts = lineParentPoints(null, pid, group.map((p, i) => ({
           id: p.t.id, index: (typeof p.t.index === 'number' ? p.t.index : i)
-        })));
+        })), borderRectOfId);
         window.__mmEndpointUnknown = window.__mmEndpointUnknown.concat(pts.unknown);
         group.forEach((p) => {
-          const pb = nodeBorderRect(p.parentEl, pid);
-          const cb = nodeBorderRect(p.childEl, p.t.id);
+          const pb = p.pb;
+          const cb = p.cb;
           const pt = pts.points[p.t.id];
-          // 采不到落点（理论上不会：同一次查询里 parentEl 在、childEl 也在）⇒ 退回**改动前的口径**
+          // 采不到落点（理论上不会：上一遍已经确认这个父与这个孩子的边框都取得到）⇒ 退回**改动前的口径**
           //（父端 = 侧边中点）。这不是"兜底假装成功"：它让"偶发取不到"与"取到了"可分辨，
           // 且退回的那一支与改动前逐字节相同（域 48 的断言①能看出条数变少）。
           const px = pt ? pt.x : (cb.cx < pb.cx ? pb.left : pb.right);
@@ -2291,7 +2702,7 @@
    *  这一句**不写盘**（只读序列化产物）；`expanded` 的落盘仍走既有保存路径，语义一个字没变。 */
   function expandAll() {
     const jm = state.jm;
-    if (jm) { MM.adapter.expandAll(jm); setStatus('已全部展开'); }
+    if (jm) { MM.adapter.expandAll(jm); if (MM.scheduleViewStateSave) MM.scheduleViewStateSave(); setStatus('已全部展开'); }
     if (MM.refreshDiagram) MM.refreshDiagram();
   }
   /** 收起（v0.16.2 修复）：jm.collapse_all() 会把 root 也折叠 → 容器根隐藏后
@@ -2308,6 +2719,7 @@
         n++;
       }
     });
+    if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();
     setStatus(n ? '已收起到树根（' + n + ' 个主题）' : '没有可收起的主题');
     if (MM.refreshDiagram) MM.refreshDiagram();   // 【MS3】图形档跟着收起（见 expandAll 的注释）
   }
@@ -2323,6 +2735,7 @@
   MM.fdQ = fdQ;
   MM.fdScrollHost = fdScrollHost;
   MM.fdViewEls = fdViewEls;
+  MM.fdViewState = fdViewState;   // 只读：这一层落在哪些元素上 / 页面上同名元素几个 / 各自的 transform
   MM.fdApplyView = fdApplyView;
   MM.pinViewOffset = wrapLayoutAnchor;           // 兼容旧名（实为"重排锚点保持"，见函数头注释）
   MM.wrapLayoutAnchor = wrapLayoutAnchor;
@@ -2333,6 +2746,159 @@
   MM.setViewTransform = setViewTransform;   // 精确设 (s,x,y)：fit「刚好框住这些节点」用（app-related.js）
   MM.centerOnNode = centerOnNode;           // 把某个节点摆进视口（**唯一**实现；站内链接跳转用它）
   MM.getPanState = getPanState;
+  /* ================= 导出用「整棵树占地」的唯一实现（2026-11-06 / tmw4x7y4s） =================
+   * 为什么要有它：`--export-image` 原来在 main.js 里自己拿 `jmnode` 的 rect 求并集 ——
+   * 而**内嵌块不在 jmnode 的盒子里**：`jmnode.mm-embed-host` 是 `overflow: visible`，
+   * 块 `.mm-embed-block` 是 `position:absolute; left/top:50%; translate(-50%,-50%)`
+   * ⇒ `jmnode.getBoundingClientRect()` **量不到块伸出去的那部分**。
+   * 实测症状（老板给的读数）：893×250，右边被切。
+   * 口径：取并集的元素 = `jmnode` **并上**它内部的 `.mm-embed-block`（chart/svg/layered/ui 四类块
+   * 都是这一个类名，所以一处就够）。
+   * 返回形状与 main.js 原来的脚本**逐字段相同**（`inner/panel/bbox/n/zoom`），再补两个读数
+   * `blocks`（并进来几个块）与 `oversize`（是否已经超出导出上限，供上层给警告而不是静默裁）。
+   */
+  function exportTreeBounds() {
+    const jm = state.jm;
+    if (!jm || !jm.view || !jm.view.e_panel) return { ok: false, reason: '导图还没渲染（jm/e_panel 缺失）' };
+    const panel = jm.view.e_panel;
+    const pr = panel.getBoundingClientRect();
+    const SEL = 'jmnode, .mm-embed-block';
+    const all = panel.querySelectorAll(SEL);
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    let n = 0, blocks = 0;
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (el.getClientRects().length === 0) continue;          // 主题模式里被隐藏的容器根不算
+      const r = el.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      n += 1;
+      if (el.classList && el.classList.contains('mm-embed-block')) blocks += 1;
+      if (r.left < x1) x1 = r.left;
+      if (r.top < y1) y1 = r.top;
+      if (r.right > x2) x2 = r.right;
+      if (r.bottom > y2) y2 = r.bottom;
+    }
+    if (!n) return { ok: false, reason: '面板里没有可见节点' };
+    const pan = getPanState();
+    return {
+      ok: true,
+      inner: { w: window.innerWidth, h: window.innerHeight },
+      panel: { x: pr.left, y: pr.top, w: pr.width, h: pr.height },
+      bbox: { x: x1, y: y1, w: x2 - x1, h: y2 - y1 },
+      n: n, blocks: blocks, zoom: pan ? pan.s : 1
+    };
+  }
+
+  /* ================= 画布键盘可达性（2026-11-06 / tmw4yy6yt） =================
+   * 用户口径：层级操作**不能只靠鼠标**。键位（全部只在"焦点在画布节点上"时生效）：
+   *   · `↑` / `↓` —— 在本节点的**兄弟**之间移动焦点（到头停住，不环绕：环绕会让人失去方位感）
+   *   · `Home` / `End` —— 跳到第一个 / 最后一个兄弟
+   *   · `←` —— **收起到父**：先折叠当前节点（若展开着），焦点交给父节点
+   *   · `→` —— **展开**：当前折叠就展开；已经展开了就走向第一个子节点（等于"往里走一层"）
+   * 为什么要一个**纯函数** `keyboardNavTarget()`：键位语义是"从当前节点算下一个节点"，
+   * 与 DOM 焦点无关 ⇒ 可以脱离 Electron 用假树跑单测（本卡环境起不了应用，读数靠它）。
+   * 返回 `{ id, action }`：`action` ∈ focus / collapse-to-parent / expand / expand-then-focus-child。
+   */
+  const KEY_NAV = { ArrowUp: 1, ArrowDown: 1, Home: 1, End: 1, ArrowLeft: 1, ArrowRight: 1 };
+
+  function keyboardNavTarget(jm, curId, key) {
+    const ad = MM.adapter;
+    if (!ad || !jm || !ad.getRoot) return null;
+    const root = ad.getRoot(jm);
+    if (!root) return null;
+    const cur = (curId && ad.getNode) ? ad.getNode(jm, curId) : null;
+    const base = cur || root;
+    const kids = (n) => (n && Array.isArray(n.children)) ? n.children.filter(Boolean) : [];
+    const parentOf = (n) => (n && n.parent && n.parent.id) ? n.parent : null;
+
+    if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'Home' || key === 'End') {
+      const par = parentOf(base);
+      if (!par) return null;                       // 根没有兄弟 ⇒ 不动
+      const sibs = kids(par);
+      const i = sibs.findIndex((x) => String(x.id) === String(base.id));
+      if (i < 0) return null;
+      let j = i;
+      if (key === 'ArrowUp') j = Math.max(0, i - 1);
+      else if (key === 'ArrowDown') j = Math.min(sibs.length - 1, i + 1);
+      else if (key === 'Home') j = 0;
+      else j = sibs.length - 1;
+      return (j >= 0 && sibs[j]) ? { id: String(sibs[j].id), action: 'focus' } : null;
+    }
+    if (key === 'ArrowLeft') {
+      const par = parentOf(base);
+      if (!par) return null;
+      return { id: String(par.id), action: 'collapse-to-parent' };
+    }
+    if (key === 'ArrowRight') {
+      const ch = kids(base);
+      if (base.expanded === false) return { id: String(base.id), action: 'expand' };
+      if (ch.length) return { id: String(ch[0].id), action: 'expand-then-focus-child' };
+      return null;                                 // 叶子且已展开 ⇒ 不动
+    }
+    return null;
+  }
+
+  /** 把挂载着的节点标成可聚焦 + 带上 `data-node-id`（视口裁剪后挂载数是个位数~几十，代价可忽略） */
+  function markFocusableNodes() {
+    const nodes = document.querySelectorAll('jmnode[nodeid]');
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      const id = el.getAttribute('nodeid');
+      if (id && el.getAttribute('data-node-id') !== id) el.setAttribute('data-node-id', id);
+      if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+    }
+    return nodes.length;
+  }
+
+  /** 焦点落到某个节点元素上（找不到就什么都不做：被裁剪掉的节点等它挂回来） */
+  function focusNodeEl(id) {
+    const el = document.querySelector('jmnode[nodeid="' + String(id).replace(/"/g, '\\"') + '"]');
+    if (!el || typeof el.focus !== 'function') return false;
+    try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+    return document.activeElement === el;
+  }
+
+  /** 键盘 → 动作（DOM 侧控制器）。**只在焦点在画布节点上时接管**，绝不抢输入框/对话框的键。 */
+  function onCanvasKeydown(e) {
+    if (!e || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    const key = e.key;
+    if (!KEY_NAV[key]) return;
+    const t = e.target;
+    const host = (t && t.closest) ? t.closest('jmnode[nodeid]') : null;
+    if (!host) return;                                // 焦点不在画布节点上 ⇒ 不管
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || (t.isContentEditable === true)) return;
+    const jm = state.jm;
+    const curId = host.getAttribute('nodeid');
+    const next = keyboardNavTarget(jm, curId, key);
+    if (!next) { e.preventDefault(); return; }        // 到头了：吃掉键，别让页面滚动
+    e.preventDefault();
+    if (next.action === 'collapse-to-parent') {
+      if (MM.adapter && MM.adapter.collapseNode) { try { MM.adapter.collapseNode(jm, curId); } catch (err) { /* 已是折叠态 */ } }
+    } else if (next.action === 'expand' || next.action === 'expand-then-focus-child') {
+      if (MM.adapter && MM.adapter.expandNode) { try { MM.adapter.expandNode(jm, next.action === 'expand' ? curId : curId); } catch (err) { /* 已是展开态 */ } }
+    }
+    if (MM.adapter && MM.adapter.selectNode) { try { MM.adapter.selectNode(jm, next.id); } catch (err) { /* 选中失败不阻断焦点 */ } }
+    focusNodeEl(next.id);
+  }
+
+  function bindCanvasKeyboard() {
+    if (typeof document === 'undefined') return;
+    markFocusableNodes();
+    if (bindCanvasKeyboard.bound) return;
+    bindCanvasKeyboard.bound = true;
+    document.addEventListener('keydown', onCanvasKeydown);   // 冒泡段：先让输入框/对话框自己处理
+    /* 渲染/裁剪会换掉元素 ⇒ 每次挂载后补一次属性（幂等，代价与挂载数同阶） */
+    if (typeof MutationObserver === 'function' && document.body) {
+      const mo = new MutationObserver(() => { markFocusableNodes(); });
+      try { mo.observe(document.body, { childList: true, subtree: true }); } catch (e) { /* 观察失败不影响键位 */ }
+    }
+  }
+
+  MM.keyboardNavTarget = keyboardNavTarget;   // 纯函数：唯一实现（单测从源文件抠出来跑）
+  MM.markFocusableNodes = markFocusableNodes;
+  MM.bindCanvasKeyboard = bindCanvasKeyboard;
+  MM.exportTreeBounds = exportTreeBounds;   // 唯一实现；main.js 的导出量尺优先用它
+  /* 滚轮路由的唯一实现搬到了 `renderer/wheel-routing.js`（纯判定、可单测）；这里不再另存一份。 */
   MM.setDragMode = setDragMode;
   MM.dragModeActive = dragModeActive;
   MM.getDragTreeRoot = getDragTreeRoot;
@@ -2343,6 +2909,15 @@
   MM.reparentCancel = reparentCancel;        // 收尾/取消（与 reorderCancel 同一份清理，不拆成两份）
   MM.treeRootOf = treeRootOf;
   MM.applyTreeOffsets = applyTreeOffsets;
+  MM.applyTreeOffsetTo = applyTreeOffsetTo;   // 单个元素的偏移（F-032：元素"挂回"时补 transform 的唯一实现）
+  MM.treeOffsetOf = treeOffsetFor;            // 某个节点的累计树偏移（只读；视口裁剪判窗口要用它）
+  /* 【2026-11-24】两个补充出口，都是**既有实现**的直接转发（没有新逻辑、没有第二份记账）：
+   *   · `nudgeOffsetRoot` —— 偏移推进的唯一实现；块本体拖动（`renderer/embed-block.js`）
+   *     松手时用它把"这一次的屏幕位移"一次性记进同一格树偏移（内部 `/fdView.s` ⇒ 缩放正确）；
+   *   · `ownOffsetOf`    —— 那一格**自己**的偏移（不含祖先），拖动起势的快照要用它；
+   *     `treeOffsetOf` 是"到根这条路上的和"，拿它当 base 会把祖先那一段吃掉。 */
+  MM.nudgeOffsetRoot = nudgeOffsetRoot;
+  MM.ownOffsetOf = ownOffsetFor;
   MM.clearTreeOffsets = clearTreeOffsets;
   MM.getTreeOffsets = getTreeOffsets;   // 序列化取偏移的唯一入口（app-core.js 的 serializeTree）
   MM.getNodeOffsets = getNodeOffsets;   // 同上，另一桶（更深子树根 ⇒ meta.nodeOffsets）
@@ -2402,13 +2977,35 @@
   if (window.desktop && window.desktop.dsh && window.desktop.dsh.onSelDrop) {
     try {
       window.desktop.dsh.onSelDrop((ids) => {
+        /* 【2026-11-05】浮框（节点详情 / 关联笔记）拖到原生侧栏：上报的是一个**合成 id**
+         * （`fdbox:node:<id>` / `fdbox:assoc:<id>`）—— 先交给浮框那一路认领；
+         * 认领了就直接返回，**不许**掉进下面的 `feedSelDrop`（那不是节点 id，送过去只会得到空文本）。
+         * 判据/投喂的实现在 `renderer/app-detail-drag.js` 的 `fdDropFromSidebarIds`（一处）。 */
+        if (ids && ids.length && MM.fdDropFromSidebarIds && MM.fdDropFromSidebarIds(ids)) return;
+        /* 空载荷 = "这次拖拽结束了，但没投喂"（松在原生视图上 / 主进程 30s 兜底都会发它）。
+         * 浮框那条路**也必须**收掉自己：否则 `fdDrag` 与 `dragging` 类会一直挂着，
+         * 用户回来一点就"粘住"（这条是"只处理投喂那一半"的漏，2026-11-05 补）。 */
+        if ((!ids || !ids.length) && MM.fdEndDragIfArmed && MM.fdEndDragIfArmed()) return;
         const d = fdSelDrag;          // ★ 先取走：还原偏移要用它（含 snap）
         fdSelDrag = null;
-        if (ids && ids.length) { feedSelDrop(ids); return; }
-        /* 空 ids = 终点在原生视图上、没投喂 ⇒ 渲染层唯一责任：把实时改过的偏移还回去。 */
+        /* 「投喂守卫」：**空 ids 绝不是一次投喂**（它是"结束但没投喂"）。这个字面量是判据的锚
+         * （`tests/sel-drag-ghost-mirror.test.js` 用它证明"空批不许进侧栏输入框"），别改写形状。 */
+        if (ids && ids.length) feedSelDrop(ids);
+        const willFeed = !!(ids && ids.length);
+        /* 【2026-11-02 规格反转的**跨视图那一半**】"投喂 ≠ 移动"在**页面内**收尾
+         * （`selDragDrop` ② 那条页面内收尾：先投喂、再把偏移还原）已经成立；
+         * 但松手落在原生视图上时渲染层**收不到 mouseup** ⇒ 这条通知是它唯一的机会。
+         * 漏掉的后果实测（域 30 D3-b 第 3 格）：节点既被送进侧栏、又停在了半路
+         * （偏移 125,-437 → 拖到 1085,-414 不回来）。
+         * ⇒ **还原只保留下面这一处调用**：投喂与不投喂两条路都要还原，只是原因不同。一处调用点既是
+         *   "同一份规则不分叉"，也保住了判据的判别力 —— 两处调用（或**注释里也写着那个函数名**）时，
+         *   判据替换掉一处、另一处还在，"删掉还原必然变红"这条自检就失效了（实测：本文件因此红过一条单测）。 */
         if (d && d.armed) {
-          const done = restoreSelDragOffset(d);
-          console.log('[sel-drag] 主进程报"结束但没投喂" ⇒ 还原偏移' + (done ? '已执行' : '（这一拖没有偏移根）'));
+          const back = restoreSelDragOffset(d);
+          console.log(willFeed
+            ? '[sel-drag] 主进程报"投喂 ' + ids.length + ' 个"（终点在原生视图上）⇒ 偏移已还原'
+              + (back ? '' : '（这一拖没有偏移根 ⇒ 本来就不移动：多选）')
+            : '[sel-drag] 主进程报"结束但没投喂" ⇒ 还原偏移' + (back ? '已执行' : '（这一拖没有偏移根）'));
         }
       });
     } catch (e) { console.log("P7 跨视图兜底接线失败：" + ((e && e.message) || e)); }
@@ -2420,6 +3017,9 @@
    * 现在它挂在卫星浮层里、位置**显式**由框的 frame 算出（.review/20261009-圆钮工具栏绑定/probe-clip.js）。 */
   MM.toggleNodeSelection = toggleNodeSelection;
   MM.clearSelection = clearSelection;
+  /* 画布「鼠标拖拽残留状态」的读数与复位（2026-11-05）：判据与调用点写在函数头注释里。 */
+  MM.canvasMouseState = canvasMouseState;
+  MM.resetCanvasMouseState = resetCanvasMouseState;
   MM.applySelection = applySelection;
   MM.refreshSelectionOutline = refreshSelectionOutline;
   MM.nodeSelectedBy = nodeSelectedBy; // 冒烟断言用（纯几何判定）
@@ -2469,6 +3069,7 @@
   MM.fdIsThemeMode = fdIsThemeMode;
   MM.isThemeMode = isThemeMode;
   MM.nodeBorderRect = nodeBorderRect;
+  MM.nodeBorderRectOf = borderRectOfId;     // 按 id 取边框（挂载 ⇒ 真量；未挂载 ⇒ 裁剪层缓存，同一口径）
   MM.lineParentPoints = lineParentPoints;   // 线端分散的**唯一实现**（断言用它算一份独立读数对照产品）
   MM.setLineEndpointScheme = setLineEndpointScheme;   // 只给判别力证明切口径（默认就是产品口径）
   MM.getLineEndpointScheme = () => fdLineEndpointScheme;

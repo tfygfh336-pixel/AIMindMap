@@ -57,13 +57,16 @@
     if (barEl && barEl.parentElement) return barEl;
     barEl = document.createElement('div');
     barEl.id = BAR_ID;
-    barEl.className = 'mm-tb';
+    /* 【tmw89ad1z】补一个稳定类名 `mm-node-tools`：验收卡按这个选择器读 element count（0/1）。
+     * 与既有的 `mm-tb` 并存 —— 旧类名有 CSS 依赖，不动它；新类名只作**判据选择器**，不承载样式。 */
+    barEl.className = 'mm-tb mm-node-tools';
     barEl.setAttribute('data-role', 'node-toolbar');
     barEl.innerHTML = '<button type="button" class="mm-tb-btn mm-tb-explain" data-act="explain"'
       + ' title="让内置 AI 解释这个节点（在浮窗里给出答案）">💡 解释</button>'
       + '<button type="button" class="mm-tb-btn mm-tb-ask" data-act="ask"'
       + ' title="向内置 AI 提问（浮窗里输入问题）">💬 问问AI</button>'
       // ⑨ 把所选节点的上下文**直接送进右侧 DSH 侧栏输入框**（不代替你发送 ✗ —— 那边按了发送才进它的会话历史 ✓）
+      + '<button type="button" class="mm-tb-btn mm-tb-close" data-act="close" title="关闭工具条（ESC 同效）">✕ 关闭</button>'
       + '<button type="button" class="mm-tb-btn mm-tb-side" data-act="side"'
       + ' title="把所选节点的上下文送进右侧 DSH 侧栏输入框（到那边按发送；发了就进它的会话历史）">⇥ 侧栏</button>';
     // ⚠️ 挂在**与详情框同级**的卫星浮层里（不是 document.body 的 fixed 顶层）：位置才能由框的几何
@@ -78,6 +81,7 @@
       e.stopPropagation();
       const act = btn.getAttribute('data-act');
       if (act === 'side') { sendNodesToSidebar(curNodes.slice()); return; }   // ⑨
+      if (act === 'close') { barSuppressed = true; hideBar(); if (MM.syncFdSatellites) MM.syncFdSatellites(); return; }   // ① 关闭（ESC 同效）
       // 单节点 ⇒ 走原来的单节点问答；多节点（框选/Ctrl+多选）⇒ 把**整批**交给 AI ✓（反馈④）
       showAskBox(curNodes.length === 1 ? curNodes[0] : null, {
         kind: act === 'explain' ? 'explain' : 'ask',
@@ -95,14 +99,22 @@
    *      MM.closeFdBox 那两条猴子补丁 ✗；
    *   ③ 再没有 ⇒ 用显式指定的目标（MM.showNodeToolbar(id) 这条既有 API；它只在**没有可见节点
    *      详情框**时生效 ⇒ 不会出现"过期的显式目标压过真实框"这种漂移 ✓）。 */
+  /** 根节点 id（工具条**不在 root 上出现**：root 是整张图，不是某个节点） */
+  function rootIdOf() {
+    const jm = state().jm;
+    try { const r = jm && MM.adapter && MM.adapter.getRoot ? MM.adapter.getRoot(jm) : null; return r && r.id ? String(r.id) : null; } catch (e) { return null; }
+  }
+
   function barTargets() {
+    const rootId = rootIdOf();
+    const notRoot = (ids) => (ids || []).filter(function (id) { return id && String(id) !== rootId; });
     if (MM.hasSelection && MM.hasSelection()) {
       const raw = MM.getSelectionRaw ? MM.getSelectionRaw() : (MM.getSelection ? MM.getSelection() : []);
-      return raw.filter(Boolean);
+      return notRoot(raw.filter(Boolean));
     }
     const box = MM.fdPrimaryNodeBox ? MM.fdPrimaryNodeBox() : null;
-    if (box && box.node) return [box.node.id];
-    return forcedTargets ? forcedTargets.slice() : [];
+    if (box && box.node) return notRoot([box.node.id]);
+    return notRoot(forcedTargets ? forcedTargets.slice() : []);
   }
 
   /** 显式目标（`MM.showNodeToolbar(id)` 设置）。为什么需要：既有 API 与冒烟会在**没有详情框**时
@@ -115,6 +127,7 @@
    *    （用户反馈④：框选之后就想要"把这些都给 AI 看"，所以这里**不再**回避选区 ✗→✓） */
   /** 显式指定工具条的目标（既有 API）。**只记目标**，显隐与位置一律由唯一的 layoutNodeToolbar 算 ✓ */
   function showBarFor(nodeId) {
+    barSuppressed = false;
     forcedTargets = nodeId ? [nodeId] : null;
     return syncNodeToolbarNow();
   }
@@ -141,9 +154,13 @@
    *      仍走既有的纯函数 computeBarPos（单测覆盖不变 ✓）—— 这是它的"各自规则"，
    *      scripts/smoke/29-multiselect.js ④ 明确要求"有选区时工具条必须出现并写明整批"✓。
    *  大小锁 ⇒ 目标框的 plan.toolbar=false ⇒ **收起工具条**（圆钮不受影响，由 layoutRelShowBtn 管 ✓）。 */
+  /** 「✕ 关闭」的抑制位：关掉后**不许**被同一批目标立刻重新弹出来（直到下一次显式 show / 选区变化） */
+  let barSuppressed = false;
+
   function layoutNodeToolbar(layer, frames, view) {
     const list = frames || [];
     const bar = ensureBar();
+    if (barSuppressed) { hideBar(); return null; }
     const ids = barTargets();
     if (!ids.length) { hideBar(); return null; }
     curNodeId = ids.length === 1 ? ids[0] : null;
@@ -214,6 +231,18 @@
       bar.setAttribute('data-anchor', 'nodes');
       bar.removeAttribute('data-anchor-box');
     }
+    /* 【2026-11-06】把摆位方向与"是否压住节点"写进 DOM：判据要能读，而不是只能靠截图看。 */
+    try {
+      const __n = (ids && ids.length === 1) ? nodeEl(ids[0]) : null;
+      const __nr = __n ? __n.getBoundingClientRect() : null;
+      bar.setAttribute('data-dir', __nr
+        ? (pos.top + bh <= __nr.top ? 'up' : (pos.top >= __nr.bottom ? 'down' : (pos.left >= __nr.right ? 'right' : 'left')))
+        : 'n/a');
+      if (__nr) {
+        const ov = !(pos.left + bw <= __nr.left || __nr.right <= pos.left || pos.top + bh <= __nr.top || __nr.bottom <= pos.top);
+        bar.setAttribute('data-overlaps-node', ov ? '1' : '0');
+      }
+    } catch (e) { /* 读数坏了不影响摆位 */ }
     bar.style.left = pos.left + 'px';
     bar.style.top = pos.top + 'px';
     bar.setAttribute('data-node', ids.join(','));
@@ -228,6 +257,10 @@
     if (barEl) {
       barEl.style.display = 'none';
       barEl.setAttribute('data-anchor', 'off');
+      /* 【tmw89ad1z】收起 = **从 DOM 移除**（不是只 display:none）：验收卡要求
+       * ".mm-node-tools 元素数 = 0"，藏着但留着元素等于没达标。下次需要时 ensureBar() 重建。 */
+      try { if (barEl.parentElement) barEl.parentElement.removeChild(barEl); } catch (e) { /* 忽略 */ }
+      barEl = null;
     }
     curNodeId = null;
     curNodes = [];
@@ -236,6 +269,620 @@
   }
 
   const isBarVisible = () => !!(barEl && barEl.style.display !== 'none' && barEl.parentElement);
+
+  /* ================= 【F-033】分层块（`embed.kind='layered'`）的编辑框 =================
+   * 老板 2026-11-09 的两条入口共用**这一个**编辑框：
+   *   · 右键节点 →「插入分层块…」（没有块 ⇒ 给一份最小草稿）/「编辑分层块…」（已有块 ⇒ 预填现值）；
+   *   · **双击块**（任意层级）⇒ 同一件事。
+   *
+   * 四条纪律（每条都有对应的坏结果）：
+   *   ① **保存只走 `MM.setNodeEmbed`**（`node.data.embed` 的唯一写入口）—— 这里**不碰 `node.data`**，
+   *      否则"谁把 embed 改坏了"永远查不出来（与 `edgeCommit` / `setNodeShape` 同一条纪律）；
+   *   ② **校验只调 `MM.embedLayeredOf`**（`renderer/embed-block.js` 里那一份）—— 不在界面上再抄一遍
+   *      "12 层 / 40 条 / 每层要有标题"；校验不过 ⇒ **写进提示条并拒绝保存**（不把坏数据写进项目：
+   *      渲染层那套"失败可见"是给**盘上已有**的坏数据兜底的，不该被编辑框当成正常路径）；
+   *   ③ **元素树，不拼 innerHTML**：层标题与条目标签是用户输入 ⇒ 一律 `input.value` / `textContent`；
+   *   ④ **必须能关掉**：确定 / 取消 / ✕ / Esc 全部落到 `closeLayeredEditor`（不留一个关不掉的浮层）。
+   *
+   * ⚠️ 为什么不用详情框组件（`MM.createFdBox`）：那套是"跟着节点走的**参考面板**"（随缩放、有大小锁、
+   *   逐帧看护）。这里是一个**表单**：跟着缩放的表单、带大小锁的表单都是错的。用 `position:fixed` 的
+   *   独立浮层（`app-ask.js` 的节点工具条也是这个做法：内联 cssText + 独立元素）。
+   */
+  const EMBED_EDITOR_ID = 'mm-layered-editor';
+  const LAYERED_NEW_SIZE = { w: 480, h: 260 };   // 新插入一块时的缺省尺寸（比 320×200 宽一点，横条更好读）
+  let embedEditor = null;   // { el, nodeId, draft:[{title, items:[{label,kind}]}], size:{w,h}, hint }
+
+  const ELS = { card: 'lse-card', head: 'lse-head', title: 'lse-title-label', close: 'lse-close',
+    body: 'lse-body', layers: 'lse-layers', row: 'lse-layer', rowTitle: 'lse-row-title',
+    rowItems: 'lse-row-items', del: 'lse-del', foot: 'lse-foot', hint: 'lse-hint',
+    add: 'lse-add', cancel: 'lse-cancel', ok: 'lse-ok' };
+
+  /** 层正文里"一行一个条目"，可选 `| kind` 后缀（`SW-1 | diamond`）。
+   *  只有后缀**恰好是**已知形状时才当形状解析 —— 否则整行都是标签（标签里带 `|` 不会丢字）。 */
+  function layeredItemsFromText(text) {
+    const kinds = MM.EMBED_ITEM_KINDS || ['box'];
+    const out = [];
+    String(text == null ? '' : text).split(/\r?\n/).forEach((line) => {
+      const s = line.trim();
+      if (!s) return;
+      /* 形状后缀（`label | pill`）**先**剥掉，再在剩下的正文里拆多文字槽 ——
+       * 顺序反了会把小字里的 `|` 当成形状后缀（用户写"8口 | 24口"就废了）。 */
+      let body = s, kind = 'box';
+      const i = s.indexOf('|');
+      if (i >= 0) {
+        const maybe = s.slice(i + 1).trim().toLowerCase();
+        if (kinds.indexOf(maybe) >= 0) { body = s.slice(0, i).trim(); kind = maybe; }
+      }
+      /* 【2026-11-06 · 多文字槽】正文用 `::` 分隔：第一段是主标签，其后每段一行小字。
+       * 例：`SW-01::华为 S5720::48 口` ⇒ label=SW-01、slots=['华为 S5720','48 口']。
+       * 不用 `|`：它已经是形状后缀的分隔符（一条语法里出现两种含义，必然出错）。 */
+      const parts = body.split('::').map((x) => x.trim());
+      const label = parts[0] || '';
+      if (!label) { out.push({ label: s, kind: 'box' }); return; }
+      const one = { label: label, kind: kind };
+      const slots = parts.slice(1).filter(Boolean);
+      if (slots.length) one.slots = slots;
+      out.push(one);
+    });
+    return out;
+  }
+
+  /** 层正文的编辑框文本（box 不带后缀，pill/diamond 才带；多文字槽用 `::` 连回去） */
+  function layeredItemsToText(items) {
+    return (items || []).map((x) => {
+      const body = [x.label].concat(x.slots || []).join('::');
+      return (x.kind && x.kind !== 'box') ? (body + ' | ' + x.kind) : body;
+    }).join('\n');
+  }
+
+  /** 从节点现读一份草稿（没有块 ⇒ 最小草稿：一层一条，用户点开就能改） */
+  function layeredDraftOf(node) {
+    const info = (MM.embedOf && node) ? MM.embedOf(node) : null;
+    const have = (info && info.present && info.kind === 'layered' && info.spec && info.spec.layers) || null;
+    if (have && have.length) {
+      return have.map((L) => {
+        const one = { title: L.title, items: L.items.map((x) => {
+          const it = { label: x.label, kind: x.kind };
+          if (x.slots && x.slots.length) it.slots = x.slots.slice();
+          return it;
+        }) };
+        /* 别名随草稿走（`readLayeredDraft` 会从行 dataset 读回；这里没带就会在第一次保存时丢） */
+        if (L.id) one.id = L.id;
+        return one;
+      });
+    }
+    return [{ title: '层 1', items: [{ label: '条目 1', kind: 'box' }] }];
+  }
+
+  /** 尺寸：已有块 ⇒ 沿用它的 `w/h`（`embedBlockSizeOf` 会夹进 LIMITS）；新建 ⇒ `LAYERED_NEW_SIZE` */
+  function layeredSizeOf(node) {
+    const info = (MM.embedOf && node) ? MM.embedOf(node) : null;
+    if (info && info.present) {
+      const s = MM.embedBlockSizeOf ? MM.embedBlockSizeOf(node) : null;
+      if (s && s.w > 0 && s.h > 0) return { w: s.w, h: s.h };
+    }
+    return { w: LAYERED_NEW_SIZE.w, h: LAYERED_NEW_SIZE.h };
+  }
+
+  function lseQ(el, cls) { return el ? el.querySelector('.' + cls) : null; }
+
+  /** 建（只一次）+ 挂到 body。**没有 return 之外的副作用**：内容由 renderLayeredEditor 填 */
+  function ensureLayeredEditor() {
+    if (embedEditor && embedEditor.el && embedEditor.el.parentElement) return embedEditor;
+    const el = document.createElement('div');
+    el.id = EMBED_EDITOR_ID;
+    el.className = 'mm-layered-editor';
+    el.setAttribute('data-role', 'layered-editor');
+    /* 固定定位 + 居中：表单不跟导图缩放（见头注释）。层级压过详情框（z 51）与工具条 */
+    el.style.cssText = 'position:fixed;z-index:1200;left:50%;top:14%;transform:translateX(-50%);'
+      + 'width:520px;max-width:calc(100vw - 32px);max-height:70vh;display:flex;flex-direction:column;'
+      + 'background:var(--surface);color:var(--ink);border:1px solid var(--control);'
+      + 'border-radius:var(--r-card);box-shadow:0 8px 28px var(--ink-a18);overflow:hidden';
+
+    const card = document.createElement('div');
+    card.className = ELS.card;
+    card.style.cssText = 'display:flex;flex-direction:column;min-height:0;max-height:100%';
+
+    const head = document.createElement('div');
+    head.className = ELS.head;
+    head.style.cssText = 'display:flex;align-items:center;gap:8px;padding:10px 12px;'
+      + 'border-bottom:1px solid var(--border);background:var(--panel)';
+    const label = document.createElement('div');
+    label.className = ELS.title;
+    label.style.cssText = 'flex:1 1 auto;font-size:var(--fs-title);font-weight:600;overflow:hidden;'
+      + 'text-overflow:ellipsis;white-space:nowrap';
+    label.textContent = '分层块';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = ELS.close;
+    close.textContent = '✕';
+    close.title = '关闭（不保存）';
+    close.style.cssText = 'border:0;background:transparent;color:var(--ink-2);cursor:pointer;'
+      + 'font-size:var(--fs-control);padding:2px 6px';
+    close.addEventListener('click', (e) => { e.preventDefault(); closeLayeredEditor(); });
+    head.appendChild(label);
+    head.appendChild(close);
+
+    const body = document.createElement('div');
+    body.className = ELS.body;
+    body.style.cssText = 'flex:1 1 auto;min-height:0;overflow:auto;padding:10px 12px;display:flex;'
+      + 'flex-direction:column;gap:8px';
+    const layers = document.createElement('div');
+    layers.className = ELS.layers;
+    layers.style.cssText = 'display:flex;flex-direction:column;gap:8px';
+    body.appendChild(layers);
+
+    const foot = document.createElement('div');
+    foot.className = ELS.foot;
+    foot.style.cssText = 'display:flex;align-items:center;gap:8px;padding:10px 12px;'
+      + 'border-top:1px solid var(--border);background:var(--panel)';
+    const hint = document.createElement('div');
+    hint.className = ELS.hint;
+    hint.style.cssText = 'flex:1 1 auto;min-width:0;font-size:var(--fs-meta);color:var(--ink-3);'
+      + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = ELS.add;
+    add.textContent = '+ 加一层';
+    add.style.cssText = 'border:1px solid var(--control);background:var(--surface);color:var(--ink);'
+      + 'border-radius:var(--r-control);cursor:pointer;padding:4px 10px;font-size:var(--fs-control)';
+    add.addEventListener('click', (e) => {
+      e.preventDefault();
+      readLayeredDraft();
+      if (embedEditor.draft.length >= ((MM.EMBED_LAYERED_LIMITS || {}).maxLayers || 12)) {
+        setLayeredHint('最多 ' + ((MM.EMBED_LAYERED_LIMITS || {}).maxLayers || 12) + ' 层（超了不能保存）', true);
+        return;
+      }
+      embedEditor.draft.push({ title: '层 ' + (embedEditor.draft.length + 1), items: [] });
+      renderLayeredEditor();
+    });
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = ELS.cancel;
+    cancel.textContent = '取消';
+    cancel.style.cssText = 'border:1px solid var(--control);background:var(--surface);color:var(--ink);'
+      + 'border-radius:var(--r-control);cursor:pointer;padding:4px 12px;font-size:var(--fs-control)';
+    cancel.addEventListener('click', (e) => { e.preventDefault(); closeLayeredEditor(); });
+    const ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = ELS.ok;
+    ok.textContent = '确定';
+    ok.style.cssText = 'border:1px solid var(--accent);background:var(--accent);color:var(--surface);'
+      + 'border-radius:var(--r-control);cursor:pointer;padding:4px 14px;font-size:var(--fs-control)';
+    ok.addEventListener('click', (e) => { e.preventDefault(); saveLayeredEditor(); });
+    foot.appendChild(hint);
+    foot.appendChild(add);
+    foot.appendChild(cancel);
+    foot.appendChild(ok);
+
+    card.appendChild(head);
+    card.appendChild(body);
+    card.appendChild(foot);
+    el.appendChild(card);
+    document.body.appendChild(el);
+    embedEditor = embedEditor || {};
+    embedEditor.el = el;
+    embedEditor.draft = embedEditor.draft || [];
+    embedEditor.size = embedEditor.size || { w: LAYERED_NEW_SIZE.w, h: LAYERED_NEW_SIZE.h };
+    /* Esc = 取消（只在这个浮层存在时抢一次，capture 阶段：先于命令面板/其它 Esc 处理） */
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeLayeredEditor(); }
+    });
+    return embedEditor;
+  }
+
+  function setLayeredHint(msg, isErr) {
+    if (!embedEditor || !embedEditor.el) return;
+    const h = lseQ(embedEditor.el, ELS.hint);
+    if (!h) return;
+    h.textContent = msg || '';
+    h.style.color = isErr ? 'var(--danger-ink)' : 'var(--ink-3)';
+  }
+
+  /** 一行 = 一层：标题 input + 条目 textarea（一行一个）+ 删层按钮 */
+  function layeredRowOf(layer, index) {
+    const row = document.createElement('div');
+    row.className = ELS.row;
+    row.setAttribute('data-layer-index', String(index));
+    /* 【2026-11-06 · 层别名】编辑框**不改**别名（它不是给人天天改的东西），但必须**带得住**：
+     * 存在行元素的 dataset 上，`readLayeredDraft` 原样读回 ⇒ 改标题不会把别名弄丢。
+     * 没有别名就不写（缺省档零噪声，与 `embed.layers[].id` 的"可选"一致）。 */
+    if (layer && layer.id) row.setAttribute('data-layer-id', String(layer.id));
+    row.style.cssText = 'display:flex;flex-direction:column;gap:4px;padding:8px;'
+      + 'border:1px solid var(--border);border-radius:var(--r-control);background:var(--surface)';
+    const top = document.createElement('div');
+    top.style.cssText = 'display:flex;align-items:center;gap:8px';
+    const title = document.createElement('input');
+    title.type = 'text';
+    title.className = ELS.rowTitle;
+    title.value = layer.title || '';
+    title.placeholder = '层标题（必填）';
+    title.setAttribute('data-layer-index', String(index));
+    title.style.cssText = 'flex:1 1 auto;min-width:0;padding:4px 8px;border:1px solid var(--control);'
+      + 'border-radius:var(--r-chip);background:var(--surface);color:var(--ink);font-size:var(--fs-control)';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = ELS.del;
+    del.textContent = '✕';
+    del.title = '删掉这一层';
+    del.setAttribute('data-layer-index', String(index));
+    del.style.cssText = 'border:1px solid var(--control);background:var(--surface);color:var(--ink-2);'
+      + 'border-radius:var(--r-chip);cursor:pointer;padding:2px 8px;font-size:var(--fs-meta)';
+    del.addEventListener('click', (e) => {
+      e.preventDefault();
+      readLayeredDraft();
+      if (embedEditor.draft.length <= 1) { setLayeredHint('至少要留一层（分层块不能是空的）', true); return; }
+      embedEditor.draft.splice(index, 1);
+      renderLayeredEditor();
+    });
+    top.appendChild(title);
+    top.appendChild(del);
+    const items = document.createElement('textarea');
+    items.className = ELS.rowItems;
+    items.rows = 3;
+    items.value = layeredItemsToText(layer.items);
+    items.placeholder = '一个条目一行；想改形状就写「标签 | pill」（可选 box / pill / diamond）';
+    items.setAttribute('data-layer-index', String(index));
+    items.style.cssText = 'width:100%;box-sizing:border-box;padding:4px 8px;border:1px solid var(--control);'
+      + 'border-radius:var(--r-chip);background:var(--surface);color:var(--ink);'
+      + 'font-size:var(--fs-meta);resize:vertical;font-family:inherit';
+    row.appendChild(top);
+    row.appendChild(items);
+    return row;
+  }
+
+  /** 重画层列表（**只从 draft 画**：一切都是 draft 的投影，不回读 DOM） */
+  function renderLayeredEditor() {
+    if (!embedEditor || !embedEditor.el) return null;
+    const box = lseQ(embedEditor.el, ELS.layers);
+    if (!box) return null;
+    box.innerHTML = '';
+    embedEditor.draft.forEach((layer, i) => box.appendChild(layeredRowOf(layer, i)));
+    const n = embedEditor.draft.length;
+    const items = embedEditor.draft.reduce((a, L) => a + (L.items ? L.items.length : 0), 0);
+    setLayeredHint('共 ' + n + ' 层 / ' + items + ' 个条目（上限 '
+      + ((MM.EMBED_LAYERED_LIMITS || {}).maxLayers || 12) + ' 层、每层 '
+      + ((MM.EMBED_LAYERED_LIMITS || {}).maxItemsPerLayer || 40) + ' 条）', false);
+    return box;
+  }
+
+  /** DOM → draft（**只读取，不校验**；校验交给 embedLayeredOf） */
+  function readLayeredDraft() {
+    if (!embedEditor || !embedEditor.el) return embedEditor ? embedEditor.draft : [];
+    const rows = embedEditor.el.querySelectorAll('.' + ELS.row);
+    const next = [];
+    rows.forEach((row) => {
+      const t = lseQ(row, ELS.rowTitle);
+      const it = lseQ(row, ELS.rowItems);
+      const one = {
+        title: t ? String(t.value == null ? '' : t.value) : '',
+        items: layeredItemsFromText(it ? it.value : '')
+      };
+      /* 别名原样带过去（编辑框不提供改别名的入口，但**不许**在一次保存里把它弄丢） */
+      const lid = row.getAttribute ? row.getAttribute('data-layer-id') : '';
+      if (lid) one.id = lid;
+      next.push(one);
+    });
+    if (next.length) embedEditor.draft = next;      // 一行都没有（异常）⇒ 不动 draft，别把草稿清空
+    return embedEditor.draft;
+  }
+
+  function setLayeredEditorTitle(text) {
+    if (!embedEditor || !embedEditor.el) return;
+    const t = lseQ(embedEditor.el, ELS.title);
+    if (t) t.textContent = text;
+  }
+
+  /** **唯一保存口**：校验（同一份 `embedLayeredOf`）→ `MM.setNodeEmbed`（唯一写入口）。 */
+  function saveLayeredEditor() {
+    if (!embedEditor || !embedEditor.el) return { ok: false, reason: '没有打开编辑框' };
+    readLayeredDraft();
+    const chk = MM.embedLayeredOf ? MM.embedLayeredOf({ layers: embedEditor.draft })
+      : { ok: true, layers: embedEditor.draft, reason: '' };
+    if (!chk.ok) { setLayeredHint('还不能保存：' + chk.reason, true); return { ok: false, reason: chk.reason }; }
+    if (!MM.setNodeEmbed) { setLayeredHint('保存失败：缺 MM.setNodeEmbed（渲染层没载入）', true); return { ok: false, reason: '缺 setNodeEmbed' }; }
+    /* 尺寸用**数据尺寸**（`embedEditor.size` 来自 `embedBlockSizeOf`）：编辑框绝不能把收纳态
+     * 画出来的 44px 当成"块的高"写回数据（否则编辑一次，大块的高就永久变成 44）。
+     * 收纳态本身也**原样保留**（改层/改条目不该顺手把用户收起来的东西摊开）。 */
+    const jmNow = state().jm;
+    const nodeNow = (jmNow && MM.adapter && MM.adapter.getNode) ? MM.adapter.getNode(jmNow, embedEditor.nodeId) : null;
+    const curEmb = (nodeNow && nodeNow.data && nodeNow.data.embed && typeof nodeNow.data.embed === 'object')
+      ? nodeNow.data.embed : null;
+    const payload = { kind: 'layered', w: embedEditor.size.w, h: embedEditor.size.h, layers: chk.layers };
+    if (curEmb && curEmb.collapsed === true) payload.collapsed = true;
+    const r = MM.setNodeEmbed(embedEditor.nodeId, payload);
+    if (!r || r.ok === false) {
+      const why = (r && r.reason) || '未知原因';
+      setLayeredHint('保存失败：' + why, true);      // 不静默 ✗
+      return { ok: false, reason: why };
+    }
+    const titles = chk.layers.map((L) => L.title);
+    const jm = state().jm;
+    const node = (jm && MM.adapter && MM.adapter.getNode) ? MM.adapter.getNode(jm, embedEditor.nodeId) : null;
+    const who = (node && node.topic) || embedEditor.nodeId;
+    closeLayeredEditor();
+    if (MM.setStatus) MM.setStatus('已保存「' + who + '」的分层块（' + titles.length + ' 层；记得保存项目）');
+    return { ok: true, titles: titles, layers: chk.layers.length };
+  }
+
+  function closeLayeredEditor() {
+    if (embedEditor && embedEditor.el && embedEditor.el.parentElement) {
+      embedEditor.el.parentElement.removeChild(embedEditor.el);
+    }
+    if (embedEditor) { embedEditor.nodeId = null; }
+    return true;
+  }
+
+  /**
+   * 打开编辑框（**右键菜单与双击块共用的唯一入口**）。
+   * @param {string} nodeId
+   * @returns {object|null} 编辑框状态（判据读它）；拿不到节点 ⇒ null + 状态栏响亮说一句
+   */
+  function showLayeredEditor(nodeId) {
+    const jm = state().jm;
+    const node = (jm && MM.adapter && MM.adapter.getNode) ? MM.adapter.getNode(jm, nodeId) : null;
+    if (!node) {
+      if (MM.setStatus) MM.setStatus('打不开分层块编辑框：找不到节点 ' + nodeId, true);
+      return null;
+    }
+    const ed = ensureLayeredEditor();
+    ed.nodeId = nodeId;
+    ed.draft = layeredDraftOf(node);
+    ed.size = layeredSizeOf(node);
+    setLayeredEditorTitle('分层块：' + (node.topic || nodeId));
+    renderLayeredEditor();
+    ed.el.style.display = 'flex';
+    const first = lseQ(ed.el, ELS.rowTitle);
+    if (first && first.focus) first.focus();
+    return ed;
+  }
+
+  /** 现状读数（判据用；只读）：开着没有、编辑的是谁、草稿里有几层 */
+  function layeredEditorState() {
+    if (!embedEditor || !embedEditor.el || !embedEditor.el.parentElement) return null;
+    return {
+      nodeId: embedEditor.nodeId,
+      layers: embedEditor.draft.length,
+      titles: embedEditor.draft.map((L) => L.title),
+      items: embedEditor.draft.map((L) => (L.items || []).length),
+      size: { w: embedEditor.size.w, h: embedEditor.size.h },
+      hint: (function () { const h = lseQ(embedEditor.el, ELS.hint); return h ? h.textContent : ''; })()
+    };
+  }
+
+  /* ================= 【F-027】块级 Mermaid（`embed.kind='mermaid'`）的编辑框 =================
+   * 老板 2026-11-23：「插入 Mermaid 块…」之后**立刻进入编辑**（给一段最小可渲染的示例当草稿）。
+   *
+   * 与上面的分层块编辑框**同一套纪律**（照抄，不是平行宇宙）：
+   *   ① **保存只走 `MM.setNodeEmbed`**（`node.data.embed` 的唯一写入口）—— 这里不碰 `node.data`；
+   *   ② **校验只用渲染层那一份**（`MM.embedOf`）：图源空/形状不对 ⇒ 写进提示条并**拒绝保存**；
+   *   ③ **不拼 innerHTML**：图源是用户输入 ⇒ 一律 `textarea.value` / `textContent`；
+   *   ④ **必须能关掉**：确定 / 取消 / ✕ / Esc 四条出口一个不少。
+   *
+   * 为什么另开一个浮层而不是复用分层块那个：两者的**草稿形状**根本不同
+   * （`layers[]` vs 一段 `src` 文本），塞进同一个状态对象迟早会出现"按错的形状序列化"。
+   * 布局/定位/层级照抄分层块浮层（同一个 `position:fixed` 表单，不跟导图缩放）。
+   * ⚠️ 这里**不做语法检查**：mermaid 语法对不对只有库知道（`render` 那一步），
+   *   块里失败会有「渲染失败：原因」（渲染层既有语义），编辑框再抄一份语法表就是第二份真理。
+   */
+  const MERMAID_EDITOR_ID = 'mm-mermaid-editor';
+  let mermaidEditor = null;   // { el, nodeId, src, size:{w,h}, hint }
+
+  const MSE = { card: 'mse-card', head: 'mse-head', title: 'mse-title-label', close: 'mse-close',
+    body: 'mse-body', src: 'mse-src', foot: 'mse-foot', hint: 'mse-hint', cancel: 'mse-cancel', ok: 'mse-ok' };
+
+  /** 从节点现读草稿：已有 mermaid 块 ⇒ 它的 `src`；没有 ⇒ **渲染层给的那段最小示例**
+   *  （`MM.EMBED_MERMAID_DEFAULT_SRC` —— 唯一一份，别在这里再写一遍 `flowchart LR`）。 */
+  function mermaidDraftOf(node) {
+    const info = (MM.embedOf && node) ? MM.embedOf(node) : null;
+    if (info && info.present && info.kind === 'mermaid' && info.src) return info.src;
+    /* 兜底**不写第二份示例字符串**：缺 `EMBED_MERMAID_DEFAULT_SRC` 就给空图源，
+     * 保存时 `MM.embedOf` 会当场拒并说清"图源是空的"（响亮，不静默）。 */
+    return MM.EMBED_MERMAID_DEFAULT_SRC || '';
+  }
+
+  /** 尺寸：已有块 ⇒ 沿用它的**数据尺寸**（`embedBlockSizeOf` 会夹进 LIMITS）；
+   *  新建 ⇒ 契约默认尺寸（`MM.EMBED_DEFAULT_SIZE`）—— 块渲染完成后渲染层会按实际 SVG 再改一次，
+   *  但那是**DOM 尺寸**，写盘的仍是这里这份（见 embed-block.js 的 `applyRenderedSize`）。 */
+  function mermaidSizeOf(node) {
+    const info = (MM.embedOf && node) ? MM.embedOf(node) : null;
+    if (info && info.present) {
+      const s = MM.embedBlockSizeOf ? MM.embedBlockSizeOf(node) : null;
+      if (s && s.w > 0 && s.h > 0) return { w: s.w, h: s.h };
+    }
+    const d = MM.EMBED_DEFAULT_SIZE || { w: 320, h: 200 };
+    return { w: d.w, h: d.h };
+  }
+
+  function mseQ(el, cls) { return el ? el.querySelector('.' + cls) : null; }
+
+  function setMermaidHint(msg, isErr) {
+    if (!mermaidEditor || !mermaidEditor.el) return;
+    const h = mseQ(mermaidEditor.el, MSE.hint);
+    if (!h) return;
+    h.textContent = msg || '';
+    h.style.color = isErr ? 'var(--danger-ink)' : 'var(--ink-3)';
+    mermaidEditor.hint = msg || '';
+  }
+
+  function closeMermaidEditor() {
+    if (mermaidEditor && mermaidEditor.el && mermaidEditor.el.parentElement) {
+      mermaidEditor.el.parentElement.removeChild(mermaidEditor.el);
+    }
+    if (mermaidEditor) { mermaidEditor.nodeId = null; }
+    return true;
+  }
+
+  /** 建（只一次）+ 挂到 body。内容由 `showMermaidEditor` 填（这份壳子没有别的副作用） */
+  function ensureMermaidEditor() {
+    if (mermaidEditor && mermaidEditor.el && mermaidEditor.el.parentElement) return mermaidEditor;
+    const el = document.createElement('div');
+    el.id = MERMAID_EDITOR_ID;
+    el.className = 'mm-mermaid-editor';
+    el.setAttribute('data-role', 'mermaid-editor');
+    el.style.cssText = 'position:fixed;z-index:1200;left:50%;top:14%;transform:translateX(-50%);'
+      + 'width:560px;max-width:calc(100vw - 32px);max-height:70vh;display:flex;flex-direction:column;'
+      + 'background:var(--surface);color:var(--ink);border:1px solid var(--control);'
+      + 'border-radius:var(--r-card);box-shadow:0 8px 28px var(--ink-a18);overflow:hidden';
+
+    const card = document.createElement('div');
+    card.className = MSE.card;
+    card.style.cssText = 'display:flex;flex-direction:column;min-height:0;max-height:100%';
+
+    const head = document.createElement('div');
+    head.className = MSE.head;
+    head.style.cssText = 'display:flex;align-items:center;gap:8px;padding:10px 12px;'
+      + 'border-bottom:1px solid var(--border);background:var(--panel)';
+    const label = document.createElement('div');
+    label.className = MSE.title;
+    label.style.cssText = 'flex:1 1 auto;font-size:var(--fs-title);font-weight:600;overflow:hidden;'
+      + 'text-overflow:ellipsis;white-space:nowrap';
+    label.textContent = 'Mermaid 块';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = MSE.close;
+    close.textContent = '✕';
+    close.title = '关闭（不保存）';
+    close.setAttribute('data-mermaid-close', '1');
+    close.style.cssText = 'border:0;background:transparent;color:var(--ink-2);cursor:pointer;'
+      + 'font-size:var(--fs-control);padding:2px 6px';
+    close.addEventListener('click', (e) => { e.preventDefault(); closeMermaidEditor(); });
+    head.appendChild(label);
+    head.appendChild(close);
+
+    const body = document.createElement('div');
+    body.className = MSE.body;
+    body.style.cssText = 'flex:1 1 auto;min-height:0;overflow:auto;padding:10px 12px;display:flex;'
+      + 'flex-direction:column;gap:8px';
+    const ta = document.createElement('textarea');
+    ta.className = MSE.src;
+    ta.rows = 10;
+    ta.setAttribute('data-mermaid-src', '1');
+    ta.placeholder = 'Mermaid 图源（例如 flowchart LR 换行 A-->B）';
+    ta.style.cssText = 'width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--control);'
+      + 'border-radius:var(--r-chip);background:var(--surface);color:var(--ink);'
+      + 'font-size:var(--fs-meta);resize:vertical;font-family:ui-monospace,Consolas,monospace';
+    body.appendChild(ta);
+
+    const foot = document.createElement('div');
+    foot.className = MSE.foot;
+    foot.style.cssText = 'display:flex;align-items:center;gap:8px;padding:10px 12px;'
+      + 'border-top:1px solid var(--border);background:var(--panel)';
+    const hint = document.createElement('div');
+    hint.className = MSE.hint;
+    hint.style.cssText = 'flex:1 1 auto;min-width:0;font-size:var(--fs-meta);color:var(--ink-3);'
+      + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = MSE.cancel;
+    cancel.textContent = '取消';
+    cancel.style.cssText = 'border:1px solid var(--control);background:var(--surface);color:var(--ink);'
+      + 'border-radius:var(--r-control);cursor:pointer;padding:4px 12px;font-size:var(--fs-control)';
+    cancel.addEventListener('click', (e) => { e.preventDefault(); closeMermaidEditor(); });
+    const ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = MSE.ok;
+    ok.textContent = '确定';
+    ok.style.cssText = 'border:1px solid var(--accent);background:var(--accent);color:var(--surface);'
+      + 'border-radius:var(--r-control);cursor:pointer;padding:4px 14px;font-size:var(--fs-control)';
+    ok.addEventListener('click', (e) => { e.preventDefault(); saveMermaidEditor(); });
+    foot.appendChild(hint);
+    foot.appendChild(cancel);
+    foot.appendChild(ok);
+
+    card.appendChild(head);
+    card.appendChild(body);
+    card.appendChild(foot);
+    el.appendChild(card);
+    document.body.appendChild(el);
+    mermaidEditor = mermaidEditor || {};
+    mermaidEditor.el = el;
+    mermaidEditor.src = '';
+    mermaidEditor.size = mermaidEditor.size || mermaidSizeOf(null);
+    /* Esc = 取消（只在这个浮层存在时抢一次；capture 阶段先于命令面板/其它 Esc 处理） */
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMermaidEditor(); }
+    });
+    return mermaidEditor;
+  }
+
+  /** **唯一保存口**：校验（`MM.embedOf` 那一份）→ `MM.setNodeEmbed`（唯一写入口）。 */
+  function saveMermaidEditor() {
+    if (!mermaidEditor || !mermaidEditor.el) return { ok: false, reason: '没有打开编辑框' };
+    const ta = mseQ(mermaidEditor.el, MSE.src);
+    const src = String(ta ? (ta.value == null ? '' : ta.value) : '');
+    if (!src.trim()) {
+      setMermaidHint('还不能保存：图源是空的（Mermaid 块要有图源）', true);
+      return { ok: false, reason: '图源为空' };
+    }
+    const payload0 = { kind: 'mermaid', src: src, w: mermaidEditor.size.w, h: mermaidEditor.size.h };
+    const chk = (MM.embedOf && MM.embedOf(payload0)) || { ok: true };
+    if (chk.ok === false) {
+      setMermaidHint('还不能保存：' + (chk.reason || '形状不对'), true);
+      return { ok: false, reason: chk.reason || '形状不对' };
+    }
+    if (!MM.setNodeEmbed) {
+      setMermaidHint('保存失败：缺 MM.setNodeEmbed（渲染层没载入）', true);
+      return { ok: false, reason: '缺 setNodeEmbed' };
+    }
+    /* 收纳态**原样保留**（改图源不该顺手把用户收起来的块摊开）；尺寸用**数据尺寸**。 */
+    const jmNow = state().jm;
+    const nodeNow = (jmNow && MM.adapter && MM.adapter.getNode) ? MM.adapter.getNode(jmNow, mermaidEditor.nodeId) : null;
+    const curEmb = (nodeNow && nodeNow.data && nodeNow.data.embed && typeof nodeNow.data.embed === 'object')
+      ? nodeNow.data.embed : null;
+    if (curEmb && curEmb.collapsed === true) payload0.collapsed = true;
+    const r = MM.setNodeEmbed(mermaidEditor.nodeId, payload0);
+    if (!r || r.ok === false) {
+      const why = (r && r.reason) || '未知原因';
+      setMermaidHint('保存失败：' + why, true);      // 不静默 ✗
+      return { ok: false, reason: why };
+    }
+    const who = (nodeNow && nodeNow.topic) || mermaidEditor.nodeId;
+    closeMermaidEditor();
+    if (MM.setStatus) MM.setStatus('已保存「' + who + '」的 Mermaid 块（' + (MM.embedMermaidLineCount ? MM.embedMermaidLineCount(src) : '') + ' 行图源；记得保存项目）');
+    return { ok: true, lines: MM.embedMermaidLineCount ? MM.embedMermaidLineCount(src) : 0 };
+  }
+
+  /**
+   * 打开编辑框（**右键菜单与双击块共用的唯一入口**）。
+   * @param {string} nodeId
+   * @returns {object|null} 编辑框状态（判据读它）；拿不到节点 ⇒ null + 状态栏响亮说一句
+   */
+  function showMermaidEditor(nodeId) {
+    const jm = state().jm;
+    const node = (jm && MM.adapter && MM.adapter.getNode) ? MM.adapter.getNode(jm, nodeId) : null;
+    if (!node) {
+      if (MM.setStatus) MM.setStatus('打不开 Mermaid 编辑框：找不到节点 ' + nodeId, true);
+      return null;
+    }
+    const ed = ensureMermaidEditor();
+    ed.nodeId = nodeId;
+    ed.src = mermaidDraftOf(node);
+    ed.size = mermaidSizeOf(node);
+    const t = mseQ(ed.el, MSE.title);
+    if (t) t.textContent = 'Mermaid 块：' + (node.topic || nodeId);
+    const ta = mseQ(ed.el, MSE.src);
+    if (ta) ta.value = ed.src;
+    setMermaidHint('共 ' + (MM.embedMermaidLineCount ? MM.embedMermaidLineCount(ed.src) : 0) + ' 行图源；'
+      + '保存后块会在画布上按实际尺寸重画', false);
+    ed.el.style.display = 'flex';
+    if (ta && ta.focus) ta.focus();
+    return ed;
+  }
+
+  /** 现状读数（判据用；只读）：开着没有、编辑的是谁、草稿几行 */
+  function mermaidEditorState() {
+    if (!mermaidEditor || !mermaidEditor.el || !mermaidEditor.el.parentElement) return null;
+    const ta = mseQ(mermaidEditor.el, MSE.src);
+    const src = ta ? String(ta.value == null ? '' : ta.value) : String(mermaidEditor.src || '');
+    return {
+      nodeId: mermaidEditor.nodeId,
+      src: src,
+      lines: MM.embedMermaidLineCount ? MM.embedMermaidLineCount(src) : 0,
+      size: { w: mermaidEditor.size.w, h: mermaidEditor.size.h },
+      hint: (function () { const h = mseQ(mermaidEditor.el, MSE.hint); return h ? h.textContent : ''; })()
+    };
+  }
 
   /* ================= AI 问答浮窗（复用详情框组件） ================= */
   let askBoxes = [];
@@ -286,6 +933,44 @@
     return box;
   }
 
+  /* ================= 「依据」回执（F-028 / ai-retr-trace 的**展示侧**） =================
+   * 背景：`cli ask --json` 早就带回 `trace`（查了几次、关键词、命中哪些节点、喂给模型几个），
+   * 但**界面一个字段都没画** —— 于是"回答有没有查过库"只有文本档能看见，会话卡片里看不出来。
+   *
+   * 三条口径（每条都有理由）：
+   *   ① **没检索就明说"没查"**：`searches` 为空 ≠ "查了 0 条"（前者靠提示词里的情境作答）。
+   *      混成一句"命中 0 条"会让人以为它查过库、只是没查到 ✗
+   *   ② **命中要能看见**：默认只给一行摘要（条数 + 关键词），点开才列节点 —— 不占版面，
+   *      但"它到底看了哪几个节点"必须可查（这是本条的交付点）。
+   *   ③ **没有 trace ⇒ 返回空串**：冒烟桩 / 老版本 CLI / 失败回包都不带它 ⇒ 默认档 HTML 逐字节不变 ✓
+   * 纯函数（只读入参 + `topicOf`）⇒ 判据直接调 `MM.askTraceHtml`，不用起界面。 */
+  function traceHtml(trace) {
+    if (!trace || typeof trace !== 'object') return '';
+    const searches = Array.isArray(trace.searches) ? trace.searches : [];
+    const kws = Array.isArray(trace.keywords) ? trace.keywords : [];
+    const hits = Array.isArray(trace.hitIds) ? trace.hitIds : [];
+    const fed = Array.isArray(trace.fed) ? trace.fed : [];
+    if (!searches.length) {
+      return '<div class="ask-trace"><span class="ask-trace-tag">依据</span>'
+        + '这次没有检索（只用了提示词里的情境 —— "没查"与"查了 0 条"是两件事）</div>';
+    }
+    let s = '<div class="ask-trace"><span class="ask-trace-tag">依据</span>'
+      + '查了 ' + searches.length + ' 次'
+      + (kws.length ? '（关键词 ' + kws.slice(0, 6).map(esc).join('、') + (kws.length > 6 ? ' …' : '') + '）' : '（纯标签）')
+      + '｜命中 ' + hits.length + ' 个节点｜喂给模型 ' + fed.length + ' 个</div>';
+    if (hits.length) {
+      const shown = hits.slice(0, 20);
+      s += '<details class="ask-trace-more"><summary>看命中的 ' + hits.length + ' 个节点</summary><ul>'
+        + shown.map((id) => {
+          const t = topicOf(id);
+          return '<li>' + esc(t === id ? id : (t + '（' + id + '）')) + '</li>';
+        }).join('')
+        + (hits.length > shown.length ? '<li>…还有 ' + (hits.length - shown.length) + ' 个</li>' : '')
+        + '</ul></details>';
+    }
+    return s;
+  }
+
   /** 渲染整个问答框（标题 + 问答流水 + 输入行）。**同一次问答的流水只在这里长出来** ✓ */
   function renderAskPage(box) {
     if (!box || !box.el) return null;
@@ -332,6 +1017,8 @@
       // AI 的回答按 **Markdown 整段**渲染（加粗/列表/代码都出来）—— 用户反馈"全局 ** 不渲染"的根因就在这 ✓
       else if (e.a) html += '<div class="ask-item ask-a"><span class="ask-who">AI</span>' + md(e.a) + '</div>';
       if (e.err) html += '<div class="ask-item ask-err"><span class="ask-who">!</span>' + esc(e.err) + '</div>';
+      // 「依据」回执：**只在这条回答真有 trace 时出现**（老回包/桩/失败 ⇒ 空串，版面不变）
+      if (e.a && !e.pending && !e.err && e.trace) html += traceHtml(e.trace);
       if (e.stub) html += '<div class="ask-stub">（冒烟桩：未调用模型，仅验证链路）</div>';
       // ★ A（用户要求）：**AI 产出直接落到节点与详情** —— 每条回答下面两个动作。
       //   只对有回答、没出错的条目出现（"正在生成"时不该给按钮 = 不许把没生成完的东西写进数据 ✗）。
@@ -457,8 +1144,12 @@
     }))
       .then((r) => {
         entry.pending = false;
-        if (r && r.ok) { entry.a = r.text; entry.stub = !!r.stub; entry.ms = r.ms; }
-        else entry.err = (r && r.error) || '未知错误';
+        if (r && r.ok) {
+          entry.a = r.text; entry.stub = !!r.stub; entry.ms = r.ms;
+          /* 「依据」回执（F-028）：`ask --json` 的 trace 字段原样带上，渲染在回答下面。
+           * 没有就**不塞**（不是塞一个空数组 —— 那会让"没查"与"老回包"看起来一样） */
+          if (r.trace && typeof r.trace === 'object') entry.trace = r.trace;
+        } else entry.err = (r && r.error) || '未知错误';
         renderAskPage(box);
         return r;
       })
@@ -976,9 +1667,56 @@
     });
   }
 
+  /** ⑨-b 把**关联笔记**（`box.kind==='assoc'` 那块浮框）送进侧栏输入框。
+   *  · 与 `sendNodesToSidebar` **同一条通道**（`desktop.dsh.prefill`）与同一套"不代替你发送"的纪律；
+   *  · 文本拼装在 `src/sidebar-context.js` 的 `buildAssocSidebarText`（纯函数 ⇒ node 里能单测），
+   *    本文件只负责"拿项目名 + 调通道 + 说结果"（与节点那一路的分工逐字相同）。
+   *  · 空文本 ⇒ **响亮**说"没有可送的标题"（不静默送一个空串进输入框）。 */
+  function sendAssocToSidebar(assoc) {
+    const st = (MMApp && MMApp.getState) ? MMApp.getState() : null;
+    const project = (st && st.project && st.project.name) || '?';
+    const body = (window.MMSidebarContext && window.MMSidebarContext.buildAssocSidebarText)
+      ? window.MMSidebarContext.buildAssocSidebarText(project, assoc) : '';
+    if (!body) { MM.setStatus('这条关联笔记没有可送的标题（先给它起个标题）', true); return Promise.resolve(null); }
+    const api = (window.desktop && window.desktop.dsh && window.desktop.dsh.prefill);
+    if (!api) { MM.setStatus('这个版本没有侧栏通道', true); return Promise.resolve(null); }
+    MM.setStatus('正在把关联笔记送进侧栏…');
+    return Promise.resolve(api(body)).then((r) => {
+      if (r && r.ok) MM.setStatus('已把关联笔记送进侧栏输入框（' + (r.textLen || 0) + ' 字）—— 到右边按发送 ✓');
+      else MM.setStatus('没送进侧边栏：' + ((r && r.reason) || '未知原因'), true);
+      return r;
+    }).catch((err) => {
+      MM.setStatus('没送进侧边栏：' + ((err && err.message) || err), true);
+      return null;
+    });
+  }
+
   MM.showNodeToolbar = showBarFor;
+  /* 【tmw7wep5i】只读读数出口：工具条当前的目标集合与可见性（判据读它，不靠猜 DOM） */
+  MM.nodeToolbarState = function () {
+    const bar = document.querySelector('[data-role="node-toolbar"]');
+    return { targets: (curNodes || []).slice(), rootId: rootIdOf(), suppressed: !!barSuppressed,
+      visible: !!(bar && bar.style.display !== 'none' && bar.getBoundingClientRect().width > 0) };
+  };
   MM.sendNodesToSidebar = sendNodesToSidebar;   // ⑨ 供拖拽收尾复用（app-view 的树拖动松手处 ✓）
+  MM.sendAssocToSidebar = sendAssocToSidebar;   // ⑨-b 关联笔记浮框拖到侧栏（app-detail-drag 的投喂分发调）
   MM.hideNodeToolbar = hideBar;
+  /* 【F-033】分层块的编辑框（**唯一入口**：右键「插入/编辑分层块…」与双击块都调它）。
+   * `saveLayeredEditor` 也可单独调（判据驱动"点确定"那一拍，不必真点 DOM 按钮）。 */
+  MM.showLayeredEditor = showLayeredEditor;
+  MM.saveLayeredEditor = saveLayeredEditor;
+  MM.closeLayeredEditor = closeLayeredEditor;
+  MM.layeredEditorState = layeredEditorState;
+  MM.layeredItemsFromText = layeredItemsFromText;   // 纯函数（一行一条目 / `标签 | kind`）
+  MM.layeredItemsToText = layeredItemsToText;
+  /* 【F-027】块级 Mermaid 的编辑框（**唯一入口**：右键「插入 Mermaid 块…」与双击 mermaid 块都调它）。
+   * 与分层块同一档纪律：保存只走 `MM.setNodeEmbed`，校验只用 `MM.embedOf`。
+   * `saveMermaidEditor` 也可单独调（判据驱动"点确定"那一拍，不必真点 DOM 按钮）。 */
+  MM.showMermaidEditor = showMermaidEditor;
+  MM.saveMermaidEditor = saveMermaidEditor;
+  MM.closeMermaidEditor = closeMermaidEditor;
+  MM.mermaidEditorState = mermaidEditorState;
+  MM.mermaidDraftOf = mermaidDraftOf;               // 纯函数：预填草稿（已有块 ⇒ src；否则渲染层的最小示例）
   MM.isNodeToolbarVisible = isBarVisible;
   MM.layoutNodeToolbar = layoutNodeToolbar;     // 工具条落位的**唯一实现**（MM.syncFdSatellites 调它）
   MM.syncNodeToolbarNow = syncNodeToolbarNow;   // 薄壳：立即按唯一判据重算一次
@@ -986,8 +1724,14 @@
   MM.showAskBox = showAskBox;
   MM.renderAskPage = renderAskPage;
   MM.askBoxes = () => askBoxes.filter((b) => b.el && b.el.parentElement);
+  /* 【tmw7wep5i】ESC 关闭 AI 浮窗：由 renderer/app.js 的全局 keydown 调（唯一入口，不各绑一份） */
+  MM.closeAskBoxes = closeAskBoxes;
   // A：把一条回答落到节点上（**按钮与实际写盘共用这一个入口** ⇒ 断言点得到、人点得到）
   MM.askWriteBack = writeBack;
+  /* 发一次提问（真鼠标点「发送」走的也是它）。冒烟直接调它驱动一次问答 ——
+   * 理由：`window.desktop.app` 在冒烟里是**冻结对象**（打不了桩），而"回执画没画进卡片"
+   * 只能靠一次真提问来证。这里只转发，不另造一条路径。 */
+  MM.askSend = send;
   // R6 五星评价：冒烟与单测的接缝（纯函数与入口；真正的判定在冒烟域 50 —— 断言只吃公开面 ✓）
   MM.askCollectAnswerSignals = collectAnswerSignals;   // 信号采集（纯函数）
   MM.askDeriveFeedbackCandidates = deriveFeedbackCandidates; // 信号→候选（纯函数，每条指回信号名）
@@ -997,6 +1741,7 @@
   MM.askHandleStarClick = handleStarClick;             // 点星（落库 + 填充态 + 弹框的唯一入口）
   MM.askLoadFeedbackSummary = loadFeedbackSummary;     // 会话开场读库（每次打开都读 ✗ 不吃内存缓存）
   MM.askFeedbackSummaryHtml = feedbackSummaryHtml;     // 摘要条 HTML（空库 = 空串 ⇒ 默认档零噪声）
+  MM.askTraceHtml = traceHtml;                         // 「依据」回执 HTML（纯函数，判据直接调）
   MM.ASK_FB_MAX_CANDIDATES = ASK_FB_MAX_CANDIDATES;    // 候选数常量上限
 
   /* ================= 接在"选中节点"这件事上 =================

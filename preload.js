@@ -66,7 +66,15 @@ contextBridge.exposeInMainWorld('desktop', {
      * （保存闸门比的就是那个记录）—— 拿 read 去探视会让界面随后保存时**静默覆盖**外部改动 ✗。
      * 返回 `{ok, file, data, version, base, baseVersion}`：base/baseVersion 来自主进程那份记录，
      * 与保存闸门、与三方合并**同一份基线**。它只读文件，不写盘、不改任何记录。 */
-    peek: (name) => ipcRenderer.invoke('project:peek', name)
+    peek: (name) => ipcRenderer.invoke('project:peek', name),
+    /* 视图态旁路（2026-11-05 · 卡 tmw386o43）：平移缩放 / 折叠 / 拖动位置**不算编辑**，
+     * 但要被记住 ⇒ 落在 `projects/<项目>/.view-state.json`，**不碰项目 JSON**。
+     * 读写都只是转发：形状校验与落盘全在主进程（`src/view-state.js` 一处），这里不加语义。
+     * `write` 用 send（不阻塞渲染）；`read` 用 invoke（打开项目时要拿到结果再渲染）。 */
+    /* 【tmw503qph #2】跨书接缝候选（只读；界面勾选面板用） */
+  learnPathProposeSeams: (books) => ipcRenderer.invoke('learn-path:propose-seams', books),
+  readViewState: (name) => ipcRenderer.invoke('project:read-view-state', name),
+    writeViewState: (payload) => ipcRenderer.send('project:write-view-state', payload)
   },
   asset: {
     import: (projectName, nodeId, srcPath, caption, source, tags) =>
@@ -79,6 +87,13 @@ contextBridge.exposeInMainWorld('desktop', {
     exportMdDialog: (projectName) => ipcRenderer.invoke('app:export-md-dialog', projectName),
     importMd: (projectName, srcFile, parent) => ipcRenderer.invoke('app:import-md', projectName, srcFile, parent),
     readFile: (absPath) => ipcRenderer.invoke('app:read-file', absPath),
+    /* 【T-093】项目资源基址：**无参数**、只回**一个字符串**（当前生效项目根的 `file://` 地址；
+     * 非冒烟 = 仓库 `projects/`，冒烟 = 沙箱目录 —— 两态由主进程那一处决定，这里只转发）。
+     * 为什么必须有这条：渲染侧 `<img src>` 原来拼的是相对 `renderer/index.html` 的
+     * `../projects/…` ⇒ 永远落在仓库；而冒烟只把项目拷进沙箱、`AI_MINDMAP_PROJECTS_DIR`
+     * 只对主进程/CLI 生效 ⇒ 渲染侧读不到，沙箱夹具里的图必裂。
+     * ⚠️ 它**不接路径参数**：不要在这个通道上加"读某个文件/某个目录"的能力。 */
+    assetBase: () => ipcRenderer.invoke('app:asset-base'),
     /* 【本批】`opts` 可选：`{ line, col, editor }` —— 要跳到第几行、用哪个编辑器（用户上次选的 id）。
      * ⚠️ **通道名一个字没变、也没新开第二条**（"出口唯一"是本工程的不变式）：只是同一个
      *    `app:open-file` **多收一个可选参数** —— 老调用方（只传路径）行为逐字不变 ✓。
@@ -89,6 +104,7 @@ contextBridge.exposeInMainWorld('desktop', {
      * 渲染层只显示、不自己判断（`jumped:false` + `note` 就是"只能打开，没跳行"那种情形）。 */
     openFile: (absPath, opts) => ipcRenderer.invoke('app:open-file', absPath, opts),
     search: (projectName, keyword) => ipcRenderer.invoke('app:search', projectName, keyword),
+    timeline: (projectName, days) => ipcRenderer.invoke('app:timeline', projectName, days),
     backlinks: (projectName, nodeId) => ipcRenderer.invoke('app:backlinks', projectName, nodeId),
     related: (projectName, nodeId) => ipcRenderer.invoke('app:related', projectName, nodeId),
     /* 热度条（第三件·A）。两条通道都**只展示 / 只记录**，与"正文只有一份"无关：
@@ -216,11 +232,22 @@ contextBridge.exposeInMainWorld('desktop', {
     return () => ipcRenderer.removeListener('app:bind-synced', wrap);
   },
   /* DSH 侧边栏：状态查询、布局事件、toggle 与拖宽（token/URL 永不进渲染层） */
+  minimapState: (v) => ipcRenderer.invoke('app:minimap-state', !!v),
+  onMinimapVisible: (cb) => { ipcRenderer.on('app:minimap-visible', (_e, v) => { try { cb(!!v); } catch (e) {} }); },
+  menu: {
+    model: () => ipcRenderer.invoke('app:menu-model'),
+    popup: (index, x, y) => ipcRenderer.invoke('app:menu-popup', index, x, y)
+  },
+  /* 【tmw90mtv8】把当前主题模式回写给主进程：让「视图」菜单三个 radio 的 checked 反映真值 */
+  themeSync: (mode) => ipcRenderer.invoke('app:theme-sync', mode),
   dsh: {
     status: () => ipcRenderer.invoke('dsh-sidebar:status'),
     // ⑩ 把一段对话预填进侧栏输入框（返回 {ok, reason} ✓ 失败不静默 ✗）
     prefill: (text) => ipcRenderer.invoke('dsh-sidebar:prefill', text),
     toggle: () => ipcRenderer.send('dsh-sidebar:toggle'),
+    /* 【2026-11-06】只暴露这两个（显式通道名，不做任意转发） */
+    minimize: () => ipcRenderer.invoke('dsh-sidebar:minimize'),
+    close: () => ipcRenderer.invoke('dsh-sidebar:close'),
     /* P7 真·跨视图拖放：选区拖拽的**起点/终点**上报 ✓（坐标跟踪与落点判定在主进程 ——
      * 侧栏是原生 WebContentsView，指针进它的矩形后渲染层收不到 mouseup ✗）。
      * ⚠️ 与上面的 beginDrag/endDrag **不是一套**：那两个是"拖宽侧栏"用的 ✓ 别混用 ✗。

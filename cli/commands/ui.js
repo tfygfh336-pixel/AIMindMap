@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const control = require('../../src/control.js');
+const userDataDirMod = require('../../src/user-data-dir.js');
 
 /**
  * **慢命令的两步式执行骨架**：先探活，再下慢命令（纯逻辑；`probe`/`wait`/`send` 注入 ⇒ 单测零等待覆盖全部分支）。
@@ -70,15 +71,17 @@ const PREFILL_MS = 14000;
  *  `app.getName()` ⇒ 本机真实目录是 `%APPDATA%\AI MindMap`（带空格、大写）。
  *  按 name 推会写到 `%APPDATA%\ai-mind-map`，界面永远看不到 —— 命令"看起来成功、实则没生效" ✗。
  *  所以这里按**候选顺序探测**：谁存在且里面有 dsh-home / dsh-service.json 就用谁。 */
+/** 控制通道目录 = **应用 userData**（卡 tmw4rj1xh）。
+ *  唯一判定在 `src/user-data-dir.js` 的 `resolveControlUserData`：
+ *    ① env AI_MINDMAP_USER_DATA > ② --user-data-dir > ③ 工程内 .appdata（探测 control/ 或 dsh-home/）> ④ 旧默认 %APPDATA%。
+ *  ⚠️ 从前这里写死 %APPDATA%\\AI MindMap ⇒ 应用搬进工程内 .appdata 之后，CLI 还在盯着旧目录，
+ *    于是 `draft-map` 永远报「主界面没有响应」。三方（CLI / 主进程 / 内置实例）现在算到同一处。 */
 function userDataDir() {
-  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-  const candidates = ['AI MindMap', 'ai-mind-map'];
-  const exists = (d) => { try { return fs.statSync(d).isDirectory(); } catch (err) { return false; } };
-  for (const name of candidates) {
-    const dir = path.join(appData, name);
-    if (exists(path.join(dir, 'dsh-home')) || exists(path.join(dir, 'dsh-service.json'))) return dir;
-  }
-  return path.join(appData, candidates[0]);   // 都没建过：按主进程默认名给一个
+  const rootDir = path.resolve(__dirname, '..', '..');   // cli/commands/ → 工程根
+  const picked = userDataDirMod.resolveControlUserData({
+    env: process.env, argv: process.argv, rootDir: rootDir, appData: process.env.APPDATA
+  });
+  return picked.dir;
 }
 
 /**
@@ -248,13 +251,72 @@ module.exports = {
    *   `if (!isSmoke …)`）⇒ 本命令的"界面真的照做了"那一半**没有冒烟断言**，
    *   机械判据只在"规划"这一层（`src/control.js` 的 `planPointAction`，用假渲染层真跑）+ 通道协议这一层。
    */
+/** 【tmw4xo9a5】locate：打印节点路径 / 是否叶子 / 一行摘要；`--open` 走控制通道让窗口跳过去 */
+  locate(ctx) {
+    const project = String((ctx.args._ && ctx.args._[0]) || '').trim();
+    const nodeId = String((ctx.args._ && ctx.args._[1]) || '').trim();
+    if (!project || !nodeId) {
+      ctx.error('用法：locate <项目> <节点id> [--open] [--json]   —— 打印路径/是否叶子/摘要；--open 让正在运行的界面跳过去');
+    }
+    const { data } = ctx.read();
+    const chain = [];
+    let found = null;
+    (function walk(n, parents) {
+      if (!n || typeof n.id !== 'string') return;
+      const next = parents.concat([n]);
+      if (n.id === nodeId) { found = n; chain.push.apply(chain, next); return; }
+      (n.children || []).some((c) => { walk(c, next); return !!found; });
+    })(data.data, []);
+    if (!found) ctx.error('节点不存在：' + project + ' / ' + nodeId);
+    const path = chain.map((n) => String(n.topic || n.id)).join(' › ');
+    const leaf = !(Array.isArray(found.children) && found.children.length);
+    const plain = (h) => String(h || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const body = plain(found.detail);
+    const summary = body ? (body.length > 120 ? body.slice(0, 120) + '…' : body) : '（没有正文）';
+    const info = { project: project, nodeId: nodeId, topic: found.topic || '', path: path,
+      depth: chain.length - 1, leaf: leaf, summary: summary };
+    if (!ctx.args.open) {
+      if (ctx.args.json) { ctx.outJson(Object.assign({ ok: true, opened: false }, info)); return; }
+      ctx.out(path);
+      ctx.out('叶子：' + (leaf ? '是' : '否') + ' ｜ 深度：' + info.depth + ' ｜ 项目：' + project);
+      ctx.out('摘要：' + summary);
+      return;
+    }
+    /* --open：与 `point --mode note` 同一条控制通道（不另写一套协议） */
+    const dir = userDataDir();
+    const token = control.newToken('locate');
+    control.writeCommand(dir, { cmd: 'point', project: project, node: nodeId, mode: 'note',
+      token: token, at: new Date().toISOString(), by: 'cli' });
+    const res = waitForResult(dir, token, UI_ACK_MS);
+    if (!res) {
+      ctx.error('界面没有响应（' + dir + '）：请确认 AI MindMap 正在运行、且导图页开着。已打印节点信息：' + path);
+    }
+    if (!res.ok) ctx.error('界面没有照做：' + (res.err || '未知原因') + '（节点信息：' + path + '）');
+    if (ctx.args.json) { ctx.outJson(Object.assign({ ok: true, opened: true }, info, { result: res.result || {} })); return; }
+    ctx.out(path);
+    ctx.out('叶子：' + (leaf ? '是' : '否') + ' ｜ 深度：' + info.depth + ' ｜ 项目：' + project);
+    ctx.out('摘要：' + summary);
+    ctx.out('已让界面跳过去（控制通道回执 ok）。');
+  },
+
   point(ctx) {
     const project = String((ctx.args._ && ctx.args._[0]) || '').trim();
-    const node = String((ctx.args._ && ctx.args._[1]) || '').trim();
-    if (!project || !node) {
+    let node = String((ctx.args._ && ctx.args._[1]) || '').trim();
+    /* 【F-018】highlight 收**一组 id**（--ids a,b,c），其余两档仍收单个节点。
+     * id 的归一（去空 / trim / 保序去重）只在 src/highlight-model.js 一处 —— 这里不写第二份。 */
+    const ids = require('../../src/highlight-model.js').normalizeIds(ctx.args.ids);
+    const modePre = ctx.args.mode === undefined ? 'note' : String(ctx.args.mode);
+    if (modePre === 'highlight') {
+      if (!project || !ids.length) {
+        ctx.error('用法：point <项目> --mode highlight --ids <id1,id2,…> [--json]'
+          + '   —— 高亮这批节点、其余虚化（只作用于界面当前打开的那个项目；无回执即报错）');
+      }
+      if (!node) node = ids[0];               // 回执/兼容字段：取第一个 id
+    } else if (!project || !node) {
       ctx.error('用法：point <项目> <节点id> [--mode note|related] [--json]'
         + '   —— note = 打开那篇笔记（选中 + 展开祖先链 + 详情）；'
-        + 'related = 打开它的关联视图（高亮 + 虚化 + 缩放到框住）。'
+        + 'related = 打开它的关联视图（高亮 + 虚化 + 缩放到框住）；'
+        + 'highlight = 高亮 --ids 点名的那组节点。'
         + '⚠️ 只作用于**界面当前打开的那个项目**：项目不符会被界面拒绝（本命令不切项目）');
     }
     // `--mode` 不给值（`--mode` 裸写会被解析成 true）与给了不认识的值都必须**响亮拒绝**：
@@ -264,16 +326,15 @@ module.exports = {
     }
     const mode = ctx.args.mode === undefined ? 'note' : String(ctx.args.mode);
     if (control.POINT_MODES.indexOf(mode) < 0) {
-      ctx.error('--mode 只认 ' + control.POINT_MODES.join(' / ') + '（收到 "' + mode + '"）。'
-        + '⚠️ 「高亮 AI 点名的一组节点」还不存在 —— 渲染层没有接受任意 id 集的实现，'
-        + '加它要先去 renderer/ 抽一个单源函数（理由见 .review/20261020-W21-ask-apply/00-定题.md §3.3）');
+      ctx.error('--mode 只认 ' + control.POINT_MODES.join(' / ') + '（收到 "' + mode + '"）');
     }
     const dir = userDataDir();
     const token = control.newToken('point');
-    control.writeCommand(dir, {
-      cmd: 'point', project: project, node: node, mode: mode,
-      token: token, at: new Date().toISOString(), by: 'cli'
-    });
+    /* 载荷形状：note / related 与从前**逐键相同**（那条契约有单测钉着）；只有 highlight 多一个 ids。 */
+    const payload = { cmd: 'point', project: project, node: node, mode: mode,
+      token: token, at: new Date().toISOString(), by: 'cli' };
+    if (mode === 'highlight') payload.ids = ids;
+    control.writeCommand(dir, payload);
     const res = waitForResult(dir, token, UI_ACK_MS);
     if (!res) {
       ctx.error('主界面没有响应（' + dir + '）：请确认 AI MindMap 正在运行、且导图页没被关掉'
@@ -284,7 +345,16 @@ module.exports = {
     if (!res.ok) ctx.error('界面没有照做：' + (res.err || '未知原因'));
     const r = res.result || {};
     if (ctx.args.json) {
-      ctx.outJson({ ok: true, cmd: 'point', mode: mode, project: project, node: node, token: token, result: r });
+      ctx.outJson({ ok: true, cmd: 'point', mode: mode, project: project, node: node, ids: ids,
+        token: token, result: r });
+      return;
+    }
+    if (mode === 'highlight') {
+      const n = Number(r.highlighted) || 0;
+      const un = Array.isArray(r.unknown) ? r.unknown : [];
+      ctx.out('已按 ' + ids.length + ' 个 id 高亮：画布上点亮 **' + n + '** 个、其余 ' + (Number(r.dimmed) || 0)
+        + ' 个虚化（画布共 ' + (Number(r.total) || 0) + ' 个节点）'
+        + (un.length ? '；界面里没有这些 id：' + un.join(', ') : ''));
       return;
     }
     const who = '「' + (r.topic || node) + '」';

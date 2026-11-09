@@ -327,7 +327,7 @@ const KNOWN_CMDS = Object.freeze([
  *   单源函数，再来这里加一个取值 + `src/control-plan.js` 加一个分支。理由全文见
  *   `.review/20261020-W21-ask-apply/00-定题.md` §3.3。
  */
-const POINT_MODES = Object.freeze(['note', 'related']);
+const POINT_MODES = Object.freeze(['note', 'related', 'highlight']);
 
 /** 这条通道认不认得 `name`（纯函数；**判据唯一一处**） */
 function isKnownCmd(name) {

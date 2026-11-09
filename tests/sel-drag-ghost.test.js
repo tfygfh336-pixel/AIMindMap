@@ -115,13 +115,13 @@ describe('拖动虚影：几何不变量与"只有一处收起点"', () => {
 });
 
 describe('鼠标直接拖：4px 阈值、判定表闸门、规格常量', () => {
-  it('用户规格常量 SINGLE_SELECT_CAN_DROP_TO_DSH === false，且有只读出口', () => {
-    expect(VIEW, '规格常量不见了（改规格必须重新拍板）').toContain('const SINGLE_SELECT_CAN_DROP_TO_DSH = false;');
+  it('用户规格常量 SINGLE_SELECT_CAN_DROP_TO_DSH === true（2026-11-02 重新拍板：单选也能拖给 DSH），且有只读出口', () => {
+    expect(VIEW, '规格常量不见了（改规格必须重新拍板）').toContain('const SINGLE_SELECT_CAN_DROP_TO_DSH = true;');
     expect(VIEW, '常量必须导出只读读取口（给出处的判据用）').toContain('MM.singleSelectCanDropToDsh = () => SINGLE_SELECT_CAN_DROP_TO_DSH;');
-    // 判别力自检：把它改成 true ⇒ 断言必须能红（这就是"顺手改成允许单选拖给 DSH"的注入形态）
-    const mutated = VIEW.replace('const SINGLE_SELECT_CAN_DROP_TO_DSH = false;', 'const SINGLE_SELECT_CAN_DROP_TO_DSH = true;');
+    // 判别力自检：把它改回 false ⇒ 断言必须能红（这就是"有人悄悄把单选限制加回来"的注入形态）
+    const mutated = VIEW.replace('const SINGLE_SELECT_CAN_DROP_TO_DSH = true;', 'const SINGLE_SELECT_CAN_DROP_TO_DSH = false;');
     expect(mutated).not.toBe(VIEW);
-    expect(mutated.includes('const SINGLE_SELECT_CAN_DROP_TO_DSH = false;'), '注入后判据必须能红').toBe(false);
+    expect(mutated.includes('const SINGLE_SELECT_CAN_DROP_TO_DSH = true;'), '注入后判据必须能红').toBe(false);
   });
 
   it('两处投喂口都被 canDropToDsh 闸住（"只有多选能拖给 DSH"只有一个判据）', () => {
@@ -130,7 +130,11 @@ describe('鼠标直接拖：4px 阈值、判定表闸门、规格常量', () => 
     const body = VIEW.slice(i, i + 3200);
     expect(count(body, 'feedSelDrop('), '投喂口应当只有两处（右缘 24px 兜底 + 回执命中）').toBe(2);
     expect(body, '右缘兜底必须过 droppable 闸').toContain('if (pr && droppable && s && s.ids.length');
-    expect(body, '回执命中那条必须过 droppable 闸').toContain('if (droppable) { feedSelDrop(s.ids);');
+    expect(body, '回执命中那条必须过 droppable 闸').toContain('if (droppable) {');
+    expect(body, '回执命中那条必须真的投喂').toContain('feedSelDrop(s.ids);');
+    /* 【2026-11-02】投喂后必须**恢复拖拽期间的实时偏移**（投喂 ≠ 移动）—— 这条是新增的语义，
+     * 少了它就会出现"既送进侧栏、又把节点挪走"（域 30 G5-a 实测到过 Δ变=true）。 */
+    expect(body, '投喂后必须恢复实时偏移（投喂 ≠ 移动）').toContain('restoreSelDragOffset(d);');
     // 不能有"没闸"的投喂：每个 feedSelDrop 都必须出现在 droppable 判定之后
     const firstGate = body.indexOf('canDropToDsh(');
     expect(firstGate).toBeGreaterThan(-1);
