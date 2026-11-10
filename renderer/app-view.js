@@ -2700,14 +2700,67 @@
   /** 全部展开。⚠️ 【MS3】图形档的画布是 SVG（节点可见性由 `expanded` 现算）⇒ 展开/收起之后要
    *  让图渲染层重画一次（树形档 `MM.refreshDiagram` 是 no-op：它先按能力判）。
    *  这一句**不写盘**（只读序列化产物）；`expanded` 的落盘仍走既有保存路径，语义一个字没变。 */
+  /** 【tmw9avlu9】平树「收起到树根」的视觉开关（样式在 style.css 的 mm-folded-root）。
+   *  为什么必须再加这一层：只改库的 layout.visible 会**被重绘吃掉** —— 实测 set_visible+relayout 后
+   *  DOM 上 display=none 只维持一拍，refreshDiagram()/重绘又把 560 个节点点亮（老板真帧为证）。
+   *  类名挂在容器上不会被库动，CSS 的 !important 压过库写在元素上的 inline style。 */
+  function foldRootClass(on) {
+    const c = document.getElementById('mindmap-container');
+    if (!c || !c.classList) return false;
+    if (on) c.classList.add('mm-folded-root'); else c.classList.remove('mm-folded-root');
+    return c.classList.contains('mm-folded-root');
+  }
+
+  /* 【tmw9jqxyt】把「平树兜底的收起」解开 —— **唯一实现**。
+   * 为什么单独抽出来：`collapseAll()` 对平树（root + N 个叶子，如 `学习链路-7书` 560 步）走的是
+   * **兜底路径**（`layout.set_visible(root.children,false)` + 容器类 `mm-folded-root`），
+   * 那条路径**没有**写任何节点的 `expanded`；于是"搜索 → 点结果 → 跳到被收起的叶子"时：
+   *   `expandAncestors` 只对祖先调 `expand_node`，而库的 `expand_node(root)` 对 `isroot` **直接 return**
+   *   ⇒ 没人把 `set_visible(...,false)` 与那个 CSS 类解掉 ⇒ 目标 `offsetParent === null`，
+   *   点了等于没反应（dev-renderer 真帧复现的就是这一条）。
+   * 所以跳转前必须先解锁，且**只在上次确实藏过时才做**（否则大图白跑一次 set_visible+relayout）。 */
+  function unfoldRootIfHidden() {
+    const jm = state.jm;
+    let did = false;
+    try { if (foldRootClass(false)) did = true; } catch (e) { /* 容器还没建 */ }
+    try {
+      if (jm && state._rootChildrenHidden) {
+        const root = MM.adapter.getNode(jm, 'root');
+        if (root && root.children && root.children.length) {
+          jm.layout.set_visible(root.children, true);
+          jm.view.relayout();
+        }
+        state._rootChildrenHidden = false;
+        did = true;
+      }
+    } catch (e) { state._rootChildrenHidden = false; }
+    return did;
+  }
+
   function expandAll() {
     const jm = state.jm;
-    if (jm) { MM.adapter.expandAll(jm); if (MM.scheduleViewStateSave) MM.scheduleViewStateSave(); setStatus('已全部展开'); }
+    if (jm) {
+      MM.adapter.expandAll(jm);
+      /* 【tmw9avlu9】平树兜底：收起时我们把根的孩子整片藏了（见 collapseAll 的注释），
+       * 库的 `expand_all()` 只认 `expanded`，不会把我们藏掉的那批重新点亮 ⇒ 这里再点一次。
+       * 【tmw9jqxyt】这段已抽成 `unfoldRootIfHidden()`（跳转走同一份，避免两处各写一遍）。 */
+      unfoldRootIfHidden();
+      if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();
+      setStatus('已全部展开');
+    }
     if (MM.refreshDiagram) MM.refreshDiagram();
   }
   /** 收起（v0.16.2 修复）：jm.collapse_all() 会把 root 也折叠 → 容器根隐藏后
    *  什么都看不到（用户实测）。改为只收起**顶层主题**（root 保持展开），
-   *  即"收起到树根"：主题的孙辈及以下全部收进主题节点。 */
+   *  即"收起到树根"：主题的孙辈及以下全部收进主题节点。
+   *
+   *  【tmw9avlu9】**平树兜底**（老板实测"点了没反应"的真因）：
+   *  `学习链路-7书` 这类项目的结构是 **root + 560 个叶子**（只有 root 有孩子）。
+   *  本库的 `collapse_node` 对 `isroot` **直接 return**（见 vendor/jsmind.js 的
+   *  `collapse_node(e){ ... if(e.isroot) return; ... }`）⇒ 顶层主题全是叶子、又没有可折的根，
+   *  于是 `n` 恒为 0、界面文案"没有可收起的主题"、**画面一个像素都不变**。
+   *  兜底：直接把 root 的孩子整片置为不可见（`layout.set_visible(children,false)` + 重排），
+   *  这就是人眼里的"收起到树根：只剩根节点"。`expandAll()` 里对应地再点亮回来。 */
   function collapseAll() {
     const jm = state.jm;
     if (!jm) return;
@@ -2719,6 +2772,17 @@
         n++;
       }
     });
+    if (!n && root && root.children && root.children.length) {
+      try {
+        jm.layout.set_visible(root.children, false);
+        jm.view.relayout();
+        /* 库那套只会「一拍有效」：refreshDiagram/重绘会把它点亮（老板真帧证明）⇒
+         * 再挂一个容器类名，用 CSS !important 兜住，保证截图里真的只剩根。 */
+        foldRootClass(true);
+        state._rootChildrenHidden = true;
+        n = root.children.length;
+      } catch (e) { n = 0; }
+    }
     if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();
     setStatus(n ? '已收起到树根（' + n + ' 个主题）' : '没有可收起的主题');
     if (MM.refreshDiagram) MM.refreshDiagram();   // 【MS3】图形档跟着收起（见 expandAll 的注释）
@@ -3083,4 +3147,6 @@
   MM.resetView = resetView;
   MM.expandAll = expandAll;
   MM.collapseAll = collapseAll;
+  /* 【tmw9jqxyt】跳转前要用的"解锁平树收起"唯一实现（jumpToNode 调它；expandAll 内部也用它） */
+  MM.unfoldRootIfHidden = unfoldRootIfHidden;
 })();

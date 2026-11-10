@@ -35,6 +35,9 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
  * 框 bottom=734 ⇒ 齐平不给 2px 余量）⇒ 顶栏收 4px 后容器底边回到 740，余量恢复。 */
 #toolbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  /* 【tmw9bwhkw】显式靠左：删除中间 spacer 之后，「保存/撤销/重做/还原视图/命令」整体紧跟搜索框。
+     右侧留白只由工具栏自身宽度产生，不再用弹性空白把按钮推走。 */
+  justify-content: flex-start;
   padding: 4px 12px; background: var(--surface); border-bottom: 1px solid var(--border);
   flex: 0 0 auto; row-gap: 4px;
 }
@@ -47,7 +50,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   min-height: var(--hit-min);   /* 可点区：改版前实测 25.6px（font 13×1.2 + pad 4×2 + 2） */
 }
 #toolbar button:hover { background: var(--hover); border-color: var(--accent); color: var(--accent-ink); }
-#toolbar .spacer { flex: 1; }
+/* 【tmw9bwhkw】 已随中间弹性空白一并删除（不再有把右半边推开的元素）。 */
 /* 【工具栏几何确定性（域 37"晚到位移"批 · 2026-10-16）】下面两条把 #toolbar 的**行数**从
  * "运行期文本的宽度"里解耦出来 —— 此前两样东西都会在运行中改变工具栏的高度（每多一行
  * 整幅画布下移 33px，"跨状态比绝对坐标"的判据随之漂移，域 37 的圆钮几何当场变红 ✗）：
@@ -1554,3 +1557,12 @@ jmnode[data-node-id]:focus-visible {
 #menu-row .menu-side { width:22px; height:20px; border:0; border-radius:5px; background:transparent;
   color:var(--ink-2); cursor:pointer; font-size:12px; line-height:1; }
 #menu-row .menu-side:hover { background:var(--hover); color:var(--accent); }
+
+/* 【tmw9avlu9】平树「收起到树根」：只剩根节点。
+ * 为什么用 CSS 而不是只改库的 layout.visible：那条**会被重绘/刷新吃掉** ——
+ * 实测调 set_visible(root.children,false) + relayout() 后 DOM 上 display=none 只维持一拍，
+ * 之后 refreshDiagram()／重绘又把节点点亮，截图里 560 个照旧铺满（老板真帧为证）。
+ * 挂在容器上的类名不会被动过，!important 压过库写在元素上的 inline style ⇒ 视觉与截图一致。 */
+#mindmap-container.mm-folded-root jmnodes > jmnode:not(.root) { display: none !important; }
+#mindmap-container.mm-folded-root jmnodes > jmexpander { display: none !important; }
+#mindmap-container.mm-folded-root svg.jsmind { visibility: hidden !important; }

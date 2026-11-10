@@ -683,6 +683,16 @@
  *                         守的是 `wireUI()` 里给已删除按钮绑事件 ⇒ `null.addEventListener` ⇒ 初始化中断
  *                         ⇒ 下拉空/树空/画布全白；而域 71 走 `MM.expandAll()` 不经过 wireUI ⇒ 它是绿的。
  *                         注入：`document.getElementById('btn-not-exist')…addEventListener` ⇒ ③ 立刻红。
+ *   81-jump-reveal.js【收起 → 搜 → 点结果：目标必须可见且居中（平树兜底）】
+ *                         ① `collapseAll()` 后目标 `offsetParent === null`（真不可见）；
+ *                         ② 走产品路径 `MM.jumpToNode(id)` 后可见 + **祖先链每级 `expanded===true`**
+ *                            + **可见节点数增加**（平树兜底是 display 开关 ⇒ 元素总数不变，看可见数）；
+ *                         ③ 目标 rect 四值落在 innerWidth/innerHeight 内。
+ *                         守的是 `collapseAll()` 对**平树**（`学习链路-7书` root + 560 叶子）走的兜底路径
+ *                         （`layout.set_visible(root.children,false)` + `mm-folded-root`）**不写 expanded**，
+ *                         而库的 `expand_node(root)` 对 isroot 直接 return ⇒ 点了搜索结果等于没反应。
+ *                         注入：把 `jumpToNode` 里的 `MM.unfoldRootIfHidden()` 关掉 ⇒ ②③ 立刻红
+ *                         （实测 `跳转后可见=false ｜可见 1→1 ｜rect 全 0`）。
  *
  * ⚠️ **本索引是"断言注册面"**：新增一个 `scripts/smoke/NN-*.js` 就要在这里补一行 ——
  *   少了它，域**照样会跑**（自动发现），但接手者不知道它存在。由门禁 **S2** 判红

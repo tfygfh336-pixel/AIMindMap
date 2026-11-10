@@ -48,7 +48,7 @@
 'use strict';
 
 const fs = require('fs');
-const SG = require('./sync-guard.js');
+const SG = require('../src/sync-guard.js');
 /* 【tmw4mnvlo】人设的唯一真源在 `src/ai-entry.js`（一次性问答也读它）⇒ 这里**只读不写**。
  *  从前这段文本抄在本脚本里，于是 headless 平面「没有准则」这件事在代码上根本看不出来。 */
 const aiEntry = require('../src/ai-entry.js');

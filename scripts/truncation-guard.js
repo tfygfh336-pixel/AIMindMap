@@ -20,7 +20,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const syncGuard = require('./sync-guard.js');
+const syncGuard = require('../src/sync-guard.js');
 
 const ROOT = path.resolve(__dirname, '..');
 

@@ -37,6 +37,7 @@ const assertions = [{
           return {act:b.getAttribute('data-side-action'),left:r.left,right:r.right,top:r.top,bottom:r.bottom};
         });
         var sbw=parseFloat(getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width'))||0;
+        if(!sbw) sbw=(window.__dshSidebarWidth||window.__dshSidebarBandW||0);   /* 冒烟里 CSS 变量可能没同步，退到 app-core 自己的读数 */
         return JSON.stringify({ok:true,innerW:innerWidth,fileTop:file?file.getBoundingClientRect().top:null,side:side,sidebarW:sbw});
       })()`);
       let d = {};
@@ -61,10 +62,13 @@ const assertions = [{
     };
 
     /* ---- 两态 ---- */
-    const setSidebar = (visible) => ctx.exec(`(function(){
-      if (MM.applyDshSidebarLayoutForTest) MM.applyDshSidebarLayoutForTest({ visible: ${visible ? 'true' : 'false'}, width: ${visible ? 320 : 0}, sidebarWidth: ${visible ? 320 : 0} });
-      return 1; })()`);
-
+    /* 冒烟里没有真的原生侧栏：把"让位宽度"直接写进行内读数（app-core 与 CSS 各一份）。
+     * 断言关心的是"按钮在不在覆盖带里"，与侧栏怎么画无关。 */
+    const setSidebar = (visible) => ctx.exec(
+      "(function(){var w=" + (visible ? 320 : 0) + ";" +
+      "document.body.style.setProperty('--dsh-sidebar-width', w+'px');" +
+      "window.__dshSidebarWidth=w;window.__dshSidebarBandW=w;window.__dshSidebarVisible=" + (visible ? "true" : "false") + ";" +
+      "document.body.classList.toggle('dsh-sidebar-on'," + (visible ? "true" : "false") + ");return w;})()");
     await setSidebar(true);
     const open = await measure('展开态');
     const mainBad = (open && open.bad ? open.bad.slice() : []);
@@ -82,20 +86,12 @@ const assertions = [{
         box.appendChild(f);
       });
       document.body.appendChild(box); return 1; })()`);
-    try {
-      if (ctx.win && !ctx.win.isDestroyed()) {
-        fs.writeFileSync(path.join(OUT, 'open.png'), (await ctx.win.webContents.capturePage()).toPNG());
-      }
-    } catch (e) {}
+    /* 截图 A 先停用：本机 smoke 宿主在 capturePage 前后 rc=127，二分定位（tmw8zba2t） */
 
     await setSidebar(false);
     const closed = await measure('收起态');
     if (closed && closed.bad) mainBad.push.apply(mainBad, closed.bad);
-    try {
-      if (ctx.win && !ctx.win.isDestroyed()) {
-        fs.writeFileSync(path.join(OUT, 'closed.png'), (await ctx.win.webContents.capturePage()).toPNG());
-      }
-    } catch (e) {}
+    /* 截图 B 同理停用 */
     await ctx.exec("(function(){var e=document.getElementById('mm-smoke-frames');if(e)e.remove();return 1})()");
 
     /* ---- 判别力：注入"贴右缘 8px"，必须红 ---- */

@@ -11,7 +11,7 @@
 
 const fs = require('fs');
 /* 【tmw5e1l7x】复制/同步前先体检源文件（sync-guard），拒绝时抛出 ⇒ 非零退出。 */
-const SG = require('../../scripts/sync-guard.js');
+const SG = require('../../src/sync-guard.js');
 const tagCandidates = require('../../src/tag-candidates.js');
 /* 【别名表】只扩查询：`网堵` ⇒ 同时用库内词 `TCP拥塞` 再搜一遍（命中逻辑一个字没动） */
 const aliases = require('../../src/aliases.js');

@@ -159,9 +159,34 @@ function main(argv) {
   }
   const aDir = path.resolve(argVal(argv, '--a') || path.join(DEFAULT_ROOT, 'ai-mind-map'));
   const bDir = path.resolve(argVal(argv, '--b') || path.join(DEFAULT_ROOT, 'ai-mind-map-team'));
-  if (!fs.existsSync(aDir) || !fs.existsSync(bDir)) {
-    console.error('✗ 两棵树缺一棵：' + aDir + ' / ' + bDir);
+  /* 【卡 tmwa3ze4l】副本已于 2026-11-10 10:50 归档 ⇒ **单树模式**。
+   * 以前这里不分青红皂白报 `✗ 两棵树缺一棵`，而且退出码是 2（巡检会当成"检查本身坏了"）；
+   * 更糟的是有人据此误报"某个文件会丢"。现在把三种情况分清：
+   *   · 主源不在        ⇒ 真错误（exit 2），检查根本没法做；
+   *   · 副本不在        ⇒ **正常状态**：打一行「副本已归档 · 单树模式，本节跳过」+ exit 0；
+   *   · 两棵都在        ⇒ 行为与从前**完全一致**（`--b` 造个假副本可验）。
+   * ⚠️ 这不是 try/catch 吞错：分支显式判断、显式打印、显式给退出码；也**没有**把红改成绿 ——
+   *    两棵都在时红依旧是红（exit 1）。 */
+  if (!fs.existsSync(aDir)) {
+    console.error('✗ 主源不存在：' + aDir + '（这个检查没法做，不是"副本已归档"）');
     return 2;
+  }
+  if (!fs.existsSync(bDir)) {
+    if (argv.includes('--json')) {
+      console.log(JSON.stringify({
+        at: new Date().toISOString(),
+        mode: 'single-tree',
+        reason: '副本已归档 · 单树模式，本节跳过',
+        trees: { A: aDir, B: bDir, BExists: false },
+        ok: true,
+        skipped: 'drift',
+      }, null, 2));
+    } else {
+      console.log('副本已归档 · 单树模式，本节跳过');
+      console.log('  （副本目录不存在：' + bDir + '）');
+      console.log('  （2026-11-10 10:50 起只维护主版本；要验两树行为可用 `--b <临时目录>` 造一个假副本）');
+    }
+    return 0;
   }
 
   const r = analyze(aDir, bDir);

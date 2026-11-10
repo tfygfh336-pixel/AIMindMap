@@ -394,31 +394,48 @@ function readCredentialRefs(file) {
   return { ok: Object.keys(refs).length > 0, refs: refs };
 }
 
-/** 从 web 平面的 patch 里读**同一套** provider/model/baseURL/apiKeyEnv（真源复用，不抄第二份）。 */
-function readWebProvider(home) {
+/** 从 web 平面的 patch 里读**同一套** provider/model/baseURL/apiKeyEnv（真源复用，不抄第二份）。
+ *  【P0-2 · dev-search 实测 2026-11-10】**必须按 provider 分块读**：profile 里有两个块
+ *  （`turing` @:167 用 `TURING_API_KEY`、`turning` @:209 用 `TURNING_API_KEY`，baseURL 还相同）。
+ *  旧实现是"provider/model 取**第一个**块、apiKeyEnv/baseURL 取**最后出现**的那个值"⇒ 默认路由
+ *  provider=turing 却解析出 TURNING_API_KEY ⇒ 真跑 `MISSING_CREDENTIAL … TURNING_API_KEY is not set`。
+ *  （实测读数：改前 `--dry-run` 给出 provider=turing / model=turing/gpt-6-astra / apiKeyEnv=**TURNING**_API_KEY。）
+ *  修法：先把每个 provider 块解析成 `{apiKeyEnv, baseURL, models[]}`，再按 `wantProvider` 选块；
+ *  要的块不存在时**不借用别的 provider 的凭据**（返回空 apiKeyEnv，交给显式 `--api-key-env` 兜）。 */
+function readWebProviders(home) {
   try {
     const f = path.join(String(home || ''), 'profiles', 'web', 'cordis.patch.yml');
-    const text = fs.readFileSync(f, 'utf8');
-    const lines = text.split(/\r?\n/);
+    const lines = fs.readFileSync(f, 'utf8').split(/\r?\n/);
     const i0 = lines.findIndex((l) => /^\s*-\s*id:\s*llm-pi-ai\s*$/.test(l));
     if (i0 < 0) return null;
-    const out = { provider: '', model: '', apiKeyEnv: '', baseURL: '' };
-    let inProviders = false, providerIndent = -1;
+    const blocks = {};
+    const order = [];
+    let cur = '';
     for (let i = i0 + 1; i < lines.length; i++) {
       const l = lines[i];
       if (/^\s{0,4}-\s*(id|name):/.test(l)) break;     // 下一个**顶层条目**（更深缩进的 - id: 是 models 列表）
-      if (/^\s{4}providers:\s*$/.test(l)) { inProviders = true; continue; }
-      if (!inProviders) continue;
-      const pm = /^(\s{6})([A-Za-z0-9_-]+):\s*$/.exec(l);
-      if (pm && !out.provider) { out.provider = pm[2]; providerIndent = pm[1].length; continue; }
+      const pm = /^\s{6}([A-Za-z0-9_-]+):\s*$/.exec(l);
+      if (pm) { cur = pm[1]; if (!blocks[cur]) { blocks[cur] = { apiKeyEnv: '', baseURL: '', models: [] }; order.push(cur); } continue; }
+      if (!cur) continue;
       const km = /^\s{8}(apiKeyEnv|baseURL|api):\s*(\S.*)$/.exec(l);
-      if (km && km[1] === 'apiKeyEnv') out.apiKeyEnv = km[2].trim();
-      if (km && km[1] === 'baseURL') out.baseURL = km[2].trim();
+      if (km && km[1] === 'apiKeyEnv') blocks[cur].apiKeyEnv = km[2].trim();
+      if (km && km[1] === 'baseURL') blocks[cur].baseURL = km[2].trim();
       const mm = /^\s{10}-\s*id:\s*(\S+)\s*$/.exec(l);
-      if (mm && !out.model) out.model = mm[1];
+      if (mm) blocks[cur].models.push(mm[1]);
     }
-    return out.provider ? out : null;
+    return order.length ? { blocks: blocks, order: order } : null;
   } catch (e) { return null; }
+}
+
+/** 选一个 provider 块（`wantProvider` 给了就选它；没给取第一个）。找不到 ⇒ 返回该名字 + 空凭据（不借用别家的）。 */
+function readWebProvider(home, wantProvider) {
+  const all = readWebProviders(home);
+  if (!all) return null;
+  const want = String(wantProvider || '').trim();
+  const name = want ? (all.blocks[want] ? want : '') : all.order[0];
+  if (!name) return { provider: want, model: '', apiKeyEnv: '', baseURL: '', providers: all.order, known: false };
+  const b = all.blocks[name];
+  return { provider: name, model: (b.models[0] || ''), apiKeyEnv: (b.apiKeyEnv || ''), baseURL: (b.baseURL || ''), providers: all.order, known: true };
 }
 
 /** 供应商补丁（headless 平面用）：插 `llm-pi-ai` + 覆盖 `agent-default-model`。
@@ -441,7 +458,19 @@ function buildProviderPatch(cfg) {
   if (c.apiKeyEnv) lines.push('        apiKeyEnv: ' + c.apiKeyEnv);
   lines.push('        api: openai-completions');
   if (c.baseURL) lines.push('        baseURL: ' + c.baseURL);
-  lines.push('        models:', '          - id: ' + model, '            name: ' + model, '');
+  lines.push('        models:', '          - id: ' + model, '            name: ' + model);
+  /* 【P0 · dev-search 实测 2026-11-10】给了 `reasoningEffort` 却**没有在 models[] 里声明
+   * `reasoningEfforts`** ⇒ dsh-llm-pi-ai 的 `resolveModelReasoning()` 拿 `entry.reasoningEfforts === undefined`
+   * ⇒ `{reasoning:false}`，于是请求里那个档**不被承认** ⇒ 真跑一律
+   * `UNSUPPORTED_REASONING_EFFORT`（他连测 6 次：2 provider × 4 effort 全挂）。
+   * 修法：**只在给了 effort 时**补一段声明（不给就一个字节都不写，保持既有测试口径）；
+   * 声明的 wire 值取同名档，`off: null`（DSH 侧只允许 `off` 留空，且要求至少一个非 off 档）。 */
+  if (c.effort) {
+    lines.push('            reasoningEfforts:',
+      '              ' + c.effort + ': ' + c.effort,
+      '              off: null');
+  }
+  lines.push('');
   return lines.join('\n');
 }
 
@@ -613,8 +642,10 @@ module.exports = {
       return;
     }
 
-    /* ---- provider/model：显式 > 与 web 平面同一份（不抄第二份配置） ---- */
-    const webCfg = readWebProvider(runtime.home) || {};
+    /* ---- provider/model：显式 > 与 web 平面同一份（不抄第二份配置） ----
+     * 【P0-2】`--provider` 给了就**按这个名字选块**（profile 里有 turing / turning 两个块，
+     * 旧实现会把 A 块的 provider 配上 B 块的 apiKeyEnv ⇒ 真跑 `MISSING_CREDENTIAL`） */
+    const webCfg = readWebProvider(runtime.home, ctx.args.provider) || {};
     const provider = ctx.args.provider || webCfg.provider || '';
     const model = ctx.args.model || webCfg.model || '';
     const apiKeyEnv = ctx.args.apiKeyEnv || webCfg.apiKeyEnv || '';

@@ -27,7 +27,7 @@
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
-const SG = require('./sync-guard.js');
+const SG = require('../src/sync-guard.js');
 const path = require('path');
 const os = require('os');
 

@@ -91,6 +91,22 @@
 
 | V-041 | **追踪文件一致**：`reopen-track.json` 的条目数必须 == 看板上仍存在的退回卡数（无孤儿、无重复） **（双向✓）** | `node scripts/verify-all.js --only V-041` | 孤儿 0、重复 0、条目数 == 在册数 | 条目 16 而看板只剩 4（噪声来源：卡删了条目还在，巡检天天报 card-missing） |
 
+### 6.1 V-039 待定性结论（2026-11-10 · 卡 `tmwa3jmj1`）
+
+**结论：WARN 的读数成立，且"未放行"是产品事实 —— 判据没坏，不需要人判。**
+
+原始行（可复跑）：
+```bash
+node -e "const w=require('./src/html-whitelist.js');['animate','animateTransform','animateMotion','set','mpath'].forEach(t=>console.log(t,w.isAllowedTag(t)))"
+⇒ animate=false animateTransform=false animateMotion=false set=false mpath=false   （5/5 未放行）
+grep -n "animate\|mpath\|smil" src/html-whitelist.js ⇒ 0 处
+```
+两条合起来说明：**不是"已经放行但拿不出放行表"，而是白名单里根本没有 SMIL 条目** ⇒ 这类"声称已放行却没读数"的假绿在 V-039 上不成立（当初真例 `tmw4t59jc` 是另一种情形）。
+
+**转 PASS 的唯一路径**：让上面那条命令里五个目标标签变 `true`（同批还要给"危险标签仍为 `false`"的反例读数，否则是拿放行换 XSS）。
+**归口**：产品功能未实现（SVG 动效），归 `src/html-whitelist.js` 的 owner；本卡只定性、不改白名单。
+
+
 ## 7. 校准记录（2026-11-06 · 由 V 库实战的 13 张退回反推）
 
 校准对象：V-001 · V-003 · V-034 · V-035 · V-037（共 5 条，改动写在上表对应行的「已校准」注里）。

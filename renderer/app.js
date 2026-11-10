@@ -136,6 +136,15 @@
       if ((e.ctrlKey || e.metaKey) && (e.key === 'p' || e.key === 'P')) {
         e.preventDefault();
         openPalette();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'e' || e.key === 'E')) {
+        /* 【tmw9avlu9】与菜单 `CmdOrCtrl+Shift+E` 同一条功能，这里兜底一层：
+         * 原生菜单 accelerator 在无头/隐藏菜单条的场景下不一定会走到渲染层，加这条后
+         * 快捷键在任何情况下都能用（走的还是同一个 `expandAll()`）。 */
+        e.preventDefault();
+        expandAll();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'c' || e.key === 'C')) {
+        e.preventDefault();
+        collapseAll();
       } else if (e.key === 'Escape') {
         if (paletteIsOpen()) closePalette();
         /* 【tmw7wep5i】AI 浮窗：ESC 先关它（工具条接着由点别处/mousedown 那条路收） */

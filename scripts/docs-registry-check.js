@@ -92,7 +92,11 @@ const ROOT_FILES = [
    * 所以它必须同时在 `TOP_DIRS`（目录形态）和这里（文件形态）—— 否则在 worktree 里会被判「乱放」。
    * 2026-10-21 实测：验证沙箱（`.review/20261021-验证沙箱/`）里 G8 报 `[乱放] .git`，而它是合法 git 产物。 */
   '.git',
-  'electron-builder.yml', 'main.js', 'main-dsh-sidebar.js', 'preload.js', 'preload-sidebar.js',
+  /* 【删】`preload-sidebar.js` —— 已随卡 tmw949t95 删除（原话：「只为注入按钮存在的特权 preload，
+   * 留着会被误接」）。事实核对：全库 `preload-sidebar` 0 处引用；两个 preload 挂点
+   * （main.js:1244 / 1346）挂的都是 `preload.js`，侧栏 view 没有专用 preload。
+   * 名字**从白名单里删掉**而不是注记：白名单是"允许出现"，留着等于给一个特权 preload 重开判据口子。 */
+  'electron-builder.yml', 'main.js', 'main-dsh-sidebar.js', 'preload.js',
   'package.json', 'package-lock.json',
   // 测试发现范围（存在理由：`.review/` 会被 vitest 默认收集，放个备份进去就让 npm test 变红）
   'vitest.config.mjs',
@@ -2523,14 +2527,16 @@ function main() {
           // 合法名字：`<name>.json`、`.ui-state.json`、`.changes.jsonl`（后两者是运行时协调信号与变更日志，
           // §5 已声明）。原先只放行 /\.json$/，把 `.changes.jsonl` 误报成"契约未声明的项"——
           // 属于检查自己的白名单过期（会让人去查一个早已声明的东西）。
-          if (/\.jsonl?$/.test(x) || x === 'assets' || x === 'attachments') continue;
+          // 【2026-11-10】再加 `.snapshots/`（GUI 侧写的版本快照 rev-<n>.json，14 个项目都产生了）
+          // 与 `.bindings.json`（§1.5 扫描快照）—— 两者 §5 都已声明，白名单同步。
+          if (/\.jsonl?$/.test(x) || x === 'assets' || x === 'attachments' || x === '.snapshots') continue;
           odd.push('projects/' + d + '/' + x);
         }
       }
       if (odd.length) {
         console.log('ℹ️ 数据目录里有契约未声明的项（' + odd.length + ' 个）：' + odd.slice(0, 5).join('、')
           + ' —— `docs/DATA-FORMAT.md` §5 声明的是 `<name>.json` / `.ui-state.json` / `.changes.jsonl`'
-          + ' / `assets/` / `attachments/`；请确认它们的来历（工作产物请移到 `.review/`）。');
+          + ' / `.snapshots/` / `.bindings.json` / `assets/` / `attachments/`；请确认它们的来历（工作产物请移到 `.review/`）。');
       }
     }
   } catch (e) { /* 数据目录不可读不影响门禁 */ }

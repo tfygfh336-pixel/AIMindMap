@@ -34,8 +34,11 @@
     <h1 id="app-title">AI MindMap</h1>
     <select id="project-select" title="切换笔记项目"></select>
     <input id="search-box" type="text" placeholder="全文搜索节点（Enter 搜索）" title="全文搜索：标题/详情/图片备注/标签">
+    <!-- 【tmw9bwhkw】弹性空白**整条删掉**：老板要求"保存 / ↶ / ↷ / 还原视图 / ⌘命令 全部紧跟搜索框、整体靠左"。
+         上一版（tmw9b6unk）只是把 `spacer` 挪到保存之前 ⇒ 搜索框与保存之间留出一大段空白，仍不算"贴左"。
+         现在 `#toolbar` 本身是 `justify-content: flex-start`（见 style.css），不需要任何中间 spacer 就能整体靠左；
+         右侧留白由工具栏自身的宽度决定，**不再用弹性空白把按钮推走**。 -->
     <button id="btn-save" title="保存到磁盘（Ctrl+S）。未保存时标题栏会显示 ● —— 关闭窗口或切换项目前请先保存">保存</button>
-    <span class="spacer"></span>
     <button id="btn-undo" title="撤销（Ctrl+Z）">↶</button>
     <button id="btn-redo" title="重做（Ctrl+Y）">↷</button>
     <button id="btn-reset-view" title="还原视图：把导图移回初始位置（根节点居中），防止把画布挪丢后找不到">还原视图</button>

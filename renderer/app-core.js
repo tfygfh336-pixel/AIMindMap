@@ -189,11 +189,20 @@
           const kids = pending[pid];
           if (!kids) return;
           if (!jm.get_node(pid)) return;
-          kids.forEach((child) => {
-            if (jm.get_node(child.id)) return;
-            jm.add_node(pid, child.id, child.topic, Object.assign({}, child, { children: [] }));
-            added += 1;
-          });
+          /* 【tmw9g7zhl】必须**递归**补全：pending 里存的是整棵子树（`cut` 在截断层把 kids 原样存下），
+           * 只挂直接子节点会把孙辈及以下全部丢掉 ⇒ 121 节点的项目补全后只有 12 个（老板实测"只展开一级"）。 */
+          (function addDeep(parentId, list) {
+            (list || []).forEach((child) => {
+              if (!jm.get_node(child.id)) {
+                /* 第 6 个参数 = **expanded**：不传的话库按 false 建（`new Node(..., a)` 里 `!!a`）⇒
+                 * 补全出来的节点全是被折叠的，即使 expanded 存档说 true 也不显示。 */
+                jm.add_node(parentId, child.id, child.topic, Object.assign({}, child, { children: [] }),
+                  undefined, child.expanded !== false);
+                added += 1;
+              }
+              if (Array.isArray(child.children) && child.children.length) addDeep(child.id, child.children);
+            });
+          })(pid, kids);
           delete pending[pid];
           restored += 1; progressed = true;
         });
@@ -202,17 +211,116 @@
     if (!Object.keys(pending).length) state.pendingSubtrees = null;
     return { parents: restored, nodes: added };
   }
+  /** 【tmw9bwcvh / A′】给"边界节点"（有 pending 子节点、但 `children` 为空）画一个**纯 DOM** 的 `+` 占位。
+   *
+   *  为什么需要：懒建树把第 2 层以下的子树留在 `pendingSubtrees` 里，边界节点 `children` 为空 ⇒
+   *  本库判"没有孩子"就**不画 `jmexpander`** ⇒ 界面上没有 +、也没有展开入口（老板实测"点了没反应"）。
+   *
+   *  纪律（老板定的 A′）：**只进 DOM，不进 `mind.nodes`、不写 JSON** —— 检索/导出/CLI 都看不到它；
+   *  点它 ⇒ `lazyMaterialize()` 补全子树 ⇒ `expand_node()` ⇒ 重绘后由 relayout hook 重新插回。
+   *  幂等：同一节点只插一个；pending 里没有的 pid 顺手清掉（= 已经材料化的节点）。 */
+  function lazyDrawPlaceholders(jm) {
+    const pending = state.pendingSubtrees;
+    if (!jm || !jm.mind || !document) return 0;
+    /* 清掉过期占位（pid 已不在 pending ⇒ 子树已补全） */
+    Array.prototype.slice.call(document.querySelectorAll('jmexpander[data-lazy-plus]')).forEach((p) => {
+      const pid0 = p.getAttribute('data-lazy-plus');
+      if (!pending || !pending[pid0]) {
+        if (p.parentElement) p.parentElement.__lazyPlus = null;
+        p.remove();
+      }
+    });
+    if (!pending) return 0;
+    /* 占位必须挂在**节点层**（`jmnodes`）里、用绝对坐标定位，不能塞进 `jmnode` 里面：
+     * 实测塞进节点元素会被节点的 `overflow` 裁掉 ⇒ DOM 里有、截图里看不见（老板要的是画面上的 +）。 */
+    const layer = document.querySelector('jmnodes');
+    if (!layer) return 0;
+    let n = 0;
+    Object.keys(pending).forEach((pid) => {
+      const node = jm.get_node(pid);
+      if (!node || (node.children && node.children.length)) return;
+      const el = node._data && node._data.view && node._data.view.element;
+      if (!el || el.offsetParent === null) return;      // 节点不可见就别画
+      const exist = Array.prototype.filter.call(layer.children, (c) => c.getAttribute && c.getAttribute('data-lazy-plus') === pid)[0];
+      if (exist) return;
+      const plus = document.createElement('jmexpander');
+      plus.textContent = '+';
+      plus.setAttribute('data-lazy-plus', pid);
+      plus.title = '展开（子树按需加载）';
+      const left = el.offsetLeft + el.offsetWidth + 2;
+      const top = el.offsetTop + Math.round(el.offsetHeight / 2) - 7;
+      plus.style.cssText = 'position:absolute;left:' + left + 'px;top:' + top + 'px;'
+        + 'width:14px;height:14px;line-height:12px;text-align:center;border:1px solid var(--accent,#2f6fdb);'
+        + 'border-radius:50%;background:#fff;color:var(--accent,#2f6fdb);cursor:pointer;font-size:12px;z-index:6;';
+      plus.addEventListener('click', function (e) {
+        e.stopPropagation();
+        e.preventDefault();
+        try { lazyMaterialize(jm); } catch (err) { /* 补全失败不阻断后续 */ }
+        try { jm.expand_node(pid); } catch (err) { }
+        try { lazyDrawPlaceholders(jm); } catch (err) { }
+      });
+      layer.appendChild(plus);
+      n += 1;
+    });
+    return n;
+  }
+
   function lazyInstallHooks(jm) {
     if (!jm || jm.__lazyHooked) return;
     jm.__lazyHooked = true;
-    const oe = jm.expand_node, ot = jm.toggle_node;
-    jm.expand_node = function (n) { try { lazyMaterialize(jm); } catch (e) { /* 不阻断 */ } return oe.call(jm, n); };
-    jm.toggle_node = function (n) { try { lazyMaterialize(jm); } catch (e) { /* 不阻断 */ } return ot.call(jm, n); };
+    /* 【tmwa1j57y】收起的节点必须**真的看不见**：`style.css` 有一条 `jmnode { display:-webkit-box !important }`，
+     * 而库收起时只写内联 `display:none`（不带 !important）⇒ 被那条规则顶回 `flow-root`，
+     * 于是"`expanded=false`、存档也写了 false，但画面上 121 个节点一个没少"（老板实测）。
+     * 修法：把不可见节点的内联 display 设成 **!important**（内联 !important 压得过样式表 !important），
+     * 可见的再把这条内联去掉、交回样式表。只动 DOM，不碰数据。 */
+    function syncNodeDisplay() {
+      try {
+        const nodes = jm.mind.nodes || {};
+        Object.keys(nodes).forEach((id) => {
+          const n = nodes[id];
+          const v = n && n._data && n._data.view;
+          const el = v && v.element;
+          if (!el || !el.style) return;
+          let vis = true;
+          try { vis = jm.layout.is_visible(n); } catch (e) { vis = true; }
+          if (vis) {
+            if (el.style.getPropertyValue('display') === 'none') el.style.removeProperty('display');
+          } else {
+            el.style.setProperty('display', 'none', 'important');
+          }
+        });
+      } catch (e) { /* 同步失败不影响收起状态本身 */ }
+    }
+    MM.__syncNodeDisplay = syncNodeDisplay;
+    const oe = jm.expand_node, ot = jm.toggle_node, oc = jm.collapse_node;
+    jm.expand_node = function (n) { try { lazyMaterialize(jm); } catch (e) { /* 不阻断 */ } const r = oe.call(jm, n); syncNodeDisplay(); return r; };
+    jm.toggle_node = function (n) { try { lazyMaterialize(jm); } catch (e) { /* 不阻断 */ } const r = ot.call(jm, n); syncNodeDisplay(); return r; };
+    if (typeof oc === 'function') {
+      jm.collapse_node = function (n) {
+        const r = oc.apply(jm, arguments);
+        try { if (jm.view && typeof jm.view.relayout === 'function') jm.view.relayout(); } catch (e) { /* 忽略 */ }
+        syncNodeDisplay();
+        return r;
+      };
+    }
+    /* 每次重排后把占位重新贴回去（jsMind 的 show_nodes 只摆它自己创建的元素，不会动我们 append 的）。 */
+    const vw = jm.view;
+    if (vw && typeof vw.relayout === 'function' && !vw.__lazyRelayoutHooked) {
+      vw.__lazyRelayoutHooked = true;
+      const orig = vw.relayout;
+      vw.relayout = function () {
+        const r = orig.apply(vw, arguments);
+        try { syncNodeDisplay(); } catch (e) { /* 显示同步失败不影响重排 */ }
+        try { lazyDrawPlaceholders(jm); } catch (e) { /* 画不出来不影响重排结果 */ }
+        return r;
+      };
+    }
   }
   MM.lazyPrune = lazyPrune;
   MM.lazyMaterialize = () => lazyMaterialize(state.jm);
   MM.lazyPendingOf = lazyPendingOf;
   MM.lazyInstallHooks = lazyInstallHooks;
+  MM.lazyDrawPlaceholders = () => lazyDrawPlaceholders(state.jm);
   MM.setLazyOpen = (on) => { MM.lazyOpen = !!on; return MM.lazyOpen; };
 
   function serializeTree() {
@@ -661,7 +769,19 @@
     const expanded = {};
     if (jm && MM.adapter && MM.adapter.getRoot) {
       const root = MM.adapter.getRoot(jm);
-      if (root) (function walk(n) { expanded[n.id] = n.expanded !== false; (n.children || []).forEach(walk); })(root);
+      if (root) (function walk(n) {
+        expanded[n.id] = n.expanded !== false;
+        (n.children || []).forEach(walk);
+        /* 【tmwa1j57y】懒建树把收起的子树留在 `pendingSubtrees` 里 ⇒ 只遍历 DOM 里的节点会把存档写短
+         * （实测 121 条变 2 条，剩下 119 个的展开态丢了）。这里**纯读**合并 pending（与 serializeTree 同一纪律）。 */
+        const pend = (MM.lazyPendingOf && MM.lazyPendingOf(n.id)) || null;
+        if (pend) (function walkPend(list) {
+          (list || []).forEach((c) => {
+            expanded[c.id] = c.expanded !== false;
+            if (Array.isArray(c.children) && c.children.length) walkPend(c.children);
+          });
+        })(pend);
+      })(root);
     }
     const vp = window.fdView || { x: 0, y: 0, s: 1 };
     return {
@@ -782,6 +902,23 @@
        * ⚠️ 这里清的是**视图侧记账**，`edgeGraph` 与盘上的 `graph.edges` 一个字节都不动。 */
       edgeRoutes = [];
       edgeRoutesLogical = [];
+      /* 【tmw9g8jyv ⑦】**打开项目时也要把边画出来**：原先只有"连边/改含义"这两条路会路由+绘制，
+       * 打开一个 `graph.edges` 里已经有边的项目时 `edgeRoutes` 是空的 ⇒ `edgeSyncLayer()` 走"清空"分支
+       * ⇒ 数据里有 7 条边、画面上 `data-routes=null`、`path=0`（dev-embed 报的"数据有、画不出"）。
+       * 这里在渲染完成后补一次"按当前节点几何路由 + 画"，**不写盘、不碰 graph.edges**。 */
+      try {
+        if (edgeGraph && Array.isArray(edgeGraph.edges) && edgeGraph.edges.length) {
+          setTimeout(function () {
+            try {
+              if (edgeRoutes && edgeRoutes.length) return;          // 已经画过就别重复
+              const container = (state.jm && state.jm.view && state.jm.view.e_panel)
+                || document.getElementById('jsmind_container');
+              const rt = MM.edgeRouteNow ? MM.edgeRouteNow({ container: container, graph: edgeGraph }) : null;
+              if (rt && rt.ok !== false && rt.routes && rt.routes.length) edgeDraw(rt.routes);
+            } catch (e) { /* 画不出不影响打开 */ }
+          }, 300);
+        }
+      } catch (e) { /* 忽略 */ }
     }
     // 载入时那份 `meta.formatVersion`（载入时没有 ⇒ 2）—— serializeTree 据此写回，
     // 不许写死（见 metaFormatVersion 的说明）。这里是打开项目与 undo/redo 的共同入口 ✓。
@@ -872,7 +1009,12 @@
     let __f017T = __f017Now();
     /* 【懒建树 · tmw503qph #4】只把前两层交给 jsMind 建 DOM，其余进 `state.pendingSubtrees`（内存）。
      * 数据结构与文件格式一个字节都不变：serializeTree 在遍历里合并 pending（纯读）。
-     * 开关 `MM.lazyOpen`（默认 true；`MM.setLazyOpen(false)` 退回全量，对照用）。 */
+     * 开关 `MM.lazyOpen`；`MM.setLazyOpen(true/false)` 可随时切。
+     *
+     * ⚠️【tmw9bwcvh / A′】默认**开**着，但边界节点必须画 `+` 占位：
+     *  懒建树让边界节点 `children` 为空 ⇒ 本库不画 `jmexpander` ⇒ 界面没有展开入口（老板实测）。
+     *  解法不是关懒建树（comnet 关掉后首屏 6.7–9.3s，侧栏开着时更慢），而是由
+     *  `lazyDrawPlaceholders()` 给这些节点补一个**纯 DOM** 的 `+`（不进数据）。 */
     const lazyOn = (typeof MM.lazyOpen === 'boolean') ? MM.lazyOpen : true;
     let prunedLazy = null;
     if (lazyOn && MM.lazyPrune) {
@@ -881,6 +1023,30 @@
         state.pendingSubtrees = prunedLazy.pending;
         MM.adapter.loadTree(jm, prunedLazy.shown);
         MM.lazyInstallHooks(jm);
+        /* 【tmw9g7zhl】**视图态优先于懒建树**：旁路里存着 expanded=true 的节点，如果它的子树还在
+         * `pendingSubtrees` 里，就永远画不出来（存档说"全展开"、界面只有 2 个节点 —— 老板实测）。
+         * 这种情况直接补全（materialize），因为"用户上次看到的视野"本来就包括这些后代。 */
+        try {
+          var __vsTotal = 0; try { (function c(n){ __vsTotal++; (n.children||[]).forEach(c); })(data && data.data ? data.data : (data||{})); } catch (e) { __vsTotal = 0; }
+          if (data && data.meta && data.meta.__viewRestored && __vsTotal > 0 && __vsTotal <= 800) {
+            /* 【tmwa1j57y】**只补"展开着的"父节点**：`jm.add_node` 把新节点挂到父节点上时，
+             * 库会把父节点**撑开**（新节点得能看见）⇒ 若把收起节点的子树也补进来，等于用
+             * "全展开"覆盖用户上次的收起（老板实测：重开后存档被写回全 true）。
+             * 收起节点的子树**继续留在 pending 里**，展开入口由 A′ 的 `+` 占位提供。 */
+            var __all = state.pendingSubtrees || {};
+            var __expanded = Object.create(null), __collapsed = Object.create(null);
+            Object.keys(__all).forEach(function (pid) {
+              var pn = jm.get_node(pid);
+              if (pn && pn.expanded === false) __collapsed[pid] = __all[pid];   // 收起：不补
+              else __expanded[pid] = __all[pid];                                // 展开：照旧补
+            });
+            state.pendingSubtrees = (Object.keys(__expanded).length ? __expanded : null);
+            lazyMaterialize(jm);
+            state.pendingSubtrees = (Object.keys(__collapsed).length ? __collapsed : null);
+          }
+        } catch (e) { /* 补全失败不阻断打开 */ }
+        /* 【A′】装完 hook 立刻给边界节点补 `+` 占位（纯 DOM）；重排后会由 relayout hook 再补一次 */
+        try { lazyDrawPlaceholders(jm); } catch (e) { /* 占位画不出来不阻断打开 */ }
       } else { state.pendingSubtrees = null; MM.adapter.loadTree(jm, data); }
     } else { state.pendingSubtrees = null; MM.adapter.loadTree(jm, data); }
     __f017Seg.loadTree = __f017Ms(__f017T);
@@ -1591,7 +1757,17 @@
     const isFull = capProfile() === full;
     const counts = nLayers + ' 条层带 · ' + nContainers + ' 个容器 · ' + nEdges + ' 条边'
       + (nAnn ? ' · ' + nAnn + ' 条注释' : '');
-    textEl.textContent = '本项目带图附加层：' + counts + ' —— 本剖面不显示它们'
+    /* 【tmw9jqxzk】降级线要说实话：路由门禁放不下时我们仍会**逐条降级成直线**把边画出来
+     * （见 `renderer/edge-interact.js` 的 `fallbackRoutes`）。这时再写"本剖面不显示它们"
+     * 就与画布上那几条线**自相矛盾**了 ⇒ 有降级线时改写这一句。 */
+    const routes = (MM.edgeRoutes || []);
+    const deg = routes.filter(function (r) { return !!(r && r.degraded); }).length;
+    const drewLine = deg
+      ? ('—— 其中 ' + deg + '/' + routes.length + ' 条已按直线降级画出（路由放不下），要按图形口径布线 ⇒ 切到全开剖面')
+      : (routes.length
+        ? ('—— 本剖面已按树节点几何画出 ' + routes.length + ' 条边（图形口径的布线/层带请看全开剖面）')
+        : '—— 本剖面不显示它们');
+    textEl.textContent = '本项目带图附加层：' + counts + ' ' + drewLine
       + '（数据原样保留，保存不会抹掉；要用图渲染器看 ⇒ 切到全开剖面）';
     textEl.title = textEl.textContent;
     if (btn) {
@@ -2518,6 +2694,10 @@
     if (!layer) return edgeRoutes;                       // 画不上：记账已完成，交互不受影响
     edgeStampRoutes(layer);
     edgePaintInto(layer);
+    /* 【tmw9jqxzk】画完边要**重新刷一次剖面提示**：refreshProfileNote 在打开项目时先跑，
+     * 那时 routes 还是空的 ⇒ 会写成"本剖面不显示它们"，而画布上其实已经画了降级直线。
+     * 这里补一次，保证"画了什么"与"写了什么"一致（只改文案，不碰数据）。 */
+    try { refreshProfileNote(); } catch (e) { /* 文案刷不上不影响画 */ }
     return edgeRoutes;
   }
 
@@ -2870,6 +3050,25 @@
   MM.embedLayoutState = embedLayoutState;
   MM.edgeSetKind = edgeSetKind;     // 设/改/清**边的语义类型**（支持/反驳/关联/自定义说明）
   MM.getEdgeGraph = function () { return edgeGraph; };
+  /* 【tmw9jqxzk ③】**只读出口**：探针一条命令读「当前画了几条边、每条 from→to、有没有降级线」。
+   * 与 `getEdgeGraph()` 的区别：那个是**数据**（graph.edges），这个是**渲染结果**（routes/drawn）。
+   * 只读：返回值是新建对象，改它不影响任何记账。 */
+  MM.edgeSummary = function () {
+    var g = (MM.getEdgeGraph && MM.getEdgeGraph()) || null;
+    var edges = (g && Array.isArray(g.edges)) ? g.edges : [];
+    var idOf = function (v) { return (v && typeof v === 'object') ? (v.node || '') : String(v || ''); };
+    var routes = (MM.edgeRoutes || []);
+    var drawn = document.querySelectorAll('[data-role="edge-line"]').length;
+    return {
+      edgeCount: edges.length,
+      drawnCount: drawn,
+      routeCount: routes.length,
+      degradedCount: routes.filter(function (r) { return !!(r && r.degraded); }).length,
+      edges: edges.map(function (e) {
+        return { id: e && e.id, from: idOf(e && e.from), to: idOf(e && e.to), kind: (e && e.kind) || '', style: (e && e.style) || '' };
+      })
+    };
+  };
   /* `edgeRoutes` 必须用**取值器**导出：`edgeDraw` / `edgeClearEdges` 会**整体重新赋值**这个数组，
    * 若在加载时按值导出，外面读到的永远是那个初始空数组 —— 那是假读数。 */
   Object.defineProperty(MM, 'edgeRoutes', {

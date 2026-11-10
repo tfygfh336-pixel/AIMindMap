@@ -869,6 +869,8 @@ projects/
                          #       即可判「界面所见落后盘上多少」；缺值一律空串，老文件不编版本）
     └── .changes.jsonl   # 变更日志（谁/何时/改了哪些对象，多路同时编辑的事前避让依据），不是数据；
                          # 由唯一写盘出口顺带产生、有界（最近 N 条）、不进 export-json；可随时删
+    └── .snapshots/      # 版本快照（rev-<n>.json），不是数据；由 GUI 侧写（main.js / app-actions.js），可随时删
+                         # 每份 ~132 B：一次写入前的旧版快照，用于回看/比对；**不参与** export-json
     └── .bindings.json   # 绑定工作区文件夹（§1.5）的**扫描快照**，不是数据；可随时删
                          # 键：schemaVersion / binding / dir / lastSyncAt /
                          #     files{相对路径 → {mtimeMs,size,sha256,format,nodeId,topic}} /

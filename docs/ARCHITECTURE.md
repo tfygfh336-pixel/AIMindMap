@@ -463,6 +463,7 @@ UMD 包装让同一份代码在 Node（CLI/测试）与浏览器（renderer scri
 | `null-guard.js` | **null 实参防线**：`addChildView(null)` 这类调用必须判空，否则整块面板静默不画 |
 | `probe-rail-null.js` | **运行时探针**：真跑一次 `show()`，看 `addChildView(null)` 会不会炸（单测覆盖不到的那一跳） |
 | `seal-frames.js` | **补帧脚本**：把当前项目按 `keyframes.js` 的规则落一帧并封存 |
+| `ui-regress-judge.js` | **三个 UI 回归的可自动判据**（读数工具）：把人眼看出来的回归翻成几何/属性断言（元素数、rect、display），一条命令给 PASS/FAIL |
 | `ui-probe.js` | **界面读数工具**：一条命令拿到 点/rect/截图/求值 四样（团队可复用的读数入口） |
 | `verify.js` | **验证链的运行器**：`STEPS` 是"执行顺序 / 每步命令 / 耗时预算"的**唯一定义**，`docs/VERIFY.md` 的链表由它渲染；首败即停 |
 | `start-personal.js` 的**代理清理**（tmw4voa5d 口径） | **启动内置/个人实例前必须清掉继承来的 `HTTP(S)_PROXY`**：本机策略代理只给 shell 放行，Electron 继承了它就会照着代理发模型请求 ⇒ 模型清单 `failed`、UI 上 `本轮运行失败 Connection error (TRANSPORT)`。**已处理的三个入口**：①`scripts/start-personal.js`（启动前删 8 个代理变量，`AI_MINDMAP_KEEP_PROXY=1` 可跳过）②`scripts/check-embedded-dsh.js` 判据 ③（启动日志必须出现 `model listing … loaded N model(s)`，缺则 FAIL 并提示代理）③`.review/20261106-系统阻塞/start-noproxy.js`（自测启动器，同口径）。**判据的判别力实测**：带死代理起一次 ⇒ ③ 红且打印代理提示；清代理起一次 ⇒ 全 7 项 PASS（两份输出见 `.review/20261106-系统阻塞/自检-带代理.log` / `自检-清代理.log`）。 |

@@ -329,10 +329,25 @@
   function jumpToNode(id) {
     const jm = state.jm;
     if (!jm || !id) return;
+    /* 【tmw9jqxyt】先解锁「平树兜底的收起」：
+     * `collapseAll()` 对平树走的是 `layout.set_visible(root.children,false)` + 容器类 `mm-folded-root`，
+     * **不写任何 expanded**；而库的 `expand_node(root)` 对 isroot 直接 return
+     * ⇒ 只靠 `expandAncestors` 永远点不亮被收起的叶子（dev-renderer 真帧：`offsetParent === null`）。
+     * 解锁用的是 `MM.unfoldRootIfHidden()`（与「展开全部」同一份实现，不另造）。
+     * ⚠️ 只有**真的解开了**才做 relayout + 居中：没收起时这两个动作会改变从前的落点，
+     * 判据 ④ 要求"不收起时行为与从前一致" ⇒ 正常路径一个像素都不动。 */
+    const unfolded = MM.unfoldRootIfHidden ? MM.unfoldRootIfHidden() : false;
     expandAncestors(jm, id);
     const n = MM.adapter.getNode(jm, id);
-    if (n) { MM.adapter.selectNode(jm, id); showDetail(n); }
-    else setStatus('节点不在当前视图：' + id);
+    if (n) {
+      MM.adapter.selectNode(jm, id);
+      showDetail(n);
+      if (unfolded) {
+        /* 解锁之后要重排一次才把新露出的层摆到坐标上；再把它摆进视口，否则"可见但在视口外"。 */
+        try { jm.view.relayout(); } catch (e) { /* 容器未就绪 */ }
+        if (MM.centerOnNode) MM.centerOnNode(id);
+      }
+    } else setStatus('节点不在当前视图：' + id);
   }
 
   async function switchProject(name, selectId) {
@@ -923,6 +938,23 @@
       } catch (e) { vs = null; }
       if (vs && MM.applyViewStateToData) MM.applyViewStateToData(r.data, vs);
       renderMind(r.data);
+      /* 【tmwa1j57y】渲染后再按存档**强制收一遍**：`applyViewStateToData` 只把 `expanded` 铺进数据，
+       * 但渲染路径（懒建树的 materialize / 建树时的 `add_node`）会把父节点重新撑开 ⇒
+       * 存档里的 false 到不了界面（实测：收起到 111 → 重开又回 121）。这里按存档逐条压实。 */
+      try {
+        if (vs && vs.expanded && MM.state.jm) {
+          const jm = MM.state.jm;
+          Object.keys(vs.expanded).forEach((id) => {
+            const n = jm.get_node(id);
+            if (!n || n.isroot) return;
+            if (vs.expanded[id] === false && n.expanded !== false) {
+              try { jm.collapse_node(id); } catch (e) { /* 单个失败不影响其它 */ }
+            }
+          });
+          if (typeof MM.__syncNodeDisplay === 'function') MM.__syncNodeDisplay();
+          if (jm.view && typeof jm.view.relayout === 'function') jm.view.relayout();
+        }
+      } catch (e) { /* 压实失败不阻断打开 */ }
       state.history.push(snapshot()); // 初始状态入栈（撤销栈基座）
       lastSavedContent = contentSnapshot();  // 刚载入 = 与磁盘一致（未保存改动基线）
       updateHistoryButtons();

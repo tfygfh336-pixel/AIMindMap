@@ -151,6 +151,36 @@
   }
 
   /**
+   * 【tmw9jqxzk】路由失败时的**逐条降级**：能从 router 那里拿到可用 points 的就用它，
+   * 拿不到的用"两端节点中心的直线"顶上（`degraded:true`）。
+   * @param {Array} routes  router 已给出的路由（可能只有一部分）
+   * @param {Array} nodes   `measureNodes` 的结果（屏幕坐标 {id,x,y,w,h}）
+   * @param {Array} edges   `edgesOf(graph)` 的结果（{id,from,to,label,kind,dir}）
+   * @returns {Array} 可交给 `drawEdges` 的路由（points 至少 2 个点）
+   */
+  function fallbackRoutes(routes, nodes, edges) {
+    const byId = Object.create(null);
+    (Array.isArray(routes) ? routes : []).forEach((r) => { if (r && r.id != null) byId[r.id] = r; });
+    const nodeOf = Object.create(null);
+    (Array.isArray(nodes) ? nodes : []).forEach((n) => { if (n && n.id != null) nodeOf[n.id] = n; });
+    const out = [];
+    (Array.isArray(edges) ? edges : []).forEach((e) => {
+      const id = e && e.id;
+      if (id == null) return;
+      const ok = byId[id];
+      if (ok && Array.isArray(ok.points) && ok.points.length >= 2) { out.push(ok); return; }
+      const a = nodeOf[e.from], b = nodeOf[e.to];
+      if (!a || !b) return;
+      out.push({
+        id: id, from: e.from, to: e.to, segments: 1,
+        points: [[a.x + a.w / 2, a.y + a.h / 2], [b.x + b.w / 2, b.y + b.h / 2]],
+        label: e.label || '', kind: e.kind || '', dir: e.dir, degraded: true
+      });
+    });
+    return out;
+  }
+
+  /**
    * **量一遍 + 路由一遍**（先量后画的"量"，唯一实现）。
    * @param {{container?:Element, graph?:object, opts?:object}} [opt]
    *        `container` 缺省 = `install()` 那一层；`graph` 缺省 = 注入的 `getGraph().graph`。
@@ -185,10 +215,31 @@
     lastRoute = { ok: !!rt.ok, reason: reason, edges: rt.edges, at: Date.now(), verdict: rt.receipt && rt.receipt.verdict, firstFail: rt.firstFail || '' };
     if (!rt.edges) { lastFailReason = ''; return rt; }
     if (!rt.ok) {
-      /* 放不下 ⇒ **不留旧线**（旧线的 points 已经飘了，留着比没有更误导），也不画半成品。
-       * 状态栏同一句话只报一次：拖动一次可能触发好几轮重算，刷屏会把真正的原因挤掉。 */
-      if (activeCtl && activeCtl.clearEdges) { try { activeCtl.clearEdges(); } catch (e) { /* 清不掉不抛 */ } }
+      /* 【tmw9jqxzk】**"放不下" ≠ 一条都不画**。原行为是整批清空 ⇒ 数据里有 7 / 52 条边，
+       * 画面上 0 条、`#mm-edge-layer` 的 `data-routes` 恒空 —— 这就是那个 bug 的根因。
+       * 现在逐条降级：能路由的照画；路由失败的用**两端节点中心的直线**顶上，并在该路由上打
+       * `degraded:true`（探针能读出哪几条是降级线）。旧线仍不留（它的 points 已经飘了）。 */
+      /* ⚠️ 注入的  返回的是**包装对象** （见 routeNow 的同一处理），
+       * 不是 graph 本身 —— 直接喂给  会得到 0 条边（本卡第一次修就栽在这里，fb=0）。 */
+      const wrap = (activeCtl && activeCtl.getGraph) ? (activeCtl.getGraph() || {}) : {};
+      const g = wrap.graph || wrap;
+      const fb = fallbackRoutes(rt.routes, rt.nodes, edgesOf(g));
       const why = rt.reason || ('放不下（' + (rt.firstFail || 'route') + '）');
+      const deg = fb.filter((r) => r && r.degraded).length;
+      lastRoute.fb = fb.length;
+      lastRoute.nodes = (rt.nodes || []).length;
+      lastRoute.edgesOf = edgesOf(g).length;
+      lastRoute.hasDraw = !!(activeCtl && activeCtl.drawEdges);
+      if (fb.length && activeCtl && activeCtl.drawEdges) {
+        try { activeCtl.drawEdges(fb); } catch (e) { /* 画不上不影响数据 */ }
+        if (activeCtl.onStatus && why !== lastFailReason) {
+          lastFailReason = why;
+          activeCtl.onStatus({ ok: false, reason: '布局变化后重算：' + why + '（' + deg + '/' + fb.length + ' 条降级为直线）' });
+        }
+        return Object.assign({}, rt, { routes: fb, degraded: deg });
+      }
+      /* 连降级都拼不出（没有节点几何）⇒ 才清空 */
+      if (activeCtl && activeCtl.clearEdges) { try { activeCtl.clearEdges(); } catch (e) { /* 清不掉不抛 */ } }
       if (activeCtl && activeCtl.onStatus && why !== lastFailReason) {
         lastFailReason = why;
         activeCtl.onStatus({ ok: false, reason: '布局变化后重算：' + why + '（旧连线已收起）' });

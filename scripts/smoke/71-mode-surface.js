@@ -176,3 +176,74 @@ const assertions = [
 ];
 
 module.exports = assertions;
+
+/* 【tmw9avlu9】折叠/展开的真判据（老板实测点了没反应那一条）：
+ * 深树（≥100 节点）**收起后屏上可见节点必须显著少于收起前**，展开必须回到原数。
+ * 判据按 `jmnode.style.display !== 'none'` 数 —— 只数 `querySelectorAll('jmnode').length`
+ * 永远不会变（隐藏的节点仍在 DOM 里），这正是当初看起来没反应的假读数来源。
+ * 【tmw9b6unk】再补一层**真判据**（可见性判据门禁 V1 要求）：对每个"显示中"的节点做一次
+ * `document.elementFromPoint(中心)` 命中测试 —— 被别的元素盖住/裁掉的节点不计入"可见"。
+ * 两层分工：display 数用于"展开回到原数"；命中数用于"收起后真的少了"。 */
+const SHOWN_JS = `(function(){
+  var all = document.querySelectorAll('jmnode');
+  var shown = 0, hit = 0;
+  for (var i = 0; i < all.length; i++) {
+    var el = all[i];
+    if (el.style.display === 'none') continue;
+    shown++;
+    var r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    var top = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+    if (top && (top === el || el.contains(top))) hit++;
+  }
+  return JSON.stringify({ shown: shown, hit: hit });
+})()`;
+
+module.exports.push({
+  name: '折叠/展开 ④：深树收起后可见节点必须 < 收起前，展开回到原数',
+  run: async (ctx) => {
+    const read = async () => JSON.parse(String(await ctx.exec(SHOWN_JS)));
+    await ctx.exec("window.MM.openProject('学习链路-7书')");
+    await new Promise((r) => setTimeout(r, 2500));
+    const before = await read();
+    await ctx.exec('window.MM.collapseAll()');
+    await new Promise((r) => setTimeout(r, 900));
+    const after = await read();
+    await ctx.exec('window.MM.expandAll()');
+    await new Promise((r) => setTimeout(r, 900));
+    const restored = await read();
+    const bad = [];
+    /* 【tmw9avlu9 补】光看 DOM 会假绿：只改库的 layout.visible 时，display=none 只维持一拍、
+     * 重绘又点亮（老板真帧证明截图里 560 个照旧铺满）⇒ 这里再校验**容器类名**这条与显示同源的开关。 */
+    const cls = String(await ctx.exec("(function(){var c=document.getElementById('mindmap-container');return !!(c&&c.classList&&c.classList.contains('mm-folded-root'));})()"));
+    if (cls !== 'true') bad.push('收起后 #mindmap-container 上没有 mm-folded-root（显示层没真的收）');
+    if (!(before.shown >= 100)) bad.push('样本项目节点太少（' + before.shown + ' < 100）⇒ 判据不成立');
+    if (!(after.shown < before.shown)) bad.push('收起后可见数没降（' + before.shown + ' → ' + after.shown + '）');
+    if (!(after.hit < before.hit)) bad.push('收起后**命中测试**可见数没降（' + before.hit + ' → ' + after.hit + '）');
+    if (!(before.hit > 0)) bad.push('收起前命中数为 0（elementFromPoint 一个都命中不到 ⇒ 判据本身失效）');
+    if (restored.shown !== before.shown) bad.push('展开没回到原数（' + restored.shown + ' ≠ ' + before.shown + '）');
+    return { ok: bad.length === 0, text: (bad.length ? '不达标：' + bad.join(' · ') + ' ｜ ' : '') + JSON.stringify({ before: before, afterCollapse: after, restored: restored }) };
+  }
+});
+
+/* 【tmw9bwcvh / A′】懒建树下"边界节点必须有 + 占位，且点开必须真的长出子节点"。
+ * 判据要能红：① 占位数 = 0 ⇒ 红（说明懒建树把 + 弄丢了）② 点开后 jmnode 数没增加 ⇒ 红。
+ * 这两个数都取自**画面同源**的 DOM（占位元素 jmexpander[data-lazy-plus] / jmnode），不是内部字段。 */
+module.exports.push({
+  name: '懒建树 A′：边界节点有 + 占位，点开后 jmnode 必须增加（comnet）',
+  run: async (ctx) => {
+    const cnt = async () => JSON.parse(String(await ctx.exec("JSON.stringify({plus:document.querySelectorAll('jmexpander[data-lazy-plus]').length,jmnode:document.querySelectorAll('jmnode').length,pending:(window.MM&&MM.state&&MM.state.pendingSubtrees)?Object.keys(MM.state.pendingSubtrees).length:-1})")));
+    await ctx.exec("window.MM.openProject('comnet')");
+    await new Promise((r) => setTimeout(r, 2500));
+    const before = await cnt();
+    const clicked = String(await ctx.exec("(function(){var p=document.querySelector('jmexpander[data-lazy-plus]');if(!p)return 'no-plus';var pid=p.getAttribute('data-lazy-plus');p.dispatchEvent(new MouseEvent('click',{bubbles:true}));return pid})()"));
+    await new Promise((r) => setTimeout(r, 1800));
+    const after = await cnt();
+    const bad = [];
+    if (before.pending <= 0) bad.push('打开 comnet 后 pendingSubtrees 为空（懒建树没生效 ⇒ 这条判据失去意义）');
+    if (before.plus <= 0) bad.push('边界节点没有 + 占位（jmexpander[data-lazy-plus] = 0）');
+    if (clicked === 'no-plus') bad.push('点不到任何占位 +');
+    if (!(after.jmnode > before.jmnode)) bad.push('点开后 jmnode 没增加（' + before.jmnode + ' → ' + after.jmnode + '）');
+    return { ok: bad.length === 0, text: (bad.length ? '不达标：' + bad.join(' · ') + ' ｜ ' : '') + JSON.stringify({ before: before, clicked: clicked, after: after }) };
+  }
+});
