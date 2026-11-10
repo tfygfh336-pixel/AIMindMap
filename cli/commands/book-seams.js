@@ -54,7 +54,15 @@ function buildPlan(projects) {
   const proposals = lp.proposeSeams(projects, {});
   if (!proposals.ok) return proposals;
   const all = [].concat(proposals.seams.concept || [], proposals.seams.specToImpl || [], proposals.seams.prereq || []);
-  const acc = all.filter((x) => !NOISE.test(String((x.evidence && x.evidence.term) || '').trim()));
+  /* 一条接缝的**全部对外文字**都引用 `evidence.term`（caption 的「X」与「建议标签」的最后一个词）
+   * ⇒ **空术语的候选必须出局**：2026-11-10 实测主版本有 3 个书对（[1][4][10]）的第一候选
+   * `evidence.term === ''`，于是 caption 变成「讲到的「」，在 … 里接着讲」、建议标签尾巴留个 `/ `。
+   * 为什么它在排序里会赢：`spec-to-impl` 那一类**先于**别的按 `term` 长度降序排 ⇒ 空术语只要落在
+   * 这一类就会排第一。所以过滤要放在**选代表之前**，不是"选完再兜底"（兜底会静默挑一条没人引用的接缝）。 */
+  const acc = all.filter((x) => {
+    const term = String((x.evidence && x.evidence.term) || '').trim();
+    return term !== '' && !NOISE.test(term);
+  });
   const idx = Object.create(null);
   const docs = Object.create(null);
   projects.forEach((p) => {
