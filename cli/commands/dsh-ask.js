@@ -525,6 +525,17 @@ function runAskThroughChannel(o) {
   const dir = (opts.tmpRoot && opts.tmpRoot.dir) || os.tmpdir();
   let patchFile = null;
   const env = Object.assign({}, process.env, opts.extraEnv || {}, { DSH_HOME: String(rt.home || '') });
+  /* 【P0 · 2026-11-10 实测】**代理变量必须从子进程里摘掉**。
+   * 现象：走通道提问一律 `TRANSPORT: Connection error.`，探针给 `000 / 0.14s`（连都没连上），
+   * 而 `--provider turning` 那条 401/2.63s（连上了、只是没凭据）—— 说明不是路由也不是 key，是代理。
+   * 根因：父进程带着 `HTTP(S)_PROXY / ALL_PROXY`，`dsh headless` 继承后把所有出网请求塞进代理，
+   * 而代理并不通该模型端点 ⇒ 瞬间 000。`launch-aimm.cmd` 早就为同一个坑清过这些变量
+   * （原注释：「Electron inherits them and the embedded DSH model calls then fail」）。
+   * 对照读数：同一问清掉代理后 `ok=true / ms=23107`；不清则 `ok=false / ms=40727 / Connection error`。
+   * 只摘代理相关变量，**其它环境原样传**（含用户自己设的 NO_PROXY 语义不再需要，一并清）。 */
+  for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'NO_PROXY', 'no_proxy']) {
+    delete env[k];
+  }
   /* TEMP **总是**指到通道目录：父进程探测通过、子进程仍可能 EPERM（实测过）⇒ 跨进程一致优先 */
   if (opts.tmpRoot && opts.tmpRoot.dir) { env.TMP = dir; env.TEMP = dir; env.TMPDIR = dir; }
   /* 凭据：**只进子进程 env**，绝不写进 patch 文件、也绝不进日志 */
