@@ -85,14 +85,54 @@ function findSessionLog(sessionsRoot, sid) {
   }
   return null;
 }
-/** 成员的会话日志**单向镜像**进实例（`<home>\sessions\--team-mirror--\<sid>\`）。
+/** 会话日志的**桶名**必须与日志头里的 `cwd` 匹配（照抄 dsh-session-persistence-jsonl 的 `projectKey`）。
+ *  【P0 · 2026-11-10 实测事故】原来一律写进固定桶 `--team-mirror--`，但每个会话头里的 cwd 是
+ *  `D:\.user_skills` 之类 ⇒ 桶名与 header cwd 对不上 ⇒ 持久层判
+ *  `corrupt session log … header id "X" and cwd identify "…\--D-.user_skills--\X\…"`
+ *  ⇒ **workspace 服务起不来** ⇒ sessionController / workspaceRegistry 全 pending
+ *  ⇒ 团队面板/任务板/公司插件全失效（老板看到的是"内置 dsh 数据又没了"）。
+ *  规则与内核一致：分隔符（`/` `\` `:`）连续段折成一个 `-`，非 [A-Za-z0-9._-] 转 `~XXXX`，最后包 `--…--`。 */
+function projectKey(cwd) {
+  const s = String(cwd || '');
+  if (!s) return '--root--';
+  let readable = '';
+  let sep = false;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    const ch = String.fromCharCode(code);
+    if (ch === '/' || ch === '\\' || ch === ':') {
+      if (!sep) readable += '-';
+      sep = true;
+    } else if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) {
+      readable += ch;
+      sep = false;
+    } else {
+      readable += '~' + code.toString(16).toUpperCase().padStart(4, '0');
+      sep = false;
+    }
+  }
+  return '--' + (readable.replace(/^-+/, '') || 'root').slice(0, 251) + '--';
+}
+
+/** 读会话日志头里的 cwd；读不到返回 ''（⇒ 拒绝写入，宁可不镜像也不写错桶）。 */
+function readSessionCwd(file) {
+  try {
+    const zlib = require('zlib');
+    if (typeof zlib.zstdDecompressSync !== 'function') return '';
+    const txt = zlib.zstdDecompressSync(fs.readFileSync(file)).toString('utf8');
+    const j = JSON.parse(txt.split('\n')[0] || '');
+    return String(j.cwd || '');
+  } catch (e) { return ''; }
+}
+
+/** 成员的会话日志**单向镜像**进实例，落点 = `<home>\sessions\<projectKey(header.cwd)>\<sid>\`。
  *  幂等口径 = 大小 + mtime（源更新才再拷）；拷完把 dst 的 mtime 对齐 src，下次比对才有意义。 */
 function syncSessions(out, active, apply) {
   const team = teamMembersOf(path.join(FROM, 'teams', active + '.json'));
   const srcRoot = path.join(FROM, '..', 'sessions');
-  const stats = { wanted: 0, copied: 0, skipped: 0, bytes: 0, missing: [], to: path.join(TO, '..', 'sessions', MIRROR_BUCKET) };
+  const dstSessionsRoot = path.join(TO, '..', 'sessions');
+  const stats = { wanted: 0, copied: 0, skipped: 0, bytes: 0, missing: [], buckets: {}, to: dstSessionsRoot };
   if (!fs.existsSync(srcRoot)) { stats.error = '源 sessions 目录不存在：' + srcRoot; out.sessions = stats; return; }
-  const dstRoot = stats.to;
   for (const [id, m] of Object.entries(team)) {
     const sid = String((m && m.sessionId) || '');
     if (!sid) { stats.missing.push(id + ':无会话'); continue; }
@@ -101,7 +141,11 @@ function syncSessions(out, active, apply) {
     if (!srcFile) { stats.missing.push(id + ':' + sid.slice(0, 14)); continue; }
     let st = null;
     try { st = fs.statSync(srcFile); } catch (e) { stats.missing.push(id + ':读不到'); continue; }
-    const dstDir = path.join(dstRoot, sid);
+    const cwd = readSessionCwd(srcFile);
+    if (!cwd) { stats.missing.push(id + ':读不到 header cwd（拒绝写错桶）'); continue; }
+    const bucket = projectKey(cwd);
+    stats.buckets[bucket] = (stats.buckets[bucket] || 0) + 1;
+    const dstDir = path.join(dstSessionsRoot, bucket, sid);
     const dstFile = path.join(dstDir, 'session.v4.jsonl.zstd');
     let same = false;
     try { const d = fs.statSync(dstFile); same = d.size === st.size && d.mtimeMs >= st.mtimeMs; } catch (e) { /* 没拷过 */ }
