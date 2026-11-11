@@ -253,7 +253,13 @@ contextBridge.exposeInMainWorld('desktop', {
   onOpenDetailEditor: (cb) => { ipcRenderer.on('app:open-detail-editor', () => { try { cb(); } catch (e) {} }); },
   menu: {
     model: () => ipcRenderer.invoke('app:menu-model'),
-    popup: (index, x, y) => ipcRenderer.invoke('app:menu-popup', index, x, y)
+    popup: (index, x, y) => ipcRenderer.invoke('app:menu-popup', index, x, y),
+    /* 【tmwc31odl】快捷键速查页的数据（从主进程那份菜单模板导出，页面不手抄表） */
+    accelerators: () => ipcRenderer.invoke('app:accelerators'),
+    /* 【tmwc31s2m · P1-2】命令面板「菜单那一半」：条目**从主进程菜单读**（同源，页面不手写第二份），
+     * 点击回主进程触发**同一条 click**（与点菜单逐字相同）。 */
+    items: () => ipcRenderer.invoke('app:menu-items'),
+    invoke: (key) => ipcRenderer.invoke('app:menu-invoke', key)
   },
   /* 【tmw90mtv8】把当前主题模式回写给主进程：让「视图」菜单三个 radio 的 checked 反映真值 */
   themeSync: (mode) => ipcRenderer.invoke('app:theme-sync', mode),

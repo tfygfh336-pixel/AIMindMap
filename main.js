@@ -2562,7 +2562,12 @@ function buildMenu(win) {
       { role: 'togglefullscreen' }
     ]},
     { label: '帮助', submenu: [
-      { label: '快捷键速查', enabled: false, toolTip: '尚未实现（P1 排期）' },
+      /* 【tmwc31odl】P1-1：这一项**不再禁用** —— 点它让渲染层打开「快捷键速查」页。
+       * 页面数据由 `app:accelerators` 从**同一份菜单模板**导出（不手抄表，见下面那个 handler）。 */
+      { label: '快捷键速查', click: () => {
+          try { if (win && !win.isDestroyed()) win.webContents.send('app:open-shortcuts'); }
+          catch (e) { /* 窗口没了就不弹：不静默改别的 */ }
+      } },
       { label: '使用手册', enabled: false, toolTip: '尚未实现（P1 排期）' },
       { label: '故障排查', submenu: [
         { label: '重启 DSH 服务', click: () => dshSidebar.restartService() },
@@ -2593,6 +2598,103 @@ function buildMenu(win) {
   ipcMain.handle('app:menu-model', () => {
     const m = Menu.getApplicationMenu();
     return (m ? m.items : []).map((it, i) => ({ index: i, label: it.label, enabled: it.enabled !== false }));
+  });
+  /* 【tmwc31odl · P1-1】「快捷键速查」的**唯一数据源**：走 `Menu.getApplicationMenu()`（= 上面那份
+   * template 建出来的真菜单），把带 `accelerator` 的叶子项按一级菜单分组导出。
+   * 为什么这样做而不是在页面里写一张表：accelerator 只有一个家（`main.js` 的模板）——
+   * 页面若手抄，改一处必漂。这里**只读**，不改任何菜单项的行为与键值。
+   * 规则：① 没有 accelerator 的项**不返回**（不把整棵菜单灌进来）；② 分组 = 一级菜单 label；
+   * ③ 子菜单递归下去，`path` 记中间层（如「故障排查」），便于页面显示归属。 */
+  ipcMain.handle('app:accelerators', () => {
+    /* 走**模板本身**（不是 Menu.getApplicationMenu()）：
+     *   · `role:` 项（undo/redo/cut/copy/paste/selectAll…）由 Electron 自动配默认组合键，
+     *     但 `main.js` 里**没有**写 `accelerator:` ⇒ 若走建好的菜单，数字会多出来（实测 20 vs 17），
+     *     页面就会显示用户在本工程里"找不到出处"的键。
+     *   · 判据要求"页面条数 == main.js 里 accelerator: 出现次数"⇒ 只取模板里**真写了**的。
+     * 结构：顶层（文件/编辑/…）→ 子菜单递归，`path` 记中间层（如「导入」/「故障排查」）。 */
+    const groups = [];
+    const walk = (items, group, path) => {
+      (items || []).forEach((it) => {
+        if (!it) return;
+        const label = String(it.label || '').replace(/&/g, '');
+        if (Array.isArray(it.submenu)) {           // 子菜单：继续往下找，不进条目
+          walk(it.submenu, group, label ? path.concat(label) : path.slice());
+          return;
+        }
+        if (!it.accelerator) return;               // 没有快捷键的项**不显示**
+        let g = groups.filter((x) => x.label === group)[0];
+        if (!g) { g = { label: group, items: [] }; groups.push(g); }
+        g.items.push({ label: label, accelerator: String(it.accelerator), path: path.slice() });
+      });
+    };
+    (template || []).forEach((top) => {
+      if (!top || !Array.isArray(top.submenu)) return;
+      walk(top.submenu, String(top.label || '').replace(/&/g, ''), []);
+    });
+    const total = groups.reduce((n, g) => n + g.items.length, 0);
+    return { ok: true, total: total, groups: groups };
+  });
+  /* 【tmwc31s2m · P1-2】命令面板「菜单那一半」的**唯一数据源**：把 
+   * 递归摊平成**叶子项清单**（带 id / label / path / accelerator / enabled），页面照它生成条目 ——
+   * 页面**不再手写第二份清单**（本卡硬要求 1）。只读：不改任何菜单项的行为与条目。
+   * 没有  的项用  合成一个稳定键，供  回查。 */
+  ipcMain.handle('app:menu-items', () => {
+    const m = Menu.getApplicationMenu();
+    const out = [];
+    const walk = (items, top, path) => {
+      (items || []).forEach((it, i) => {
+        if (!it) return;
+        const label = String(it.label || '').replace(/&/g, '');
+        if (it.type === 'separator' || !label) return;
+        const sub = it.submenu && it.submenu.items && it.submenu.items.length ? it.submenu.items : null;
+        if (sub) { walk(sub, top, path.concat(label)); return; }
+        out.push({
+          key: it.id || ('path:' + [top].concat(path, label).join('/')),
+          id: it.id || '',
+          label: label,
+          top: top,
+          path: path.slice(),
+          accelerator: it.accelerator ? String(it.accelerator) : '',
+          enabled: it.enabled !== false
+        });
+      });
+    };
+    (m ? m.items : []).forEach((it) => {
+      if (!it) return;
+      const top = String(it.label || '').replace(/&/g, '');
+      const sub = it.submenu && it.submenu.items ? it.submenu.items : null;
+      if (sub) walk(sub, top, []);
+    });
+    return { ok: true, total: out.length, items: out };
+  });
+  /* 面板里点一条菜单项 ⇒ 回这里按 id/合成键找到那一项并触发它（**与菜单同一条 click**）。 */
+  ipcMain.handle('app:menu-invoke', (e, key) => {
+    try {
+      const m = Menu.getApplicationMenu();
+      let hit = null;
+      const walk = (items, top, path) => {
+        (items || []).forEach((it) => {
+          if (!it || hit) return;
+          const label = String(it.label || '').replace(/&/g, '');
+          if (it.type === 'separator' || !label) return;
+          const sub = it.submenu && it.submenu.items && it.submenu.items.length ? it.submenu.items : null;
+          if (sub) { walk(sub, top, path.concat(label)); return; }
+          const k = it.id || ('path:' + [top].concat(path, label).join('/'));
+          if (k === key) hit = it;
+        });
+      };
+      (m ? m.items : []).forEach((it) => {
+        if (!it) return;
+        const top = String(it.label || '').replace(/&/g, '');
+        const sub = it.submenu && it.submenu.items ? it.submenu.items : null;
+        if (sub) walk(sub, top, []);
+      });
+      if (!hit) return { ok: false, reason: '菜单里没有这一项（可能随状态消失了）' };
+      if (hit.enabled === false) return { ok: false, reason: '菜单项当前是灰的，点了也不会执行' };
+      const w = require('electron').BrowserWindow.fromWebContents(e.sender) || BrowserWindow.getFocusedWindow();
+      hit.click(undefined, w || undefined, {});
+      return { ok: true };
+    } catch (err) { return { ok: false, reason: String((err && err.message) || err) }; }
   });
   ipcMain.handle('app:minimap-state', (e, visible) => {
     try {

@@ -103,10 +103,83 @@
   MM.contextMode = currentMode;
   MM.closeMenu = function () { return closeMenu(); };
 
+  /* 【tmwc31s2m · P1-2】命令面板「右键那一半」的**唯一数据源**：不手写清单 —— 而是把**同一批构造器**
+   * 在捕获模式下跑一遍，收它们真正会弹的条目（含 `disabled` / `disabledReason`）。
+   * 参数给的是"当前状态下最可能的上下文"：当前选中节点（没有就根节点）、第一条边、带 localPath 的节点…
+   * 拿不到前提的整套菜单**不静默跳过**：记进 `missing` 并写明为什么（面板里照实展示这一套缺失）。
+   * @returns {{sets:Array<{kind:string,label:string,items:Array}>, missing:Array<{kind:string,reason:string}>}}
+   */
+  MM.contextMenuSets = function () {
+    const app = () => window.MMApp;
+    const st = (app() && app().getState) ? app().getState() : null;
+    const jm = st && st.jm;
+    const sel = (app() && app().getSelection) ? app().getSelection() : { ids: [] };
+    const rootId = (jm && MM.adapter && MM.adapter.getRoot) ? (MM.adapter.getRoot(jm) || {}).id : '';
+    const nodeId = (sel && sel.ids && sel.ids.length) ? sel.ids[0] : rootId;
+    const sets = [];
+    const missing = [];
+    const capture = (kind, label, build) => {
+      const prev = captureSink;
+      captureSink = [];
+      try {
+        build();
+        const raw = captureSink || [];
+        captureSink = prev;
+        const items = raw.filter((it) => it && it !== '---' && it.label).map((it) => ({
+          label: String(it.label),
+          disabled: !!it.disabled,
+          disabledReason: String(it.disabledReason || ''),
+          run: (typeof it.action === 'function') ? it.action : null
+        }));
+        if (items.length) sets.push({ kind: kind, label: label, items: items });
+        else missing.push({ kind: kind, reason: '这一套在当前状态下没有条目（构造器给了空清单）' });
+      } catch (e) {
+        captureSink = prev;
+        missing.push({ kind: kind, reason: '构造器跑不了：' + ((e && e.message) || e) });
+      }
+    };
+    if (!nodeId) missing.push({ kind: 'node', reason: '没有当前节点（项目还没加载）' });
+    else capture('node', '节点右键', () => nodeMenu(nodeId));
+    if (sel && sel.ids && sel.ids.length >= 2) capture('multi', '多选右键', () => selectionMenu());
+    else missing.push({ kind: 'multi', reason: '当前没有多选（选中 ≥2 个节点才有这一套）' });
+    capture('blank', '空白右键', () => backgroundMenu());
+    /* 边：取第一条已画的边；没有边就说清 */
+    let firstEdge = null;
+    try {
+      const g = MM.getEdgeGraph ? MM.getEdgeGraph() : null;
+      firstEdge = (g && Array.isArray(g.edges) && g.edges.length) ? g.edges[0] : null;
+    } catch (e) { firstEdge = null; }
+    if (firstEdge) capture('edge', '边右键', () => edgeMenu({ id: firstEdge.id }));
+    else missing.push({ kind: 'edge', reason: '这个项目还没有边（连一条边才会出现这套菜单）' });
+    /* 本机链接：找到带 localPath 的节点 */
+    let lpNode = null;
+    try {
+      const walk = (n) => {
+        if (!n || lpNode) return;
+        if (n.data && n.data.localPath) { lpNode = n; return; }
+        (n.children || []).forEach(walk);
+      };
+      if (jm && jm.mind && jm.mind.root) walk(jm.mind.root);
+    } catch (e) { lpNode = null; }
+    if (lpNode) capture('link', '本机链接右键', () => { localPathItems(lpNode.data.localPath, lpNode.id).forEach((it) => openMenu(0, 0, [it])); });
+    else missing.push({ kind: 'link', reason: '当前项目没有绑定本机路径的节点（那四项只在有 localPath 时出现）' });
+    /* 块内条目（只读上下文）：借第一块命中位置 */
+    try {
+      const hit = MM.embedHitTest ? MM.embedHitTest(window.innerWidth / 2, window.innerHeight / 2) : null;
+      if (hit && hit.nodeId) capture('embed', '块内条目右键', () => embedItemMenu(hit));
+      else missing.push({ kind: 'embed', reason: '屏幕中央没有块内条目（这套菜单要点在块里的条目上）' });
+    } catch (e) { missing.push({ kind: 'embed', reason: '块内条目命中跑不了：' + ((e && e.message) || e) }); }
+    return { sets: sets, missing: missing };
+  };
+
   /* 菜单项：{ label, action, danger? } */
+  /* 【tmwc31s2m】捕获模式：命令面板要"从**同一批构造器**读条目"（不手写第二份清单）。
+   * 置上 sink 后 `openMenu` 不再真的开菜单，只把条目收进数组 ⇒ 构造器一行都不用改。 */
+  let captureSink = null;
   function openMenu(x, y, items) {
     /* 【tmwbgg3ii】所有调用点都经过这里 ⇒ 统一按当前模式补条目（构造器原条目原样保留） */
     if (Array.isArray(items)) items = modeExtras(currentMode(), items);
+    if (captureSink) { captureSink.push.apply(captureSink, items); return; }   // 捕获模式：只收不弹
     const menu = ensureMenu();
     menu.innerHTML = '';
     closeSubmenu();

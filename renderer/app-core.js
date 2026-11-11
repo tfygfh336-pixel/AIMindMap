@@ -3453,7 +3453,22 @@
   MM.loadAssetBase = loadAssetBase;
   MM.serializeTree = serializeTree;
   MM.findJsonNode = findJsonNode;   // 工程 JSON 里按 id 找节点（**唯一实现**，见函数说明）
+  /* ============================================================
+   * 【tmwc31waj】状态栏三段式（U4）：操作结果 ｜ 选中信息 ｜ 渲染读数
+   * ------------------------------------------------------------
+   * 纪律：**不改 `MM.setStatus` 的签名**（它是全工程唯一出口，几十处调用）——
+   * 它内部仍写 `#status-text`（= 第一段"操作结果"），旧调用一行都不用改。
+   * 另外**新增两个独立出口**（第二、三段），由这里统一喂数：
+   * 渲染读数在**每次 renderMind 之后**现算：块数 = 屏上 .mm-embed-block 元素数，
+   * 节点数 = jsMind 平表 `jm.mind.nodes` 的键数，耗时 = 这次 renderMind 的墙钟毫秒。
+   * ============================================================ */
+  /* 【tmwc3njzl ③】选中信息 / 渲染读数两段**已整体删除**（老板：不需要显示；grep 确认无调用点）。 */
+
   MM.renderMind = renderMind;
+  /** 带上渲染读数的包装：**不改 renderMind 本体**，只在外层量一次墙钟并喂第二/三段。 */
+  /* 【tmwc3njzl ③】原来这层包装只为喂两段读数；读数删了 ⇒ 直接透传 renderMind。 */
+  const __renderMindWithStats = function (data, opts) { return renderMind(data, opts); };
+  MM.renderMind = __renderMindWithStats;
   /* 【tmw78u9jy】渲染完成后刷一次**热度徽标**（fire-and-forget：不阻塞首屏、失败只报状态栏）。
    * 为什么挂在这里：renderMind 是"树真的画到画布上"的唯一出口（打开项目 / 重画 / 排序都走它），
    * 徽标挂在这个出口 ⇒ 不新增第二条渲染路，也不会出现"树重画了、徽标还停在上一棵树"。 */

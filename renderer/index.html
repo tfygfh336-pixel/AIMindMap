@@ -22,6 +22,14 @@
      顺序：排在 `node-visual.css` 之后（`node-visual.css` 里那行 `@import` 是给"本步不动草稿页"用的，
      主窗这里显式引一次，两边拿到的是同一份文件 —— 判据见 `tests/node-visual-css.test.js`）。 -->
 <link rel="stylesheet" href="embed-block.css">
+<style>
+/* 【tmwc3njzl ①】撤销/重做合并块：外观是一条，命中区是两半 —— 悬停只高亮你点的那半边。 */
+#btn-undo-redo { display: inline-flex; align-items: stretch; border: 1px solid var(--border); border-radius: var(--r-chip); overflow: hidden; }
+#btn-undo-redo .ur-half { min-width: 28px; padding: 0 6px; border: 0; background: transparent; color: var(--ink-2); cursor: pointer; line-height: 1; }
+#btn-undo-redo .ur-half + .ur-half { border-left: 1px solid var(--border); }   /* 中间那一条分隔线 */
+#btn-undo-redo .ur-half:hover:not([disabled]) { background: var(--accent-weak, rgba(64,120,255,.12)); }
+#btn-undo-redo .ur-half[disabled] { color: var(--ink-4, #b7bcc4); cursor: default; background: transparent; }
+</style>
 </head>
 <body>
   <!-- 【tmwbqqng5】小窗模式判定（唯一一处）：必须在其它脚本之前 -->
@@ -32,28 +40,35 @@
   <script src="floating-bars.js"></script>
   <!-- 顶部工具栏（flex-wrap：拖宽侧栏压缩空间时按钮自动换行，不被遮挡） -->
   <div id="toolbar">
+    <span id="search-wrap">
+      <input id="search-box" type="text" placeholder="搜索节点" title="全文搜索：标题/详情/图片备注/标签">
+      <button id="search-go" type="button" title="搜索">🔍</button>
+    </span>
+      <button id="btn-palette" title="命令面板（Ctrl+P）：一个框里搜节点与命令">⌘ 命令</button>
+      <select id="project-select" title="切换笔记项目"></select>
+    
     <!-- 页面标题 = 全页**唯一**的 `h1`（`app-screens.md` §4.3「Every screen has one h1；
          没有 h1 的屏被 inspector 直接判 fail」）。改版前这里是 `<span>` ⇒ 整个界面没有一级标题。
          样式仍由 `style.css` 的 `#app-title` 决定（id 选择器与标签无关），所以换标签不改外观。
          按钮文案去掉 emoji（`tells.md` §1「Emoji as icons or bullets — banned」）：图标不承载
          任何信息，而"保存"两个字承载了全部。 -->
     <h1 id="app-title">AI MindMap</h1>
-    <select id="project-select" title="切换笔记项目"></select>
+    
     <!-- 【tmwbgxdph 修正】搜索做成**一个整体控件**：圆角容器 + 输入框 + 容器右端内侧的 🔍（参考 Bing/Google 首页）。
          图标不占额外宽度，文字不被压住（输入框自身留右侧内边距）；点图标仍派发 Enter，走同一条搜索路径。 -->
-    <span id="search-wrap">
-      <input id="search-box" type="text" placeholder="搜索节点" title="全文搜索：标题/详情/图片备注/标签">
-      <button id="search-go" type="button" title="搜索">🔍</button>
-    </span>
+    
     <!-- 【tmw9bwhkw】弹性空白**整条删掉**：老板要求"保存 / ↶ / ↷ / 还原视图 / ⌘命令 全部紧跟搜索框、整体靠左"。
          上一版（tmw9b6unk）只是把 `spacer` 挪到保存之前 ⇒ 搜索框与保存之间留出一大段空白，仍不算"贴左"。
          现在 `#toolbar` 本身是 `justify-content: flex-start`（见 style.css），不需要任何中间 spacer 就能整体靠左；
          右侧留白由工具栏自身的宽度决定，**不再用弹性空白把按钮推走**。 -->
     <button id="btn-save" title="保存到磁盘（Ctrl+S）。未保存时标题栏会显示 ● —— 关闭窗口或切换项目前请先保存">保存</button>
-    <button id="btn-undo" title="撤销（Ctrl+Z）">↶</button>
-    <button id="btn-redo" title="重做（Ctrl+Y）">↷</button>
+    <!-- 【tmwc3njzl ①】撤销/重做合并成一个按钮的左右两块：外层 role=group，内里两个 button 保留原 id ⇒ 接线/快捷键/禁用全照旧 -->
+    <div id="btn-undo-redo" class="ur-group" role="group" aria-label="撤销 / 重做">
+      <button id="btn-undo" class="ur-half" type="button" title="撤销（Ctrl+Z）">↶</button>
+      <button id="btn-redo" class="ur-half" type="button" title="重做（Ctrl+Y）">↷</button>
+    </div>
     <button id="btn-reset-view" title="还原视图：把导图移回初始位置（根节点居中），防止把画布挪丢后找不到">还原视图</button>
-    <button id="btn-palette" title="命令面板（Ctrl+P）：一个框里搜节点与命令">⌘ 命令</button>
+    
     <!-- 【tmwaorbjb】二级关联视图：**默认关闭**（老板定的口径）。打开才画"未被人工确认的自动关联"，
          画法与一级边不同层（独立 SVG 虚线层，一级 canvas 一个字节不动）；阈值默认 ≥15，可改。 -->
     <button id="mm-secondary-toggle" title="二级关联：关闭">二级关联</button>
@@ -65,8 +80,11 @@
          入口 = 原生菜单「文件 → 绑定工作区文件夹…」（**唯一入口**）+ 命令面板里的同一条命令
          （`renderer/app-palette.js` 的 COMMANDS；两者调的都是 `MM.bindWorkspace()` 这**一个**实现 ✓）。
          未绑定时这里**一个像素都不多**：状态条/播报/预览面板都是 display:none（不占布局、不进命中测试）。 -->
-    <span id="status-text" title="最近操作状态"></span>
+
   </div>
+  <!-- 【tmwc31waj 回改】状态信息的**唯一可见形态**是 floating-bars.js 的 3 秒渐隐浮层（#mm-status-toast）。
+       这个 #status-text 只是它的**数据源**（冒烟域也读它），放在工具栏**之外**并且不占布局。 -->
+  <span id="status-text" style="display:none"></span>
 
   <!-- 【R4】绑定状态区（只有**真的有绑定**时才出现；未绑定时 display:none ⇒ 界面与从前逐字节相同）。
        字段全部来自 CLI 的报告（`bindings[]`）：守护中/已暂停 · 已收录 N 文件 · 上次同步 hh:mm:ss ·
@@ -631,6 +649,7 @@
   <script src="detail-editor.js"></script>
   <script src="app-media.js"></script>
   <script src="app-actions.js"></script>
+  <script src="empty-guide.js"></script>
   <!-- 【R4】绑定工作区文件夹（界面侧）：入口 + 状态区 + 变更播报。
        它**不含任何同步逻辑**（判定与写盘全在 CLI `bind-sync`）；位置必须在 app-actions.js 之后
        （要用那里导出的**同一个**只读面板渲染器 MM.renderConcPanel —— 界面里不许有第二套卡片） -->
@@ -655,6 +674,7 @@
   <script src="app-drawbar.js"></script>
   <script src="editor.js"></script>
   <script src="contextmenu.js"></script>  <!-- 【tmwbhcc9f】侧栏四边框：只画上/右/下（左边与画布 border-right 共用一条线） -->
+  <script src="shortcuts-page.js"></script>  <!-- 【tmwc31odl】帮助 → 快捷键速查（数据从主进程菜单模板导出，页面不手抄） -->
   <div id="dsh-frame"></div>
   <!-- 【tmwbiwxod】画布上方那一段的左边线（画布从 y=67 起，这一段没有画布边框可共用） -->
   <div id="dsh-frame-left"></div>

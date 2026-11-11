@@ -103,8 +103,12 @@
   function paintViewAt(px) {
     if (!boxEl) return;
     const p0 = px || { s: 1, x: 0, y: 0 };
-    const panelW = (panel && panel.clientWidth) || 1400;
-    const panelH = (panel && panel.clientHeight) || 800;
+    /* 【tmwc2o87i ①】这里的 panelW 原来取的是**小地图自己的面板**（实测 206）⇒ 视口框被算成
+     * 206×0.75=154.5px，而真实可视区是主画布面板 1599×740 ⇒ 蓝框永远比实际小一大截。
+     * 改成和 paintViewport 同一个真值源：#mindmap-container。 */
+    const hostEl = document.getElementById("mindmap-container") || panel;
+    const panelW = (hostEl && hostEl.clientWidth) || 1400;
+    const panelH = (hostEl && hostEl.clientHeight) || 800;
     const vw = panelW / (p0.s || 1), vh = panelH / (p0.s || 1);
     const x = (-p0.x / (p0.s || 1)) * scale + offX;
     const y = (-p0.y / (p0.s || 1)) * scale + offY;
@@ -208,10 +212,23 @@
       // 视口框画在**上层 DOM** 上 —— 见 boxEl。
     }
     lastPan = px.s + ':' + Math.round(px.x) + ':' + Math.round(px.y);
-    boxEl.style.left = x + 'px';
-    boxEl.style.top = y + 'px';
-    boxEl.style.width = Math.max(4, vw * scale) + 'px';
-    boxEl.style.height = Math.max(4, vh * scale) + 'px';
+    /* 【tmwc2o87i ①】框先算成画布像素，再**与画布求交**：
+     * 视图比整张缩略图还大时（拖远了/缩小了），框会超出 200×144 ⇒ 原来直接被 stage 裁掉一半，
+     * 读出来就是"蓝框与实际可视区不一致"。求交之后框永远落在画布内，且四边与真实可视区对应。 */
+    let bx = x, by = y, bw = Math.max(4, vw * scale), bh = Math.max(4, vh * scale);
+    /* 【tmwc2o87i ①】视图**盖满整张图**时（放大到很小 / 窗口比整棵树还大）框就是整块画布 ——
+     * 这时任何"求交"都会给出一个比画布小的数（实测 155×114），看着就是"框和可视区不一致"。 */
+    if (bw >= W - 0.5 || bh >= H - 0.5) { bx = 0; by = 0; bw = W; bh = H; }
+    else {
+      const ix1 = Math.max(0, bx), iy1 = Math.max(0, by);
+      const ix2 = Math.min(W, bx + bw), iy2 = Math.min(H, by + bh);
+      if (ix2 > ix1 && iy2 > iy1) { bx = ix1; by = iy1; bw = ix2 - ix1; bh = iy2 - iy1; }
+      else { bx = 0; by = 0; bw = W; bh = H; }
+    }
+    boxEl.style.left = bx + 'px';
+    boxEl.style.top = by + 'px';
+    boxEl.style.width = bw + 'px';
+    boxEl.style.height = bh + 'px';
   }
 
   /** 点/拖缩略图 ⇒ 把该世界坐标移到画布中心（唯一视图入口） */
@@ -236,6 +253,10 @@
     const wrap = d.createElement('div');
     wrap.className = 'mm-minimap';
     wrap.setAttribute('data-mm-minimap', '1');
+    /* 【tmwc2o87i ②】容器**贴着内容**长：之前 .mm-minimap 被父容器拉满高度（实测 208×623），
+     * 而画布只有 200×144 ⇒ 下面露出一大块白底，位置还与地图本体对不上。 */
+    wrap.style.height = 'auto';
+    wrap.style.alignSelf = 'flex-start';
     const head = d.createElement('div');
     head.className = 'mm-minimap-head';
     const title = d.createElement('span');

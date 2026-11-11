@@ -137,9 +137,12 @@
     if (!l) return;
     if (!items.length) { l.innerHTML = '<div class="palette-empty">没有匹配项</div>'; return; }
     l.innerHTML = items.map((it, i) =>
-      '<div class="palette-item' + (i === sel ? ' on' : '') + '" data-i="' + i + '">'
+      '<div class="palette-item' + (i === sel ? ' on' : '') + (it.disabled ? ' palette-item--off' : '')
+      + '" data-i="' + i + '"' + (it.disabled ? ' aria-disabled="true"' : '') + '>'
       + '<span class="palette-label">' + esc(it.label) + '</span>'
       + (it.hint ? '<span class="palette-hint">' + esc(it.hint) + '</span>' : '')
+      /* 【tmwc31s2m】禁用项**照实写原因**（不是灰一下了事）：一条一句，用户能懂 */
+      + (it.disabled && it.disabledReason ? '<span class="palette-why">' + esc(it.disabledReason) + '</span>' : '')
       + '</div>').join('');
     const cur = l.querySelector('.palette-item.on');
     if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
@@ -175,6 +178,78 @@
   }
   /** 只读出口（判据用）：当前**命令模式**下的完整条目清单（不含节点）。 */
   MM.paletteCommandEntries = () => cmdEntries().map((e) => ({ id: e.id, label: e.label, hint: e.hint }));
+  /* 【tmwc31s2m】只读读数：三段来源各多少条、禁用几条、带原因几条（判据用，不参与渲染） */
+  MM.paletteMetrics = async () => {
+    const cmd = cmdEntries();
+    const menu = await menuEntries();
+    const ctx = contextEntries();
+    const all = cmd.concat(menu, ctx);
+    const off = all.filter((x) => x.disabled);
+    return {
+      cmd: cmd.length, menu: menu.length, ctx: ctx.length, total: all.length,
+      disabled: off.length, disabledWithReason: off.filter((x) => x.disabledReason).length,
+      menuItems: menu.length > 0
+    };
+  };
+
+  /* ---------------- 【tmwc31s2m · P1-2】菜单 + 右键的条目（**同源读取**，不手写清单） ----------------
+   * ① 菜单那一半：从主进程 `app:menu-items` 读（= `Menu.getApplicationMenu()` 摊平），点击回
+   *    `app:menu-invoke` 触发**同一条 click** ⇒ 与点菜单逐字相同；
+   * ② 右键那一半：`MM.contextMenuSets()`（contextmenu.js）在捕获模式下跑**同一批构造器**；
+   * ③ 每条都带 `disabledReason`（能用的为空串）。禁用项**可搜到、点了不执行**（面板里说清原因）。
+   * 面板条目**不再手写**第二份 —— 这两条通道就是唯一来源。 */
+  let menuCache = null;      // 菜单条目缓存（打开面板那一刻拉一次；菜单是主进程状态，不随输入变）
+  function menuEntries() {
+    const api = window.desktop && window.desktop.menu;
+    if (!api || !api.items) return Promise.resolve([]);
+    return Promise.resolve(api.items()).then((r) => {
+      const list = (r && r.items) || [];
+      menuCache = list.map((it) => ({
+        kind: 'menu',
+        id: 'menu:' + it.key,
+        label: it.label,
+        hint: it.top + (it.path && it.path.length ? ' ▸ ' + it.path.join(' ▸ ') : '') + (it.accelerator ? '  ' + it.accelerator : ''),
+        disabled: it.enabled === false,
+        disabledReason: it.enabled === false ? ('菜单项「' + it.label + '」现在是灰的：当前状态下不能执行（通常是还没有可作用的对象或页面没打开）') : '',
+        run: () => {
+          const a2 = window.desktop && window.desktop.menu;
+          if (!a2 || !a2.invoke) return;
+          Promise.resolve(a2.invoke(it.key)).then((rr) => {
+            if (rr && rr.ok === false && window.MM.setStatus) window.MM.setStatus('没执行：' + (rr.reason || '未知原因'), true);
+          });
+        }
+      }));
+      return menuCache;
+    }).catch(() => []);
+  }
+
+  /** 右键那一半：把 6 套菜单的条目拍平；`missing` 里那几套**照实进面板**（标禁用 + 原因），不静默跳过。 */
+  function contextEntries() {
+    const out = [];
+    let rep = null;
+    try { rep = (window.MM && MM.contextMenuSets) ? MM.contextMenuSets() : null; } catch (e) { rep = null; }
+    if (!rep) return out;
+    (rep.sets || []).forEach((set) => {
+      (set.items || []).forEach((it) => {
+        out.push({
+          kind: 'ctx',
+          id: 'ctx:' + set.kind + ':' + it.label,
+          label: it.label,
+          hint: '右键 · ' + set.label,
+          disabled: !!it.disabled,
+          disabledReason: it.disabled ? (it.disabledReason || ('「' + it.label + '」当前不可用（缺少可作用的对象）')) : '',
+          run: it.run || null
+        });
+      });
+    });
+    (rep.missing || []).forEach((m) => {
+      out.push({
+        kind: 'ctx', id: 'ctx:missing:' + m.kind, label: '（这一套当前没有条目）' + m.kind,
+        hint: '右键 · 缺这一套的原因', disabled: true, disabledReason: m.reason, run: null
+      });
+    });
+    return out;
+  }
 
   async function refresh() {
     const q = (inputEl() && inputEl().value) || '';
@@ -186,6 +261,11 @@
     } else {
       // 只列命令 ✗ —— 节点不再混进来（用户原话："为什么下面有各个节点的名字" ✓）
       cmdEntries().forEach(function (e) { entries.push(e); });
+      /* 【tmwc31s2m】菜单 + 右键：**同源读取**（见上面两条通道），每条带 disabledReason */
+      let m = menuCache;
+      if (!m) { try { m = await menuEntries(); } catch (e) { m = []; } }
+      m.forEach(function (e) { entries.push(e); });
+      contextEntries().forEach(function (e) { entries.push(e); });
     }
     items = rankPalette(entries, q, 50);
     sel = 0;
@@ -229,6 +309,12 @@
   function activate(idx) {
     const it = items[idx];
     if (!it) return;
+    /* 【tmwc31s2m】禁用项：**可搜到、可高亮，但点了不执行** —— 面板留着并在状态栏说清为什么
+     * （关掉面板会让人以为"点了没反应"；不关面板 + 一句原因才是可理解的）。 */
+    if (it.disabled) {
+      setStatus('「' + it.label + '」现在不能用：' + (it.disabledReason || '当前状态下不可用'), true);
+      return;
+    }
     closePalette();
     if (it.kind === 'node') { jumpToNode(it.id); setStatus('已定位：' + it.label); return; }
     if (typeof it.run === 'function') it.run();
