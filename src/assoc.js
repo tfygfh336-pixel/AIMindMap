@@ -34,6 +34,22 @@
   /** 最少成员数：关联至少要两方，否则不成为"关联" */
   const MIN_MEMBERS = 2;
 
+  /** 关联笔记的种类（`kind` 缺省 = `note`；`canvas` = 画布版，卡 tmwbqqsob）。
+   *  **只认这两个**：多一个值就多一套渲染分支，而"以后再加"的成本是改这一行 + 一个分支，
+   *  不值得现在留一个 `kind:'xxx'` 的白名单口子（未知值会被判红并点名可选集合）。 */
+  const ASSOC_KINDS = ['note', 'canvas'];
+  /** 画布版 `canvas` 对象允许的键（未知键判红：与 `anchors` 同一口径，防"写了没生效"的静默失效） */
+  const CANVAS_KEYS = ['project', 'sources', 'at'];
+  /** 来源清单里一条的允许键 */
+  const SOURCE_KEYS = ['type', 'project', 'id', 'path', 'label'];
+
+  function isCanvas(a) { return !!(a && a.kind === 'canvas'); }
+  function canvasOf(a) { return (a && a.kind === 'canvas' && a.canvas) ? a.canvas : null; }
+  function sourcesOf(a) {
+    const c = canvasOf(a);
+    return (c && Array.isArray(c.sources)) ? c.sources : [];
+  }
+
   /* ============================================================
    * 锚点（`anchors[]`，R7 · 用户 2026-10-16 拍板：**声明在笔记侧**，正文逐字节不动）
    * ------------------------------------------------------------
@@ -225,6 +241,54 @@
         }
       });
     }
+    /* ---- 画布版关联笔记（卡 tmwbqqsob，2026-11-11）------------------------------
+     * 为什么**沿用 assoc 实体**而不新造一个集合：老板要的是"**一样是类似于关联笔记的 UI
+     * 去打开**"（同一处列表、同一种点开就看）⇒ 新集合必然带来第二个入口与第二套计数口径。
+     * 旧数据**一个字节都不变**：`kind` 缺省即普通笔记（23 篇旧 assoc 里没有这个键，也不写它）。
+     *
+     * 形状（`kind:'canvas'` 时）：
+     *   canvas: { project: '画布项目名', sources: [{type:'node', project, id, label}
+     *                                              | {type:'file', path, label}], at }
+     *   `sources` 是**创建时的一次快照**（带 `at`）—— 渲染层要能一眼列出"这幅画引用了谁"，
+     *   而读另一个项目的盘在渲染层不可得；快照会过期，所以带上时间，过期了能看出来。 */
+    if (assoc.kind !== undefined) {
+      if (typeof assoc.kind !== 'string' || ASSOC_KINDS.indexOf(assoc.kind) < 0) {
+        errors.push(at + ' 的 kind 只能是 ' + ASSOC_KINDS.join(' / ') + '（画布版写 canvas，普通笔记不写这个键）');
+      }
+    }
+    if (assoc.kind === 'canvas') {
+      const cv = assoc.canvas;
+      if (!cv || typeof cv !== 'object' || Array.isArray(cv)) errors.push(at + ' 是画布版（kind:canvas）但缺少 canvas 对象');
+      else {
+        Object.keys(cv).forEach((k) => {
+          if (CANVAS_KEYS.indexOf(k) < 0) errors.push(at + '.canvas 有未知键 ' + k + '（只认 ' + CANVAS_KEYS.join(' / ') + '）');
+        });
+        if (typeof cv.project !== 'string' || !cv.project) errors.push(at + '.canvas 缺少 project（指向那个独立画布项目）');
+        if (cv.at !== undefined && typeof cv.at !== 'string') errors.push(at + '.canvas 的 at 必须是字符串（ISO 时间）');
+        if (cv.sources !== undefined) {
+          if (!Array.isArray(cv.sources)) errors.push(at + '.canvas 的 sources 必须是数组');
+          else {
+            cv.sources.forEach((s, si) => {
+              const sAt = at + '.canvas.sources[' + si + ']';
+              if (!s || typeof s !== 'object' || Array.isArray(s)) { errors.push(sAt + ' 不是对象'); return; }
+              Object.keys(s).forEach((k) => {
+                if (SOURCE_KEYS.indexOf(k) < 0) errors.push(sAt + ' 有未知键 ' + k + '（只认 ' + SOURCE_KEYS.join(' / ') + '）');
+              });
+              if (s.type !== 'node' && s.type !== 'file') { errors.push(sAt + ' 的 type 只能是 node / file'); return; }
+              if (s.type === 'node') {
+                if (typeof s.project !== 'string' || !s.project) errors.push(sAt + '（node）缺少 project');
+                if (typeof s.id !== 'string' || !s.id) errors.push(sAt + '（node）缺少 id');
+              } else if (typeof s.path !== 'string' || !s.path) {
+                errors.push(sAt + '（file）缺少 path');
+              }
+              if (s.label !== undefined && typeof s.label !== 'string') errors.push(sAt + ' 的 label 必须是字符串');
+            });
+          }
+        }
+      }
+    } else if (assoc.canvas !== undefined) {
+      errors.push(at + ' 有 canvas 字段但 kind 不是 canvas（画布版必须显式写 kind:"canvas"）');
+    }
     if (!Array.isArray(assoc.members)) {
       errors.push(at + ' 的 members 必须是数组');
     } else {
@@ -353,6 +417,8 @@
   return {
     ID_RE, MIN_MEMBERS, genId, parseMembers, includes, forNode,
     memberLabel, autoTitle, pruneMembers, validateAssoc, validateAll,
+    // 画布版关联笔记（卡 tmwbqqsob）：种类白名单 + 三个只读访问器（判定只有这一处）
+    ASSOC_KINDS, CANVAS_KEYS, SOURCE_KEYS, isCanvas, canvasOf, sourcesOf,
     // 锚点（R7）：`anchors[]` 的形状判据、点名、以及"锚在这个节点上吗"的唯一实现
     ANCHOR_KINDS, ANCHOR_KEYS, anchorKind, anchorsOf, anchorLabel, anchoredTo, forNodeWithAnchors,
     pruneAnchors

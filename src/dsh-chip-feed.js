@@ -233,6 +233,16 @@
     ''
   ].join('\n');
 
+  /** 【卡 tmwbpvtfm】粘贴折叠的**唯一口径来源**：`renderer/paste-fold.js`。
+   *  这里只**引用**它的 `THRESHOLD` / `countChars` / `shouldFold`，再把函数体原样搬进载荷
+   *  （`String(fn)`）⇒ 阈值「200」与"按码点数、先 trim、严格大于"这套判定**全工程只有一份**。
+   *  浏览器侧（`factory(null,null,null)`）拿不到 require ⇒ 用 try 兜住，`files()` 之前不会被调用。 */
+  let PASTE_FOLD = null;
+  try { PASTE_FOLD = require('../renderer/paste-fold.js'); } catch (e) { PASTE_FOLD = null; }
+  if (!PASTE_FOLD || typeof PASTE_FOLD.THRESHOLD !== 'number') {
+    throw new Error('dsh-chip-feed: 取不到 renderer/paste-fold.js 的 THRESHOLD（粘贴折叠不允许另写一个阈值）');
+  }
+
   /** 浏览器半边：`window.__ModuleLoader__.load({id, factory})` —— 内核每个 client.js 都是这个形态
    *  （例：@deepseek-ai/dsh-client-ui-input-trigger/lib/client.js 第 1-3 行）。手写，不经构建。 */
   const CLIENT_JS = [
@@ -467,18 +477,131 @@
     '\t\t\t\tapplied: appliedView(), draft: draftOf(input), want: items.length, reason: reason };',
     '\t\t}',
     '',
+    '\t\t/* ══════════════════════════════════════════════════════════════════════',
+    '\t\t * 【卡 tmwbpvtfm】对话栏粘贴折叠：超阈值 ⇒ 折成**真 chip**（reference 源），',
+    '\t\t *               撤销一次 ⇒ 还原成**纯文本**。',
+    '\t\t *',
+    '\t\t * 为什么必须在**这个插件里**做：DSH 的输入框是 Lexical contenteditable，',
+    '\t\t *   我们的 renderer 画不到它里面；只有这里拿得到 `SessionInput`（insertReference / setDraft）。',
+    '\t\t *',
+    '\t\t * 阈值**不是**在这里写的：下面两个函数是从 `renderer/paste-fold.js` **原样搬过来的函数体**',
+    '\t\t *   （`String(fn)`），`THRESHOLD` 也取自那个模块的 `THRESHOLD` ⇒ 「200」只有一处，',
+    '\t\t *   判定口径（按码点数、先 trim、严格大于）与本工程别处逐字一致。改那边 ⇒ 载荷自动跟着变。',
+    '\t\t * ══════════════════════════════════════════════════════════════════════ */',
+    '\t\tvar THRESHOLD = ' + Number(PASTE_FOLD.THRESHOLD) + ';',
+    '\t\tvar countChars = ' + String(PASTE_FOLD.countChars) + ';',
+    '\t\tvar shouldFold = ' + String(PASTE_FOLD.shouldFold) + ';',
+    '',
+    '\t\t/** 折叠台账（**只在页面内存**，不写盘、不进数据契约）：撤销一次要还原的原文在这里 */',
+    '\t\tvar foldState = { threshold: THRESHOLD, folds: 0, undone: 0, last: null };',
+    '\t\tfunction summarizeFold(text) {',
+    '\t\t\tvar t = txt(text).replace(/\\r\\n/g, "\\n").trim();',
+    '\t\t\tvar first = (t.split("\\n")[0] || "").trim();',
+    '\t\t\tif (first.length > 40) first = first.slice(0, 40) + "…";',
+    '\t\t\treturn first + "（粘贴 " + countChars(t) + " 字，已折叠）";',
+    '\t\t}',
+    '',
+    '\t\t/** 找当前会话可用的 input facade（找不到就返回 null —— 调用方据此**不折**） */',
+    '\t\tfunction inputFacadeOf(scope) {',
+    '\t\t\ttry {',
+    '\t\t\t\tvar sessions = scope.sessions;',
+    '\t\t\t\tif (sessions === void 0) return null;',
+    '\t\t\t\tvar sid = mainSessionId(sessions);',
+    '\t\t\t\tif (sid === null) return null;',
+    '\t\t\t\tvar actx = sessions.scope(sid);',
+    '\t\t\t\tif (actx === void 0) return null;',
+    '\t\t\t\tvar inp = scope.conversation.input.for(actx);',
+    '\t\t\t\treturn inp || null;',
+    '\t\t\t} catch (e) { return null; }',
+    '\t\t}',
+    '',
+    '\t\t/** 把一段文本**塞回输入框**（撤销折叠时用）：追加到现有草稿末尾，保位置 */',
+    '\t\tfunction restorePlainText(input, text) {',
+    '\t\t\ttry {',
+    '\t\t\t\tvar before = draftOf(input);',
+    '\t\t\t\tvar next = before ? (before.replace(/\\s+$/, "") + " " + text) : text;',
+    '\t\t\t\tif (typeof input.setDraft === "function") { input.setDraft(next); return { ok: true, via: "setDraft" }; }',
+    '\t\t\t\treturn { ok: false, reason: "no-setDraft" };',
+    '\t\t\t} catch (e) { return { ok: false, reason: "threw: " + why(e) }; }',
+    '\t\t}',
+    '',
+    '\t\t/** 粘贴事件（capture）：超阈值就**拦下来**，改成插一个 chip */',
+    '\t\tfunction onPasteCapture(ev) {',
+    '\t\t\tvar t = ev && ev.target;',
+    '\t\t\tif (!t || typeof t.closest !== "function") return;',
+    '\t\t\tvar ed = t.closest(\'[contenteditable="true"], [contenteditable=""]\');',
+    '\t\t\tif (!ed) return;',
+    '\t\t\tvar text = "";',
+    '\t\t\ttry { text = txt(ev.clipboardData && ev.clipboardData.getData("text/plain")); } catch (e) { text = ""; }',
+    '\t\t\tif (!text) return;',
+    '\t\t\tif (!shouldFold(text)) return;',                       /* ≤ 阈值 ⇒ 放手，照常落文本 */
+    '\t\t\tvar scope = foldState.scope;',
+    '\t\t\tvar inp = scope ? inputFacadeOf(scope) : null;',
+    '\t\t\tif (!inp) { foldState.last = { folded: false, reason: "no-input-facade" }; return; }',
+    '\t\t\tvar beforeDraft = draftOf(inp);',
+    '\t\t\tev.preventDefault();',
+    '\t\t\tvar payload = { items: [{ ref: text, label: summarizeFold(text), clipboardText: text }],',
+    '\t\t\t\tseq: foldState.seqNext++, paste: true };',
+    '\t\t\tfoldState.last = { folded: true, chars: countChars(text), label: summarizeFold(text), at: Date.now() };',
+    '\t\t\tfoldState.folds++;',
+    '\t\t\tPromise.resolve(insertRefs(scope, payload)).then(function (r) {',
+    '\t\t\t\tif (!r || r.ok !== true) { foldState.last = { folded: false, reason: (r && r.reason) || "insert-failed" }; return; }',
+    '\t\t\t\tfoldState.last = { folded: true, chars: countChars(text), label: summarizeFold(text),',
+    '\t\t\t\t\toccurrences: r.occurrences ? r.occurrences.length : 0, at: Date.now() };',
+    '\t\t\t\tfoldState.lastText = text;',
+    '\t\t\t\tfoldState.beforeDraft = beforeDraft;',
+    '\t\t\t\tfoldState.consumed = false;',
+    '\t\t\t}, function (e) { foldState.last = { folded: false, reason: "threw: " + why(e) }; });',
+    '\t\t}',
+    '',
+    '\t\t/** 撤销一次（capture）：把折叠还原成**纯文本**；之后再把 undo 交还给内核 */',
+    '\t\tfunction onKeyDownCapture(ev) {',
+    '\t\t\tif (!foldState.lastText || foldState.consumed) return;',
+    '\t\t\tvar k = txt(ev && ev.key).toLowerCase();',
+    '\t\t\tif (!((ev.ctrlKey || ev.metaKey) && k === "z" && !ev.shiftKey)) return;',
+    '\t\t\tvar scope = foldState.scope;',
+    '\t\t\tvar inp = scope ? inputFacadeOf(scope) : null;',
+    '\t\t\tif (!inp) return;',
+    '\t\t\tvar r = restorePlainText(inp, foldState.lastText);',
+    '\t\t\tfoldState.consumed = true;',
+    '\t\t\tfoldState.undone++;',
+    '\t\t\tfoldState.last = { folded: false, undone: true, restoredChars: countChars(foldState.lastText),',
+    '\t\t\t\tthen: r.ok ? "plain-text-restored" : "restore-failed: " + r.reason };',
+    '\t\t\tev.preventDefault();',
+    '\t\t\tev.stopPropagation();',
+    '\t\t}',
+    '',
     '\t\t/** 客户端插件体：等服务到齐 ⇒ 装全局句柄（句柄在不在 = 插件在不在）。 */',
     '\t\tfunction apply(ctx) {',
     '\t\t\tctx.inject(inject, function (scope) {',
-    '\t\t\t\tvar handle = function (payload) { return insertRefs(scope, payload); };',
+    '\t\t\t\tvar handle = function (payload) {',
+    '\t\t\t\t\t/* 读数出口：主进程与判据读它，不靠猜 DOM */',
+    '\t\t\t\t\tif (payload && payload.op === "pasteFoldState") {',
+    '\t\t\t\t\t\treturn { ok: true, threshold: THRESHOLD, folds: foldState.folds, undone: foldState.undone,',
+    '\t\t\t\t\t\t\tlast: foldState.last, lastChars: foldState.lastText ? countChars(foldState.lastText) : 0 };',
+    '\t\t\t\t\t}',
+    '\t\t\t\t\treturn insertRefs(scope, payload);',
+    '\t\t\t\t};',
+    '\t\t\t\tfoldState.scope = scope;',
+    '\t\t\t\tfoldState.seqNext = foldState.seqNext || 900000;',
     '\t\t\t\tglobalThis[HANDLE] = handle;',
-    '\t\t\t\tglobalThis[READY] = { v: 1, plugin: "' + PLUGIN_NAME + '" };',
+    '\t\t\t\tglobalThis[READY] = { v: 1, plugin: "' + PLUGIN_NAME + '", pasteFold: THRESHOLD };',
+    '\t\t\t\t/* 没有 DOM 的环境（单测里的假 window）不许炸：折叠监听是可选项，句柄才是主功能 */',
+    '\t\t\t\tvar canListen = (typeof document !== "undefined") && document && typeof document.addEventListener === "function";',
+    '\t\t\t\tif (canListen) {',
+    '\t\t\t\t\tdocument.addEventListener("paste", onPasteCapture, true);',
+    '\t\t\t\t\tdocument.addEventListener("keydown", onKeyDownCapture, true);',
+    '\t\t\t\t}',
     '\t\t\t\tctx.effect(function () {',
     '\t\t\t\t\treturn function () {',
+    '\t\t\t\t\t\tif (canListen) {',
+    '\t\t\t\t\t\t\tdocument.removeEventListener("paste", onPasteCapture, true);',
+    '\t\t\t\t\t\t\tdocument.removeEventListener("keydown", onKeyDownCapture, true);',
+    '\t\t\t\t\t\t}',
     '\t\t\t\t\t\tif (globalThis[HANDLE] === handle) delete globalThis[HANDLE];',
     '\t\t\t\t\t\tdelete globalThis[READY];',
     '\t\t\t\t\t};',
-    '\t\t\t\t}, "aimm chip feed: page handle");',
+    '\t\t\t\t}, "aimm chip feed: page handle + paste fold");',
     '\t\t\t});',
     '\t\t}',
     '',
@@ -583,7 +706,16 @@
     if (bundlesBefore.indexOf(PLUGIN_NAME) < 0) {
       const stamp = (o.now instanceof Date ? o.now : new Date()).toISOString().replace(/[:.]/g, '-');
       backup = pkgFile + '.bak-aimm-chip-' + stamp;
-      SG.copyGuarded(pkgFile, backup);
+      /* 【卡 tmwbpvtfm · 顺手修死代码】这里原本直接调 `SG.copyGuarded(...)`，但 `SG` **从来没被
+       * require 过** ⇒ 走到这条分支必抛 `ReferenceError: SG is not defined`（实测：
+       * `tests/dsh-chip-feed.test.js` 的 ⑭ 三条全红，装插件装不上）。
+       *
+       * 引出 `sync-guard` 之后又撞上第二层问题（如实记）：`copyGuarded` 有 `MIN_BYTES = 200`
+       * 的体积下限（它的本职是"别把占位文件同步过去覆盖真文件"），而这里备份的
+       * `profiles/web/package.json` 恰好 199 B ⇒ 直接被判「疑似被写成了占位内容」拒绝。
+       * ⇒ 这里改用**普通复制**：备份的是**已经存在**的文件（不是覆盖别人），不需要同步护栏；
+       *    护栏该用在该用的地方（`dsh-package`/`markdown` 的同步路径），不该拦"备份一个小 JSON"。 */
+      fs.copyFileSync(pkgFile, backup);
       bundlesAfter = bundlesBefore.concat([PLUGIN_NAME]);
       const next = JSON.parse(JSON.stringify(before));
       next.dsh = next.dsh || {};

@@ -148,7 +148,7 @@
    *   也不要存一个"界面永远渲染失败"的块（那正是"校验通过 ≠ 被支持"的老病）。
    * ======================================================================== */
   /** 节点形状的合法取值（缺省 `rect`，且缺省不写键） */
-  const SHAPE_VALUES = Object.freeze(['rect', 'diamond', 'round']);
+  const SHAPE_VALUES = Object.freeze(['rect', 'diamond', 'round', 'circle']);
   /** `embed.kind` 的合法取值（扩的时候连 `renderer/embed-block.js` 的 `KINDS` 一起扩）
    *  `svg` = 自由 SVG 片段；`mermaid` = Mermaid 图源（正文是文本，渲染层异步画成 SVG）；
    *  `layered` = 分层块（层 + 条目，只判结构，画法在渲染层）；

@@ -101,6 +101,47 @@ function dupAssocRefusal(dup) {
 }
 
 /** 项目里所有节点的 项目→id→topic（用于把成员解析成可读标题） */
+/**
+ * 从一个**独立画布项目**里算出「来源清单」（卡 tmwbqqsob）：这幅画引用了哪些节点 / 哪些文件。
+ *
+ * 只算三类**画布上真的指出去的东西**：
+ *   ① 节点 `links[]`（跨项目节点引用）→ `{type:'node', project, id, label}`；
+ *   ② 节点 `files[]`（附件引用）→ `{type:'file', path, label}`；
+ *   ③ 节点 `localPath`（本机文件/目录快捷方式）→ `{type:'file', path, label}`。
+ * **不读不存在的项目**、不猜：项目不在 ⇒ 响亮拒绝（否则会写下一篇永远列不出来源的笔记）。
+ * 结果按 (`type|project|id` / `type|path`) 去重，顺序 = 画布 DFS 前序（稳定、可复跑）。
+ */
+function canvasSourcesOf(ctx, projectName) {
+  const file = path.join(ctx.PROJECTS_DIR, projectName, projectName + '.json');
+  if (!fs.existsSync(file)) return { ok: false, reason: '画布项目不存在：' + projectName + '（在 projects/ 下找不到 ' + projectName + '.json）' };
+  let doc;
+  try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (e) { return { ok: false, reason: '画布项目读不出来：' + projectName + '（' + ((e && e.message) || e) + '）' }; }
+  const out = [];
+  const seen = Object.create(null);
+  const push = (s) => {
+    const k = s.type + '|' + (s.type === 'node' ? s.project + '|' + s.id : s.path);
+    if (seen[k]) return;
+    seen[k] = 1; out.push(s);
+  };
+  (function walk(n) {
+    if (!n || typeof n !== 'object') return;
+    (Array.isArray(n.links) ? n.links : []).forEach((l) => {
+      if (!l || typeof l.project !== 'string' || typeof l.id !== 'string') return;
+      push({ type: 'node', project: l.project, id: l.id, label: String(l.caption || n.topic || '') });
+    });
+    (Array.isArray(n.files) ? n.files : []).forEach((f) => {
+      if (!f || typeof f.file !== 'string' || !f.file) return;
+      push({ type: 'file', path: f.file, label: String(f.caption || f.file) });
+    });
+    if (typeof n.localPath === 'string' && n.localPath.trim()) {
+      push({ type: 'file', path: n.localPath.trim(), label: String(n.topic || n.localPath) });
+    }
+    (n.children || []).forEach(walk);
+  })(doc && doc.data);
+  return { ok: true, sources: out };
+}
+
 function topicResolver(ctx) {
   const cache = {};
   return (project, nodeId) => {
@@ -148,6 +189,10 @@ function viewOf(a, topicOf, ctx) {
     id: a.id,
     title: a.title || '',
     effectiveTitle: a.title || assoc.autoTitle(a, topicOf),
+    /* 画布版关联笔记（卡 tmwbqqsob）：**同一份视图**里多带两个字段，渲染层据此换色 + 换打开方式；
+     * 普通笔记 `kind:'note'`（不写回数据 —— 旧 23 篇的字节不因为视图变化而变）。 */
+    kind: assoc.isCanvas(a) ? 'canvas' : 'note',
+    canvas: assoc.canvasOf(a),
     members: members,
     anchors: anchors,
     // 最差的一档（界面只需一眼看出"这篇有没有失效锚点"；逐条原因在 anchors[] 里）
@@ -352,14 +397,35 @@ module.exports = {
       }
     });
     const note = noteFromArgs(ctx);
+    /* ---- 画布版（卡 tmwbqqsob）：`--kind canvas --canvas-project <画布项目>` --------------
+     * 数据形状的决定与理由见 `src/assoc.js` 的 ASSOC_KINDS 注释：沿用 assoc 实体 + `kind` +
+     * 指向独立画布项目的 `canvas{project,sources,at}`，**不新造集合/入口**（老板原话：
+     * "一样是类似于关联笔记的 UI 去打开"）。旧数据不写 `kind` ⇒ 一个字节都不变。 */
+    let canvas = null;
+    const wantKind = ctx.args.kind === undefined ? 'note' : String(ctx.args.kind);
+    if (assoc.ASSOC_KINDS.indexOf(wantKind) < 0) {
+      ctx.error('--kind 只能是 ' + assoc.ASSOC_KINDS.join(' / '));
+    }
+    if (wantKind === 'canvas') {
+      const proj = ctx.args.canvasProject;
+      if (proj === undefined || proj === true || !String(proj).trim()) {
+        ctx.error('--kind canvas 需要 --canvas-project <画布项目名>（指向那个独立画布项目）');
+      }
+      const got = canvasSourcesOf(ctx, String(proj).trim());
+      if (!got.ok) ctx.error(got.reason);
+      canvas = { project: String(proj).trim(), sources: got.sources, at: new Date().toISOString() };
+    } else if (ctx.args.canvasProject !== undefined) {
+      ctx.error('--canvas-project 只在 --kind canvas 时给（普通关联笔记没有画布项目）');
+    }
+    const candidate = { members: parsed.members, anchors: anchors };
+    if (ctx.args.title !== undefined) candidate.title = ctx.args.title;
+    if (note !== undefined) candidate.note = note;
+    if (canvas) { candidate.kind = 'canvas'; candidate.canvas = canvas; }
     let added = null;                                   // 闭包变量：带出实际落盘的条目（重放时 id 可能是新生成的）
     // 语义去重（S7）：成员集合 + 锚点集合 + 标题 + 正文都同 ⇒ **拒绝**，但先把候选条目在本函数里
     // **构造好**（但**不入 `data.assoc`**）—— 拒绝必须在不写盘的前提下发生。
     // ⚠️ 不能"先 push 再返回 null 表示拒绝"：`mutate` 的返回值就是**要写盘的数据**，
     //    返回 null 会让写入与 `changedKeys` 直接崩（实测形态：`Cannot read properties of null`）。
-    const candidate = { members: parsed.members, anchors: anchors };
-    if (ctx.args.title !== undefined) candidate.title = ctx.args.title;
-    if (note !== undefined) candidate.note = note;
     let dup = null;
     ctx.mutate((data) => {
       if (!Array.isArray(data.assoc)) data.assoc = [];
@@ -374,6 +440,8 @@ module.exports = {
       if (anchors.length) item.anchors = anchors;
       if (candidate.title !== undefined) item.title = candidate.title;
       if (candidate.note !== undefined) item.note = candidate.note;
+      /* 画布版只多两个键（`kind` + `canvas`），且**排在最后** ⇒ 普通笔记的写盘字节与从前逐字相同 */
+      if (candidate.kind === 'canvas') { item.kind = 'canvas'; item.canvas = candidate.canvas; }
       data.assoc.push(item);
       added = item;
       if (hit) added.duplicateOf = hit.id;                // --force 下的有意重复（回显里说明）
@@ -387,6 +455,13 @@ module.exports = {
     ctx.out('已新增关联 ' + added.id + '：' + (added.title || assoc.autoTitle(added, topicOf))
       + '（' + parsed.members.length + ' 个成员'
       + (anchors.length ? ' · ' + anchors.length + ' 条锚点' : '') + '）');
+    if (added && added.kind === 'canvas') {
+      const cv = added.canvas || {};
+      const srcs = Array.isArray(cv.sources) ? cv.sources : [];
+      const nNode = srcs.filter((s) => s.type === 'node').length;
+      const nFile = srcs.length - nNode;
+      ctx.out('画布版：画布项目=' + cv.project + ' · 来源 ' + srcs.length + ' 条（节点 ' + nNode + ' / 文件 ' + nFile + '）');
+    }
     warns.forEach((w) => ctx.out('⚠ 锚点当下不成立（已写入，等它成立；修法见 validate 报文）: ' + w));
     if (note === undefined) {
       ctx.out('提示：尚未写笔记，可用 assoc-edit ' + ctx.projectName + ' ' + added.id + ' --note-md "…" 补充');

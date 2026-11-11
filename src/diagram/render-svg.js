@@ -1010,7 +1010,7 @@
     return { svg: out.join(''), report: report, layout: baseLayout };
   }
 
-  /** 六种形状的**元素**（`C-F1-01`）。每种的判据都能从属性上量出来：
+  /** 七种形状的**元素**（`C-F1-01`；`circle` = `<ellipse>`，宽高不等时是椭圆）。每种的判据都能从属性上量出来：
    *  `rect/round/pill` = `<rect>`（圆角 token 不同）、`diamond` = `<polygon>` 四顶点 = 四边中点、
    *  `cylinder` = 柱体 path + 顶部椭圆弧、`row` = rect + 底部分隔线。 */
   function shapeMarkup(type, r, fill, stroke) {
@@ -1023,6 +1023,12 @@
         [r.x, r.y + r.h / 2]
       ];
       return '<polygon points="' + pts.map((p) => fmt(p[0]) + ',' + fmt(p[1])).join(' ') + '"' + common + '/>';
+    }
+    /* 【tmwbq26ss】圆形：宽高不等时**按椭圆**画（写清口径，不偷偷按短边取圆）。
+     * 用 `<ellipse>` 而不是 `<rect rx=50%>`（SVG 的 rx 不是百分比）⇒ 判据可以量 `rx/ry` 两个值。 */
+    if (type === 'circle') {
+      return '<ellipse cx="' + fmt(r.x + r.w / 2) + '" cy="' + fmt(r.y + r.h / 2) + '" rx="' + fmt(r.w / 2)
+        + '" ry="' + fmt(r.h / 2) + '"' + common + '/>';
     }
     if (type === 'cylinder') {
       const cap = Math.min(r.h * CYLINDER_CAP_RATIO, CYLINDER_CAP_MAX);

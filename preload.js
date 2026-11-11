@@ -57,6 +57,15 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('desktop', {
   projects: () => ipcRenderer.invoke('project:list'),
+  /* 【tmwbhtoqr】全局悬浮小窗：只读状态 + 唤出（自测/冒烟用；用户路径走全局快捷键 Ctrl+Shift+Space） */
+  mini: {
+    state: () => ipcRenderer.invoke('mini:state'),
+    show: () => ipcRenderer.invoke('mini:show'),
+    hotkey: () => ipcRenderer.invoke('mini:hotkey-check'),
+    openCanvas: (project) => ipcRenderer.invoke('mini:open-canvas', project || null),
+    /* 【tmwbxri7l】并入主画布：只有画布小窗能调（主进程校验 sender） */
+    mergeInto: (opts) => ipcRenderer.invoke('mini:merge-into', opts),
+  },
   project: {
     read: (name) => ipcRenderer.invoke('project:read', name),
     save: (file, data, opts) => ipcRenderer.invoke('project:save', file, data, opts),
@@ -238,6 +247,8 @@ contextBridge.exposeInMainWorld('desktop', {
   /* DSH 侧边栏：状态查询、布局事件、toggle 与拖宽（token/URL 永不进渲染层） */
   minimapState: (v) => ipcRenderer.invoke('app:minimap-state', !!v),
   onMinimapVisible: (cb) => { ipcRenderer.on('app:minimap-visible', (_e, v) => { try { cb(!!v); } catch (e) {} }); },
+  detailImageImport: (project, nodeId, srcPath) => ipcRenderer.invoke('app:detail-image-import', project, nodeId, srcPath),
+  onOpenDetailEditor: (cb) => { ipcRenderer.on('app:open-detail-editor', () => { try { cb(); } catch (e) {} }); },
   menu: {
     model: () => ipcRenderer.invoke('app:menu-model'),
     popup: (index, x, y) => ipcRenderer.invoke('app:menu-popup', index, x, y)

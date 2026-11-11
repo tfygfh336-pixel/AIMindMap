@@ -30,8 +30,8 @@
    * 取值表（**唯一一处**：校验、渲染、文档、测试都从这里取，别抄字面量）
    * ------------------------------------------------------------------ */
 
-  /** 六种形状（设计 `C-F1-01`）。`row` = 容器内的表行。 */
-  const SHAPES = Object.freeze(['rect', 'round', 'diamond', 'pill', 'cylinder', 'row']);
+  /** 七种形状（设计 `C-F1-01`；`circle` 为 2026-11-11 新增）。`row` = 容器内的表行。 */
+  const SHAPES = Object.freeze(['rect', 'round', 'diamond', 'pill', 'cylinder', 'row', 'circle']);
   /** 端口锚点（`C-F3-02`）。顺序是**定序用**的：自动选边代价相等时按 `n<e<s<w` 取。 */
   const PORTS = Object.freeze(['n', 'e', 's', 'w']);
   /** 三种路由（`C-F3-04`/`05`/`06`）。**三档都实现了**（`curve` 是 MS3 补上的）。 */

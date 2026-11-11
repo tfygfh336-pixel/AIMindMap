@@ -142,6 +142,10 @@
     var panelRect = panelEff > 0 ? rect(bandX - panelEff, 0, panelEff, winHeight) : null;
     var railRect = railEff > 0 ? rect(bandX, 0, railEff, winHeight) : null;
     var viewRect = viewW > 0 ? rect(bandX + (railOverlay ? 0 : railEff), 0, viewW, winHeight) : null;
+    /* 【tmwbhcc9f · 方案 A】真正的**原生 bounds**：三边各内缩 1px（上/右/下），给页面 1px 边框让位。
+     * `view` 仍是"分配到的矩形"（让位守恒 `occupied = panel + rail + view` 不动，既有判据与单测照旧）；
+     * `viewBounds` 才是 setBounds 用的那个。代价（老板已放宽到 ≤2px）：内容宽 −1px、高 −2px。 */
+    var viewBounds = viewRect ? rect(viewRect.x, 1, Math.max(0, viewRect.width - 1), Math.max(0, viewRect.height - 2)) : null;
 
     var occupied = panelEff + (railOverlay ? 0 : railEff) + viewW;
     if (railOverlay && railEff > 0) {
@@ -154,6 +158,7 @@
       dshOnly: dshOnly,
       rail: railRect,
       view: viewRect,
+      viewBounds: viewBounds,
       panel: panelRect,
       /* 叠加档：rail 不占列 ⇒ 带宽只算 view（390），否则会把"画出来的 30px"又当占位加回去，
        * 让报告出来的带宽（420）与真实占位（390）不一致 —— 那种不一致正是假绿的温床。 */

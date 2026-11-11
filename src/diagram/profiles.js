@@ -62,8 +62,8 @@
    *      形状这条能力在它们那里**不出现**，那不是"收窄"，所以内核遇到它们要**拒绝**（见 `narrowShape`）。
    * ------------------------------------------------------------------ */
 
-  /** 六种形状的**全集**（顺序 = `schema.SHAPES` 的次序；判据会逐字对拍） */
-  const ALL_SHAPES = Object.freeze(['rect', 'round', 'diamond', 'pill', 'cylinder', 'row']);
+  /** 七种形状的**全集**（顺序 = `schema.SHAPES` 的次序；判据会逐字对拍） */
+  const ALL_SHAPES = Object.freeze(['rect', 'round', 'diamond', 'pill', 'cylinder', 'row', 'circle']);
 
   /** 剖面 → **允许的画法形状**（§4.2） */
   const SHAPES_BY_PROFILE = Object.freeze({
@@ -80,8 +80,9 @@
    *     而 §4.2 把 `round` 定为"起止"；柱体在逻辑链路里没有承载（没有"存储"这个语义）。
    *   · `row`（条目行卡）⇒ `rect`：`logic` 的 `rect` 是"环节"；条目层在 `logic` 列是 ✗
    *     （`C-I-01`…`C-I-03`），所以行卡本来就该退回普通环节框。
-   *   · `pill`（带标签）⇒ `round`：标签在 `logic` 列是 ✗（`C-I-02`），`pill` 的圆角在 `round` 上还在。 */
-  const SHAPE_FALLBACK = Object.freeze({ cylinder: 'round', row: 'rect', pill: 'round' });
+   *   · `pill`（带标签）⇒ `round`：标签在 `logic` 列是 ✗（`C-I-02`），`pill` 的圆角在 `round` 上还在。
+   *   · `circle`（圆）⇒ `round`：`logic` 不收窄圆；语义最近的是起止那档圆角框（形状不会变陌生）。 */
+  const SHAPE_FALLBACK = Object.freeze({ cylinder: 'round', row: 'rect', pill: 'round', circle: 'round' });
 
   const SHAPE_POLICIES = Object.freeze(['report', 'degrade', 'reject']);
 

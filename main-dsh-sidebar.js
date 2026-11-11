@@ -1611,7 +1611,8 @@ function relayout() {
   state.geometry = g;
   // 三个矩形都来自同一份几何（顺序即"面板 → 控制栏 → 侧栏内容"，它们互不重叠）
   if (state.rail) state.rail.setBounds(g.rail || GEOM_ZERO);
-  if (state.view) state.view.setBounds(g.view || GEOM_ZERO);
+  /* 【tmwbhcc9f】用 viewBounds（三边内缩 1px 给边框让位）；没有该字段就退回 view */
+  if (state.view) state.view.setBounds(g.viewBounds || g.view || GEOM_ZERO);
   if (state.panelView) state.panelView.setBounds(g.panel || GEOM_ZERO);
   // ③ 窄宽适配：宽度变了重算一次（**不清状态、不打断进行中的重试** —— 原先每次 relayout
   //    都 reset，一旦有 resize 风暴就会被无限重置，表现为"永远没注入" ✗ 实测踩过）。

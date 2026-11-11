@@ -209,6 +209,7 @@ const os = require('os');
 const { pathToFileURL } = require('url');
 const { spawnSync, spawn } = require('child_process');
 const dshSidebar = require('./main-dsh-sidebar.js');
+const miniTool = require('./main-mini-tool.js');   // 【tmwbhtoqr】全局悬浮工具栏（新窗口，只增不改既有逻辑）
 /* 【tmw4pc14x】应用数据目录的唯一判定 + 首次迁移（纯函数，可单测） */
 const userDataDir = require('./src/user-data-dir.js');
 const userDataMigrate = require('./src/userdata-migrate.js');
@@ -961,7 +962,14 @@ if (exportImageArgs) app.disableHardwareAcceleration();
 
 // 真退出放行标志：✕ = 藏到后台（侧栏保活），只有「文件 → 退出 / Ctrl+Q」会置位它并真的退出。
 let quitting = false;
-app.on('before-quit', () => { quitting = true; });
+
+/* 【tmwbhtoqr】全局小窗的控制面（只读状态 + 唤出/收起；供冒烟与人工自测用） */
+ipcMain.handle('mini:show', () => { try { miniTool.showMiniTool(); return miniTool.state(); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
+ipcMain.handle('mini:hotkey-check', () => ({ hotkey: miniTool.HOTKEY, registered: miniTool.state().registered }));
+app.on('before-quit', () => {
+  try { miniTool.unregisterHotkey(); } catch (e) { /* 退出时注销全局快捷键 */ }
+  quitting = true;
+});
 
 // ── 单实例 + "把窗口调回来" ──────────────────────────────────────────────
 // 为什么必须有：✕ 改成"藏到后台"之后就**没有回去的路**了 —— 实测发现（藏起来后既没有托盘、
@@ -2511,6 +2519,8 @@ function buildMenu(win) {
         click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'dark'); } catch (e) { } } },
       { type: 'separator' },
       /* 【tmw8uu9sv】小地图总开关：勾选态**只在这里**（同一份 template），自绘菜单行经 app:menu-model 取到。 */
+      { label: '编辑详情…', accelerator: 'CmdOrCtrl+E',
+        click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:open-detail-editor'); } catch (e) { } } },
       { label: '显示小地图', type: 'checkbox', checked: true,
         click: (item) => {
           try {
@@ -3567,6 +3577,42 @@ function registerIpc() {
   });
 
   // 读附件文本（md 预览用；fetch(file://) 被 Chromium 禁止，必须走主进程）
+  /* 【tmwbkbv3g】详情编辑器 · 选图导入：**路径全部由主进程推导**（渲染层只给项目名与节点 id 不含路径）。
+   * 边界：①只允许写 projects/<项目>/assets/（resolve 后必须仍在该目录内，防 ../ 逃逸）；
+   *      ②单张 ≤ 5 MB；③同名不覆盖，自动加 -2/-3；④返回正文里该写的相对路径 assets/<文件名>。 */
+  ipcMain.handle('app:detail-image-import', async (e, projectName, nodeId, srcPath) => {
+    try {
+      const name = String(projectName || '').trim();
+      if (!name || name.indexOf('/') >= 0 || name.indexOf(String.fromCharCode(92)) >= 0 || name.indexOf('..') >= 0) return { ok: false, reason: '项目名非法' };
+      let src = srcPath ? String(srcPath) : '';
+      if (!src) {
+      const win = BrowserWindow.fromWebContents(e.sender);
+      const picked = await dialog.showOpenDialog(win, {
+        title: '选择要插入详情的图片',
+        properties: ['openFile'],
+        filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'] }]
+      });
+      if (picked.canceled || !picked.filePaths.length) return { ok: false, canceled: true };
+      src = picked.filePaths[0];
+      }
+      const size = fs.statSync(src).size;
+      const CAP = 5 * 1024 * 1024;
+      if (size > CAP) return { ok: false, reason: '图片 ' + (size / 1048576).toFixed(1) + ' MB，超过 5 MB 上限' };
+      const projDir = path.join(PROJECTS_DIR, name);
+      if (!fs.existsSync(projDir)) return { ok: false, reason: '项目不存在：' + name };
+      const assetsDir = path.join(projDir, 'assets');
+      fs.mkdirSync(assetsDir, { recursive: true });
+      const ext = path.extname(src).toLowerCase() || '.png';
+      const base = path.basename(src, path.extname(src)).replace(/[^\w\u4e00-\u9fa5-]/g, '_').slice(0, 60) || 'image';
+      let fileName = base + ext, n = 1;
+      while (fs.existsSync(path.join(assetsDir, fileName))) { n += 1; fileName = base + '-' + n + ext; }
+      const dest = path.join(assetsDir, fileName);
+      if (path.dirname(path.resolve(dest)) !== path.resolve(assetsDir)) return { ok: false, reason: '目标路径越界' };
+      fs.copyFileSync(src, dest);
+      return { ok: true, relPath: 'assets/' + fileName, bytes: size, abs: dest };
+    } catch (err) { return { ok: false, reason: String((err && err.message) || err) }; }
+  });
+
   ipcMain.handle('app:read-file', async (e, absPath) => {
     try {
       const text = fs.readFileSync(absPath, 'utf8');
@@ -6888,6 +6934,7 @@ app.whenReady().then(() => {
   try {
     if (!gotSingleLock) return;   // 已有实例：本次进程只负责把它调回前台（见上面的单实例说明）
     registerIpc();
+    try { miniTool.init(); } catch (e) { console.log('[mini-tool] init 失败: ' + ((e && e.message) || e)); }
     console.log('[main] registerIpc ok');
     // 第 4 面板的消息桥（第 2 批 a76bab32）：面板页发来"要读数"时由本文件的 pushChangeLogToPanel 回它。
     // 放在这里而不是窗口创建之后：它只登记一个处理函数（不依赖窗口，也不采任何样）。

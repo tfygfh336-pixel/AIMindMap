@@ -126,7 +126,128 @@
     return line.slice(0, REF_MAX - 1) + '…';
   }
 
+  /* ---------------- 画布项目「带去问」的**摘要档**（卡 tmwbpw2eq） ----------------
+   * 【2026-11-11 口径·第二版】小窗 = `projects/` 下一个真实画布项目（`?mini=1&project=<name>`，
+   *   宿主由 `tmwbqqng5` 做）。**整份项目不能把每个节点的正文都塞进对话** ⇒ 这里只产**摘要**：
+   *     · 抬头：项目名 · 来源 + 总节点数 + 层数；
+   *     · 层级分布：每层各几个节点（`L0 1 · L1 5 · L2 19`）；
+   *     · 顶层主题清单：一行一个顶层主题（带子节点数）；
+   *     · 来源清单：项目若带 `sources`，列出来（最多 8 条）；
+   *   上限：**40 个节点 / 3000 字**，超了写「已截断 N 个」，不悄悄丢。
+   *   复用同一套裁剪：标题走 `oneLine`（折一行、去 `@`），行首只可能是空白或 `-`（不站触发位）。
+   *   ⚠️ 通道**不在本文件**：接窗口时直接调 `MM.sendNodesToSidebar(ids)`（既有那条），本文件只拼文本。 */
+  const CANVAS_MAX_NODES = 40;    // 摘要里最多列多少个节点（顶层主题 + 计入上限）
+  const CANVAS_MAX_CHARS = 3000;  // 整段文本的字数上限（超了按行截断）
+  const CANVAS_MAX_SOURCES = 8;   // 来源清单最多列几条
+
+  /**
+   * @param {{name?:string, source?:string, sources?:Array<string>}|string} project 画布项目
+   * @param {object|Array} tree 项目树（`{topic, children}` / `{data:{topic,children}}` / 数组）
+   * @returns {{text:string, nodes:number, total:number, depth:number, truncated:boolean, dropped:number,
+   *            topics:number, sources:number, chars:number}}
+   */
+  function buildCanvasProjectSidebarText(project, tree) {
+    const p = (project && typeof project === 'object') ? project : { name: project };
+    const projName = String(p && p.name != null ? p.name : '').replace(/@/g, '').trim();
+    const source = String(p && p.source != null ? p.source : '').replace(/@/g, '').trim();
+    const sources = (Array.isArray(p && p.sources) ? p.sources : [])
+      .map((s) => String(s == null ? '' : s).replace(/@/g, '').trim()).filter(Boolean);
+    const rootNode = (tree && !Array.isArray(tree) && tree.data && typeof tree.data === 'object')
+      ? tree.data : tree;                                  // 宽容：吃 {data:{...}} 也吃裸树
+    const isArr = Array.isArray(rootNode);
+    const roots = isArr ? rootNode.filter(Boolean) : (rootNode && typeof rootNode === 'object' ? [rootNode] : []);
+    const empty = { text: '', nodes: 0, total: 0, depth: 0, truncated: false, dropped: 0, topics: 0, sources: 0, chars: 0 };
+    if (!roots.length) return empty;
+
+    /* 统计：总节点数 / 最大深度 / 每层节点数 */
+    let total = 0, maxDepth = 0;
+    const perDepth = {};
+    const count = function (n, depth) {
+      if (!n || typeof n !== 'object') return;
+      total++;
+      if (depth > maxDepth) maxDepth = depth;
+      perDepth[depth] = (perDepth[depth] || 0) + 1;
+      (Array.isArray(n.children) ? n.children : []).forEach((k) => count(k, depth + 1));
+    };
+    if (isArr) roots.forEach((r) => count(r, 0));
+    else count(roots[0], 0);
+
+    /* 空壳：一个根、没标题、没孩子 ⇒ "没有可送的内容"（调用方据此响亮报错） */
+    if (!isArr && total === 1) {
+      const only = roots[0];
+      const hasTitle = String((only && only.topic) || '').replace(/@/g, '').trim() !== '';
+      const hasKids = Array.isArray(only.children) && only.children.length > 0;
+      if (!hasTitle && !hasKids) return empty;
+    }
+
+    /* 顶层主题清单（摘要的主体）：一行一个顶层主题 + 它的子节点数 */
+    const topTopics = (isArr ? roots : (roots[0].children || [])).filter((x) => x && typeof x === 'object');
+    const rootLine = (!isArr && roots[0] && String(roots[0].topic || '').replace(/@/g, '').trim())
+      ? oneLine(roots[0].topic) : '';
+    const lines = [];
+    let listed = 0, dropped = 0;
+    topTopics.forEach((t) => {
+      if (listed >= CANVAS_MAX_NODES) { dropped++; return; }
+      const kids = Array.isArray(t.children) ? t.children.length : 0;
+      lines.push('- ' + oneLine(t.topic) + (kids ? '（' + kids + ' 个子节点）' : ''));
+      listed++;
+    });
+
+    const depthText = Object.keys(perDepth).sort((a, b) => Number(a) - Number(b))
+      .map((d) => 'L' + d + '=' + perDepth[d]).join(' · ');
+    const who = [projName, source].filter(Boolean).join(' · ');
+    const head = '画布项目' + (who ? '（' + who + '）' : '') + '：' + total + ' 个节点 · ' + (maxDepth + 1) + ' 层'
+      + (rootLine ? ' · 根：' + rootLine : '');
+
+    /* 来源清单：项目带 sources 才说（最多 8 条，多的用"等 N 个文件"收尾） */
+    let srcLine = '';
+    if (sources.length) {
+      const shown = sources.slice(0, CANVAS_MAX_SOURCES).map((s) => {
+        const base = s.split(/[\\/]/).pop();
+        return oneLine(base || s);
+      });
+      srcLine = '\n来源：' + shown.join(' / ') + (sources.length > CANVAS_MAX_SOURCES
+        ? ' 等 ' + sources.length + ' 个文件' : '');
+    }
+
+    let text = head + '\n层级：' + depthText + (srcLine ? '\n' + srcLine.slice(1) : '')
+      + (lines.length ? '\n顶层主题（' + lines.length + '）：\n' + lines.join('\n') : '');
+
+    /* 字数上限：超了按行丢尾部，并记下丢了几行 */
+    let truncated = dropped > 0;
+    if (text.length > CANVAS_MAX_CHARS) {
+      const kept = [];
+      let len = head.length;
+      for (const line of text.split('\n')) {
+        if (len + line.length + 1 > CANVAS_MAX_CHARS) break;
+        kept.push(line);
+        len += line.length + 1;
+      }
+      text = kept.join('\n');
+      truncated = true;
+    }
+    if (truncated) {
+      const miss = Math.max(0, total - listed) + dropped;
+      text += '\n（已截断' + (miss ? ' ' + miss + ' 个' : '') + '：上限 ' + CANVAS_MAX_NODES + ' 个节点 / '
+        + CANVAS_MAX_CHARS + ' 字；整份共 ' + total + ' 个节点）';
+    }
+    return {
+      text: text, nodes: listed, total: total, depth: maxDepth + 1,
+      truncated: truncated, dropped: dropped, topics: topTopics.length,
+      sources: sources.length, chars: text.length
+    };
+  }
+
+  /** 【过渡别名】旧 `draft-map` 草稿窗那条接线还调着它（宿主将由 `tmwbqqng5` 换成画布项目）。
+   *  行为与上面逐字相同，只是抬头写「草稿树」。宿主切换完成后这个别名即可删除。 */
+  function buildDraftSidebarText(projectName, tree) {
+    return buildCanvasProjectSidebarText({ name: projectName, source: '草稿树' }, tree);
+  }
+
   return {
-    buildSidebarText, buildAssocSidebarText, isSafeUnit, oneLine, REF_MAX, TRIGGER_CHARS
+    buildSidebarText, buildAssocSidebarText,
+    buildCanvasProjectSidebarText, buildDraftSidebarText,
+    isSafeUnit, oneLine, REF_MAX, TRIGGER_CHARS,
+    CANVAS_MAX_NODES, CANVAS_MAX_CHARS, CANVAS_MAX_SOURCES
   };
 }));
