@@ -354,14 +354,20 @@
    *  只有它**自己**有偏移时才显示 —— 祖先（如顶层主题）的偏移归祖先那条入口管 ✓ */
   function clearOffsetItem(nodeId) {
     const app = () => window.MMApp;
-    if (!app().hasOwnOffset || !app().hasOwnOffset(nodeId)) return null;
     const jm = app().getState().jm;
     const n = jm && MM.adapter.getNode(jm, nodeId);
+    const topic = n ? n.topic : nodeId;
+    /* 【tmwc24v37】没移动过 ⇒ **灰**而不是"整条消失"（Figma/draw.io 口径：用户要知道
+     * "它存在、只是此刻不可用"）。判据仍走 `hasOwnOffset`（唯一实现）。 */
+    if (!app().hasOwnOffset || !app().hasOwnOffset(nodeId)) {
+      return { label: '移回自动布局', disabled: true,
+        disabledReason: '这个节点还没被手工移动过' };
+    }
     return {
-      label: '移回自动布局：清掉「' + (n ? n.topic : nodeId) + '」的手工位置',
+      label: '移回自动布局',
       action: () => {
         app().clearTreeOffsets(nodeId);
-        app().setStatus('已把「' + (n ? n.topic : nodeId) + '」移回自动布局（记得保存）');
+        app().setStatus('已把「' + topic + '」移回自动布局（记得保存）');
       }
     };
   }
@@ -648,23 +654,37 @@
     if (!node) return;
     const isRoot = node.id === 'root';
     const items = [
-      { label: '编辑（F2）', action: () => app().editNode(nodeId) },
+      { label: '编辑', action: () => app().editNode(nodeId) },
       // 2026-10-09：用户「找不到关联视图」⇒ 右键菜单是找节点操作的第一落点 ✓
       // （与详情框左缘那颗圆形 🔗 按钮等价 ✓，多一个入口只为好找 ✓）
-      { label: '🔗 关联节点（高亮展示）', action: () => { if (window.MM && window.MM.showRelated) window.MM.showRelated(nodeId); } },
+      { label: '关联节点', action: () => { if (window.MM && window.MM.showRelated) window.MM.showRelated(nodeId); } },
+      /* 【tmwc24v37 · 新定义】**小窗 ≠ 草稿**：小窗是一个**独立画布项目**（持久、可编辑、能看
+       * assoc、能并入主画布），草稿是关窗即弃的临时窗。所以这条叫「在小窗画布中打开」，
+       * 绝不写"草稿"。宿主由 `tmwbqqng5` 提供（`MM.openCanvasProject(项目名)`）；
+       * 没就绪 ⇒ **灰** + 一句人话原因（不写模块名）。 */
+      { label: '在小窗画布中打开',
+        disabled: typeof (window.MM && window.MM.openCanvasProject) !== 'function',
+        disabledReason: '小窗画布还没就绪',
+        action: () => {
+          try { window.MM.openCanvasProject((app().getState().project || {}).name); }
+          catch (e) { app().setStatus('打不开小窗画布：' + ((e && e.message) || e), true); }
+        } },
       { label: '新增子节点', action: () => app().addNode(nodeId) },
-      { label: '新增同级节点', action: () => app().addSiblingNode(nodeId) },
+      /* 【tmwc24v37】根节点没有同级 ⇒ **灰**（不再"整条消失"）；原因写在 disabledReason 里。 */
+      isRoot
+        ? { label: '新增同级节点', disabled: true, disabledReason: '根节点没有同级，加平级请用画布空白处的菜单' }
+        : { label: '新增同级节点', action: () => app().addSiblingNode(nodeId) },
       '---',
       /* 【2026-11-02 用户裁定】右键「展开」= **只展开一级**，与双击同一语义。
        * 唯一实现在 `app-actions.js` 的 `MM.expandOneLevel`（它会先关掉直接子节点的展开态再重排一次）。
        * 缺那个实现时退回裸 `expand_node`，并在状态栏如实说明只到旧语义 —— 不静默不分叉。 */
-      { label: '展开（一级）', action: () => {
+      { label: '展开一级', action: () => {
         const one = window.MM && window.MM.expandOneLevel;
         if (typeof one === 'function') { one(nodeId); return; }
         MM.adapter.expandNode(jm, nodeId); app().setStatus('已展开：' + node.topic + '（旧语义：可能露出整棵子树）');
       } },
       { label: '收起', action: () => { MM.adapter.collapseNode(jm, nodeId); app().setStatus('已收起：' + node.topic); } },
-      '---',
+      '---',
       /* 【tmwbkbpcn】「添加图片…／添加附件文件…」两条已删：图片与附件现在走**节点详情正文**，
        * 往节点上"挂"的老入口与正文入口并存 = 同一件事两个入口（老入口还不写正文，用户找不到图）。 */
     ];
@@ -715,7 +735,10 @@
       items.push('---');
       localPathItems(lp, nodeId).forEach((it) => items.push(it));
     }
-    if (!isRoot) items.push({ label: '删除节点', danger: true, action: () => app().deleteNode(nodeId) });
+    /* 【tmwc24v37】删除：根节点 ⇒ **灰**（不再整条消失 —— 用户要看到"它存在但不能删"）。 */
+    items.push(isRoot
+      ? { label: '删除节点', danger: true, disabled: true, disabledReason: '根节点是整个项目的入口，不能删' }
+      : { label: '删除节点', danger: true, action: () => app().deleteNode(nodeId) });
     // 手工位置的"清回去" + 顶层主题的左右分侧（这两条都不是拖动模式的入口 ✓）
     // ⚠️ 2026-10-33 批4：四条**拖动模式入口**（拖动树 / 拖动此子树 / 拖动到同级第几位 /
     //    挂到别的父节点下）已从这里摘除（见上面那段说明）；`setDragMode` 那套 API 一个字节没删。
@@ -759,8 +782,8 @@
       }
     };
     return cur === 'complex'
-      ? { label: '回到树结构模式（只画父子骨架）', action: act('tree') }
-      : { label: '开启复杂结构模式（画节点之间的自由边）', action: act('complex') };
+      ? { label: '回到树结构', title: '只画父子骨架', action: act('tree') }
+      : { label: '开启复杂结构', title: '画节点之间的自由边', action: act('complex') };
   }
 
   function backgroundMenu() {
@@ -771,18 +794,18 @@
     // 菜单也只显示"开启主题模式"，用户无法从右键关闭主题模式。
     const themed = !!(app().isThemeMode && app().isThemeMode());
     openMenu(lastX, lastY, [
-      { label: '新增顶层主题（不选父节点）', action: () => app().addTopic() },
-      { label: '在根节点下新建子节点', action: () => app().addNode('root') },
+      { label: '新增顶层主题', title: '不选父节点，直接挂在根下', action: () => app().addTopic() },
+      { label: '新建子节点', title: '挂在根节点下', action: () => app().addNode('root') },
       '---',
       themed
-        ? { label: '恢复单中心模式（显示中心节点）', action: () => app().setRootMode('tree') }
-        : { label: '开启主题模式（顶层主题互相独立）', action: () => app().setRootMode('themes') },
+        ? { label: '恢复中心节点', title: '关掉主题模式，显示中心节点', action: () => app().setRootMode('tree') }
+        : { label: '开启主题模式', title: '顶层主题互相独立', action: () => app().setRootMode('themes') },
       /* 【R5 · R2 期 5】另一条轴：**结构轴 = 树结构 / 复杂结构**（边从哪来）。
        * 与上面那条"主题模式"并列而**不是**同一件事：那条管容器根显隐、写 meta.rootMode；
        * 这条会话级（不写盘），复杂档把当前选中节点的自由边交给既有关系层呈现。
        * 复用既有入口的写法（`app().setXxx`）；返回 Promise，失败了要**响亮说**（照 themeSideItems）。 */
       structureModeItem(),
-      { label: '还原视图（找回导图）', action: () => app().resetView() },
+      { label: '还原视图', title: '找回导图', action: () => app().resetView() },
       '---',
       { label: '展开全部', action: () => app().expandAll() },
       { label: '收起全部', action: () => app().collapseAll() }
@@ -840,6 +863,51 @@
     const pick = all.filter((x) => x && String(x) !== String(targetId))[0];
     return pick ? String(pick) : '';
   }
+
+  /* ================= 右键上下文：**唯一判定表**（卡 tmwc24v37） =================
+   * 为什么要有它：改前"这是哪种右键"的判定**散在 onContextMenu 的 if 链里**，加一种上下文
+   * 就要在链上找位置（而且顺序是有语义的，改错顺序会让两种菜单同时命中）。
+   * 现在只有这一张表 + 一个 `resolveContext()`：**数组顺序 = 优先级**，先命中先返回，
+   * 后面的不再试 ⇒「同一状态两套都能匹配」在构造上不可能发生。
+   *
+   * 顺序为什么是这个顺序（每条都是"更具体的先"）：
+   *   ① `embed-item` 块内条目 —— 最具体：点在块里的某一条上，比"节点"更具体；
+   *   ② `multi`      多选选区 —— 选区框内右键，用户意图是"对这批"；
+   *   ③ `node`       节点本体 —— 指针落在 jmnode 上；
+   *   ④ `edge`       边 —— **排在节点之后**：边层 pointer-events:none，且线从节点底下过，
+   *                  指针在节点上时用户点的显然是节点（既有注释同口径）；
+   *   ⑤ `blank`      画布空白 —— 以上都不命中；
+   *   ⑥ `link`       正文里的链接 —— **不在本分派里**：它由 `app-detail-content.js` 单独绑
+   *                  `contextmenu`（详情正文是另一棵 DOM），这里只登记**归属**，不参与本链。
+   * ⚠️ 回执只描述"命中了哪一套"，**不决定画什么**（仍是各 `*Menu()` 构造器，逐字不动）——
+   *    本卡只改归属/分组/灰显，不改任何菜单项的功能实现。
+   */
+  const CONTEXTS = [
+    { id: 'embed-item', label: '块内条目', hit: 'MM.embedHitTest(x,y) 命中某个条目', priority: 1 },
+    { id: 'multi', label: '多选节点', hit: 'MMApp.hasSelection() && MMApp.selectionHitTest(x,y)', priority: 2 },
+    { id: 'node', label: '节点（单选）', hit: 'event.target.closest("jmnode[nodeid]")', priority: 3 },
+    { id: 'edge', label: '边（连线）', hit: 'MM.edgeHitAt(x,y,6) 命中已画的边', priority: 4 },
+    { id: 'blank', label: '画布空白', hit: '以上都不命中', priority: 5 },
+    { id: 'link', label: '正文里的链接', hit: '详情正文（app-detail-content.js 单独绑）', priority: 6 }
+  ];
+  /** 判定（**纯读**：不弹菜单、不改状态；判据与 onContextMenu 用的是同一批函数） */
+  function resolveContext(e) {
+    const target = e && e.target;
+    const x = e ? e.clientX : 0, y = e ? e.clientY : 0;
+    let hit = null;
+    if (MM.embedHitTest) { try { hit = MM.embedHitTest(x, y); } catch (err) { hit = null; } }
+    if (hit && hit.nodeId) return { ctx: 'embed-item', hit: hit };
+    if (window.MMApp && window.MMApp.hasSelection && window.MMApp.hasSelection()
+      && window.MMApp.selectionHitTest && window.MMApp.selectionHitTest(x, y)) return { ctx: 'multi' };
+    const nodeEl = target && target.closest ? target.closest('jmnode[nodeid]') : null;
+    if (nodeEl) return { ctx: 'node', nodeId: nodeEl.getAttribute('nodeid') };
+    let ehit = null;
+    if (MM.edgeHitAt) { try { ehit = MM.edgeHitAt(x, y, 6); } catch (err) { ehit = null; } }
+    if (ehit && ehit.id) return { ctx: 'edge', edge: ehit };
+    return { ctx: 'blank' };
+  }
+  MM.ctxContexts = CONTEXTS;
+  MM.ctxResolve = resolveContext;
 
   function onContextMenu(e) {
     const target = e.target;
@@ -1066,6 +1134,9 @@
     items.push({
       label: '清除边的含义',
       title: '删掉 `kind` 这个键',
+      /* 【tmwc24v37】本来就没有 kind ⇒ 灰（不再"点了才知没得清"）。 */
+      disabled: !cur,
+      disabledReason: !cur ? '这条边本来就没有设含义' : '',
       action: () => setEdgeKind(id, null)
     });
     openMenu(lastX, lastY, items);
