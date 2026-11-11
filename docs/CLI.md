@@ -45,6 +45,7 @@
 | `pdf-info` | pdf-info <pdf 路径> [--split <层>] [--json] |
 | `link-why` | link-why [<项目>…] [--json] [--ask] |
 | `init` | init <项目> [--title 标题] [--dry-run] |
+| `assoc-candidates` | assoc-candidates <项目> [--n 200] [--out <目录>] [--json] |
 | `tag-suggest` | tag-suggest <项目> <草稿词> [--node <节点id>] [--limit <n>] [--json] |
 | `backlinks` | backlinks <项目> <id> [--json] |
 | `related` | related <项目> <id> [--json] [--depth N] |
@@ -302,6 +303,14 @@ node cli/mm-cli.js link-why [<项目>…] [--json] [--ask]
 
 ```
 node cli/mm-cli.js init <项目> [--title 标题] [--dry-run]
+```
+
+### assoc-candidates
+
+**二级关联候选**（离线、**只读项目数据**）：给一个项目生成 N 条「像是有关联」的节点对，每条带**分数**与**人可读依据**，落成**旁路文件**（缺省 `.review/<YYYYMMDD>-二级关联候选/candidates.json`）。三路信号各出依据、每条标出**主要**来自哪一路：① `tag` 标签共现（共享标签按 idf 加权，近义标签「互为子串且 ≥2 字」按 0.5 计）② `kw` 关键词重合（`topic + detail` 的实词：汉字二元组 + 英文词，idf 余弦）③ `struct` 结构邻近（**同父 1.0** / **已有 links 的传递 0.9** / **同章 0.6**）。权重 `0.45 / 0.35 / 0.20`、分数 0–100。**三条硬约束（命令层自己守）**：① **绝不写 `graph.edges`**（输出的 `graphEdges.before/after` 就是证据）② `--out` 落在任何 `projects/` 下 ⇒ **当场拒绝**（旁路文件不许混进数据目录）③ **不写死 comnet**：项目名来自位置参数，课程侧/书侧靠**树结构**判定（根下最大的两个子树），换项目也成立。**它只产候选、不产结论**：已存在的一阶关系（`links` / `graph.edges`）与父子祖孙关系一律排除；`--json` 两跑逐字节相同（无时间戳、排序 = 分数降序 → a.id → b.id）。
+
+```
+node cli/mm-cli.js assoc-candidates <项目> [--n 200] [--out <目录>] [--json]
 ```
 
 ### tag-suggest
