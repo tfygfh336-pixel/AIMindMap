@@ -1,0 +1,219 @@
+/* ============================================================
+ * main-mini-tool.js —— 【tmwbhtoqr】全局悬浮工具栏（A 路线：在 aimindmap 外壳里加全局小窗）
+ * ------------------------------------------------------------
+ * 老板定的口径：
+ *   1. 内外 UI 统一（按钮形态与内部悬浮工具栏同一套 tokens：`--hit-min` 高度、`--r-control` 圆角）；
+ *   2. **只有两个动作**：「解释」与「问一下」；
+ *   3. 对话效果与内置 DSH 一致 ⇒ **复用同一条通道**：渲染层的 `desktop.app.ask(...)`
+ *      （= 主进程 `app:ask` → `cli ask` → `src/dsh-ask.js` → `dsh headless`），
+ *      **不在小窗里另起一套模型调用**（另起必然缺工具/检索/联网，做不到"一样"）；
+ *   4. 可拖动（`-webkit-app-region: drag`）、可收起/展开、常驻置顶。
+ *
+ * 全局唤起：`CommandOrControl+Shift+Space`（系统级 globalShortcut，不注入别的进程、不需要管理员权限）。
+ * 取词：读**剪贴板**（老板可能刚复制了选中文字）——不注入、不挂钩子。
+ * 生命周期：独立 BrowserWindow（无 parent、`skipTaskbar`），主窗口关掉后它仍在（`window-all-closed` 不会触发）。
+ * ============================================================ */
+'use strict';
+
+const path = require('path');
+const { BrowserWindow, globalShortcut, screen, clipboard, ipcMain } = require('electron');
+const fs = require('fs');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+const ROOT_PROJECTS = path.join(__dirname, 'projects');
+
+const HOTKEY = 'CommandOrControl+Shift+Space';
+const WIDTH = 360;
+const HEIGHT_EXPANDED = 148;
+const HEIGHT_COLLAPSED = 40;
+
+let miniWin = null;
+let collapsed = false;
+let registered = false;
+
+function log(msg) { try { console.log('[mini-tool] ' + msg); } catch (e) { /* 忽略 */ } }
+
+/** 把窗口摆到"鼠标所在屏"的右上角（不遮挡操作区，又一眼能看到） */
+function placeNearCursor(win) {
+  try {
+    const pt = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(pt);
+    const wa = display.workArea;
+    const w = WIDTH;
+    const h = collapsed ? HEIGHT_COLLAPSED : HEIGHT_EXPANDED;
+    const x = Math.round(wa.x + wa.width - w - 24);
+    const y = Math.round(wa.y + 24);
+    win.setBounds({ x: x, y: y, width: w, height: h });
+    return { x: x, y: y, width: w, height: h };
+  } catch (e) {
+    log('摆位失败：' + ((e && e.message) || e));
+    return null;
+  }
+}
+
+function createMiniTool() {
+  if (miniWin && !miniWin.isDestroyed()) return miniWin;
+  miniWin = new BrowserWindow({
+    width: WIDTH,
+    height: HEIGHT_EXPANDED,
+    frame: false,
+    transparent: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    show: false,
+    alwaysOnTop: true,
+    backgroundColor: '#ffffff',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-mini.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+  /* 'screen-saver' = 比普通 alwaysOnTop 更高一档：盖在别的应用窗口之上（老板口径"不被别的应用盖住"） */
+  /* 【tmwbtzufq】与主窗一致：**隐藏原生菜单**（主窗是自绘菜单行，见 main.js:1304/1401）。
+   * 只作用于本窗口，不动主窗；应用级菜单仍由 Menu.setApplicationMenu 持有 ⇒ 快捷键照旧有效。 */
+  try { miniWin.setMenu(null); } catch (e) { /* 某些平台没有菜单栏 */ }
+  try { miniWin.setMenuBarVisibility(false); } catch (e) { /* 同上 */ }
+  try { miniWin.setAlwaysOnTop(true, 'screen-saver'); } catch (e) { miniWin.setAlwaysOnTop(true); }
+  try { miniWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (e) { /* 平台不支持就算了 */ }
+  miniWin.loadFile(path.join(__dirname, 'renderer', 'mini-tool.html'));
+  miniWin.on('closed', () => { miniWin = null; });
+  miniWin.once('ready-to-show', () => { placeNearCursor(miniWin); });
+  return miniWin;
+}
+
+function showMiniTool() {
+  const win = createMiniTool();
+  placeNearCursor(win);
+  win.show();
+  win.focus();
+  try { win.moveTop(); } catch (e) { /* 忽略 */ }
+  return win;
+}
+
+function toggleMiniTool() {
+  const win = createMiniTool();
+  if (win.isVisible() && win.isFocused()) { win.hide(); return false; }
+  showMiniTool();
+  return true;
+}
+
+function registerHotkey() {
+  if (registered) return true;
+  try {
+    registered = globalShortcut.register(HOTKEY, () => { toggleMiniTool(); });
+    log('注册快捷键 ' + HOTKEY + ' ⇒ ' + registered);
+    return registered;
+  } catch (e) {
+    log('注册快捷键失败：' + ((e && e.message) || e));
+    return false;
+  }
+}
+
+function unregisterHotkey() {
+  try { if (globalShortcut.isRegistered(HOTKEY)) globalShortcut.unregister(HOTKEY); } catch (e) { /* 忽略 */ }
+  registered = false;
+}
+
+/** 收起/展开：只改高度并记忆状态 */
+function setCollapsed(next) {
+  collapsed = next !== false;
+  if (!miniWin || miniWin.isDestroyed()) return { collapsed: collapsed };
+  const b = miniWin.getBounds();
+  miniWin.setBounds({ x: b.x, y: b.y, width: b.width, height: collapsed ? HEIGHT_COLLAPSED : HEIGHT_EXPANDED });
+  return { collapsed: collapsed, height: collapsed ? HEIGHT_COLLAPSED : HEIGHT_EXPANDED };
+}
+
+/* ---------- IPC：只读状态 + 收起/展开 + 取词（剪贴板） ---------- */
+function wireIpc() {
+  ipcMain.handle('mini:state', () => ({
+    ok: true,
+    visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()),
+    alwaysOnTop: miniWin && !miniWin.isDestroyed() ? miniWin.isAlwaysOnTop() : false,
+    bounds: miniWin && !miniWin.isDestroyed() ? miniWin.getBounds() : null,
+    collapsed: collapsed,
+    hotkey: HOTKEY,
+    hotkeyRegistered: registered,
+    hasNativeMenu: !!(miniWin && !miniWin.isDestroyed() && miniWin.getMenu && miniWin.getMenu())
+  }));
+  ipcMain.handle('mini:toggle-collapse', (e, next) => setCollapsed(next));
+  /* 【tmwbxri7l】并入主画布：小窗是**持久项目**（不是草稿），所以走自己的通道，不蹭 draft:merge。
+   * 三条硬约束：
+   *   ① 写盘出口唯一 = CLI `apply --ops-file`（一次事务：全成或全不动）⇒ 这里只**造 ops**，
+   *      绝不自己 fs.writeFile 项目文件；
+   *   ② 失败整份拒绝：apply 非 0 退出 ⇒ 直接返回失败，盘上零改动（事务语义由 CLI 保证）；
+   *   ③ 同一份内容重复并入 ⇒ 拒绝并**指名**上一次并到哪个项目、什么时候（旁挂账本在
+   *      `projects/<目标>/.mini-merges.json`，与"项目内产物"同一处，不落 projects/ 之外）。 */
+  /* 【tmwbxri7l】并入主画布（**薄壳**）：真正的逻辑在 src/mini-merge.js（可无 GUI 复跑），
+   * 这里只做「谁有权调」的判定 —— 只认画布小窗的 sender。 */
+  ipcMain.handle('mini:merge-into', async (e, opts) => {
+    try {
+      if (!canvasWin || canvasWin.isDestroyed() || e.sender !== canvasWin.webContents) {
+        return { ok: false, reason: '不是画布小窗发起的并入' };
+      }
+      const o = opts || {};
+      const r = require(path.join(__dirname, 'src', 'mini-merge.js')).mergeInto({
+        root: __dirname,
+        sourceProject: String(o.sourceProject || '').trim(),
+        targetProject: String(o.targetProject || '').trim(),
+        parentId: o.parentId
+      });
+      return r;
+    } catch (err) { return { ok: false, reason: String((err && err.message) || err) }; }
+  });
+
+  ipcMain.handle('mini:open-canvas', (e, project) => { try { openCanvasMini(project); return { ok: true }; } catch (err) { return { ok: false, error: String((err && err.message) || err) }; } });
+  /* 【tmwbpvxtu】原生 startDrag 方案**未采用**（老板 15:5x 拍板改成小窗内蓝色投放区）⇒ 这段已撤。 */
+  ipcMain.handle('mini:hide', () => { if (miniWin && !miniWin.isDestroyed()) miniWin.hide(); return { ok: true }; });
+  /* 取词：读剪贴板（不注入进程）。老板刚复制的内容就当"选中的文字"。 */
+  ipcMain.handle('mini:selection', () => {
+    try { return { ok: true, text: clipboard.readText() || '' }; }
+    catch (e) { return { ok: false, text: '', error: String((e && e.message) || e) }; }
+  });
+}
+
+/* 【tmwbqqng5】小窗 = 独立画布项目宿主的**第一轮**：开一个真的画布窗口，载 index.html?mini=1&project=<name>。
+ * 复用：整条渲染链（同一个 index.html、同一套 MM/MMApp 脚本、同一个项目加载与 IPC）。
+ * 小窗档在渲染层跳过侧栏绑定 / 小地图（见 renderer/mini-mode.js 与 app.js 的分叉）。 */
+let canvasWin = null;
+function openCanvasMini(project) {
+  if (canvasWin && !canvasWin.isDestroyed()) {
+    canvasWin.focus();
+    try { canvasWin.webContents.send("mini:switch-project", project || null); } catch (e) { /* 忽略 */ }
+    return canvasWin;
+  }
+  canvasWin = new BrowserWindow({
+    width: 960, height: 700, show: true, alwaysOnTop: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true, nodeIntegration: false, sandbox: false
+    }
+  });
+  const q = project ? ("?mini=1&project=" + encodeURIComponent(project)) : "?mini=1";
+  canvasWin.loadFile(path.join(__dirname, "renderer", "index.html"), { search: q.slice(1) });
+  /* 【tmwbtzufq】画布小窗也去掉原生菜单：它自己那行自绘菜单由 app-menubar.js 画。 */
+  try { canvasWin.setMenu(null); } catch (e) { /* 忽略 */ }
+  try { canvasWin.setMenuBarVisibility(false); } catch (e) { /* 忽略 */ }
+  canvasWin.on("closed", () => { canvasWin = null; });
+  log("画布小窗已打开（项目 " + (project || "默认") + "）");
+  return canvasWin;
+}
+
+function init() {
+  wireIpc();
+  registerHotkey();
+  return { hotkey: HOTKEY, registered: registered };
+}
+
+module.exports = {
+  init, createMiniTool, showMiniTool, toggleMiniTool, registerHotkey, unregisterHotkey, openCanvasMini,
+  setCollapsed, HOTKEY,
+  state() { return { hotkey: HOTKEY, registered: registered, collapsed: collapsed,
+    visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) }; },
+  win() { return miniWin; }
+};
