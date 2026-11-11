@@ -2,7 +2,8 @@
  * ============================================================
  * 老板要的形态（2026-11-11 补充，Apple「无边记」/ 亿图画板那种）：
  *   · **平时只显示图标**（竖排、紧凑）；
- *   · **鼠标悬浮整条展开**，展开后图标 + 名字（也留 tooltip；键盘 focus 同样展开）；
+ *   · **悬停某个工具 ⇒ 弹一条悬浮信息（tooltip）**，文案复用工具模型的 hint/label；
+ *     工具条本身**不因悬停改变尺寸或显示文字**（卡 tmwc166qb：旧的"悬浮整条展开"已删除，宽度恒定 44px）；
  *   · **同类功能收进"角标展开"**：图标右下角一个小三角，点开列出同类项
  *     （形状类 → 矩形/菱形/圆角 + 连线；内嵌块类 → 分层/mermaid/图表…共 15 项）；
  *   · 图标**与功能匹配**（内联 SVG，不是通用方块）。
@@ -113,15 +114,7 @@
 
   /* ---------------- 展开 / 高亮 ---------------- */
 
-  function setExpanded(v) {
-    expanded.on = !!v;
-    if (!bar) return expanded.on;
-    /* 【tmwbzl77b ②】折叠成块后不许再悬停加宽（块就是块） */
-    if (bar.dataset && bar.dataset.mmCollapsed === '1') { bar.classList.remove('is-expanded'); return; }
-    bar.classList.toggle('is-expanded', expanded.on);
-    bar.setAttribute('data-expanded', expanded.on ? '1' : '0');
-    return expanded.on;
-  }
+  /* 【tmwc166qb】悬停不再展开整条工具条（旧 setExpanded 那套已整体删除）。 */
 
   function setActive(id) {
     active = toolOf(id) ? id : 'select';
@@ -179,7 +172,7 @@
       tx.textContent = e.label;
       b.appendChild(gi);
       b.appendChild(tx);
-      if (e.hint) b.title = e.hint;
+      /* 【tmwc166qb】不再写原生 title：改用页面内 tooltip（样式可控） */
       b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); closePop(); e.run(); });
       pop.appendChild(b);
     });
@@ -315,20 +308,67 @@
     pop.setAttribute('data-role', 'draw-pop');
     d.body.appendChild(pop);
 
-    /* 悬浮展开 / 移出收起（键盘 focus 也展开） */
-    /* 【tmwbzyi9j ④b】展开态下从画布外部直接移到折叠按钮 ⇒ 不展开；从工具栏内部移入 ⇒ 保持展开。 */
-    bar.addEventListener('mouseenter', (e) => {
-      var tg = e && e.target && e.target.closest ? e.target.closest('#mm-floatbar-db-toggle') : null;
-      if (tg && !expanded.on) return;
-      setExpanded(true);
-    });
-    bar.addEventListener('mouseleave', (e) => {
-      var tg = e && e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('#mm-floatbar-db-toggle') : null;
-      if (tg) return;
-      setExpanded(false);
-    });
-    bar.addEventListener('focusin', () => setExpanded(true));
-    bar.addEventListener('focusout', () => setExpanded(false));
+    /* 【tmwc166qb】悬停某个工具 ⇒ 在它右侧弹一块悬浮信息（贴边翻左）。
+     * 文案**复用工具模型里的 hint/label**，不另写一份；出现 120ms、消失 60ms（防划过闪）；
+     * 折叠成块态不弹（块上只有一个"展开"图标）。 */
+    let tipEl = null, tipShow = null, tipHide = null;
+    function ensureTip() {
+      if (tipEl) return tipEl;
+      tipEl = d.createElement('div');
+      tipEl.id = 'mm-draw-tooltip';
+      tipEl.style.cssText = 'position:fixed;z-index:900;max-width:260px;padding:4px 8px;border-radius:6px;'
+        + 'background:var(--surface,#fff);border:1px solid var(--border,#e4e7ec);'
+        + 'box-shadow:0 4px 14px rgba(20,30,50,.14);font-size:12px;line-height:1.45;color:var(--ink-2,#4b5563);'
+        + 'display:none;pointer-events:none;';
+      d.body.appendChild(tipEl);
+      return tipEl;
+    }
+    function placeTip(btn) {
+      const t = ensureTip();
+      const b = btn.getBoundingClientRect();
+      t.style.display = 'block';
+      const tw = t.offsetWidth, th = t.offsetHeight;
+      let x = b.right + 8;
+      if (x + tw > window.innerWidth - 4) x = b.left - tw - 8;   /* 贴边翻到左侧 */
+      let y = b.top + (b.height - th) / 2;
+      if (y < 4) y = 4;
+      t.style.left = Math.round(x) + 'px';
+      t.style.top = Math.round(y) + 'px';
+    }
+    function bindTooltip() {
+      if (!bar) return;
+      bar.addEventListener('mouseover', (ev) => {
+        const btn = ev.target && ev.target.closest ? ev.target.closest('.mm-draw-btn') : null;
+        if (!btn || !bar.contains(btn)) return;
+        if (bar.dataset && bar.dataset.mmCollapsed === '1') return;   /* 折叠块态不弹 */
+        const id = btn.dataset.tool || '';
+        const meta = TOOLS.find((t) => t.id === id) || {};
+        const text = meta.hint || meta.label || '';
+        if (!text) return;
+        if (tipHide) { clearTimeout(tipHide); tipHide = null; }
+        if (tipShow) clearTimeout(tipShow);
+        tipShow = setTimeout(() => {
+          const t = ensureTip();
+          t.textContent = text;
+          placeTip(btn);
+          window.__mmTipShownAt = Date.now();
+        }, 120);
+      });
+      bar.addEventListener('mouseout', (ev) => {
+        const btn = ev.target && ev.target.closest ? ev.target.closest('.mm-draw-btn') : null;
+        if (!btn) return;
+        if (tipShow) { clearTimeout(tipShow); tipShow = null; }
+        if (tipHide) clearTimeout(tipHide);
+        tipHide = setTimeout(() => {
+          if (tipEl) tipEl.style.display = 'none';
+          window.__mmTipHiddenAt = Date.now();
+        }, 60);
+      });
+    }
+    bindTooltip();
+
+    /* 【tmwc166qb】悬停展开整条工具栏的行为**已删除**（老板 19:2x 口径：改为悬停某工具弹悬浮信息）。
+     * 连 tmwbzyi9j ④a/④b 那套"来向/去向"判断一起删，不留开关。 */
 
     d.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
@@ -345,7 +385,6 @@
 
     window.addEventListener('resize', () => { if (pop && !pop.hidden) closePop(); });
 
-    setExpanded(false);
     setActive('select');
     return bar;
   }
@@ -362,12 +401,11 @@
 
   function metrics() {
     const d = doc();
-    const was = expanded.on;
-    if (bar) bar.classList.add('no-anim');          /* 关掉过渡再量（否则量到动画中途） */
-    const collapsed = (() => { setExpanded(false); return rectOf(bar); })();
-    const expandRect = (() => { setExpanded(true); return rectOf(bar); })();
-    setExpanded(was);
-    if (bar) bar.classList.remove('no-anim');                                /* 量完还原：不改变用户看到的状态 */
+    if (bar) bar.classList.add('no-anim');
+    /* 【tmwc166qb】只有一个尺寸了（不再有"收起/展开"两态） */
+    const collapsed = rectOf(bar);
+    const expandRect = collapsed;
+    if (bar) bar.classList.remove('no-anim');
     const others = {
       toolbar: rectOf(d && d.getElementById('toolbar')),
       search: rectOf(d && d.getElementById('search-box')),
@@ -408,7 +446,6 @@
     TOOLS: TOOLS.map((t) => ({ id: t.id, label: t.label, group: t.group || null })),
     mount: mount,
     setActive: setActive,
-    setExpanded: setExpanded,
     runTool: runTool,
     metrics: metrics,
     activeTool: () => active,

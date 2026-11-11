@@ -1682,8 +1682,7 @@ body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
   color: var(--ink-2); background: transparent; border: 0; border-radius: var(--r-chip);
   cursor: pointer; text-align: left; transition: width .12s ease;
 }
-/* 整条展开：鼠标悬浮 / 键盘 focus 时把名字露出来（宽度 44 → 132） */
-.mm-draw-bar.is-expanded .mm-draw-btn { width: 132px; }
+/* 【tmwc166qb】悬停展开已取消：按钮宽度恒定 44px（原先那条"悬停展开"规则已删） */
 /* 量读数时临时关掉过渡，否则量到的是动画中途的宽度（本卡第一次量就栽在这里） */
 .mm-draw-bar.no-anim .mm-draw-btn, .mm-draw-bar.no-anim .mm-draw-label { transition: none; }
 .mm-draw-svg { flex: 0 0 auto; display: block; }
@@ -1691,7 +1690,7 @@ body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
 .mm-draw-label {
   white-space: nowrap; opacity: 0; transition: opacity .1s ease;
 }
-.mm-draw-bar.is-expanded .mm-draw-label { opacity: 1; }
+/* 【tmwc166qb】同上：标签不再因悬停显形 */
 /* 角标：右下角小三角 ⇒ "这一类还能展开" */
 .mm-draw-badge {
   position: absolute; right: 3px; bottom: 3px; width: 0; height: 0;

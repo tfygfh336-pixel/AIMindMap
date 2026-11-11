@@ -178,12 +178,17 @@
         line.style.pointerEvents = 'none';
         line.style.zIndex = '65';
         line.style.display = on ? 'block' : 'none';
-        line.style.height = top + 'px';
+        /* 【tmwc12gh0】这条竖线与画布 `border-right` **同一像素列**（x = 侧栏左缘 − 1），
+         * 所以画布自己那条线在它下面也不会变成双线；高度取**整窗**（0 → innerHeight），
+         * 上半段（工具栏带）此前没有任何左边线 —— 那就是图谱里记的"左侧缺口"。 */
+        line.style.height = Math.max(0, window.innerHeight) + 'px';
+        line.style.zIndex = '71';   /* 压在 #dsh-frame(65) 之上，保证拐角处不被盖 */
       };
       sync();
       window.addEventListener('resize', sync);
       document.addEventListener('dsh-sidebar:layout', sync);
-      setInterval(sync, 1500);   // 侧栏宽度/工具栏高度变化（dragging）也跟上
+      /* 【tmwc12gh0】去掉 1500ms 轮询：改成事件驱动（拖宽时主进程会发 dsh-sidebar:layout） */
+      document.addEventListener('dsh-sidebar:width', sync);
     })();
     /* 【tmwbgxdph】搜索按钮：点它 = 在输入框里按 Enter（同一条路径，不改搜索行为） */
     (() => {
