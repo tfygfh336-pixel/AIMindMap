@@ -34,6 +34,11 @@
   const PANEL_ID = 'tag-view-panel';
   const CLS_HIT = 'mm-tag-hit';     // 带该标签的节点
   const CLS_DIM = 'mm-tag-dim';     // 其余（轻微虚化）
+  /* 【tmwc4ndku】U5：「只高亮不缩放」偏好。默认关 = **行为与从前逐字节相同**。
+   * 键名与既有偏好同一风格（`aimm.minimap`）；**只进本机 localStorage，不写 projects/ 数据**。 */
+  const NOZOOM_KEY = 'aimm.tagNoZoom';
+  function noZoomOn() { try { return localStorage.getItem(NOZOOM_KEY) === '1'; } catch (e) { return false; } }
+  function setNoZoom(on) { try { localStorage.setItem(NOZOOM_KEY, on ? '1' : '0'); } catch (e) { } }
 
   /** 当前视图状态；`null` = 没开。**只存 tag 与派生出的 id 集**（不存成员清单的副本）。 */
   let active = null;
@@ -148,7 +153,10 @@
     if (el) el.style.display = 'flex';
     // 展开会重建节点元素 ⇒ 先刷一次类，再框一次
     paint();
-    const fit = MM.fitToNodes ? MM.fitToNodes(active.ids, panelInsetTop()) : null;
+    /* 【tmwc4ndku】U5：开关开着 ⇒ **跳过高亮后的 fit**（只做高亮/虚化，视口缩放与位置都不变）；
+     * 关着 ⇒ 与从前完全一致（同一个调用、同样的参数）。切标签每次都按开关重新判，不是只对第一次生效。 */
+    const nz = noZoomOn();
+    const fit = (!nz && MM.fitToNodes) ? MM.fitToNodes(active.ids, panelInsetTop()) : null;
     /* `fitToNodes` 的缩放下界是 **0.15**（与全图缩放同一个下界）。若成员散得比它还开，
      * "刚好框住"就**做不到** —— 这时**必须说出来**（不静默地假装框住了）：
      * 实测 `comnet` 的 `补充`（4 个成员分在整张 889 个节点的图两端）需要 s≈0.05，
@@ -189,6 +197,17 @@
     const el = panel();
     if (!el) return;
     bound = true;
+    /* 【tmwc4ndku】U5：勾选框 = 偏好的唯一 UI；change 立刻落盘并**当场重放当前标签**
+     * （勾上/取消要能马上看到效果，而不是等下次点标签）。 */
+    const nzBox = el.querySelector('#tag-view-nozoom');
+    if (nzBox) {
+      nzBox.checked = noZoomOn();
+      nzBox.addEventListener('change', () => {
+        setNoZoom(nzBox.checked);
+        if (active && active.tag) showTagView(active.tag);
+        MM.setStatus(nzBox.checked ? '标签视图：只高亮不缩放（已开）' : '标签视图：高亮后自动缩放到刚好框住（已关）');
+      });
+    }
     const body = el.querySelector('#tag-view-body');
     if (body) {
       body.addEventListener('click', (e) => {

@@ -82,7 +82,15 @@
     const r = route || {};
     const kindZh = (MM.edgeKindLabel && r.kind) ? String(MM.edgeKindLabel(r.kind) || '') : '';
     const label = (typeof r.label === 'string' && r.label) ? r.label : '';
-    if (kindZh && label) return kindZh + '：' + label;
+    /* 【tmwc4n6gt】幂等保护：数据里的 label 有些**自带类型前缀**（如 '关联：扇出分支 1。'），
+     * 再拼一次就变成 '关联：关联：…'（实测 9 条边标签全是这样）。
+     * 只看文本、**不改数据**：已经以前缀开头就原样返回。
+     * 只认两种分隔符：全角 '：' 与半角 ':'（数据里两种都可能出现）。 */
+    if (kindZh && label) {
+      var pre1 = kindZh + '：', pre2 = kindZh + ':';
+      if (label.indexOf(pre1) === 0 || label.indexOf(pre2) === 0) return label;
+      return pre1 + label;
+    }
     if (kindZh) return kindZh;
     return label;
   }
