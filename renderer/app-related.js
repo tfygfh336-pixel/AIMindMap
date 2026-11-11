@@ -329,18 +329,35 @@
     if (escBound) return;
     escBound = true;
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && active) { clearRelated(); MM.setStatus('已退出关联节点展示'); }
+      if (e.key !== 'Escape') return;
+      /* 【tmwc90rhv】旧版只认 `active`：万一 active 被别处清掉而编辑条还在，Esc 就彻底失效
+       * （"退不出去"正是这么来的）。这里把"编辑条开着"也算作在视图里。 */
+      const barOpen = !!document.getElementById('mm-rel-edit') || !!(bar && bar.nodeId);
+      if (!active && !barOpen) return;
+      clearRelated();
+      MM.setStatus('已退出关联节点展示');
     });
   }
 
   /** 退出：清类、清线、清状态（幂等）。**编辑条与视图同生命周期** —— 一起收掉。 */
   function clearRelated() {
-    /* 【tmwas7mt1】退出关联模式 ⇒ 二级相关选项收起（不再占据工具栏） */
-    try { document.body.classList.remove('mm-assoc-mode'); } catch (e) { /* 忽略 */ }
+    /* 【tmwc90rhv】退出必须**幂等且不半途而废**：旧版任何一步抛错（例如编辑条已被移除、
+     * 或 highlight 模块没加载）都会让后面的清线/收入口全都跳过 —— 表现就是"点了没反应"。
+     * 现在每一步各自兜住，退出这个动作本身永远能走完。 */
+    const step = (fn) => { try { fn(); } catch (e) { /* 单步失败不阻断退出 */ } };
+    step(() => document.body.classList.remove('mm-assoc-mode'));
     active = null;
     window.__mmAssocItems = null;
-    closeBar();
-    clearHighlight();
+    step(closeBar);
+    step(clearHighlight);
+    /* 【tmwc90rhv】二级关联入口只在关联视图里出现 ⇒ 退出时**一并收起**（圆钮显示 flex→none） */
+    step(() => {
+      Array.prototype.slice.call(document.querySelectorAll('.rel-secondary-btn')).forEach((b) => {
+        b.style.display = 'none';
+        b.setAttribute('data-place', 'off');
+        b.classList.remove('on');
+      });
+    });
     [LAYER_ID, HIT_LAYER_ID].forEach((id) => {
       const p = panel();
       const svg = p ? p.querySelector('#' + id) : null;
@@ -513,6 +530,14 @@
     if (!el) {
       el = document.createElement('div');
       el.id = BAR_ID;
+      /* 【tmwc90rhv · mm-rele-zfix】关联编辑条要**盖住选项栏**：实测真实鼠标点在 ✕ 上时
+       * `elementFromPoint` 返回的是 `#toolbar`（编辑条没有自己的层级）⇒ 点击落到选项栏上，
+       * “退不出”；而 `.click()` 绕过命中测试，所以程序化能退。这里显式抬层级（内联，避免 CSS 尾部规则不生效）。 */
+      el.style.position = 'fixed';
+      el.style.zIndex = '650';
+      /* 层级实测压不住选项栏（elementsFromPoint 里 #toolbar 仍在编辑条之上，z 抬到 3000 也一样），
+       * 所以改成**让开它**：编辑条从选项栏下沿再往下 8px 开始，✕ 不再落进工具栏覆盖区。 */
+      el.style.top = '86px';
       el.className = 'mm-rele';
       el.setAttribute('data-role', 'related-edit-bar');
       host.appendChild(el);

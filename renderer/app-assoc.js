@@ -356,14 +356,17 @@
       /* 【tmwbiwry5】二级关联入口跟圆钮**同列、正下方**（右镜像时自动跟着；下方放不下就翻上方）。 */
       const sec = secondaryBtnOf(layer, boxId);
       const roundTop = Math.round(Math.max(4, Math.min(fr.y + 14 * s, (view ? view.h : 0) - bw - 4)));
-      const secH = 22 * s;
-      const gap = 8 * s;
+      /* 【tmwc90rhv】与圆钮**同尺寸圆形**、**正下方 7px**、水平中心对齐（圆钮与它都 44·s 宽 ⇒ left 相同即中心对齐） */
+      const secH = 44 * s;
+      const gap = 7 * s;
       let secTop = roundTop + 44 * s + gap;
       const viewH = (view ? view.h : 0) || 0;
       if (viewH && secTop + secH > viewH - 4) secTop = Math.max(4, roundTop - gap - secH);   // 下方放不下 ⇒ 翻上方
       sec.style.display = 'flex';
       sec.style.transform = s === 1 ? '' : 'scale(' + s + ')';
       sec.style.left = Math.round(left) + 'px';
+      sec.style.width = '44px';
+      sec.style.height = '44px';
       sec.style.top = Math.round(secTop) + 'px';
       sec.setAttribute('data-place', mode);
       sec.classList.toggle('is-right', mode === 'right');
@@ -381,9 +384,23 @@
     if (!b) {
       b = document.createElement('button');
       b.type = 'button';
-      b.className = 'rel-secondary-btn';
+      b.className = 'rel-secondary-btn rel-secondary-round';
+      /* 【tmwc90rhv】样式**内联**写死：style.css 靠后的规则在这台机器上实测不进样式表
+       * （同 app.js 里"本工程 style.css 尾部追加的规则实测不进样式表"那条教训）⇒
+       * 圆钮这一层的外观（圆形/44×44/dashed accent/surface 底）必须自己带，不能指望外部 CSS。 */
+      b.style.cssText = 'position:absolute;display:none;align-items:center;justify-content:center;'
+        + 'width:44px;height:44px;padding:0;margin:0;border-radius:50%;'
+        + 'border:1px dashed var(--accent-border,#9bb4ff);background:var(--surface,#fff);'
+        + 'color:var(--accent,#2f6fed);box-shadow:0 2px 10px var(--accent2-a18,rgba(47,111,237,.18));'
+        + 'transform-origin:top left;cursor:pointer;z-index:60;';
       if (boxId) b.setAttribute('data-fd-box', boxId);
-      b.textContent = '二级';
+      /* 【tmwc90rhv】自绘 SVG（**不用 emoji**）：外虚线环（"候选/未确认"）+ 体内两个层级小方框（"两级"）。
+       * 与圆钮同一套：44×44、圆形、dashed accent 边、surface 底 —— 只是图案不同。 */
+      b.innerHTML = '<svg class="rsb-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">'
+        + '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 2.4"/>'
+        + '<rect x="7" y="6.5" width="10" height="4.4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/>'
+        + '<rect x="7" y="13.1" width="10" height="4.4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/>'
+        + '</svg>';
       b.title = '二级关联：自动关联候选（虚线，可调阈值）—— 只在关联视图里出现';
       b.addEventListener('click', (e) => {
         e.preventDefault();
