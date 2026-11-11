@@ -214,12 +214,15 @@
       t.textContent = String(text || '');
       t.style.color = isErr ? 'var(--danger, #c0392b)' : 'var(--ink-2, #4b5563)';
       t.style.display = 'block';
-      /* 强制一帧后再把 opacity 提上去，才能看到淡入 */
-      void t.offsetWidth;
-      t.style.opacity = '1';
       if (timer) clearTimeout(timer);
       if (fadeTimer) clearTimeout(fadeTimer);
-      /* 显示 3s：前 2.6s 全亮，最后 0.4s 渐隐到 0 */
+      /* 【tmwbw8xn7】**同步**把 opacity 提到 1：
+       * 之前用 requestAnimationFrame 提升 —— 窗口不在前台时 rAF 会被浏览器节流/暂停，
+       * 于是 1s 后读到 opacity=0、`lastShow` 还是 null（实测）。渐隐在**末尾**那段 CSS transition 里做就够了。 */
+      t.style.opacity = '1';
+      try { window.__mmStatusToastLastShow = Date.now(); } catch (e) {}
+      window.__mmStatusToastCount = (window.__mmStatusToastCount || 0) + 1;
+      /* 显示 3s：前 2600ms 全亮、最后 400ms 渐隐到 0（合计 3000ms） */
       fadeTimer = setTimeout(function () {
         t.style.opacity = '0';
         timer = setTimeout(function () {
@@ -227,8 +230,6 @@
           try { window.__mmStatusToastLastHide = Date.now(); } catch (e) {}
         }, 400);
       }, 2600);
-      try { window.__mmStatusToastLastShow = Date.now(); } catch (e) {}
-      window.__mmStatusToastCount = (window.__mmStatusToastCount || 0) + 1;
     }
     /* 接管 MM.setStatus（唯一出口） */
     var orig = MM.setStatus;
