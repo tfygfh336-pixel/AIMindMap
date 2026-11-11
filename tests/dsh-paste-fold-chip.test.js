@@ -159,7 +159,7 @@ describe('对话栏粘贴折叠：199 / 200 / 201 三个边界', () => {
     const ref = kernel.calls.insertReference[0].ref;
     expect(ref.source, '死 chip 红线：只许内置 reference 源').toBe('reference');
     expect(ref.ref, 'ref 必须是原文（codec 恒等 ⇒ 模型收到的就是它）').toBe(text);
-    expect(ref.label).toContain('已折叠');
+    expect(ref.label, '标题 = 首行摘要 +（N 字），与节点编辑栏块标题同形').toBe("丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙…（201 字）");
     expect(ref.clipboardText, '剪贴板要给回原文').toBe(text);
   });
 
@@ -200,6 +200,6 @@ describe('撤销一次 ⇒ 恢复成纯文本', () => {
     const after = globalThis[chip.HANDLE]({ op: 'pasteFoldState' });
     expect(after.folds).toBe(1);
     expect(after.last.folded).toBe(true);
-    expect(after.last.label).toContain('已折叠');
+    expect(after.last.label).toBe("戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊…（205 字）");
   });
 });

@@ -116,6 +116,8 @@
   function setExpanded(v) {
     expanded.on = !!v;
     if (!bar) return expanded.on;
+    /* 【tmwbzl77b ②】折叠成块后不许再悬停加宽（块就是块） */
+    if (bar.dataset && bar.dataset.mmCollapsed === '1') { bar.classList.remove('is-expanded'); return; }
     bar.classList.toggle('is-expanded', expanded.on);
     bar.setAttribute('data-expanded', expanded.on ? '1' : '0');
     return expanded.on;
@@ -314,8 +316,17 @@
     d.body.appendChild(pop);
 
     /* 悬浮展开 / 移出收起（键盘 focus 也展开） */
-    bar.addEventListener('mouseenter', () => setExpanded(true));
-    bar.addEventListener('mouseleave', () => setExpanded(false));
+    /* 【tmwbzyi9j ④b】展开态下从画布外部直接移到折叠按钮 ⇒ 不展开；从工具栏内部移入 ⇒ 保持展开。 */
+    bar.addEventListener('mouseenter', (e) => {
+      var tg = e && e.target && e.target.closest ? e.target.closest('#mm-floatbar-db-toggle') : null;
+      if (tg && !expanded.on) return;
+      setExpanded(true);
+    });
+    bar.addEventListener('mouseleave', (e) => {
+      var tg = e && e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('#mm-floatbar-db-toggle') : null;
+      if (tg) return;
+      setExpanded(false);
+    });
     bar.addEventListener('focusin', () => setExpanded(true));
     bar.addEventListener('focusout', () => setExpanded(false));
 

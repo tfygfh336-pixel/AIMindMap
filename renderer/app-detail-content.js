@@ -286,6 +286,22 @@
       let w = 0;
       if (n.tagName === 'IMG') w = n.naturalWidth || n.scrollWidth || 0;
       else w = n.scrollWidth || 0;
+      /* 【tmwbzptyq】表格/代码块在 CSS 里被"撑满父宽"（`table{width:100%}`/`pre{max-width:100%}`）⇒
+       * 它们的 scrollWidth 恒等于当前框宽，**量不出"我需要更宽"** —— 于是自适应看起来"算了 380 就完事"。
+       * 修法：对这类元素做一次"内在宽度"测量（临时 width:max-content，量完立刻还原）。
+       * ⚠️ 只在"当前读数顶到容器宽"时才做，纯文字详情不多付这次测量代价。 */
+      const bodyW = body.clientWidth || 0;
+      if (n.tagName !== 'IMG' && bodyW > 0 && w >= bodyW - 1) {
+        const prevW = n.style.width, prevMax = n.style.maxWidth;
+        try {
+          n.style.width = 'max-content';
+          n.style.maxWidth = 'none';
+          const intrinsic = n.scrollWidth || n.getBoundingClientRect().width || 0;
+          if (intrinsic > w) w = intrinsic;
+        } catch (e) { /* 量不到就用旧值 */ }
+        n.style.width = prevW;
+        n.style.maxWidth = prevMax;
+      }
       if (w > max) w = max;                 // 再宽也就到上限，别让一张 4000px 的图把算式撑爆
       if (w > need) need = w;
     }

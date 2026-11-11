@@ -43,12 +43,30 @@
     tb.style.left = '12px';
     tb.style.top = '44px';
     tb.style.right = 'auto';
-    tb.style.width = 'auto';
+    /* 【tmwbzyi9j ①】宽度**写死**（基准 920px），只受两个限制：窗口左边距 + DSH 侧栏左缘。 */
+    /* 宽度在 JS 里算：`min(基准, 窗口可用宽 - 侧栏宽 - 左右边距)`。
+     * 不用 CSS calc(--dsh-sidebar-width)：侧栏关着时这个变量是**空串**，calc 整体失效会退回 auto（实测宽度不跟侧栏变）。 */
+    var BASE_W = 920;
+    function applyWidth() {
+      var sw = 0;
+      try { sw = parseFloat(getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width')) || 0; } catch (e) { sw = 0; }
+      var avail = Math.max(240, window.innerWidth - sw - 24);
+      var w = Math.min(BASE_W, avail);
+      if (tb.dataset.mmCollapsed === '1') { tb.style.setProperty('width', COLLAPSED_PX + 'px', 'important'); return w; }
+      tb.style.setProperty('width', w + 'px', 'important');
+      return w;
+    }
+    tb.style.flexWrap = 'wrap';
+
+    applyWidth();
+    window.addEventListener('resize', applyWidth);
+    document.addEventListener('dsh-sidebar:layout', applyWidth);
+    tb.__applyWidth = applyWidth;
     /* 【tmwbw8xn7 追加】与 DSH 侧栏**互斥**：原生视图永远在页面之上 ⇒ 只能让位。
      * 右边界必须停在侧栏左缘之前（用同一个 --dsh-sidebar-width 变量，与 #dsh-frame / 小地图让位同一套）。 */
     tb.style.maxWidth = 'calc(100vw - var(--dsh-sidebar-width, 0px) - 24px)';
     tb.style.zIndex = '60';
-    tb.style.padding = '4px 8px';
+    tb.style.padding = '4px 28px 4px 8px';   /* 右侧 28px 是折叠按钮的固定列 */
     tb.style.borderBottom = '0';
     radiusShadow(tb);
     tb.style.overflow = 'hidden';
@@ -66,7 +84,7 @@
     btn.id = 'mm-floatbar-tb-toggle';
     btn.title = '折叠选项栏（再点展开）';
     btn.textContent = '⏴';
-    btn.style.cssText = 'position:absolute;right:2px;bottom:2px;width:16px;height:14px;line-height:12px;'
+    btn.style.cssText = 'position:absolute;right:2px;bottom:2px;width:18px;height:16px;line-height:14px;padding:0;border:0;background:transparent;color:var(--ink-3,#6b7280);cursor:pointer;font-size:11px;z-index:6;'
       + 'padding:0;border:0;background:transparent;color:var(--ink-3,#6b7280);cursor:pointer;font-size:10px;z-index:2;';
     tb.appendChild(btn);
     strip.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); btn.click(); });
@@ -78,6 +96,7 @@
         if (!expandedH) expandedH = Math.round(tb.getBoundingClientRect().height);
         tb.dataset.mmCollapsed = '1';
         tb.style.width = COLLAPSED_PX + 'px';
+        if (tb.__applyWidth) tb.__applyWidth();
         /* 【tmwbw8xn7】折叠块**高度必须不变**：禁掉换行（否则按钮竖着堆成 300+ 高） */
         tb.style.flexWrap = 'nowrap';
         tb.style.height = expandedH + 'px';
@@ -87,8 +106,8 @@
         btn.title = '展开选项栏';
       } else {
         delete tb.dataset.mmCollapsed;
-        tb.style.width = 'auto';
-        tb.style.flexWrap = '';
+        if (tb.__applyWidth) tb.__applyWidth(); else tb.style.width = 'auto';
+        tb.style.flexWrap = 'wrap';   /* 恢复换行（之前这里写 '' 把 :60 的 wrap 冲掉了，所以内联读到空串） */
         tb.style.height = '';
         [].forEach.call(tb.children, function (c) { c.style.visibility = ''; });
         var ic2 = document.getElementById('mm-floatbar-tb-icon'); if (ic2) ic2.style.display = 'none';
@@ -130,7 +149,7 @@
     btn.id = 'mm-floatbar-db-toggle';
     btn.title = '折叠画布工具栏（再点展开）';
     btn.textContent = '⏶';
-    btn.style.cssText = 'position:absolute;right:2px;bottom:2px;width:16px;height:14px;line-height:12px;'
+    btn.style.cssText = 'position:absolute;right:2px;bottom:2px;width:16px;height:14px;line-height:12px;z-index:4;'
       + 'padding:0;border:0;background:transparent;color:var(--ink-3,#6b7280);cursor:pointer;font-size:10px;z-index:3;';
     /* 【tmwbw8xn7 追加】折叠按钮上方留一段短空白，避免与工具栏最下面的工具误触。
      * 取 10px：小于 8px 时鼠标/触摸仍容易点串；大于 16px 会明显拉长整条工具栏、破坏紧凑感。 */
@@ -139,7 +158,7 @@
     var spacer = document.createElement('div');
     spacer.id = 'mm-floatbar-db-spacer';
     spacer.title = '点击折叠 / 展开画布工具栏';
-    spacer.style.cssText = 'height:20px;flex:0 0 20px;width:100%;cursor:pointer;pointer-events:auto;';   /* 20px：实测 14px 时与最下方工具只剩 6px，加到 20px 后约 12px（落在 8–16 区间） */
+    spacer.style.cssText = 'height:20px;flex:0 0 20px;width:calc(100% + 10px);margin:6px -5px 0;cursor:pointer;pointer-events:auto;';   /* 20px：实测 14px 时与最下方工具只剩 6px，加到 20px 后约 12px（落在 8–16 区间） */
     db.appendChild(spacer);
     db.appendChild(btn);
     /* 【tmwbw8xn7】spacer 整条可点（点它 = 点折叠按钮）——上一版这行被误删过，这里补回 */
@@ -154,6 +173,9 @@
         db.style.transform = 'none';   /* 原样式是 top:50% + translateY(-50%) 居中 ⇒ 钉 top 时必须去掉 transform */
         db.style.bottom = 'auto';
         db.dataset.mmCollapsed = '1';
+        /* 折叠态锁宽：悬停不再加宽 */
+        [].forEach.call(db.querySelectorAll('.mm-draw-btn'), function (x) { x.style.width = '44px'; });
+        [].forEach.call(db.querySelectorAll('.mm-draw-label'), function (x) { x.style.opacity = '0'; });
         db.style.height = COLLAPSED_PX + 'px';
         var dic = document.getElementById('mm-floatbar-db-icon'); if (dic) dic.style.display = 'block';
         [].forEach.call(db.children, function (c) { if (c.id !== 'mm-floatbar-db-toggle' && c.id !== 'mm-floatbar-db-icon') c.style.visibility = 'hidden'; });
@@ -161,6 +183,8 @@
         btn.title = '展开画布工具栏';
       } else {
         delete db.dataset.mmCollapsed;
+        [].forEach.call(db.querySelectorAll('.mm-draw-btn'), function (x) { x.style.width = ''; });
+        [].forEach.call(db.querySelectorAll('.mm-draw-label'), function (x) { x.style.opacity = ''; });
         db.style.height = '';
         var dic2 = document.getElementById('mm-floatbar-db-icon'); if (dic2) dic2.style.display = 'none';
         [].forEach.call(db.children, function (c) { c.style.visibility = ''; });
@@ -247,6 +271,19 @@
     } };
     return window.MM_STATUS_TOAST;
   }
+  /* 【tmwbzl77b ⑤】菜单行上方加一条 1px 横线，**与 DSH 侧栏上边线同高**。
+   * 侧栏视图的几何来自 src/panel-geometry.js：`rect(bandX, y=1, viewW, winHeight-2)`（我们为了四边框把上边内缩了 1px）
+   * ⇒ 侧栏上边线就在 **y = 1**。所以这条线取 top:1px，右端停在侧栏左缘（用同一个 --dsh-sidebar-width 变量）。 */
+  function setupMenuTopLine() {
+    if (document.getElementById('mm-menu-topline')) return true;
+    var ln = document.createElement('div');
+    ln.id = 'mm-menu-topline';
+    ln.style.cssText = 'position:fixed;left:0;top:1px;height:1px;width:calc(100vw - var(--dsh-sidebar-width, 0px));'
+      + 'background:var(--border,#e4e7ec);pointer-events:none;z-index:70;';
+    document.body.appendChild(ln);
+    return true;
+  }
+
   function boot() {
     /* 【tmwbw8xn7】每个 setup 单独 try/catch，且**先**挂 API：
      * 之前 setupDrawbar 抛一次就把后面的 MM_FLOATBAR 赋值整段跳过（实测页面里 MM_FLOATBAR=undefined）。 */
@@ -257,6 +294,12 @@
     var a = guard("toolbar", setupToolbar);
     var b = guard("drawbar", setupDrawbar);
     var toast = guard("toast", setupStatusToast);
+    guard("topline", setupMenuTopLine);
+    /* #menu-row 由 app-menubar.js 稍后创建；这条线不依赖它，但若那时 body 还没准备好，用 MutationObserver 补一次（无轮询） */
+    if (!document.getElementById('mm-menu-topline') && window.MutationObserver) {
+      var mo2 = new MutationObserver(function () { if (setupMenuTopLine()) mo2.disconnect(); });
+      mo2.observe(document.body, { childList: true, subtree: true });
+    }
     window.MM_FLOATBAR = {
       toolbar: a, drawbar: b, toast: toast,
       boot: function () { var b2 = guard("drawbar", setupDrawbar); if (b2) window.MM_FLOATBAR.drawbar = b2; return !!b2; },
