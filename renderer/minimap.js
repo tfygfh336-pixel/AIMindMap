@@ -142,12 +142,16 @@
     paintViewport();
   }
 
-  /** 层级配色（Canvas 不继承 CSS）：根 / 顶层主题 / 更深节点 */
+  /** 层级配色（Canvas 不继承 CSS）：根 / 顶层主题 / 更深节点
+   *  【tmwc1otj2】老板：小地图 = 画布的整体预览 + 等比缩略，**不做虚化**。
+   *  原先 level ≥ 2 取 --rule(#f0f2f5) —— 那是分隔线色，画在浅面板上**几乎等于白**，
+   *  深层节点等于隐形（comnet 这种深树，绝大部分节点是白的 ⇒ 观感"又没了"）。
+   *  现在：三层及以上统一用一个**够看的灰**（与白底对比度 ≈ 3.4:1），只保留轻微深浅差；
+   *  不用 blur / opacity / filter 之类手段。 */
+  var MM_LEVEL_COLORS = ['#4e5969', '#6f7887', '#7f8794'];  /* L2+ 取 #7f8794：对白底 3.62:1、对面板底 3.41:1（3:1 以上才叫看得清） */
   function fillColor(level) {
-    const pick = (name, fb) => { try { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fb; } catch (e) { return fb; } };
-    if (level === 0) return pick('--ink-2', '#4b5563');
-    if (level === 1) return pick('--ink-3', '#98a1ab');
-    return pick('--rule', '#c9d0d9');
+    var i = level <= 0 ? 0 : (level === 1 ? 1 : 2);
+    return MM_LEVEL_COLORS[i];
   }
   function legendTextColor() { try { const v = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(); return v || '#fff'; } catch (e) { return '#fff'; } }
 

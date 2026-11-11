@@ -284,7 +284,8 @@
     if (document.getElementById('mm-menu-topline')) return true;
     var ln = document.createElement('div');
     ln.id = 'mm-menu-topline';
-    ln.style.cssText = 'position:fixed;left:0;top:1px;height:1px;width:calc(100vw - var(--dsh-sidebar-width, 0px));'
+    /* 【tmwc202ti】top 由 1px 改成 **0**： 的上边框占 y 0..1，横线原来在 1..2 ⇒ 比面板顶边低 1px（量到就是 1px 台阶）。 */
+    ln.style.cssText = 'position:fixed;left:0;top:0;height:1px;width:calc(100vw - var(--dsh-sidebar-width, 0px));'
       + 'background:var(--border,#e4e7ec);pointer-events:none;z-index:70;';
     document.body.appendChild(ln);
     return true;

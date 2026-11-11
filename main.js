@@ -2451,44 +2451,51 @@ function setMapPageMenuEnabled(enabled) {
 function buildMenu(win) {
   const send = (channel, ...args) => { if (!win.isDestroyed()) win.webContents.send(channel, ...args); };
   const template = [
+    /* 【tmwc2298u】顶层菜单 4 → 6 项（方案 §3.1）：文件 / 编辑 / 插入 / 视图 / 窗口 / 帮助。
+     * 纪律：**旧项一个都不丢**，只改归属 —— 导入类收进「文件 ▸ 导入」，导出类收进「文件 ▸ 导出」，
+     * 运维类收进「帮助 ▸ 故障排查」，原生窗口类收进新的「窗口」；accelerator 一条不少（17 条前后相等）。
+     * 自绘菜单行不手抄：它从 app:menu-model 取 label ⇒ 两处天然同源。 */
     { label: '文件', submenu: [
-      { id: 'map-menu-import-md', label: '导入 Markdown…', accelerator: 'CmdOrCtrl+I',
-        click: () => send('menu:import-md') },
-      // 功能 5a：大文件（md/txt/docx）⇒ **新项目 + 新树**。与上面那条的区别：这个是"建新项目"，
-      // 上面那条是"往当前项目里追加"。也可以直接把文件**拖进窗口**（两条入口同一个实现 ✓）。
-      { id: 'map-menu-import-doc', label: '导入大文件生成新项目…', accelerator: 'CmdOrCtrl+Shift+I',
-        click: () => importDocDialog(win) },
-      { id: 'map-menu-export-md', label: '导出 Markdown…', accelerator: 'CmdOrCtrl+E',
-        click: () => send('menu:export-md') },
+      { id: 'menu-new-draft', label: '新建草稿图（从选中节点）', accelerator: 'CmdOrCtrl+Shift+M',
+        click: () => {
+          newDraftFromSelection(win).then((r) => {
+            if (!r.ok) { win.webContents.send('app:toast', '没有建草稿：' + (r.reason || '未知原因')); return; }
+            win.webContents.send('app:toast', (r.updated
+              ? '同一份内容已更新到原来那张草稿窗'
+              : '已开草稿窗（临时 · 不落盘 · 关窗即弃）') + '；看完决定「并入主导图」或「丢弃」');
+          }, (e) => win.webContents.send('app:toast', '没有建草稿：' + ((e && e.message) || e)));
+        } },
       { type: 'separator' },
-      { id: 'map-menu-import-json', label: '导入 JSON 打包…', click: () => importJsonDialog(win) },
-      { id: 'map-menu-export-json', label: '导出 JSON 打包…', click: () => exportJsonDialog(win) },
-      { id: 'map-menu-export-png', label: '导出当前导图为 PNG…', click: () => exportImageDialog(win) },
+      { label: '导入', submenu: [
+        { id: 'map-menu-import-md', label: '导入 Markdown…', accelerator: 'CmdOrCtrl+I',
+          click: () => send('menu:import-md') },
+        { id: 'map-menu-import-files', label: '导入 Markdown 文件…（可多选，导到当前节点下）',
+          click: () => send('menu:import-files') },
+        { id: 'map-menu-import-dir', label: '导入文件夹成新项目…（整库，先看预览）',
+          click: () => send('menu:import-dir') },
+        { id: 'map-menu-import-doc', label: '导入大文件生成新项目…', accelerator: 'CmdOrCtrl+Shift+I',
+          click: () => importDocDialog(win) },
+        { type: 'separator' },
+        { id: 'map-menu-import-json', label: '导入 JSON 打包…', click: () => importJsonDialog(win) }
+      ]},
+      { label: '导出', submenu: [
+        { id: 'map-menu-export-md', label: '导出 Markdown…', accelerator: 'CmdOrCtrl+E',
+          click: () => send('menu:export-md') },
+        { id: 'map-menu-export-json', label: '导出 JSON 打包…', click: () => exportJsonDialog(win) },
+        { id: 'map-menu-export-png', label: '导出当前导图为 PNG…', click: () => exportImageDialog(win) }
+      ]},
       { type: 'separator' },
-      /* 【R4】绑定工作区文件夹的**入口**（设计 §五：设置/菜单一处；命令面板里也有一条同一个实现 ✓）。
-       * ⚠️ 为什么**不**做成工具栏按钮（本批实机踩到并撤回）：这一段工具栏在"侧栏开着"时可用宽度只剩
-       *   ~1000px，**再加一个按钮就会把整条工具栏挤成两行**（实测 +33px 高）⇒ 所有"跨状态比绝对坐标"的
-       *   判据随之漂移 —— 域 37（圆钮/悬浮工具条的几何，用户原话逐字验收的那两条）当场变红 ✗✗。
-       *   "未绑定时界面不多出任何噪声"这条纪律，在这里的最强形式就是**工具栏一个像素都不动** ✓。 */
       { id: 'map-menu-bind-workspace', label: '绑定工作区文件夹…',
         click: () => send('menu:bind-workspace') },
       { type: 'separator' },
-      /* 【W13】界面侧导入入口：**两条菜单项 = 一个实现**（`MM.importIntoMap({kind})`，
-       *  命令面板里有同样两条 ⇒ 四条入口都调那一个函数）。
-       *   · 选文件…：一个或多个 md/txt/docx ⇒ 既有 `import-md`，导到**当前选中的节点**下（预览里说清落点）；
-       *   · 选文件夹…：整库 ⇒ 既有 `import-dir`，**新建一个项目**（建完按既有路径打开它）。
-       *  与上面「导入 Markdown…」的分工（那条是功能 5a 之前的老路：一个文件、没有预览）：
-       *  这两条**都先预览再导**（预览跑在演练副本上 ⇒ 此刻你的项目零写入）；
-       *  从前"想导整个文件夹"的人在界面里根本够不到 —— 那是 W13 要补的断点 ✓。
-       *  ⚠️ 它们**不进工具栏**：那一段在侧栏开着时只剩 ~1000px，多一个按钮就挤成两行，
-       *    所有"跨状态比绝对坐标"的判据随之漂移（域 37 实机踩到并撤回，见上面 bind-workspace 那条）。 */
-      { id: 'map-menu-import-files', label: '导入 Markdown 文件…（可多选，导到当前节点下）',
-        click: () => send('menu:import-files') },
-      { id: 'map-menu-import-dir', label: '导入文件夹成新项目…（整库，先看预览）',
-        click: () => send('menu:import-dir') }
+      { id: MAP_PAGE_ITEM_IDS.close, label: '关闭思维导图页（只留 DSH 侧栏）',
+        click: () => send('menu:close-map-page') },
+      { id: MAP_PAGE_ITEM_IDS.open, label: '重新加载思维导图页', enabled: false,
+        click: () => dshSidebar.openMapPage().catch((e) => {
+          console.log('[dsh-sidebar] openMapPage 失败: ' + ((e && e.message) || e));
+        }) }
     ]},
     { label: '编辑', submenu: [
-      // 保存：此前**菜单里没有这一项**，界面也无按钮 —— 人的编辑无从落盘。
       { id: 'map-menu-save', label: '保存', accelerator: 'CmdOrCtrl+S', click: () => send('menu:save') },
       { type: 'separator' },
       { id: 'map-menu-undo', label: '撤销', accelerator: 'CmdOrCtrl+Z', click: () => send('menu:undo') },
@@ -2498,87 +2505,79 @@ function buildMenu(win) {
       { id: 'map-menu-edit-node', label: '编辑节点', accelerator: 'F2', click: () => send('menu:edit-node') },
       { id: 'map-menu-delete-node', label: '删除节点', accelerator: 'Delete', click: () => send('menu:delete-node') },
       { type: 'separator' },
+      { label: '编辑详情…', accelerator: 'CmdOrCtrl+E',
+        click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:open-detail-editor'); } catch (e) { } } },
+      { type: 'separator' },
       { id: 'map-menu-expand-all', label: '展开全部', accelerator: 'CmdOrCtrl+Shift+E',
         click: sendIfCap('map-menu-expand-all', 'menu:expand-all') },
       { id: 'map-menu-collapse-all', label: '收起全部', accelerator: 'CmdOrCtrl+Shift+C',
         click: sendIfCap('map-menu-collapse-all', 'menu:collapse-all') },
       { type: 'separator' },
-      // 命令面板与关系审计放在菜单里：菜单快捷键比渲染层 keydown 更可靠
-      // （不受输入框焦点影响），渲染层仍保留 keydown 兜底。
       { id: 'map-menu-palette', label: '命令面板…', accelerator: 'CmdOrCtrl+P', click: () => send('menu:palette') },
       { id: 'map-menu-audit', label: '关系审计…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('menu:audit') }
     ]},
+    /* 【tmwc2298u】新增一级「插入」。这些能力**当前没有菜单实现**（图片/附件入口在上一轮按老板要求
+     * 从右键里删了，块/关联另有各自入口）⇒ 按卡里"没现成实现就灰项 + 说明原因"处理，不删不写死。 */
+    { label: '插入', submenu: [
+      { label: '子主题', enabled: false, toolTip: '用「编辑 ▸ 新建节点」即可（同一实现）' },
+      { label: '同级主题', enabled: false, toolTip: '当前版本没有"同级"语义：导图是单根树，用「新建节点」' },
+      { label: '标注', enabled: false, toolTip: '标注走节点详情（选中节点后按 F2 编辑）' },
+      { label: '链接', enabled: false, toolTip: '节点链接在详情框里编辑' },
+      { label: '图片', enabled: false, toolTip: '图片入口已按老板要求从菜单移除（改由详情框/拖拽）' },
+      { label: '块', enabled: false, submenu: [
+        { label: 'SVG', enabled: false }, { label: '图表', enabled: false },
+        { label: '分层', enabled: false }, { label: '交互', enabled: false }
+      ]},
+      { label: '关联笔记', enabled: false, toolTip: '关联入口在画布右侧的关系按钮（二级关联）' }
+    ]},
     { label: '视图', submenu: [
-      /* 【tmw90mtv8】主题三档移进「视图」菜单（老板：工具栏那枚「主题·跟随系统」chip 删掉）。
-       * 点击**只发意图**给渲染层，真正的实现仍是 renderer/theme.js 的 MM.theme.apply —— 不另写一套。 */
-      { id: 'menu-theme-auto', label: '跟随系统', type: 'radio', checked: true,
-        click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'auto'); } catch (e) { } } },
-      { id: 'menu-theme-light', label: '浅色', type: 'radio',
-        click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'light'); } catch (e) { } } },
-      { id: 'menu-theme-dark', label: '深色', type: 'radio',
-        click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'dark'); } catch (e) { } } },
+      { label: '外观', submenu: [
+        { id: 'menu-theme-auto', label: '跟随系统', type: 'radio', checked: true,
+          click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'auto'); } catch (e) { } } },
+        { id: 'menu-theme-light', label: '浅色', type: 'radio',
+          click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'light'); } catch (e) { } } },
+        { id: 'menu-theme-dark', label: '深色', type: 'radio',
+          click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'dark'); } catch (e) { } } }
+      ]},
+      { label: '画布', submenu: [
+        { label: '显示小地图', type: 'checkbox', checked: true,
+          click: (item) => {
+            try {
+              const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed());
+              if (w) w.webContents.send('app:minimap-visible', !!item.checked);
+            } catch (e) { }
+          } },
+        { label: '适应画面', enabled: false, toolTip: '画布滚轮缩放；「适应画面」尚无菜单实现' },
+        { label: '居中选中', enabled: false, toolTip: '双击节点即居中选中' }
+      ]},
       { type: 'separator' },
-      /* 【tmw8uu9sv】小地图总开关：勾选态**只在这里**（同一份 template），自绘菜单行经 app:menu-model 取到。 */
-      { label: '编辑详情…', accelerator: 'CmdOrCtrl+E',
-        click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:open-detail-editor'); } catch (e) { } } },
-      { label: '显示小地图', type: 'checkbox', checked: true,
-        click: (item) => {
-          try {
-            const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed());
-            if (w) w.webContents.send('app:minimap-visible', !!item.checked);
-          } catch (e) { }
-        } },
+      { label: '切换 DSH 侧边栏', accelerator: 'CmdOrCtrl+B', click: () => dshSidebar.toggle() },
+      { label: '切换停靠面板（第 4 面板）', accelerator: 'CmdOrCtrl+Shift+D',
+        click: () => dshSidebar.toggleDockPanel() }
+    ]},
+    /* 【tmwc2298u】新增一级「窗口」：三条原生窗口动作从「视图」移过来（accelerator 未变）。 */
+    { label: '窗口', submenu: [
       { role: 'reload' },
       { role: 'toggleDevTools' },
-      { role: 'togglefullscreen' },
-      { type: 'separator' },
-      /* 草稿图（功能代号 `DM` · 台账 `W11`）：**人手动新建草稿的唯一正门**（a–e 的 `e`：
-       * "AI 与人都可以"）。只从**当前选中的那棵子树**建 —— 菜单里不凭空造一棵空树
-       * （空草稿并入毫无意义，而"空窗体"会让人以为功能坏了）。 */
-      { id: 'menu-new-draft', label: '新建草稿图（从选中节点）', accelerator: 'CmdOrCtrl+Shift+M',
-        click: () => {
-          newDraftFromSelection(win).then((r) => {
-            if (!r.ok) { win.webContents.send('app:toast', '没有建草稿：' + (r.reason || '未知原因')); return; }
-            win.webContents.send('app:toast', (r.updated
-              ? '同一份内容已更新到原来那张草稿窗（a–e 的 d）'
-              : '已开草稿窗（临时 · 不落盘 · 关窗即弃）') + '；看完决定「并入主导图」或「丢弃」');
-          }, (e) => win.webContents.send('app:toast', '没有建草稿：' + ((e && e.message) || e)));
-        } },
-      { type: 'separator' },
-      // DSH 侧边栏：孵化独立实例（vendor 运行包 + 独立 DSH_HOME），与全局 3080 实例互不可见
-      { label: '切换 DSH 侧边栏', accelerator: 'CmdOrCtrl+B', click: () => dshSidebar.toggle() },
-      // 第 4 个原生面板（停靠面板 · 2026-10-18 底座批）：**人类唯一的正门**（面板自己占位页上的
-      // ✕ 是第二个入口）。快捷键选 Ctrl+Shift+D —— 与既有加速键不撞（Ctrl+B 侧栏 / Ctrl+Shift+A 审计 /
-      // Ctrl+Shift+C 收起 / Ctrl+Shift+E 展开 / Ctrl+P 命令面板）。
-      // 本批只造底座：开出来是一张占位页（浏览器/改动清单在下一批 a76bab32）。
-      { label: '切换停靠面板（第 4 面板）', accelerator: 'CmdOrCtrl+Shift+D',
-        click: () => dshSidebar.toggleDockPanel() },
-      { label: '重启 DSH 服务', click: () => dshSidebar.restartService() },
-      // 驻留语义的必要正门：正常退出**不**收割服务，用户需要能主动停掉它（否则只能靠任务管理器）
-      { label: '停止 DSH 服务', click: () => {
-          const st = dshSidebar.getStatus();
-          dshSidebar.stopService();
-          win.webContents.send('app:toast', st.servicePid
-            ? ('已停止 DSH 服务（pid=' + st.servicePid + '），下次切换侧边栏会重新启动')
-            : 'DSH 服务当前未在运行');
-        } },
-      { label: '打开 DSH 数据目录', click: () => {
-          shell.openPath(require('path').join(app.getPath('userData'), 'dsh-home'));
-      } },
-      { type: 'separator' },
-      // 导图页的**真关**（本版语义：把这一页从内存里卸掉，不是隐藏 —— 藏起来内存还在 ✗）。
-      // 两个入口按状态互斥启用：关掉了就只剩「重新加载思维导图页」（回去的唯一正门之一，
-      // 另外两个是占位页上的按钮与侧栏控制栏里的「⤢」）。
-      // ⚠️ 关闭**必须**走渲染层：未保存编辑只在那儿知道（它会先弹「保存后关闭 / 取消」，
-      //    复用既有保存路径与冲突保护）⇒ 这里只发一条事件，不自己动手卸载。
-      { id: MAP_PAGE_ITEM_IDS.close, label: '关闭思维导图页（只留 DSH 侧栏）',
-        click: () => send('menu:close-map-page') },
-      { id: MAP_PAGE_ITEM_IDS.open, label: '重新加载思维导图页', enabled: false,
-        click: () => dshSidebar.openMapPage().catch((e) => {
-          console.log('[dsh-sidebar] openMapPage 失败: ' + ((e && e.message) || e));
-        }) }
+      { role: 'togglefullscreen' }
     ]},
     { label: '帮助', submenu: [
+      { label: '快捷键速查', enabled: false, toolTip: '尚未实现（P1 排期）' },
+      { label: '使用手册', enabled: false, toolTip: '尚未实现（P1 排期）' },
+      { label: '故障排查', submenu: [
+        { label: '重启 DSH 服务', click: () => dshSidebar.restartService() },
+        { label: '停止 DSH 服务', click: () => {
+            const st = dshSidebar.getStatus();
+            dshSidebar.stopService();
+            win.webContents.send('app:toast', st.servicePid
+              ? ('已停止 DSH 服务（pid=' + st.servicePid + '），下次切换侧边栏会重新启动')
+              : 'DSH 服务当前未在运行');
+          } },
+        { label: '打开 DSH 数据目录', click: () => {
+            shell.openPath(require('path').join(app.getPath('userData'), 'dsh-home'));
+        } }
+      ]},
+      { type: 'separator' },
       { label: '关于 AI MindMap', click: () => {
           dialog.showMessageBox(win, {
             type: 'info',
