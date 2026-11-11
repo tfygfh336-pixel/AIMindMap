@@ -366,6 +366,9 @@
   function paintRefBody(cur) {
     const body = document && document.querySelector ? document.querySelector('.mm-overlay-body') : null;
     if (!body) return 0;
+    /* 只管**自己这个 kind**：装了内容分派器（`overlay-content.js`）时站内链接开的是
+     * `kind:'subtree'`（真渲染目标子树），这里的纯文本**不能**再往上盖一层。 */
+    if (!cur || cur.kind !== 'ref') return 0;
     const p = (cur && cur.payload) || {};
     const ref = String(p.project || '') + '/' + String((cur && cur.nodeId) || '');
     const lines = ['站内引用：' + ref];
@@ -388,7 +391,17 @@
     try {
       if (!ov._onOpen) ov._onOpen = [];
       if (ov._onOpen.indexOf(paintRefBody) < 0) ov._onOpen.push(paintRefBody);
-      ov.open({ nodeId: p.id, kind: 'ref', payload: { project: p.project, item: p.item || '', href: raw } });
+      /* 内容由**分派器**决定（卡 tmwbpgbzr）：装了 `renderer/overlay-content.js` 就按
+       * `kind:'subtree'` 显示"目标节点的子树"——详情里点链接看到的是**对应内容**，不是一个文本框；
+       * 没装（老环境 / 只加载了 overlay-view 的判据）⇒ 退回 `kind:'ref'` 的小文本框，行为不变。
+       * 两条路的**导航语义完全一样**：先 `followNodeRef` 选中+滚到，再开浮层 —— 不变。 */
+      const useContent = !!(MM.overlayContent && typeof MM.openInOverlay === 'function');
+      ov.open({
+        nodeId: p.id,
+        id: p.id,
+        kind: useContent ? 'subtree' : 'ref',
+        payload: { project: p.project, item: p.item || '', href: raw }
+      });
       return true;
     } catch (e) {
       setStatus('浮层打不开：' + String((e && e.message) || e) + '｜' + raw, true);

@@ -97,3 +97,9 @@ jmnode {
  * ============================================================ */
 jmnode[style*="display: none"] { display: none !important; }
 jmnode[style*="display:none"] { display: none !important; }
+
+/* 【tmwbq26ss】圆形（第 4 种节点形状，2026-11-11 老板点名"形状缺圆形"）。
+ * 与 `round`（圆角矩形，走 `--r-pill`）**不是一回事**：circle 是**正圆/椭圆轮廓**，
+ * 用 50% 半径把矩形压成圆（节点宽高不等时是椭圆 —— 保留这一档更可读，
+ * 真要做正圆得改 jsMind 的盒子几何，属另一件事，见报告）。 */
+jmnode.mm-shape-circle { border-radius: 50% !important; }

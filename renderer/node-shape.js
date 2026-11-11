@@ -37,7 +37,7 @@
    *  为什么在**调用时**读而不是加载时读：本模块比 `app-core.js` 先加载，
    *  那份清单可能由更后面（或另一个页面）的文件提供 ⇒ 加载时读会读到 undefined。
    *  单源不在场时退回与 app-core 完全相同的缺省三档（与抽取前同一套兜底，不抛）。 */
-  const FALLBACK_SHAPES = Object.freeze(['rect', 'diamond', 'round']);
+  const FALLBACK_SHAPES = Object.freeze(['rect', 'diamond', 'round', 'circle']);
   function shapeList() { return MM.NODE_SHAPES || FALLBACK_SHAPES; }
 
   /* ---------------- 缺省实例（`jm` 省略时用哪个） ----------------

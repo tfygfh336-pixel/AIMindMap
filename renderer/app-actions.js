@@ -1430,7 +1430,27 @@
     const jm = state.jm;
     const n0 = MM.adapter.available(jm) ? MM.adapter.getNode(jm, id) : null;
     if (!n0) { setStatus('节点不存在：' + id, true); return false; }
-    if (n0.isroot) { setStatus('根节点没有可展开的子层'); return false; }
+    /* 【tmwbjbkuk】**根节点也要能折叠**（老板实测「AI产品经理」折不起来）。
+     * 根因在库：`create_node_element` 对 `isroot` 不建 expander；`toggle_node`/`expand_node`/`collapse_node`
+     * 与 `_show_expander` 全都 `if (e.isroot) return` 早退 ⇒ 这是库的硬限制，**不动 vendor**，由应用层补：
+     * 直接把根的直接子节点整体 `set_visible(…, false/true)` 再重排一次（与库展开/收起**同一个手段**），
+     * 并把根的 `expanded` 如实写回数据（保存时才不会与画面分叉）。 */
+    if (n0.isroot) {
+      const kids = n0.children || [];
+      if (!kids.length) { setStatus('根节点没有可展开的子层'); return false; }
+      const wasOpen = n0.expanded !== false;
+      const lay = jm.view && jm.view.layout;
+      if (lay && typeof lay.set_visible === 'function') {
+        lay.set_visible(kids, !wasOpen);
+        n0.expanded = !wasOpen;
+        if (jm.view.relayout) jm.view.relayout();
+        if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();
+        setStatus((wasOpen ? '已收起：' : '已展开：') + (n0.topic || '根节点'));
+        return true;
+      }
+      setStatus('根节点没有可展开的子层');
+      return false;
+    }
     /* 【tmwajkasq】分岔要用**补层之前**的展开态：jsMind 的 `jm.add_node` 内部会 `_refresh_node_ui(parent)`
      * → `expand_node(parent)`，把父节点 expanded 顺手改成 true ⇒ 补完再读 `n.expanded` 一定是 true，
      * 于是"第一次双击"永远走**收起**分支（状态栏「已收起」+ 画面零变化），第二次才真展开。
@@ -1521,7 +1541,14 @@
   MM.reparentNode = reparentNode;           // 【R2 期 4 · f】重挂父的**唯一写口**（预览→确认→IPC→CLI→回读重建）
   MM.reparentNodeRaw = reparentNodeRaw;     // 同上但**绕过预览/确认**，只给域 49 的"预检必红"取证
   MM.loadProjects = loadProjects;
-  MM.openProject = openProject;
+  /* 【tmwbiwxod · 单向数据流】项目打开后推一次给小地图（唯一触发点之一）。 */
+  MM.openProject = function () {
+    var r = openProject.apply(null, arguments);
+    Promise.resolve(r).then(function () {
+      try { if (MM.minimapSync) MM.minimapSync(); } catch (e) { /* 小地图失败不影响打开 */ }
+    });
+    return r;
+  };
   MM.isDirty = isDirty;
   MM.markAlignedBaseline = markAlignedBaseline;   // "界面已与盘上内容对齐"（见函数说明；AI 落盘用）
   MM.confirmDiscardIfDirty = confirmDiscardIfDirty;

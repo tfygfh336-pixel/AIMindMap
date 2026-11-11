@@ -404,7 +404,7 @@
    *   · 不进 `fdViewEls()`：它不是图的一部分，不该跟着 translate+scale 走；
    *   · 不做成对话框：它与关联视图**同生命周期**（三个入口：详情框圆钮 / 右键菜单 / 命令面板），
    *     进视图就出现、Esc 或再点一次就消失；
-   *   · 打开期间把容器角标 `#mm-root-label` 藏起来 —— 两者占同一位置，与其让谁莫名被盖住，
+   *   · 容器角标 #mm-root-label 已于 2026-11-11（tmwbxplhz）删除，不再需要让位；原注：两者占同一位置，与其让谁莫名被盖住，
    *     不如显式让位（一条 CSS 规则 + 容器类，见 style.css 的 `.mm-rele-open`）。
    *
    * 三条纪律：
@@ -584,11 +584,13 @@
       + '<div class="rele-links">'
       + (bar.edges.loading ? '<span class="rele-empty">正在读取链接…</span>'
         : (bar.edges.error ? '<span class="rele-err">' + esc(bar.edges.error) + '</span>'
-          : group('出边 · 我引用谁', outHtml, out.length) + group('入边 · 谁引用我', inHtml, inc.length)))
+          : group('', outHtml + inHtml, out.length + inc.length)   /* [tmwbgxdph] 出边/入边两行删掉：关联是互相关联，不分方向 */))
       + '</div>'
       + paneHtml()
       + '<div class="rele-status"></div>';
     if (focus) restoreFocus(focus, el);
+    /* 【tmwbgxdph】重绘后让二级关联入口插到「新建关联笔记」右边（编辑条每次 innerHTML 重建） */
+    try { if (MM.secondaryEnsureBarEntry) MM.secondaryEnsureBarEntry(); } catch (e) { /* 插不进去不影响编辑功能 */ }
   }
 
   function paneHtml() {

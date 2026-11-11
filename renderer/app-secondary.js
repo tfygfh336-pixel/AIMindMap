@@ -198,9 +198,77 @@
     if (thr && document.activeElement !== thr) thr.value = String(state.threshold);
   }
 
+  /* ================= 【tmwbgfz3h】两档状态 + 两处入口 =================
+   * 档位：off / assoc（关联视图）/ secondary（二级关联）。
+   *  · body 类：mm-assoc-mode / mm-secondary-mode（CSS 靠它换背景与虚化）；
+   *  · 端点：二级档把"画出来的候选两端"标成 mm-secondary-hit，其余节点由 CSS 压到 opacity .28；
+   *  · 入口两处：悬浮按钮栈（关联视图 / 二级关联）+ 关联编辑条里的「二级关联」。
+   * 退出任一级都把类与端点标记清掉 ⇒ 背景与虚化复原（读数是这么验的）。
+   */
+  const tier = { mode: 'off' };
+  function clearHitMarks() {
+    Array.prototype.slice.call(document.querySelectorAll('jmnode.mm-secondary-hit'))
+      .forEach((el) => el.classList.remove('mm-secondary-hit'));
+  }
+  function markHitEndpoints() {
+    clearHitMarks();
+    const seen = {};
+    state.pairs.forEach((p) => {
+      if (Number(p.score) < state.threshold) return;
+      if (state.ignored.has(KEY(p))) return;
+      seen[p.a.id] = 1; seen[p.b.id] = 1;
+    });
+    Object.keys(seen).forEach((id) => {
+      const el = document.querySelector('jmnode[nodeid="' + id + '"]');
+      if (el) el.classList.add('mm-secondary-hit');
+    });
+    return Object.keys(seen).length;
+  }
+  /* 【tmwbiwry5】入口收敛为**两处**（老板口径）：
+   *   ① 节点详情框左边那颗圆钮的**正下方**（实现在 renderer/app-assoc.js 的 layoutRelShowBtn）；
+   *   ② 关联视图编辑条里的「二级关联」（ensureBarEntry）。
+   * 原来这里还建过一条 `#mm-view-fab` 悬浮栈 —— 那是**第三处**，已按老板口径删掉。 */
+  function buildEntries() { syncFab(); }
+  function syncFab() { return true; }
+  function ensureBarEntry() {
+    const bar = document.getElementById('mm-rel-edit') || document.querySelector('.mm-rele');
+    if (!bar || bar.querySelector('.mm-rele-secondary')) return false;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mm-rele-secondary';
+    btn.textContent = '二级关联';
+    btn.title = '打开二级关联（自动关联候选，虚线）';
+    btn.addEventListener('click', () => {
+      api.setTier(tier.mode === 'secondary' ? 'assoc' : 'secondary');
+    });
+    /* 【tmwbgxdph】老板口径 ③：这个入口要出现在「➕ 添加链接」「新建关联笔记」**右边** */
+    const anchor2 = bar.querySelector('.rele-new') || bar.querySelector('.rele-add');
+    if (anchor2) anchor2.insertAdjacentElement('afterend', btn);
+    else bar.appendChild(btn);
+    return true;
+  }
+
   const api = {
+    /** 切档：off / assoc / secondary（只改类与端点标记，不写数据） */
+    async setTier(mode) {
+      const m = (mode === 'secondary' || mode === 'assoc') ? mode : 'off';
+      tier.mode = m;
+      document.body.classList.toggle('mm-assoc-mode', m !== 'off');
+      document.body.classList.toggle('mm-secondary-mode', m === 'secondary');
+      ensureBarEntry();
+      if (m === 'secondary') {
+        await api.enable(true);
+        markHitEndpoints();
+      } else {
+        if (state.enabled) { state.enabled = false; clear(); syncButton(); }
+        clearHitMarks();
+      }
+      syncFab();
+      setTimeout(() => { try { ensureBarEntry(); } catch (e) {} }, 260);
+      return await api.state();
+    },
     async state() {
-      return { enabled: state.enabled, threshold: state.threshold, drawn: state.drawn,
+      return { tier: tier.mode, enabled: state.enabled, threshold: state.threshold, drawn: state.drawn,
         pairsLoaded: state.pairs.length, ignored: state.ignored.size,
         project: projectName(), meta: state.meta };
     },
@@ -246,6 +314,8 @@
     _draw: draw
   };
   MM.secondaryView = api;
+  MM.secondaryEnsureBarEntry = ensureBarEntry;
+  MM.viewMode = { set: (m) => api.setTier(m), state: () => ({ tier: tier.mode }) };
 
   /* 重排/缩放后重画（不动既有钩子：只在 `view.relayout` 之外叠加自己的——用 MutationObserver 太贵，
    * 这里挂到 `MM.lazyInstallHooks` 之后设置的那个 relayout 包装之外，包一层） */
@@ -267,6 +337,7 @@
 
   /* 工具栏按钮（index.html 里那颗）绑定 */
   document.addEventListener('DOMContentLoaded', () => {
+    try { buildEntries(); } catch (e) { /* 建不出入口不影响功能 */ }
     const btn = document.getElementById('mm-secondary-toggle');
     if (btn) btn.addEventListener('click', () => { api.toggle(); });
     const thr = document.getElementById('mm-secondary-threshold');

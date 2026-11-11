@@ -82,7 +82,7 @@
    *  而"视觉上这个节点长什么样"本来就写在 DOM 上（同一份类名的来源也是它）⇒ 读 DOM 更近、更可测。 */
   function shapeOfEl(el) {
     const v = el && el.getAttribute ? el.getAttribute('data-mm-shape') : null;
-    const all = (MM.NODE_SHAPES || ['rect', 'diamond', 'round']);
+    const all = (MM.NODE_SHAPES || ['rect', 'diamond', 'round', 'circle']);
     return all.indexOf(v) >= 0 ? v : 'rect';
   }
 

@@ -61,11 +61,52 @@
   }
 
   /* 【tmwat5817】把 openMenu 暴露给外部（只读能力入口：demo / 冒烟 / AI 自查用；不改任何调用方） */
-  MM.openMenu = function (x, y, items) { return openMenu(x, y, items); };
+  /* 【tmwbgg3ii】右键菜单按**当前模式**补条目（老板口径 1）。
+   * 只在菜单末尾追加/前置**本模式专属**的几条，并给不可用项灰项 + 原因；
+   * 既有 29 个构造器的条目与语义**一个字都不改**（它们给出的 items 原样保留）。 */
+  function currentMode() {
+    try {
+      if (document.body.classList.contains('mm-secondary-mode')) return 'secondary';
+      if (document.body.classList.contains('mm-assoc-mode')) return 'assoc';
+      if (document.body.classList.contains('mm-dragmode') || (window.MMApp && MMApp.dragModeActive && MMApp.dragModeActive())) return 'drag';
+      if (window.MMApp && MMApp.getSelection && (MMApp.getSelection() || []).length > 1) return 'rubber';
+      if (document.querySelector('jmnode.mm-rubber-hit')) return 'rubber';
+      return 'normal';
+    } catch (e) { return 'normal'; }
+  }
+  function modeExtras(mode, items) {
+    const out = items.slice();
+    const sep = () => { if (out.length && out[out.length - 1] !== '---') out.push('---'); };
+    if (mode === 'assoc') {
+      sep();
+      out.push({ label: '二级关联：给它一个分数阈值', disabled: true,
+        disabledReason: '二级关联是独立一档：先从「关联视图」下面那个入口进入二级关联' });
+      out.push({ label: '退出关联视图', action: () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); } });
+    } else if (mode === 'secondary') {
+      sep();
+      out.push({ label: '调阈值（当前 ' + ((MM.secondaryView && MM.secondaryView.state) ? '见面板' : '—') + '）',
+        action: () => { const el = document.getElementById('mm-secondary-threshold'); if (el) el.focus(); } });
+      out.push({ label: '查看已忽略的关联对', action: () => { const el = document.getElementById('mm-secondary-ignored'); if (el) el.click(); } });
+      out.push({ label: '退出二级关联（回到关联视图）', action: () => { if (MM.secondaryView && MM.secondaryView.setTier) MM.secondaryView.setTier('assoc'); } });
+    } else if (mode === 'drag') {
+      sep();
+      out.push({ label: '结束拖动模式', action: () => { try { MMApp.setDragMode(null); } catch (e) {} } });
+      out.push({ label: '取消这次拖动（位置复原）', disabled: true, disabledReason: '拖动尚未产生位移' });
+    } else if (mode === 'rubber') {
+      sep();
+      out.push({ label: '清除框选', action: () => { try { MMApp.clearSelection && MMApp.clearSelection(); } catch (e) {} } });
+      out.push({ label: '框住所选', disabled: true, disabledReason: '当前已在框选态：松手即落选' });
+    }
+    return out;
+  }
+  MM.openMenu = function (x, y, items) { return openMenu(x, y, items); };   // openMenu 内部已按模式补条目，别再包一层
+  MM.contextMode = currentMode;
   MM.closeMenu = function () { return closeMenu(); };
 
   /* 菜单项：{ label, action, danger? } */
   function openMenu(x, y, items) {
+    /* 【tmwbgg3ii】所有调用点都经过这里 ⇒ 统一按当前模式补条目（构造器原条目原样保留） */
+    if (Array.isArray(items)) items = modeExtras(currentMode(), items);
     const menu = ensureMenu();
     menu.innerHTML = '';
     closeSubmenu();
@@ -150,6 +191,16 @@
     menu.style.left = Math.round(left) + 'px';
     menu.style.top = Math.round(top) + 'px';
     menu.style.visibility = '';
+    /* 【tmwbgg3ii】鼠标滚轮滚动（老板实测：条目多的菜单滚不动） */
+    if (!menu.__wheelBound) {
+      menu.__wheelBound = true;
+      menu.addEventListener('wheel', (ev) => {
+        if (menu.scrollHeight <= menu.clientHeight + 1) return;
+        menu.scrollTop += ev.deltaY;
+        ev.preventDefault();
+        ev.stopPropagation();
+      }, { passive: false });
+    }
   }
 
   /* ================= 【tmwat5817】一层子菜单（能力，不改调用方） =================
@@ -340,8 +391,8 @@
       }
     };
     return [
-      { label: '摆到左侧（整支）' + (cur === 'left' ? '（当前）' : ''), action: act('left') },
-      { label: '摆到右侧（整支）' + (cur === 'right' ? '（当前）' : ''), action: act('right') }
+      /* 【tmwbkbpcn】「摆到左侧／右侧（整支）」两条已删：节点现在可**自由拖动**，
+       * 手工摆边是同一件事的第二个入口，并存只会让用户不知道该用哪个（位置仍写 meta.themeOffsets）。 */
     ];
   }
 
@@ -613,34 +664,29 @@
         MM.adapter.expandNode(jm, nodeId); app().setStatus('已展开：' + node.topic + '（旧语义：可能露出整棵子树）');
       } },
       { label: '收起', action: () => { MM.adapter.collapseNode(jm, nodeId); app().setStatus('已收起：' + node.topic); } },
-      '---',
-      { label: '添加图片…', action: () => window.MMEditor && window.MMEditor.openImageDialog(nodeId) },
-      { label: '添加附件文件…', action: () => window.MMEditor && window.MMEditor.openFileDialog(nodeId) }
+      '---',
+      /* 【tmwbkbpcn】「添加图片…／添加附件文件…」两条已删：图片与附件现在走**节点详情正文**，
+       * 往节点上"挂"的老入口与正文入口并存 = 同一件事两个入口（老入口还不写正文，用户找不到图）。 */
     ];
     /* 【F-033】分层块入口（「插入分层块…」/ 已有块时「编辑分层块…」）——
      * 单独一组：它是**块**的事，与上面"编辑/加节点/收展"不是一类。
      * 【F-027】Mermaid 块紧挨着它（同一个块组，同一个构造方式 `{label, action}`）：
      * 两者都是"这个节点的视觉替身"，放一组里用户一眼看到"块能是这两种"。 */
-    const layeredItem = layeredMenuItem(nodeId, node);
-    const mermaidItem = mermaidMenuItem(nodeId, node);
-    /* 【2026-11-06 · 统一入口】插入内嵌块**只从** `MM.embedMenu.items()` 生成（它读 schema 的
-     * EMBED_KINDS + EMBED_CHARTS）⇒ 右键菜单与命令面板同一个来源；schema 加一种 chart，
-     * 两个入口同时多一条，本文件一个字不用改。原 `chartMenuItem` 保留但不再挂上去。 */
-    let embedItems = [];
-    try {
-      const em = (window.MM && window.MM.embedMenu) ? window.MM.embedMenu.items() : [];
-      const has = (window.MM.embedOf && node) ? window.MM.embedOf(node) : null;
-      const cur = (has && has.present) ? has.kind : '';
-      embedItems = em.map((it) => ({
-        label: '插入内嵌块 · ' + it.label + (cur && it.kind === cur ? '（替换现有 ' + cur + ' 块）' : '') + '…',
-        action: () => {
-          const r = window.MM.embedMenu.insert(it, nodeId);
-          if (r && r.ok === false && window.MM.setStatus) {
-            window.MM.setStatus('插入内嵌块失败：' + (r.reason || '未知原因'), true);
-          }
-        }
-      }));
-    } catch (e) { embedItems = []; }
+    /* 【tmwbggaq1】**插入类入口搬到画布左侧「绘画工具栏」**（`renderer/app-drawbar.js`）：
+     * 右键菜单只留"针对当前对象/当前上下文"的操作 ⇒ 这里**不再生成**「插入内嵌块 · …」那 15 条
+     * （kinds 7 + charts 8）与「插入分层块…/插入 Mermaid 块…」两条。
+     * 保留的是**已经有块时**的「编辑分层块…/编辑 Mermaid 块…」（那是改当前对象，不是往画布放东西）。
+     * 单一入口仍然成立：插入只有一处（工具条），命令面板里那条也是调同一个 `MM.embedMenu.insert`。
+     * ⚠️ 别把 `insertEmbed*` 再挂回来 —— 那样右键与工具条又变成两处入口（本卡验收要证明的正是"只在工具条上"）。 */
+    const layeredItem = (() => {
+      const it = layeredMenuItem(nodeId, node);
+      return (it && /^编辑/.test(it.label)) ? it : null;      // 只在"已有分层块"时保留（编辑语境）
+    })();
+    const mermaidItem = (() => {
+      const it = mermaidMenuItem(nodeId, node);
+      return (it && /^编辑/.test(it.label)) ? it : null;
+    })();
+    const embedItems = [];   // 【tmwbggaq1】插入内嵌块 → 工具条，右键不再出（见上）
     const chartItem = null;   // 已被同源清单取代（chartMenuItem 保留）
     const fullscreenItem = fullscreenBlockItem(nodeId, node);
     /* 【2026-11-25】对齐 / 等间距 / 一键成表（同屏混排的"对齐/成表"那一半）—— 与上面两项**同一个块组**：
@@ -680,8 +726,11 @@
       if (clearOff) items.push(clearOff);
       sideItems.forEach((it) => items.push(it));
     }
-    /* 节点形状那一组（三项；入口只在 `MM.setNodeShape` 就位时才给，见 shapeItems 的说明） */
-    const shapeGroup = shapeItems(nodeId);
+    /* 节点形状那一组（三项）—— 【tmwbggaq1】**已搬到画布左侧「绘画工具栏」**（`renderer/app-drawbar.js`
+     * 的「形状」工具），右键不再出这三项：同一个动作留两处入口 = 老板点名要消掉的那种重复。
+     * `shapeItems()` 本身一个字节没删（工具条侧仍调 `MM.setNodeShape`，同一份实现）；
+     * 这里只是**不再把那一组挂到菜单上**。 */
+    const shapeGroup = [];   // 见上：改形状 → 工具条
     if (shapeGroup.length) { items.push('---'); shapeGroup.forEach((it) => items.push(it)); }
     openMenu(lastX, lastY, items);
   }

@@ -71,10 +71,26 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 
 /* ---------------- 工具栏搜索框 ---------------- */
 #search-box {
-  width: 190px; height: var(--hit-min); padding: 0 8px;
-  border: 1px solid var(--control); border-radius: var(--r-control); font-size: var(--fs-control); outline: none;
+  width: 100%; min-width: 0; height: 100%; padding: 0 26px 0 8px;
+  border: 0; background: transparent; border-radius: inherit;
+  font-size: var(--fs-control); outline: none;
 }
-#search-box:focus { border-color: var(--accent); }
+#search-box:focus { outline: none; }
+/* 【tmwbgxdph 修正】整体控件：容器是唯一的圆角边框，🔍 在容器右端**内侧**（不占额外宽度） */
+#search-wrap {
+  position: relative; display: inline-flex; align-items: center;
+  width: 148px; height: var(--hit-min);
+  border: 1px solid var(--control); border-radius: var(--r-control);
+  background: var(--surface); overflow: hidden;
+}
+#search-wrap:focus-within { border-color: var(--accent); }
+#search-go {
+  position: absolute; right: 0; top: 0; width: 24px; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; background: transparent; color: var(--ink-3); cursor: pointer;
+  font-size: 13px; line-height: 1; padding: 0;
+}
+#search-go:hover { color: var(--accent-ink); }
 
 /* ---------------- 搜索结果面板 ---------------- */
 #search-results {
@@ -401,12 +417,7 @@ jmnode[isroot="false"] ~ jmexpander { border-color: var(--accent); }
 /* 主题模式：隐藏"容器根"节点（jsMind 是单根树，把根当容器用），
  * 它的标题改以左上角角标显示，于是各顶层分支看起来是互不相连的独立主题。 */
 jmnode.mm-container-root { visibility: hidden !important; }
-#mm-root-label {
-  position: absolute; left: 12px; top: 10px; z-index: 30;
-  font-size: var(--fs-meta); color: var(--ink-2); background: var(--panel);
-  border: 1px solid var(--border); border-radius: var(--r-chip); padding: 4px 8px;
-  pointer-events: none; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-}
+/* 【tmwbxplhz】#mm-root-label 已整段删除（画布左上角不再显示项目名/根名）。 */
 
 /* ---------------- 浮动详情（选中节点上方） ----------------
  * 【2026-11-05 宽度随内容自适应】两个**上下限**写在这里、且**只有这一份**：
@@ -752,6 +763,20 @@ jmnode.mm-container-root { visibility: hidden !important; }
 .assoc-entry:hover { background: var(--accent-bg); }
 .assoc-entry .ae-icon { flex: 0 0 auto; }
 .assoc-entry .ae-title { color: var(--ink); font-weight: 600; }
+/* 画布版关联笔记（卡 tmwbqqsob）：**同一个列表**里换色，一眼能分开。
+ * 普通笔记 = 既有那张纸色（`--accent-border` 边框 + `--hover` 底）；
+ * 画布版 = 紫色系（左边 3px 实色条 + 淡紫底 + 紫边），取的都是**已有变量**，不新增主题色。 */
+.assoc-entry.is-canvas {
+  background: color-mix(in srgb, var(--accent-border) 14%, var(--hover));
+  border-left: 3px solid #7c5cff;
+  border-color: #7c5cff;
+}
+.assoc-entry.is-canvas:hover { background: color-mix(in srgb, #7c5cff 18%, var(--hover)); }
+.assoc-entry.is-canvas .ae-title { color: #4b34c9; }
+/* 来源清单（画布版笔记页里）：与"关联的节点"同一套行样式，只把标题染成同一支紫 */
+.assoc-canvas-title { color: #4b34c9; }
+.assoc-source .bl-dir { flex: 0 0 auto; }
+.assoc-source[data-type="file"] .bl-caption { color: var(--muted); }
 /* 「展示关联节点」按钮（功能 2）：与入口行同区、恒常出现（没有关联笔记也可能有链接关系） */
 .rel-show-btn {
   display: block; width: 100%; box-sizing: border-box; text-align: center;
@@ -842,7 +867,7 @@ jmnode.mm-tag-dim { opacity: 0.30; }
 /* ---------------- 「关联信息」编辑条（app-related.js：进入关联视图后的人工编辑入口） ----------------
  * 形态：面板**顶部一条固定条**（`#mindmap-container` 的绝对定位子元素）——
  *   ① 不进 `fdViewEls()`：它不是图的一部分，不该跟着 translate+scale 走（否则缩放时会飘）；
- *   ② 打开期间容器角标 `#mm-root-label` **让位**：两者占同一位置，与其让谁莫名被盖住，不如显式让位；
+ *   ② 容器角标 #mm-root-label 已删除（tmwbxplhz）⇒ 不再需要让位；
  *   ③ z-index 与 `#msg-bar` 同级（都是"面板上的常驻条"）—— 但**只有本条还在面板里**：
  *      `#msg-bar` 已移出 `#mindmap-container`（在 body 的 flex 列里、由版式让位，见下方它的注释），
  *      所以本条是面板内唯一一条常驻浮层；它压在面板**顶部**，与消息栏不再有任何位置耦合 ✓；
@@ -854,7 +879,7 @@ jmnode.mm-tag-dim { opacity: 0.30; }
   box-shadow: 0 2px 8px var(--ink-a06);
   font-size: var(--fs-control); color: var(--ink);
 }
-#mindmap-container.mm-rele-open #mm-root-label { display: none; }
+/* 【tmwbxplhz】原 mm-rele-open 下的 #mm-root-label 让位规则随元素一起删除 */
 
 .rele-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px 8px; }
 .rele-head .rele-title { font-weight: 600; }
@@ -1514,7 +1539,9 @@ jmnode[data-node-id]:focus-visible {
 
 /* ---------------- 小地图（右下角；只吃 token，深浅自动跟随） ---------------- */
 .mm-minimap {
-  position: fixed; right: 16px; bottom: 16px; z-index: 700;
+  /* 【tmwbiwxod】右侧让位给内置 DSH 侧栏：原生 WebContentsView 永远盖在页面之上，抬 z-index 没用，
+   * 只能按 --dsh-sidebar-width 把位置挪开（侧栏关时该变量是 0 ⇒ 仍是原来的 16px）。 */
+  position: fixed; right: calc(var(--dsh-sidebar-width, 0px) + 16px); bottom: 16px; z-index: 700;
   width: 208px; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--r-card); box-shadow: 0 4px 16px var(--ink-a18);
   font-size: var(--fs-meta); color: var(--ink-2);
@@ -1557,11 +1584,19 @@ jmnode[data-node-id]:focus-visible {
  * 与「文件」等文字同一行 ⇒ 顶边差天然为 0。 */
 /* 【tmw90mtv8】菜单行**随侧栏收缩**：侧栏是原生 WebContentsView（永远盖在页面之上），
  * 所以唯一可靠的做法是让这一行本身变窄，按钮自然贴到收缩后的右缘 —— 不用覆盖窗、不靠 z-index。 */
-#menu-row { display:flex; align-items:center; gap:2px; height:26px; flex:0 0 auto;
-  width: calc(100% - var(--dsh-sidebar-width, 0px));   /* 【tmw9494xx】随侧栏收缩 */
-  padding:0 8px; background:var(--surface); border-bottom:1px solid var(--border); font-size:var(--fs-control); }
-#menu-row .menu-label { height:22px; padding:0 8px; border:0; background:transparent; color:var(--ink);
-  cursor:default; font:inherit; border-radius:var(--r-control); }
+#menu-row {
+  /* 【tmwboq4q5】压扁：行高 = 按钮高（上下边界贴住按钮，不留内边距）。 */
+  display: flex; align-items: center; gap: 2px;
+  height: 24px; padding: 0; margin: 0;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  flex: 0 0 auto; overflow: visible;
+}
+#menu-row .menu-label {
+  /* 【tmwboq4q5】高度 = 行高 24px（差值 0），上下顶到行沿 */
+  height: 24px; line-height: 24px; padding: 0 8px; margin: 0;
+  border: 0; border-radius: 0; background: transparent; color: var(--ink-2);
+  font: inherit; cursor: pointer;
+}
 #menu-row .menu-label:hover { background:var(--hover); }
 #menu-row .menu-right { margin-left:auto; display:flex; gap:2px; }
 #menu-row .menu-side { width:22px; height:20px; border:0; border-radius:5px; background:transparent;
@@ -1583,9 +1618,7 @@ jmnode[data-node-id]:focus-visible {
  * ③ 背景：进入关联/二级关联视图时画布底**深一档**（--assoc-surface），常规画布仍是 --surface。
  * ② 不缩放属于几何口径，改在 renderer/app-related.js 的 fitToNodes（保持当前 scale）。 */
 #mm-secondary-toggle, #mm-secondary-threshold, #mm-secondary-ignored { display: none; }
-body.mm-assoc-mode #mm-secondary-toggle,
-body.mm-assoc-mode #mm-secondary-threshold,
-body.mm-assoc-mode #mm-secondary-ignored { display: inline-block; }
+/* 【tmwbgfz3h】关联档**不再**露这三个控件（老板口径 3：只有进入二级关联才出现） */
 body.mm-assoc-mode #mindmap-container { background: var(--assoc-surface); }
 
 /* ================= 【tmwat5817】右键菜单：禁用态 / 子菜单 / 键盘高亮 =================
@@ -1598,3 +1631,159 @@ body.mm-assoc-mode #mindmap-container { background: var(--assoc-surface); }
 .ctx-item.ctx-active { background: var(--hover); color: var(--accent-ink); }
 .ctx-item.ctx-parent::after { content: "▸"; margin-left: auto; padding-left: 12px; color: var(--ink-3, #9aa3ad); }
 .ctx-menu.ctx-submenu { z-index: 10001; min-width: 160px; }
+
+/* ================= 【tmwbgfz3h】关联 / 二级关联 两档视觉 =================
+ * 老板口径：两档都要「非关联节点虚化 + 背景暗化虚化」，且**二级那档更黑**、两档必须看得出差别。
+ *  · 背景：关联档 = --assoc-surface；二级档 = --secondary-surface（更深）+ 一层 backdrop 虚化；
+ *  · 节点：二级档把**非端点**节点压到 opacity .28（关联档沿用既有 .mm-rel-dim .32）；
+ *  · 控件分层：阈值/已忽略**不进工具栏**，只在二级档出现（老板说"看不懂三个并列"）。 */
+body.mm-assoc-mode #mindmap-container { background: var(--assoc-surface); backdrop-filter: blur(1px); }
+body.mm-secondary-mode #mindmap-container { background: var(--secondary-surface); backdrop-filter: blur(2.5px); }
+body.mm-secondary-mode #mindmap-container::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(120% 90% at 50% 40%, rgba(0,0,0,0) 40%, rgba(0,0,0,.12) 100%);
+}
+body.mm-assoc-mode jmnode { opacity: .55 !important; }
+body.mm-assoc-mode jmnode.mm-rel-hit { opacity: 1 !important; }
+body.mm-secondary-mode jmnode { opacity: .28 !important; transition: opacity .16s ease; }
+body.mm-secondary-mode jmnode.mm-secondary-hit { opacity: 1 !important; }
+body.mm-secondary-mode jmnode.mm-ai-locate { opacity: 1 !important; }
+/* 二级档才露出的控件（工具栏里默认不占位） */
+#mm-secondary-toggle, #mm-secondary-threshold, #mm-secondary-ignored { display: none; }
+body.mm-secondary-mode #mm-secondary-toggle,
+body.mm-secondary-mode #mm-secondary-threshold,
+body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
+/* 两处入口：悬浮按钮栈（关联视图 / 二级关联） */
+#mm-view-fab { position: fixed; right: 14px; bottom: 96px; z-index: 70; display: flex; flex-direction: column; gap: 8px; }
+#mm-view-fab button { padding: 8px 12px; border-radius: 18px; border: 1px solid var(--accent-border);
+  background: var(--surface); color: var(--ink); cursor: pointer; font-size: var(--fs-control);
+  box-shadow: 0 2px 10px var(--accent-a18); }
+#mm-view-fab button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+/* 关联编辑条里的「二级关联」入口 */
+#mm-rel-edit .mm-rele-secondary { margin-left: 8px; }
+
+/* ---------------- 绘画工具栏（画布左缘，卡 tmwbggaq1） ----------------
+ * 老板要的参考物是苹果「无边记」/ 亿图画板：左侧一条竖排工具条，**固定在画布左缘**。
+ * 位置用 `fixed`（不是 absolute）：画布内容靠 transform 平移缩放，fixed 层不跟着动
+ * —— 这正是"不随画布滚动/缩放移动"。
+ * 只吃 token，深浅色自动跟随；当前工具靠 `[data-active="true"]` 高亮（不是只靠颜色深浅：
+ * 还换了底色与左侧竖条，色弱也能看出）。 */
+.mm-draw-bar {
+  position: fixed; left: 12px; top: 50%; transform: translateY(-50%);
+  z-index: 650; display: flex; flex-direction: column; gap: 3px;
+  padding: 5px; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--r-card); box-shadow: 0 4px 16px var(--ink-a18);
+}
+.mm-draw-btn {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  /* 【2026-11-11 补充】平时只有图标：宽度收到 44px（图标 + 内边距），名字 hide */
+  width: 44px; padding: 5px 12px; overflow: hidden;
+  font: inherit; font-size: var(--fs-meta);
+  color: var(--ink-2); background: transparent; border: 0; border-radius: var(--r-chip);
+  cursor: pointer; text-align: left; transition: width .12s ease;
+}
+/* 整条展开：鼠标悬浮 / 键盘 focus 时把名字露出来（宽度 44 → 132） */
+.mm-draw-bar.is-expanded .mm-draw-btn { width: 132px; }
+/* 量读数时临时关掉过渡，否则量到的是动画中途的宽度（本卡第一次量就栽在这里） */
+.mm-draw-bar.no-anim .mm-draw-btn, .mm-draw-bar.no-anim .mm-draw-label { transition: none; }
+.mm-draw-svg { flex: 0 0 auto; display: block; }
+/* 名字平时不占宽（不是 display:none —— 展开时才能平滑出现） */
+.mm-draw-label {
+  white-space: nowrap; opacity: 0; transition: opacity .1s ease;
+}
+.mm-draw-bar.is-expanded .mm-draw-label { opacity: 1; }
+/* 角标：右下角小三角 ⇒ "这一类还能展开" */
+.mm-draw-badge {
+  position: absolute; right: 3px; bottom: 3px; width: 0; height: 0;
+  border-left: 5px solid transparent; border-bottom: 5px solid currentColor; opacity: .55;
+}
+.mm-draw-btn[data-group]:hover .mm-draw-badge { opacity: 1; }
+.mm-draw-btn:hover { background: var(--hover); color: var(--ink); }
+.mm-draw-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mm-draw-glyph { width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.mm-draw-label { white-space: nowrap; }
+/* 当前工具：底色 + 左侧竖条 + 加粗（三种通道，不只是颜色） */
+.mm-draw-btn[data-active="true"] {
+  color: var(--accent); background: var(--hover); font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.mm-draw-bar[data-edge-from]::after {
+  content: "选终点（Esc 取消）"; position: absolute; left: calc(100% + 8px); bottom: 6px;
+  padding: 2px 6px; font-size: var(--fs-meta); color: var(--ink-2);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-chip);
+  white-space: nowrap;
+}
+.mm-draw-pop {
+  position: fixed; z-index: 651; min-width: 180px; max-height: 60vh; overflow: auto;
+  padding: 4px; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--r-card); box-shadow: 0 4px 16px var(--ink-a18);
+}
+.mm-draw-pop[hidden] { display: none; }
+.mm-draw-pop-head { padding: 4px 8px; font-size: var(--fs-meta); color: var(--ink-3); border-bottom: 1px solid var(--rule); }
+.mm-draw-pop-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; font: inherit; font-size: var(--fs-meta);
+  color: var(--ink-2); background: transparent; border: 0; border-radius: var(--r-chip);
+  text-align: left; cursor: pointer;
+}
+.mm-draw-pop-item:hover { background: var(--hover); color: var(--ink); }
+/* 【tmwbq26ss ③】子项图标：与主按钮同尺寸同风格 */
+.mm-draw-pop-icon { display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: 0 0 auto; }
+.mm-draw-pop-label { white-space: nowrap; }
+
+/* ================= 【tmwbgxdph】搜索按钮 + logo 进选项栏 =================
+ * 搜索：输入框收窄到 132px（原 190px），右边一个图标按钮，点它走**同一条**搜索路径（派发 Enter）。
+ * logo：`#app-title` 由 app-menubar.js 搬进 `#menu-row`（帮助右边），这里把字号/边距压到与菜单项同高，
+ *       **不增加选项栏高度**（读数见 .review/20261111-UI微调/README.md）。 */
+
+#menu-row #app-title {
+  margin: 0 0 0 12px; font-size: var(--fs-control); line-height: 1; align-self: center;
+  font-weight: 600; color: var(--ink-2);
+}
+
+/* ================= 【tmwbhcc9f】侧栏四边框（方案 A） =================
+ * 侧栏是主进程的 WebContentsView，页面画不到它自己的三边 ⇒ 主进程把视图**上/右/下各内缩 1px**，
+ * 让出 1px 缝隙，这里用一条固定边框层把缝隙填成 `var(--border)` 的线：
+ *   · 左边**不画**：画布 `#mindmap-container { border-right }` 与侧栏左缘共用同一条线（老板要求单线）；
+ *   · 上/右/下三边由本层的 border 画在刚让出的 1px 缝隙里；
+ *   · `pointer-events: none` ⇒ 不挡侧栏/画布的任何点击。 */
+#dsh-frame {
+  position: fixed; top: 0; right: 0; bottom: 0;
+  width: var(--dsh-sidebar-width);
+  border-top: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  /* 【tmwbiwxod】补上左线：画布上方（工具栏那一段）此前没有任何线 ⇒ 老板看到的"缺口"就在这。
+   * 这条与画布 `#mindmap-container { border-right }` 落在**同一像素列**（两块都以 bandX 为界）
+  pointer-events: none;
+  z-index: 65;
+  display: none;
+}
+body.dsh-sidebar-on #dsh-frame { display: block; }
+
+/* ================= 【tmwbiwry5】二级关联入口（圆钮正下方） =================
+ * 与圆钮（`.rel-show-btn-round` 44×44）同一列、间距 8px；本身是个小胶囊（高 22px、圆角同 --r-control、
+ * 字号 --fs-meta），尺寸随框缩放（transform: scale(s)，与圆钮同一机制）。
+ * 生命周期与圆钮相同：挂在卫星浮层里、带 data-fd-box，框关闭即被 dropFdSatellites 收掉。 */
+.rel-secondary-btn {
+  position: absolute; display: none; align-items: center; justify-content: center;
+  height: 22px; padding: 0 8px; min-width: 44px;
+  border: 1px solid var(--accent-border); border-radius: var(--r-control);
+  background: var(--surface); color: var(--accent-ink);
+  font-size: var(--fs-meta); line-height: 1; cursor: pointer; z-index: 61;
+  transform-origin: top left;
+}
+.rel-secondary-btn:hover { background: var(--hover); border-color: var(--accent); }
+.rel-secondary-btn[data-place="off"] { display: none; }
+
+/* ================= 【tmwbiwxod】收口补丁（特异性兜底）=================
+ * ① 侧栏边框左线：规则要压过上面那条 `border-left` 的写法差异；
+ * ② 小地图：侧栏开着时按 --dsh-sidebar-width 让位（原生视图永远在上，抬 z-index 无效）。 */
+/* tmwbiwxod-final */
+
+/* 【tmwbiwxod】工具栏段（y < 画布顶）的左边线：这一段的画布还不存在，
+ * 所以没有画布 border-right 可共用 ⇒ 单独一条 1px 竖线补上；高度由 JS 按画布 top 设置。 */
+#dsh-frame-left {
+  position: fixed; top: 0; right: var(--dsh-sidebar-width, 0px); width: 1px; height: 0;
+  background: var(--border); pointer-events: none; z-index: 65; display: none;
+}
+body.dsh-sidebar-on #dsh-frame-left { display: block; }

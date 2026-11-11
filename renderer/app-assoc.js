@@ -161,6 +161,41 @@
       html += ah;
       rl.innerHTML = html;
     }
+    /* 来源清单（**画布版专用**，卡 tmwbqqsob）：这幅画引用了哪些节点 / 哪些文件路径 ——
+     * 数据是 CLI 建这篇笔记时从那个独立画布项目算出来的一次快照（`canvas.sources` + `at`）。
+     * 为什么快照：渲染层读不到**别的项目**的盘；快照会过期，所以把时间也列出来。
+     * 节点行**复用上面那条唯一跳转**（`data-node` + `data-project` ⇒ followNodeRef）；
+     * 文件行走 `MM.openByChain`（与正文里的相对/本机路径**同一个出口**）。 */
+    const cv = (assoc.kind === 'canvas' && assoc.canvas) ? assoc.canvas : null;
+    if (cv) {
+      const srcs = Array.isArray(cv.sources) ? cv.sources : [];
+      const nNode = srcs.filter((s) => s.type === 'node').length;
+      let sh = '<div class="bl-title assoc-canvas-title">来源清单（画布项目 ' + escHtml(cv.project || '') + ' · '
+        + srcs.length + ' 条：节点 ' + nNode + ' / 文件 ' + (srcs.length - nNode) + '）</div>';
+      srcs.forEach((s, i) => {
+        const isNode = s.type === 'node';
+        sh += '<div class="bl-item assoc-source" data-si="' + i + '" data-type="' + escHtml(s.type) + '"'
+          + (isNode ? ' data-node="' + escHtml(s.id) + '" data-project="' + escHtml(s.project) + '"' : '')
+          + ' title="' + (isNode ? '跳到这个节点' : '打开这个文件') + '">'
+          + '<span class="bl-dir">' + (isNode ? '🧩' : '📎') + '</span>'
+          + escHtml(s.label || (isNode ? s.id : s.path))
+          + ' <span class="bl-caption">' + escHtml(isNode ? (s.project + '/' + s.id) : s.path) + '</span>'
+          + '</div>';
+      });
+      if (cv.at) sh += '<div class="bl-caption assoc-canvas-at">来源快照：' + escHtml(cv.at) + '（画布改过之后重新生成这份笔记的来源）</div>';
+      rl.innerHTML += sh;
+      rl.querySelectorAll('.assoc-source[data-type="file"]').forEach((row) => {
+        row.addEventListener('click', () => {
+          const s = srcs[Number(row.getAttribute('data-si'))];
+          if (!s) return;
+          const raw = String(s.path || '');
+          const isAbs = /^[a-zA-Z]:[\\/]/.test(raw) || /^\\\\/.test(raw);
+          if (MM.openByChain) { MM.openByChain({ kind: isAbs ? 'localPath' : 'inline', raw: raw }); return; }
+          setStatus('没有打开出口（app-media.js 未加载）：' + raw, true);
+        });
+      });
+    }
+
     rl.querySelectorAll('.bl-item[data-node]').forEach((item) => {
       item.addEventListener('click', () => {
         const p = item.dataset.project;
@@ -175,7 +210,6 @@
         setStatus('界面没有 followNodeRef，跳不过去：' + nid, true);
       });
     });
-
     // 操作区：编辑笔记（写操作走 CLI，见 app-assoc 的 saveAssocNote）
     const fc = fdQ(box, '.fd-files-content');
     fc.innerHTML = '<div class="assoc-actions">'
@@ -287,6 +321,9 @@
       if (!f.plan.round || !f.frame) {
         btn.style.display = 'none';
         btn.setAttribute('data-place', 'off');
+        const secOff = secondaryBtnOf(layer, boxId);
+        secOff.style.display = 'none';
+        secOff.setAttribute('data-place', 'off');
         out.push('off');
         return;
       }
@@ -316,10 +353,50 @@
       btn.style.height = '44px';
       btn.classList.toggle('is-right', mode === 'right');
       btn.setAttribute('data-place', mode);
+      /* 【tmwbiwry5】二级关联入口跟圆钮**同列、正下方**（右镜像时自动跟着；下方放不下就翻上方）。 */
+      const sec = secondaryBtnOf(layer, boxId);
+      const roundTop = Math.round(Math.max(4, Math.min(fr.y + 14 * s, (view ? view.h : 0) - bw - 4)));
+      const secH = 22 * s;
+      const gap = 8 * s;
+      let secTop = roundTop + 44 * s + gap;
+      const viewH = (view ? view.h : 0) || 0;
+      if (viewH && secTop + secH > viewH - 4) secTop = Math.max(4, roundTop - gap - secH);   // 下方放不下 ⇒ 翻上方
+      sec.style.display = 'flex';
+      sec.style.transform = s === 1 ? '' : 'scale(' + s + ')';
+      sec.style.left = Math.round(left) + 'px';
+      sec.style.top = Math.round(secTop) + 'px';
+      sec.setAttribute('data-place', mode);
+      sec.classList.toggle('is-right', mode === 'right');
       out.push(mode);
     });
     return out;
   }
+  /* 【tmwbiwry5】二级关联入口 = 圆钮**正下方**那颗（老板纠正：不是工具栏那个）。
+   *  · 同列：left 完全跟圆钮一致（圆钮镜像到右侧时它跟着走 ✓）；
+   *  · 正下方：top = 圆钮 top + 圆钮高（44·s）+ 间距 8·s；下方没地方就翻到圆钮**上方**（不放出去）；
+   *  · 圆钮收起（data-place=off）⇒ 它一起隐藏；
+   *  · 生命周期与圆钮同一层：挂在卫星浮层里、带 data-fd-box，框一关就被 dropFdSatellites 收掉。 */
+  function secondaryBtnOf(layer, boxId) {
+    let b = boxId ? layer.querySelector('.rel-secondary-btn[data-fd-box="' + boxId + '"]') : null;
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'rel-secondary-btn';
+      if (boxId) b.setAttribute('data-fd-box', boxId);
+      b.textContent = '二级';
+      b.title = '二级关联：自动关联候选（虚线，可调阈值）—— 只在关联视图里出现';
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (window.MM && MM.secondaryView && MM.secondaryView.setTier) {
+          const on = document.body.classList.contains('mm-secondary-mode');
+          MM.secondaryView.setTier(on ? 'assoc' : 'secondary');
+        }
+      });
+      layer.appendChild(b);
+    }
+    return b;
+  }
+
   MM.layoutRelShowBtn = layoutRelShowBtn;
 
   /** 框没了 ⇒ 属于它的圆钮立刻收干净（由 app-detail.js 的 closeFdBox 调；同生命周期 ✓） */
@@ -345,11 +422,16 @@
       html += '<div class="bl-title">关联笔记（' + items.length + '）</div>';
       items.forEach((a, i) => {
         const title = a.effectiveTitle || a.title || a.id;
-        html += '<div class="assoc-entry" data-i="' + i + '" title="打开这篇关联笔记（介绍这些节点之间的关系）">'
-          + '<span class="ae-icon">📝</span>'
+        /* 画布版（卡 tmwbqqsob）：**同一个列表**里出现，但换色 + 换图标 —— 老板要的是
+         * "一眼能分开"，不是第二个列表。`data-kind` 让判据能机械量到（不靠看图）。 */
+        const isCanvas = a.kind === 'canvas';
+        html += '<div class="assoc-entry' + (isCanvas ? ' is-canvas' : '') + '" data-i="' + i + '"'
+          + ' data-kind="' + (isCanvas ? 'canvas' : 'note') + '"'
+          + ' title="' + (isCanvas ? '打开画布版（小窗画布）' : '打开这篇关联笔记（介绍这些节点之间的关系）') + '">'
+          + '<span class="ae-icon">' + (isCanvas ? '🖼' : '📝') + '</span>'
           + '<span class="ae-title">' + escHtml(title) + '</span>'
           + '<span class="bl-caption">' + (a.members || []).length + ' 方'
-          + (a.hasNote ? '' : ' · 尚未写') + '</span>'
+          + (isCanvas ? ' · 画布' : (a.hasNote ? '' : ' · 尚未写')) + '</span>'
           + '</div>';
       });
     }
@@ -358,7 +440,12 @@
       row.addEventListener('click', (e) => {
         e.preventDefault();
         const a = items[Number(row.getAttribute('data-i'))];
-        if (a) MM.showAssocPage(a, node);
+        if (!a) return;
+        /* 画布版 ⇒ 打开**小窗画布**（不是浮层里的一段文字，也不是普通笔记页）。
+         * 宿主由 `tmwbqqng5` 提供（`MM.openCanvasProject(项目名)`）；宿主没就绪时
+         * `openCanvasAssoc` 会**如实说**并退到笔记页（来源清单仍可点），不假装打开了画布。 */
+        if (a.kind === 'canvas') { openCanvasAssoc(a, node); return; }
+        MM.showAssocPage(a, node);
       });
     });
     // （点击处理与位置都在 refreshRelShowBtn / layoutRelShowBtn 里：跟着圆钮走 ⇒ 不必等 assoc 数据 ✓）
@@ -448,8 +535,31 @@
     });
   }
 
+  /**
+   * 打开**画布版关联笔记**（卡 tmwbqqsob）：点开要进的是**小窗画布**，不是浮层里的一段文字。
+   *
+   * 宿主契约（与 `tmwbqqng5` 配套）：`MM.openCanvasProject(项目名)` —— 它在主画布页里
+   * 用一个独立窗口/面板承载那个**真实的画布项目**。判据只看返回值：`false`/抛错 = 没开成。
+   * 宿主没就绪时**如实说**（不假装打开了画布），并退到这篇笔记页 —— 来源清单在那里仍可点，
+   * 至少不会让人对着一个"点了没反应"的入口。
+   */
+  function openCanvasAssoc(a, anchorNode) {
+    const proj = (a && a.canvas && a.canvas.project) || '';
+    if (!proj) { setStatus('画布版关联笔记缺少 canvas.project（数据不合契约）', true); return false; }
+    if (typeof MM.openCanvasProject === 'function') {
+      let ok = false;
+      try { ok = MM.openCanvasProject(proj) !== false; }
+      catch (e) { setStatus('打开小窗画布失败：' + ((e && e.message) || e), true); ok = false; }
+      if (ok) return true;
+    }
+    setStatus('小窗宿主未就绪（等 tmwbqqng5 提供 MM.openCanvasProject）；先打开这篇笔记页：' + proj, true);
+    MM.showAssocPage(a, anchorNode);
+    return false;
+  }
+
   MM.renderAssocPage = renderAssocPage;
   MM.renderAssocEntries = renderAssocEntries;
+  MM.openCanvasAssoc = openCanvasAssoc;
   MM.openAssocEditor = openAssocEditor;
   MM.closeAssocEditor = closeAssocEditor;
   MM.saveAssocEditor = saveAssocEditor;

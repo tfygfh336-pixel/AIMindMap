@@ -120,6 +120,13 @@
   }
 
   function fdApplyView() {
+    /* 【tmwbjbkuk】视图变换（拖/缩放/复位）之后，按 rAF 把 ➕➖ 再摆一遍 ——
+     * 这类路径不会走 `show_nodes()`，圆钮本来会留在旧坐标。一帧最多一次，5k 节点也扛得住。 */
+    if (!fdApplyView.__syncQueued) {
+      fdApplyView.__syncQueued = true;
+      const run = () => { fdApplyView.__syncQueued = false; try { if (MM.syncExpanders) MM.syncExpanders(); } catch (e) { /* 同步失败不影响变换 */ } try { var pan2 = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 }; if (MM.minimap && MM.minimap.updateView) MM.minimap.updateView({ s: pan2.s, x: pan2.x, y: pan2.y }); } catch (e) { /* 蓝框单独失败不影响变换 */ } };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else setTimeout(run, 16);
+    }
     /* 【tmw58opkh】平移边界：内容至少保留 50% 在视口内（数学在 renderer/view-bounds.js，纯函数）。
      * 放在"唯一出口"这里 ⇒ 拖拽/缩放/复位/外部 API 走的都是同一道夹取。 */
     if (MM.viewBounds && MM.exportTreeBounds) {
@@ -1061,6 +1068,8 @@
     const n = accept(themeMap, (id) => topIds.has(id))
       + accept(nodeMap, (id) => !topIds.has(id) && !!MM.adapter.getNode(jm, id) && id !== 'root');
     applyTreeOffsets();
+    /* 【tmwbu1rru ①】偏移应用完 ⇒ 立刻同步小地图（拖节点/恢复偏移都走这条） */
+    try { if (MM.queueMinimapSync) MM.queueMinimapSync(); } catch (e) { /* 忽略 */ }
     return n;
   }
 
@@ -1271,6 +1280,8 @@
           .forEach((el) => { if (el.dataset.mmDimmed === '1') el.style.opacity = ''; delete el.dataset.mmDimmed; });
       }
     });
+    /* 【tmwbu1rru ①】偏移应用完 ⇒ 同步一次小地图（拖节点/恢复偏移都走这里） */
+    try { if (MM.queueMinimapSync) MM.queueMinimapSync(); } catch (e) { /* 忽略 */ }
   }
 
   /** 进入重排拖动：把被拖节点**复制**成一个跟指针走的副本（源节点留在原地当锚点）。
@@ -1607,6 +1618,7 @@
       try { jm.view.show_lines(); } catch (err) { /* 忽略重画异常 */ }
     }
     syncFdBoxes();
+    if (MM.minimapSync) MM.minimapSync();   /* 【tmwbiwxod】重排后推一次（唯一触发点） */
   }
 
   /** 把某个偏移根按**屏幕位移**推着走（拖动模式与"直接拖"共用这一份实现）。
@@ -1616,6 +1628,8 @@
     const scale = fdView.s || 1;
     const o = treeOffsets[rootId] || (treeOffsets[rootId] = { x: 0, y: 0 });
     o.x = (base ? base.x : 0) + dxScreen / scale;
+    /* 【tmwbu1rru ①】拖节点改的是偏移（不走 fdApplyView）⇒ 这里补一次小地图同步（rAF 合并）。 */
+    queueMinimapSync();
     o.y = (base ? base.y : 0) + dyScreen / scale;
     refreshAfterOffsetChange();
     return o;
@@ -2532,28 +2546,49 @@
   }
 
   /** 隐藏/显示容器根方框 + 角标，并重绘连线（安全，只动 canvas） */
+  /* 【tmwbjhzvv · 虚拟根】**themes 模式下根不占布局**。
+   * 改前只有 `visibility: hidden`：看不见但仍占 `parent.view.width`，而 jsMind 的
+   * `_layout_offset_subnodes` 用父宽算子节点偏移 ⇒ 左侧留一块看不见的空隙、连线起点也跟着偏。
+   * 现在把根的 `_data.view.width/height` 置 0 并同步元素尺寸，再 `layout.layout()` + `view.relayout()`：
+   * 子节点回到根的位置，根自己不占任何像素。切回 tree 时按记录的原值恢复。 */
+  function applyVirtualRoot(jm, themed) {
+    if (!jm || !jm.mind || !jm.mind.nodes) return false;
+    const root = MM.adapter.getNode(jm, 'root');
+    const v = root && root._data && root._data.view;
+    const el = v && v.element;
+    if (!v || !el) return false;
+    if (themed) {
+      if (!root.__origSize) root.__origSize = { w: v.width || 0, h: v.height || 0,
+        cw: el.style.width || '', ch: el.style.height || '', cp: el.style.padding || '', cb: el.style.borderWidth || '' };
+      v.width = 0; v.height = 0;
+      el.style.width = '0px'; el.style.height = '0px';
+      el.style.padding = '0px'; el.style.borderWidth = '0px';
+    } else if (root.__origSize) {
+      v.width = root.__origSize.w; v.height = root.__origSize.h;
+      el.style.width = root.__origSize.cw; el.style.height = root.__origSize.ch;
+      el.style.padding = root.__origSize.cp; el.style.borderWidth = root.__origSize.cb;
+      delete root.__origSize;
+    } else return false;
+    try { if (jm.layout && typeof jm.layout.layout === 'function') jm.layout.layout(); } catch (e) { /* 重排失败不阻断 */ }
+    try { if (jm.view && typeof jm.view.relayout === 'function') jm.view.relayout(); } catch (e) { /* 同上 */ }
+    return true;
+  }
+
   function applyRootModeVisual(jm, themed) {
     fdHideRootLinks = themed;
     window.__mmSkippedLines = 0;
     const rootEl = document.querySelector('#jsmind_container jmnode[nodeid="root"]');
     if (rootEl) rootEl.classList.toggle('mm-container-root', themed);
-    const cont = document.getElementById('mindmap-container');
-    let label = document.getElementById('mm-root-label');
-    if (themed && cont && jm) {
-      if (!label) {
-        label = document.createElement('div');
-        label.id = 'mm-root-label';
-        cont.appendChild(label);
-      }
-      label.textContent = (MM.adapter.getNode(jm, 'root') || {}).topic || '';
-      label.style.display = '';
-    } else if (label) {
-      label.style.display = 'none';
-    }
+    /* 【tmwbxplhz】画布左上角那个"项目名/根名"角标（#mm-root-label）**整段删掉**（老板：不需要显示）。
+     * 删的是**代码**不是 display:none —— 藏着的代码以后会被误以为还在用。
+     * 主题模式的核心行为（根节点隐藏 mm-container-root、虚拟根不占位、连线跳过根）一行没动。 */
+    /* 【tmwbjhzvv】虚拟根：themes 下根不占布局（含切回 tree 的恢复） */
+    try { applyVirtualRoot(jm, themed); } catch (e) { /* 虚拟根失败不影响显隐本身 */ }
     if (jm && jm.view && typeof jm.view.show_lines === 'function') {
       try { jm.view.show_lines(); } catch (e) { /* 忽略 */ }
     }
   }
+  MM.applyVirtualRoot = applyVirtualRoot;
 
   /** 依项目 meta.layout 应用顶层主题左右分侧（渲染时、jm.show 之前调用）。
    *  jsMind 原生从数据读「root 直接子节点」的 direction 字段（left/right）做左右分侧
@@ -3007,7 +3042,52 @@
   MM.getTreeOffsets = getTreeOffsets;   // 序列化取偏移的唯一入口（app-core.js 的 serializeTree）
   MM.getNodeOffsets = getNodeOffsets;   // 同上，另一桶（更深子树根 ⇒ meta.nodeOffsets）
   MM.hasOwnOffset = (id) => !!ownOffsetFor(id);   // 右键菜单「移回自动布局」的显示条件
-  MM.setTreeOffsets = setTreeOffsets;   // 打开项目/undo 后从 meta.themeOffsets + meta.nodeOffsets 恢复
+  /* 【tmwbiwxod · 单向数据流】小地图的**唯一触发点**：谁改了布局，谁在改完之后调它一次。
+   * 它把"当前树 + 当前视口"读成数据，push 给纯渲染的小地图（模块内不再自己找数据、不再轮询/补画）。
+   * 调用点：fdApplyView（拖/缩放）、重排（syncFdBoxes 之后）、展开收起、懒补层、侧栏宽度变化。
+   * 不读 jm 的时候返回 {count:0} —— 便于断言。 */
+  let mmMinimapSyncCount = 0;
+  function mmMinimapSync() {
+    try {
+      if (!MM.minimap || !MM.minimap.push) return { count: 0, why: "no-minimap" };
+      const jm = state.jm;
+      const rects = [];
+      if (jm && jm.mind && jm.mind.nodes) {
+        const ns = jm.mind.nodes;
+        for (const k in ns) {
+          const v = ns[k] && ns[k]._data && ns[k]._data.view;
+          if (!v || v.abs_x === undefined) continue;
+          /* 【tmwbu1rru ③】带 label 与层级：小地图据此在色块上画文字、按层级配色 */
+          let depth = 0;
+          let pn = ns[k];
+          while (pn && pn.parent) { depth++; pn = pn.parent; }
+          /* 【tmwbu1rru ①】abs_x/abs_y 是**自动布局**坐标，拖动只改偏移（CSS transform）⇒ 要把偏移加上，
+           * 否则拖完节点小地图纹丝不动（实测：canvas 像素签名前后完全相同）。 */
+          const off = (MM.ownOffsetOf && MM.ownOffsetOf(ns[k].id)) || { x: 0, y: 0 };
+          rects.push({ x: v.abs_x + (off.x || 0), y: v.abs_y + (off.y || 0), w: v.width || 1, h: v.height || 1,
+            label: String(ns[k].topic || ''), depth: depth });
+        }
+      }
+      const pan = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 };
+      mmMinimapSyncCount++;
+      const r = MM.minimap.push(rects, { s: pan.s, x: pan.x, y: pan.y });
+      return { count: (r && r.count) || 0, calls: mmMinimapSyncCount };
+    } catch (e) { return { count: 0, why: "throw:" + ((e && e.message) || e) }; }
+  }
+  /* 【tmwbu1rru ①】给"高频改动"用的节流同步：一帧最多一次 */
+  function queueMinimapSync() {
+    if (queueMinimapSync.q) return;
+    queueMinimapSync.q = true;
+    const run = () => { queueMinimapSync.q = false; try { mmMinimapSync(); } catch (e) { /* 忽略 */ } };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else setTimeout(run, 16);
+  }
+  MM.minimapSync = mmMinimapSync;
+  MM.queueMinimapSync = queueMinimapSync;
+  MM.minimapSyncCalls = () => mmMinimapSyncCount;
+  MM.mmMinimapKick = mmMinimapSync;   /* 兼容上一轮的调用名 */
+
+  /* 【tmwbu1rru ①】拖节点/恢复偏移都会走 setTreeOffsets ⇒ 末尾同步一次小地图 */
+  MM.setTreeOffsets = function () { const r = setTreeOffsets.apply(null, arguments); try { if (MM.queueMinimapSync) MM.queueMinimapSync(); } catch (e) { /* 忽略 */ } return r; };   // 打开项目/undo 后从 meta.themeOffsets + meta.nodeOffsets 恢复
   MM.themeSideOf = themeSideOf;         // 顶层主题分侧现状（右键菜单文案 + 断言）
   MM.setThemeSide = setThemeSide;       // （a）方向入口：只对顶层主题开放（见函数头）
   MM.computeTreeBounds = computeTreeBounds;

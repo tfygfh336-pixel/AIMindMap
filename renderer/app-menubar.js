@@ -25,6 +25,20 @@
     return row;
   }
 
+  /** logo（#app-title）搬进菜单行末尾 = 「帮助」右边 */
+  function moveAppTitleIntoRow(row) {
+    const title = document.getElementById('app-title');
+    if (!title || !row) return false;
+    if (title.parentNode === row) return true;
+    /* 插到「帮助」右边（行里后面还有窗口按钮簇 ➖❌，appendChild 会跑到它们后面去） */
+    const help = [].slice.call(row.querySelectorAll('button'))
+      .filter((b) => b.textContent.trim() === '帮助')[0];
+    if (help) help.insertAdjacentElement('afterend', title);
+    else row.appendChild(title);
+    return true;
+  }
+  MM.moveAppTitleIntoRow = moveAppTitleIntoRow;
+
   async function build() {
     const row = rowEl();
     row.textContent = '';
@@ -68,6 +82,9 @@
     });
     row.appendChild(right);
 
+    /* 【tmwbgxdph】把「AI MindMap」logo 搬进选项栏、放在「帮助」右边（老板口径 ②）。
+     * 只搬 DOM 位置 + 加大字号压制；选项栏高度不变（量过：见 .review/20261111-UI微调）。 */
+    moveAppTitleIntoRow(row);
     MM.menubarReady = true;
   }
 

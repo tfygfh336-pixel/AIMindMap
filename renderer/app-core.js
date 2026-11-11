@@ -433,6 +433,10 @@
   MM.lazyInstallHooks = lazyInstallHooks;
   MM.lazyDrawPlaceholders = () => lazyDrawPlaceholders(state.jm);
   MM.setLazyOpen = (on) => { MM.lazyOpen = !!on; return MM.lazyOpen; };
+  /* 【tmwbjbkuk】**➕➖ 只由 `show_nodes()` 摆**（`_show_expander` 只在 show/relayout 里跑）⇒
+   * 任何"没走 show_nodes 的位置变化"（拖画布、缩放、懒补层局部重排）都会让圆钮停在旧坐标。
+   * 这里给一个**唯一的同步出口**：`placeExpanders()`（同一份公式），由视图变换路径按 rAF 节流调用。 */
+  MM.syncExpanders = () => { try { return placeExpanders(state.jm); } catch (e) { return 0; } };
 
   /** 【tmwalesph】**遮挡读数（只读）** —— 让 AI 在开发渲染 / 在画布上绘制时能自查"我遮挡了没有"。
    *
@@ -1023,7 +1027,7 @@
    * （`clip-path` / `border-radius`，见 `renderer/style.css`）⇒ 盒子尺寸一个像素不变 ⇒
    * 节点位置、连线端点、拖拽热区全都还是原来那套数（＝"只影响视觉与包围盒估算"）。
    */
-  const NODE_SHAPES = MM.NODE_SHAPES || Object.freeze(['rect', 'diamond', 'round']);
+  const NODE_SHAPES = MM.NODE_SHAPES || Object.freeze(['rect', 'diamond', 'round', 'circle']);
 
   /* 「当前导图」是**本窗**的态（`state.jm`），`renderer/node-shape.js` 不认识它（草稿窗没有 state）。
    * 在这里注册一次缺省实例 ⇒ `MM.applyNodeShapes()` **不带参数**时（`app-view.js` 每次布局之后
@@ -1963,7 +1967,7 @@
      * 处置：图渲染器激活时把它们 `display:none`（复用 `[data-cap-off]`，不占位）；不改能力矩阵、不删功能。 */
     /* 搜索定位（`C-F7-04`）：mindmap 是 ○（"只有用户抱怨面板找不到树里的位置时才补画布内定位"）
      * ⇒ 那一档里搜索框**看得见但按不动**，不是消失。 */
-    { id: 'search-locate', cap: 'C-F7-04', target: '#search-box' },
+    { id: 'search-locate', cap: 'C-F7-04', target: '#search-go' },   /* 【tmwboq4q5】原来是 '#search-box'：剖面一关就 el.disabled=true ⇒ 搜索框点不进去、打不了字 */
     /* 缩放与平移（`C-F7-01`）：五个剖面全 ✓（唯一的"哪一档都在"的那条）⇒ 这条是控件面判据的
      * **恒在项**：任何剖面里它都该在（少了它就说明过滤逻辑整个坏了，而不是某个剖面特别）。 */
     { id: 'view-reset', cap: 'C-F7-01', target: '#btn-reset-view' },
@@ -2073,6 +2077,9 @@
 
   /** 给一个既有控件挂上剖面痕迹（在面上的时候走这一支） */
   function showCapTarget(el, entry, isOn) {
+    /* 【tmwboq4q5】文本控件**不可禁用**：禁用它 = 用户点不进去、打不了字（实测就是这个 bug）。
+     * 记号照挂（判据仍能读到 data-cap），但不动 `disabled`。 */
+    const isText = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
     el.removeAttribute('data-cap-off');
     el.setAttribute('data-cap', entry.cap);          // ← 判据读的就是这一个属性
     el.setAttribute('data-cap-on', isOn ? '1' : '0');

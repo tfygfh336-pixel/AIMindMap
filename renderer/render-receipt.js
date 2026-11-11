@@ -36,9 +36,9 @@
    *     缺省 `rect`（含 `round`）一律走原来的矩形判定 ⇒ **老数据判定结果逐项不变**。
    *   · `edgesCrossNodes` 同理：菱形按多边形判"线有没有穿进节点"，于是穿过空角的走线不会被误否决。
    */
-  const SHAPES = Object.freeze(['rect', 'diamond', 'round']);
+  const SHAPES = Object.freeze(['rect', 'diamond', 'round', 'circle']);
   /** 形状 → CSS 类名（类名的**唯一来源**：`renderer/app-core.js` 照它加类，不自己拼字符串） */
-  const SHAPE_CLASS = Object.freeze({ rect: '', diamond: 'mm-shape-diamond', round: 'mm-shape-round' });
+  const SHAPE_CLASS = Object.freeze({ rect: '', diamond: 'mm-shape-diamond', round: 'mm-shape-round', circle: 'mm-shape-circle' });
 
   /** 取形状（唯一口径）：`n.shape` 优先，其次 `n.data.shape`；不认识/缺省一律当 `rect`（不抛、不猜）。 */
   function shapeOf(n) {

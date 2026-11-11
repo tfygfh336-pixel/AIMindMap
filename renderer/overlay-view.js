@@ -91,8 +91,9 @@
     build();
     if (isOpen()) close({ keepFocus: true });
     lastFocus = (document.activeElement && document.activeElement.nodeType === 1) ? document.activeElement : null;
-    current = { nodeId: o.nodeId == null ? null : String(o.nodeId), kind: o.kind || 'default', payload: o.payload };
+    current = { nodeId: o.nodeId == null ? null : String(o.nodeId), id: o.id == null ? '' : String(o.id), kind: o.kind || 'default', payload: o.payload };
     root.setAttribute('data-node-id', current.nodeId || '');
+    root.setAttribute('data-id', current.id || '');
     root.setAttribute('data-kind', current.kind);
     root.style.display = '';
     // 内容留给步2：这里只把 payload 交给订阅者（没有订阅者也照样打开容器）
@@ -115,7 +116,14 @@
     return true;
   }
 
-  function info() { return { open: isOpen(), nodeId: current ? current.nodeId : null, kind: current ? current.kind : null }; }
+  function info() {
+    /* `id` 是"这份内容是谁"（内容分派器 `overlay-content.js` 按它决定画什么）：
+     * 节点 id / 关联笔记 id / 项目名。`nodeId` 保留给老的调用方（只有子树一类才等于 id）。 */
+    return {
+      open: isOpen(), nodeId: current ? current.nodeId : null, id: current ? (current.id || '') : '',
+      kind: current ? current.kind : null
+    };
+  }
 
   /** 节点右上角角标：点它打开浮层（内容归订阅者，见 `overlay-sandbox.js`）
    *  `kind` 决定浮层收到什么（步2 的沙箱块用 `'sandbox'`；不传 = `'default'`）。 */

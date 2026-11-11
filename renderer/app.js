@@ -157,7 +157,44 @@
     bindFdGlobalDrag();
 
     // DSH 侧边栏：布局让位 + 状态栏提示（监听主进程事件；不涉及 token/url）
-    if (MM.bindDshSidebar) MM.bindDshSidebar();
+    /* 【tmwbqqng5】小窗档不绑侧栏（那是主窗的事：重复订阅会两边抢 body class） */
+    if (!(window.MM_MINI && window.MM_MINI.on) && MM.bindDshSidebar) MM.bindDshSidebar();
+    /* 【tmwbiwxod】工具栏段左边线的高度 = 画布顶（这一段没有画布 border-right 可共用） */
+    (() => {
+      const sync = () => {
+        const line = document.getElementById('dsh-frame-left');
+        const c = document.getElementById('mindmap-container');
+        if (!line || !c) return;
+        const top = Math.max(0, Math.round(c.getBoundingClientRect().top));
+        /* 【tmwbiwxod】样式**全部内联**：本工程 style.css 尾部追加的规则实测不进样式表，
+         * 内联最稳（与 minimap 让位同一教训）。 */
+        const sw = parseFloat(getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width')) || 0;
+        const on = document.body.classList.contains('dsh-sidebar-on');
+        line.style.position = 'fixed';
+        line.style.top = '0';
+        line.style.right = sw + 'px';
+        line.style.width = '1px';
+        line.style.background = 'var(--border)';
+        line.style.pointerEvents = 'none';
+        line.style.zIndex = '65';
+        line.style.display = on ? 'block' : 'none';
+        line.style.height = top + 'px';
+      };
+      sync();
+      window.addEventListener('resize', sync);
+      document.addEventListener('dsh-sidebar:layout', sync);
+      setInterval(sync, 1500);   // 侧栏宽度/工具栏高度变化（dragging）也跟上
+    })();
+    /* 【tmwbgxdph】搜索按钮：点它 = 在输入框里按 Enter（同一条路径，不改搜索行为） */
+    (() => {
+      const go = document.getElementById('search-go');
+      const box = document.getElementById('search-box');
+      if (!go || !box) return;
+      go.addEventListener('click', () => {
+        box.focus();
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+    })();
 
     // 导图页右上角独立 ✕：**真的把这一页关掉**（卸载渲染层 ⇒ 它的内存真正释放；v0.19 语义）。
     // 与窗口的 ✕ 分工不同：窗口 ✕ = 关整个应用；详情框里那个 ✕ = 关详情框。
@@ -378,7 +415,10 @@
     /* 主题偏好必须在别的东西第一次画之前落地：它只改 <html data-theme>，不碰项目数据 */
     try { if (MM.theme) MM.theme.init(); } catch (e) { /* 主题挂不上不影响主流程 */ }
     /* 小地图：只读既有布局（_data.view），偏好存本机；挂了不影响主流程 */
-    try { if (MM.minimap) MM.minimap.mount(document); } catch (e) { /* 小地图挂不上不阻塞画布 */ }
+    /* 【tmwbqqng5】小窗档不挂小地图（本轮只读渲染，避免两实例各自画一份） */
+    if (!(window.MM_MINI && window.MM_MINI.on)) {
+      try { if (MM.minimap) MM.minimap.mount(document); } catch (e) { /* 小地图挂不上不阻塞画布 */ }
+    }
     wireUI();
     loadProjects();
   });

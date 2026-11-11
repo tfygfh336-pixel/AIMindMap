@@ -27,7 +27,8 @@
   /* —— 表面与线（§9.2「Lines in three steps」）—— */
   --surface: #ffffff;        /* 卡片 / 面板 / 对话框底 */
   --ground: #f5f6f8;         /* 页面底 */
-  --assoc-surface: #e9eef6;  /* 关联/二级关联视图的画布底（比 --surface 深一档；常规画布不用它） */
+  --assoc-surface: #e9eef6;
+  --secondary-surface: #c9d3e3;  /* 二级关联：比关联档**更黑**（老板口径 2） */  /* 关联/二级关联视图的画布底（比 --surface 深一档；常规画布不用它） */
   --panel: #f7f8fa;          /* 次级表面：标题栏、条带、预览底板 */
   --sunken: #f2f3f5;         /* 凹槽：代码底、行悬停 */
   --hover: #f0f4ff;          /* 悬停底（强调色的淡档） */
@@ -118,7 +119,8 @@
 [data-theme="dark"] {
   --surface: #1b1f24;
   --ground: #14171b;
-  --assoc-surface: #161a1f;  /* 暗色下同样深一档 */
+  --assoc-surface: #161a1f;
+  --secondary-surface: #0d1116;  /* 暗色下同样深一档 */
   --panel: #1f242a;
   --sunken: #242a31;
   --hover: #1c2a40;

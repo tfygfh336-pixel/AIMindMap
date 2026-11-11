@@ -24,6 +24,12 @@
 <link rel="stylesheet" href="embed-block.css">
 </head>
 <body>
+  <!-- 【tmwbqqng5】小窗模式判定（唯一一处）：必须在其它脚本之前 -->
+  <script src="mini-mode.js"></script>
+  <!-- 【tmwbpvxtu】小窗内的蓝色虚线投放区（模块自己 guard：只在 mini 档生效） -->
+  <script src="mini-dropzone.js"></script>
+  <!-- 【tmwbw8xn7】顶部选项栏/画布工具栏：悬浮化 + 右下角折叠（模块自带 guard） -->
+  <script src="floating-bars.js"></script>
   <!-- 顶部工具栏（flex-wrap：拖宽侧栏压缩空间时按钮自动换行，不被遮挡） -->
   <div id="toolbar">
     <!-- 页面标题 = 全页**唯一**的 `h1`（`app-screens.md` §4.3「Every screen has one h1；
@@ -33,7 +39,12 @@
          任何信息，而"保存"两个字承载了全部。 -->
     <h1 id="app-title">AI MindMap</h1>
     <select id="project-select" title="切换笔记项目"></select>
-    <input id="search-box" type="text" placeholder="全文搜索节点（Enter 搜索）" title="全文搜索：标题/详情/图片备注/标签">
+    <!-- 【tmwbgxdph 修正】搜索做成**一个整体控件**：圆角容器 + 输入框 + 容器右端内侧的 🔍（参考 Bing/Google 首页）。
+         图标不占额外宽度，文字不被压住（输入框自身留右侧内边距）；点图标仍派发 Enter，走同一条搜索路径。 -->
+    <span id="search-wrap">
+      <input id="search-box" type="text" placeholder="搜索节点" title="全文搜索：标题/详情/图片备注/标签">
+      <button id="search-go" type="button" title="搜索（等同于在输入框里按 Enter）">🔍</button>
+    </span>
     <!-- 【tmw9bwhkw】弹性空白**整条删掉**：老板要求"保存 / ↶ / ↷ / 还原视图 / ⌘命令 全部紧跟搜索框、整体靠左"。
          上一版（tmw9b6unk）只是把 `spacer` 挪到保存之前 ⇒ 搜索框与保存之间留出一大段空白，仍不算"贴左"。
          现在 `#toolbar` 本身是 `justify-content: flex-start`（见 style.css），不需要任何中间 spacer 就能整体靠左；
@@ -607,10 +618,17 @@
   <!-- 节点浮层（B+C 步1）：**只管容器/遮罩/开关/焦点/Z 序**，内容渲染不在它这里（归步2 的沙箱块）。
        必须在 app-md.js **之前**：正文里 `aimm://` 的点击分支要调 `MM.overlayView.open(...)`。 -->
   <script src="overlay-view.js"></script>
+  <!-- 浮层的**内容分派器**（2026-11-11，卡 tmwbpgbzr）：一个入口 `MM.openInOverlay(kind, id)`，
+       kind = subtree（节点子树）/ project（整个项目）/ note（独立笔记）/ visual（mm-visual 块四种）。
+       分工写在文件头：**轻内容开浮层，重内容（要拖动/长时间看）开独立小窗**（draft-map）。
+       必须在 overlay-view.js **之后**（订阅它的 `_onOpen` / `_onClose`）、mm-visual-block.js 之前即可。 -->
+  <script src="overlay-content.js"></script>
   <!-- 正文增强（R7）：mermaid 懒加载 + 三类链接的点击分支 + 笔记锚点（关键词链接）。
        ⚠️ 必须在 app-detail-content.js 之前加载（那里在渲染时调 `MM.Sanitize` / `MM.mdEnhance`）。 -->
   <script src="app-md.js"></script>
   <script src="app-detail-content.js"></script>
+  <script src="mm-visual-block.js"></script>
+  <script src="detail-editor.js"></script>
   <script src="app-media.js"></script>
   <script src="app-actions.js"></script>
   <!-- 【R4】绑定工作区文件夹（界面侧）：入口 + 状态区 + 变更播报。
@@ -632,6 +650,15 @@
   <script src="app.js"></script>
   <script src="paste-fold.js"></script>
   <script src="embed-menu.js"></script>
+  <!-- 【tmwbggaq1】画布左侧「绘画工具栏」：插入类入口从右键菜单搬到这里（唯一入口之一，另一处是命令面板）。
+       挂载/读数在 renderer/app-drawbar.js；位置 fixed 左缘，Esc 退出当前工具。 -->
+  <script src="app-drawbar.js"></script>
+  <!-- 【tmwbpw2eq】小窗「带去问」：只在 ?mini=1 时生效（主窗一行不执行），复用 prefill 通道 -->
+  <script src="mini-ask.js"></script>
   <script src="editor.js"></script>
-  <script src="contextmenu.js"></script></body>
+  <script src="contextmenu.js"></script>  <!-- 【tmwbhcc9f】侧栏四边框：只画上/右/下（左边与画布 border-right 共用一条线） -->
+  <div id="dsh-frame"></div>
+  <!-- 【tmwbiwxod】画布上方那一段的左边线（画布从 y=67 起，这一段没有画布边框可共用） -->
+  <div id="dsh-frame-left"></div>
+</body>
 </html>

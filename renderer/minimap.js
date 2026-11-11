@@ -16,7 +16,10 @@
   'use strict';
   const MM = root.MM = root.MM || {};
   const KEY = 'aimm.minimap';
-  const W = 208, H = 150;
+  /* 【tmwbu1rru ⑤】位图尺寸必须**等于 CSS 显示尺寸**（200×144）。
+   * 原来位图是 208×150、CSS 显示 200×144 ⇒ 浏览器把整幅图缩了 200/208，
+   * 而蓝框是 DOM 元素、按 CSS 像素定位 ⇒ **框和缩略图内容比例对不上**（老板实测"对不上"就在这）。 */
+  const W = 200, H = 144;
   const REDUCE = () => {
     try { return !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
   };
@@ -26,6 +29,10 @@
   let visible = true;      // 【tmw8uu9sv】整块显示与否（菜单开关）
   let scale = 1, offX = 0, offY = 0;         // 世界 → 画布
   let treeSig = '';
+  let lastPaintedCount = -1;
+  let lastPushedCount = -1;
+  let lastTextCount = 0;   /* 【tmwbu1rru ③】上一次画了几个文字（读数用） */
+  let lastRects = [];      /* 【tmwbu1rru ①】上一次推送的矩形（判据据此算缩略坐标） */   /* 【tmwbiwxod】上次真正画进去的节点数（首帧空白自愈用） */
   let lastPan = '';
   let timer = null;
 
@@ -77,18 +84,72 @@
     offY = pad + (H - pad * 2 - h * scale) / 2 - tree.minY * scale;
   }
 
+  /** 纯绘制：给定矩形清单，等比缩放后画进 canvas */
+  function paintList(list) {
+    if (!ctx) return 0;
+    if (!list.length) { ctx.clearRect(0, 0, W, H); return 0; }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const n = list[i];
+      if (n.x < minX) minX = n.x; if (n.y < minY) minY = n.y;
+      if (n.x + n.w > maxX) maxX = n.x + n.w; if (n.y + n.h > maxY) maxY = n.y + n.h;
+    }
+    fit({ minX: minX, minY: minY, maxX: maxX, maxY: maxY });
+    paintTree({ nodes: list });
+    return list.length;
+  }
+
+  /** 纯绘制：给定视口状态 {s,x,y}，画视口框（尺寸用主画布面板的实际像素换算） */
+  function paintViewAt(px) {
+    if (!boxEl) return;
+    const p0 = px || { s: 1, x: 0, y: 0 };
+    const panelW = (panel && panel.clientWidth) || 1400;
+    const panelH = (panel && panel.clientHeight) || 800;
+    const vw = panelW / (p0.s || 1), vh = panelH / (p0.s || 1);
+    const x = (-p0.x / (p0.s || 1)) * scale + offX;
+    const y = (-p0.y / (p0.s || 1)) * scale + offY;
+    /* 【tmwbu1rru ②】视口框必须**夹在缩略图矩形内**：x/y ∈ [0, W/H]、宽高 ≤ W/H。 */
+    /* ⚠️ 夹取用 **canvas 的实际显示尺寸**（200×144），不是 W/H 常量（208×150 是元素外框） */
+    /* 框是定位在 **stage** 里的，而 stage 有 padding(4px) ⇒ 要把 padding 算进来，
+     * 否则框的边框会跑到 canvas 外面（实测 l:-4/t:-4）。 */
+    const cw = (canvas && canvas.clientWidth) || W;
+    const ch = (canvas && canvas.clientHeight) || H;
+    const pad = 4;   // .mm-minimap-stage { padding: 4px }
+    const bw2 = Math.min(cw, Math.max(4, vw * scale));
+    const bh2 = Math.min(ch, Math.max(4, vh * scale));
+    const bx2 = Math.max(pad, Math.min(pad + cw - bw2, x));
+    const by2 = Math.max(pad, Math.min(pad + ch - bh2, y));
+    boxEl.style.left = bx2 + "px";
+    boxEl.style.top = by2 + "px";
+    boxEl.style.width = bw2 + "px";
+    boxEl.style.height = bh2 + "px";
+  }
+
   function draw() {
     if (!ctx) return;
     const jm = jmOf();
     const tree = treeOf(jm);
     const sig = tree.nodes.length + ':' + Math.round(tree.minX) + ':' + Math.round(tree.minY) + ':' + Math.round(tree.maxX) + ':' + Math.round(tree.maxY);
-    if (sig !== treeSig) {            // 树变了才重算映射
+    /* 【tmwbiwxod】首帧空白自愈：abs_x/尺寸尚未就绪时 draw() 会先画一次空的，
+     * 之后 sig 不变就不再重画（实测：手动 refresh() 才有 2444 像素）。
+     * 这里除 sig 之外再按**节点数变化**触发重画 ⇒ 打开项目后无需任何人手动调用。 */
+    if (sig !== treeSig || tree.nodes.length !== lastPaintedCount) {
       treeSig = sig;
+      lastPaintedCount = tree.nodes.length;
       fit(tree);
       paintTree(tree);
     }
     paintViewport();
   }
+
+  /** 层级配色（Canvas 不继承 CSS）：根 / 顶层主题 / 更深节点 */
+  function fillColor(level) {
+    const pick = (name, fb) => { try { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fb; } catch (e) { return fb; } };
+    if (level === 0) return pick('--ink-2', '#4b5563');
+    if (level === 1) return pick('--ink-3', '#98a1ab');
+    return pick('--rule', '#c9d0d9');
+  }
+  function legendTextColor() { try { const v = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(); return v || '#fff'; } catch (e) { return '#fff'; } }
 
   function paintTree(tree) {
     ctx.clearRect(0, 0, W, H);
@@ -98,16 +159,43 @@
       const v = getComputedStyle(document.documentElement).getPropertyValue('--ink-3').trim();
       ctx.fillStyle = v || '#98a1ab';
     } catch (e) { ctx.fillStyle = '#98a1ab'; }
+    /* 【tmwbu1rru ③】色块 + 文字：字号随缩放自适应，块太小就不画字（避免糊成一团）。
+     * 画了几个字记在 `lastTextCount`，供读数（判据不猜 DOM，Canvas 里数不出来）。 */
+    let textCount = 0;
     for (let i = 0; i < tree.nodes.length; i++) {
       const n = tree.nodes[i];
-      ctx.fillRect(n.x * scale + offX, n.y * scale + offY, Math.max(1, n.w * scale), Math.max(1, n.h * scale));
+      const bx = n.x * scale + offX, by = n.y * scale + offY;
+      const bw = Math.max(1, n.w * scale), bh = Math.max(1, n.h * scale);
+      if (n.depth === 0) ctx.fillStyle = fillColor();
+      else if (n.depth === 1) ctx.fillStyle = fillColor(1);
+      else ctx.fillStyle = fillColor(2);
+      ctx.fillRect(bx, by, bw, bh);
+      /* 文字：块宽 ≥ 14px、块高 ≥ 7px 才画；字号 = clamp(6, bh*0.62, 11) */
+      if (n.label && bw >= 14 && bh >= 7) {
+        const fs2 = Math.max(6, Math.min(11, bh * 0.62));
+        ctx.font = fs2 + "px \"Microsoft YaHei\", system-ui, sans-serif";
+        ctx.textBaseline = "middle";
+        const maxChars = Math.max(2, Math.floor((bw - 3) / (fs2 * 0.92)));
+        let txt = String(n.label);
+        if (txt.length > maxChars) txt = txt.slice(0, Math.max(1, maxChars - 1)) + "…";
+        ctx.fillStyle = legendTextColor();
+        ctx.fillText(txt, bx + 2, by + bh / 2);
+        textCount++;
+      }
     }
+    lastTextCount = textCount;
   }
 
   function paintViewport() {
     if (!ctx) return;
     const px = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 };
-    const vw = W / px.s, vh = H / px.s;       // 视口在世界坐标里的尺寸（以面板像素近似）
+    /* 【tmwbiwxod】视口框尺寸要用**主画布面板的实际像素**换算成世界坐标。
+     * 原来写的是 W / px.s（W/H 是缩略图自己的尺寸 208×150）⇒ 框只有真实视口的约 1/7，
+     * 看起来就是"缩略图上的视口框太小、跟画布对不上"。 */
+    const panel = document.getElementById('mindmap-container');
+    const panelW = (panel && panel.clientWidth) || 1400;
+    const panelH = (panel && panel.clientHeight) || 800;
+    const vw = panelW / px.s, vh = panelH / px.s;   // 视口在世界坐标里的尺寸
     const x = (-px.x / px.s) * scale + offX;
     const y = (-px.y / px.s) * scale + offY;
     // 视口框先擦后画：直接整体重画（O(1)，只画框）
@@ -136,6 +224,9 @@
   }
 
   function mount(doc) {
+    window.__mmMountSteps = [];
+    const step = (k, e) => { try { window.__mmMountSteps.push(e ? (k + " ERR:" + ((e && e.message) || e)) : k); } catch (_) {} };
+    step("mount-start");
     const d = doc || document;
     if (panel) return panel;
     const wrap = d.createElement('div');
@@ -144,7 +235,8 @@
     const head = d.createElement('div');
     head.className = 'mm-minimap-head';
     const title = d.createElement('span');
-    title.textContent = '小地图';
+    title.textContent = '';   /* 【tmwbu1rru ④】标题文字去掉（默认态小地图内可见文本 = 0） */
+    title.style.display = 'none';
     const btn = d.createElement('button');
     btn.type = 'button';
     btn.className = 'mm-minimap-toggle';
@@ -154,7 +246,9 @@
       open = !open;
       prefSave({ open: open });
       wrap.setAttribute('data-mm-minimap-collapsed', open ? '0' : '1');
-      btn.textContent = open ? '收起' : '展开';
+      step('after-AttrSet');
+    btn.textContent = '';     /* ④ 按钮也不显示文字（仅保留可点击区域） */
+    btn.style.display = 'none';
     });
     /* 【tmw8uu9sv】② 标题条拖动：只改元素位置（transform/left/top），**不碰树** ⇒ 不触发重绘；
      * 松手存百分比（窗口缩放不跑偏），并夹在可视区内（不许拖丢）。 */
@@ -209,6 +303,7 @@
       try { if (root.desktop && root.desktop.onMinimapVisible) root.desktop.onMinimapVisible(function (v) { MM.minimapSetVisible(v); }); } catch (e) { }
     })();
     head.appendChild(title); head.appendChild(btn);
+    head.style.display = 'none';   /* 【tmwbu1rru ④】整条标题栏不占地方（默认只剩地图本体） */
     const stage = d.createElement('div');
     stage.className = 'mm-minimap-stage';
     const cv = d.createElement('canvas');
@@ -219,7 +314,36 @@
     wrap.appendChild(head); wrap.appendChild(stage);
     d.body.appendChild(wrap);
     panel = wrap; canvas = cv; ctx = cv.getContext('2d'); boxEl = bx;
-    open = prefRead() !== '0';
+    /* 【tmwbu1rru ④】收起/展开 = **双击地图本体**（不占地方；标题与按钮都已隐藏）。
+     * ⚠️ 必须放在 stage/panel 都已定义的**这里**：上一版插在 head 阶段 ⇒ 引用未定义变量 ⇒ mount 抛错、小地图整个挂不上（实测踩过）。 */
+    stage.style.cursor = 'zoom-in';
+    stage.addEventListener('dblclick', function (e) {
+      e.preventDefault();
+      open = !open;
+      prefSave({ open: !!open });
+      wrap.setAttribute('data-mm-minimap-collapsed', open ? '0' : '1');
+      if (open) { try { draw(); } catch (err) { /* 忽略 */ } }
+    });
+    /* 【tmwbiwxod】侧栏让位必须写**内联**：拖动过标题条后位置改用 left/top 表达，
+     * 内联 right 压过样式表（连 !important 也压）⇒ 只能在这里算。 */
+    const sidebarOffsetPx = () => {
+      try { return parseFloat(getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width')) || 0; }
+      catch (e) { return 0; }
+    };
+    const applySidebarOffset = () => {
+      if (wrap.dataset.mmDragged === '1') return;   // 用户手动拖过 ⇒ 尊重它的 left/top
+      wrap.style.right = (sidebarOffsetPx() + 16) + 'px';
+      wrap.style.bottom = '16px';
+    };
+    step('before-applySidebarOffset');
+    try { applySidebarOffset(); step('after-applySidebarOffset'); } catch (e) { step('applySidebarOffset', e); }
+    window.addEventListener('resize', applySidebarOffset);
+    document.addEventListener('dsh-sidebar:layout', applySidebarOffset);
+    /* 【tmwbiwxod】让位不再轮询：由 MM.minimapSync（布局变化时）与 resize/dsh-sidebar:layout 事件驱动 */
+    step('before-prefRead');
+    /* 【tmwbiwxod 根因】原来这里写的是 prefRead()，但本模块只有 prefAll()/prefSave() ⇒ 抛 ReferenceError ⇒ mount 在此中断、timer 与首帧 draw 都没装上。 */
+    try { open = prefAll().open !== false; step('prefRead-ok'); } catch (e) { open = true; step('prefRead-fallback', e); }
+    step('after-prefRead');
     wrap.setAttribute('data-mm-minimap-collapsed', open ? '0' : '1');
     btn.textContent = open ? '收起' : '展开';
 
@@ -230,20 +354,38 @@
     cv.addEventListener('pointerup', () => { dragging = false; });
     cv.addEventListener('pointercancel', () => { dragging = false; });
 
-    timer = setInterval(function () {
-      if (!open) return;
-      try { draw(); } catch (e) { /* 单次绘制失败不挡主流程 */ }
-    }, 500);
-    draw();
+    /* 【tmwbiwxod · 单向数据流】这里**不再**轮询、不再 setTimeout 补画：
+     * 小地图是**纯渲染器** —— 只吃 `push(rects, view)`；谁改布局谁推一次（唯一触发点 MM.minimapSync）。
+     * 原来的 300ms 轮询与三次 setTimeout 已删（mount 中途一抛异常，它们会一起没了）。 */
+    step('mount-end');
     return wrap;
+  }
+
+  /** 【tmwbiwxod · 单向数据流】小地图的**唯一输入**：
+   *   `rects` = [{x,y,w,h}] 世界坐标矩形清单（已物化节点，含屏幕外）；`view` = {s,x,y}。
+   *  模块内**不查 jm、不算数据**，只负责等比缩小 + 画。
+   *  返回 { painted: 布尔, count: 数量 } —— 便于断言"推一次就画出来了"。 */
+  function push(rects, view) {
+    if (!ctx) return { painted: false, count: 0, why: "no-ctx" };
+    const list = Array.isArray(rects) ? rects : [];
+    lastRects = list.slice();
+    paintList(list);
+    paintViewAt(view || { s: 1, x: 0, y: 0 });
+    lastPushedCount = list.length;
+    return { painted: list.length > 0, count: list.length };
   }
 
   MM.minimap = {
     KEY: KEY,
     mount: mount,
-    refresh: draw,
+    refresh: draw,       // 兼容旧调用（会自己读一次树）；新代码请用 push
+    /* 【tmwbu1rru ⑤】只更新蓝框（拖/缩放时高频调用；不重画整树） */
+    updateView: function (view) { try { paintViewAt(view); return true; } catch (e) { return false; } },
+    stats: function () { return { textCount: lastTextCount, pushed: lastPushedCount,
+      scale: scale, offX: offX, offY: offY, rects: (lastRects || []).slice(0, 40) }; },
+    push: push,
     isOpen: function () { return open; },
-    toggle: function (v) { if (panel) { open = v === undefined ? !open : !!v; prefWrite(open); panel.setAttribute('data-mm-minimap-collapsed', open ? '0' : '1'); } return open; },
+    toggle: function (v) { if (panel) { open = v === undefined ? !open : !!v; prefSave({ open: !!open }); panel.setAttribute('data-mm-minimap-collapsed', open ? '0' : '1'); } return open; },
     jumpAt: jumpAt,
     _treeOf: treeOf,
     _prefersReduced: REDUCE

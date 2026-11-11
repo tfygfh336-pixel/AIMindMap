@@ -350,6 +350,10 @@
      *   所以这里**原样传**、不在调用点判空（判两次就是两份口径）。 */
     if (detail && MM.Sanitize) MM.Sanitize.inject(dc, detail, { project: state.project, assetBase: state.assetBase });
     else dc.innerHTML = detail || '<span class="placeholder">（该节点无详情）</span>';
+    /* 【tmwbp48oj】详情里「自己额外画」的四种块（tree/layers/flow/sketch）：正文是 mm-visual 纯文本围栏，
+     * 这里交给**唯一那份渲染器**（renderer/vendor/mm-visual/client.js，经 MM.mmvEnhance 暴露）。
+     * 与 mermaid 同一条增强链上的兄弟，不另写画法；渲染器没加载好就保持源码可读（不静默留白）。 */
+    try { if (MM.mmvLoad) MM.mmvLoad().then(function () { if (MM.mmvEnhance) MM.mmvEnhance(dc); }).catch(function () { }); } catch (e) { }
     // 条目层（v3）：条目化节点额外给出「逐条」呈现（清单 + 正文归属）。
     // ⚠️ 正文的渲染路径**就在这里结束**：上面那一行 `dc.innerHTML = detail` 仍是**唯一**的正文来源
     //   （detail 是 renderDetail(items) 的落盘派生缓存，契约 §2）—— 本调用只加"条目级"的

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI MindMap 悬浮工具栏</title>
+<style>
+  /* 【tmwbhtoqr】与 aimindmap 内部工具栏**同一套 tokens**（tokens.css 的值这里显式写死，
+     因为小窗是独立页面、不引 style.css；尺寸/圆角/字号与内部悬浮工具栏一致：
+     按钮高 32px（--hit-min）、圆角 6px（--r-control）、字号 13px（--fs-control））。 */
+  :root { --ink: #1f2430; --ink-3: #6b7280; --border: #e4e7ec; --control: #d5d9e0;
+    --surface: #ffffff; --accent: #2f6fdb; --hover: #f0f4ff; --hit-min: 32px; --r-control: 6px;
+    --fs-control: 13px; --fs-meta: 12px; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--surface); color: var(--ink);
+    font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; user-select: none; }
+  body { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+  /* 拖动区：整条标题栏可拖（-webkit-app-region） */
+  #bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px; height: 40px;
+    -webkit-app-region: drag; border-bottom: 1px solid var(--border); }
+  #bar .grip { color: var(--ink-3); font-size: 12px; padding: 0 2px; }
+  #bar .title { flex: 1; font-size: var(--fs-meta); color: var(--ink-3); }
+  #btn-explain, #btn-ask { height: var(--hit-min); padding: 0 10px; border: 1px solid var(--control);
+    border-radius: var(--r-control); background: var(--surface); color: var(--ink);
+    font-size: var(--fs-control); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+    -webkit-app-region: no-drag; }
+  #btn-explain:hover, #btn-ask:hover { background: var(--hover); border-color: var(--accent); }
+  #btn-ask { border-color: var(--accent); color: var(--accent); }
+  #btn-collapse { width: 24px; height: 24px; border: 0; background: transparent; color: var(--ink-3);
+    cursor: pointer; -webkit-app-region: no-drag; font-size: 14px; }
+  #body { flex: 1; padding: 8px 10px; overflow: auto; user-select: text; }
+  #q { width: 100%; height: 30px; border: 1px solid var(--control); border-radius: var(--r-control);
+    padding: 0 8px; font-size: var(--fs-control); outline: none; }
+  #q:focus { border-color: var(--accent); }
+  #answer { margin-top: 8px; font-size: var(--fs-meta); color: var(--ink); white-space: pre-wrap; }
+  #meta { margin-top: 6px; font-size: 11px; color: var(--ink-3); }
+  body.collapsed #body { display: none; }
+</style>
+</head>
+<body>
+  <div id="bar">
+    <span class="grip">⠿</span>
+    <span class="title">AI MindMap · 解释 / 问一下（Ctrl+Shift+Space）</span>
+    <button id="btn-explain" type="button" title="解释剪贴板里选中的内容（同一套 DSH 能力：检索 + 联网）">💡 解释</button>
+    <button id="btn-ask" type="button" title="问一下（基于 aimindmap 数据回答，必要时会自己联网）">💬 问一下</button>
+    <button id="btn-collapse" type="button" title="收起 / 展开">▾</button>
+  </div>
+  <div id="body">
+    <input id="q" type="text" placeholder="问点什么…（留空则用剪贴板里选中的内容）">
+    <div id="answer"></div>
+    <div id="meta"></div>
+  </div>
+<script>
+  (function () {
+    const $ = (id) => document.getElementById(id);
+    const answerEl = $('answer'), metaEl = $('meta'), qEl = $('q');
+    let projectName = '';
+
+    async function loadProject() {
+      try {
+        const list = await window.mini.projects();
+        const items = (list && (list.items || list.projects)) || [];
+        const first = items[0];
+        projectName = (first && (first.name || first.id)) || '';
+      } catch (e) { projectName = ''; }
+      return projectName;
+    }
+
+    function show(text, meta) {
+      answerEl.textContent = text || '';
+      metaEl.textContent = meta || '';
+    }
+
+    async function run(kind) {
+      const typed = (qEl.value || '').trim();
+      let sel = '';
+      try { const r = await window.mini.selection(); sel = (r && r.text ? String(r.text) : '').trim(); } catch (e) { sel = ''; }
+      const question = typed || sel;
+      if (!question) { show('', '先选中/复制一段文字，或在上面输入问题。'); return; }
+      if (!projectName) await loadProject();
+      show('思考中…（与内置对话同一条通道：cli ask → dsh headless）', kind === 'explain' ? '解释中' : '问答中');
+      try {
+        const res = await window.mini.ask(projectName, null, { kind: kind, question: question });
+        if (res && res.ok) {
+          show(res.text || '（空回答）',
+            '来源=' + (kind === 'explain' ? '解释' : '问一下')
+            + '｜项目=' + (projectName || '（无）')
+            + '｜耗时=' + (res.ms != null ? res.ms + 'ms' : '—')
+            + (res.stub ? '｜⚠️ 桩返回（未调模型）' : ''));
+        } else {
+          show('（失败）' + ((res && (res.error || res.text)) || '未知错误'), 'kind=' + kind);
+        }
+      } catch (e) {
+        show('（异常）' + ((e && e.message) || e), '');
+      }
+    }
+
+    $('btn-explain').addEventListener('click', () => run('explain'));
+    $('btn-ask').addEventListener('click', () => run('ask'));
+    $('btn-collapse').addEventListener('click', async () => {
+      const next = !document.body.classList.contains('collapsed');
+      document.body.classList.toggle('collapsed', next);
+      $('btn-collapse').textContent = next ? '▸' : '▾';
+      try { await window.mini.collapse(next); } catch (e) { /* 忽略 */ }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { window.mini.hide(); }
+      if (e.key === 'Enter' && document.activeElement === qEl) { run('ask'); }
+    });
+    document.body.classList.add('collapsed');   // 首屏收起（只占一行，符合"小窗常驻"）
+    loadProject();
+  })();
+</script>
+</body>
+</html>
