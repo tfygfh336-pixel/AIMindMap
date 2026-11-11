@@ -1,5 +1,5 @@
 /**
- * tests/sidebar-context-canvas.test.js — 小窗「带去问」的画布项目**摘要档**（卡 tmwbpw2eq）
+ * tests/sidebar-context-canvas.test.js — 画布项目的**摘要档**（卡 tmwbpw2eq；入口按钮已于 2026-11-11 撤销）
  *
  * 【口径 2026-11-11】小窗 = `projects/` 下一个真实画布项目（`?mini=1&project=<name>`，宿主 `tmwbqqng5`）。
  * 整份项目不能把每个节点的正文都塞进对话 ⇒ 这里只产**摘要**：

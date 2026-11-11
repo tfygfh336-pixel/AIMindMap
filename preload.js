@@ -65,6 +65,8 @@ contextBridge.exposeInMainWorld('desktop', {
     openCanvas: (project) => ipcRenderer.invoke('mini:open-canvas', project || null),
     /* 【tmwbxri7l】并入主画布：只有画布小窗能调（主进程校验 sender） */
     mergeInto: (opts) => ipcRenderer.invoke('mini:merge-into', opts),
+    /* 【tmwbxri7l】小窗切项目：主进程 openCanvasMini 复用窗口时发的就是这条（不订阅等于点了没反应） */
+    onSwitchProject: (cb) => { ipcRenderer.on('mini:switch-project', (_e, name) => { try { cb(name || null); } catch (e) {} }); },
   },
   project: {
     read: (name) => ipcRenderer.invoke('project:read', name),

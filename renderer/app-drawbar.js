@@ -301,6 +301,10 @@
       bar.appendChild(b);
     });
     d.body.appendChild(bar);
+    /* 【tmwbw8xn7】#draw-bar 是**打开项目之后**才建的，而 floating-bars.js 更早执行 ⇒
+     * 那时候它还是 null、浮条那边会 return（不重试）⇒ 画布栏折叠按钮永远不出现。
+     * 这里建完立刻通知一次（事件驱动，不用轮询）。 */
+    try { if (window.MM_FLOATBAR && window.MM_FLOATBAR.boot) window.MM_FLOATBAR.boot(); } catch (e) { /* 浮条失败不影响工具栏 */ }
 
     pop = d.createElement('div');
     pop.id = 'draw-pop';

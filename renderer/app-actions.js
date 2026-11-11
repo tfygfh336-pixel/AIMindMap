@@ -888,8 +888,13 @@
             ? await window.desktop.dsh.bootProject() : null;
           bootName = (b && b.project) ? b.project : null;
         } catch (e) { bootName = null; }
-        const fallback = (bootName && projects.some((p) => p.name === bootName))
-          ? bootName : projects[0].name;
+        /* 【tmwbxri7l】小窗必须开 URL 里点名的那个项目（?mini=1&project=<名字>）：不加这条就退化成
+         * boot 项目/第一个项目 ⇒ 小窗显示别的项目，而 MM.save()/并入都按"当前项目"落盘
+         * （实测：小窗本该是 zz-merge-source，state.project.name 却是 AI产品经理）。 */
+        const miniWanted = (window.MM_MINI && window.MM_MINI.on && window.MM_MINI.project) || null;
+        const fallback = (miniWanted && projects.some((p) => p.name === miniWanted))
+          ? miniWanted
+          : ((bootName && projects.some((p) => p.name === bootName)) ? bootName : projects[0].name);
         sel.value = keep || fallback;
         if (!keep) await openProject(fallback);
       } else {

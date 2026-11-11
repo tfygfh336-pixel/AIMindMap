@@ -14,6 +14,21 @@
 
 ## [Unreleased]
 
+### 小地图：缩略坐标改用**祖先链偏移之和**（拖动节点后真的会动）（tmwbyn9r0，2026-11-11）
+
+- 修的是**换算**，不是触发点：`mmMinimapSync` 原先把 `abs_*` 只加**自己那一格**偏移
+  （`MM.ownOffsetOf`），而画布上每个节点的 transform 用的是**整条祖先链的和**（`treeOffsetFor`，
+  见 `applyTreeOffsetTo`）⇒ 拖**带子树的根**时，子节点在画布上跟着走、在小地图里却原地不动。
+  现在两处用同一份真值（`treeOffsetFor`），不再各算一套。
+- 触发点复核（不是新增）：`nudgeOffsetRoot` → `queueMinimapSync()`（rAF 合并）→ `MM.minimapSync()`，
+  实测拖一次 `syncCalls` 递增、缩略坐标两个值不同（见下）。
+- **读数**（CDP 9536，AI产品经理项目，先 reload 再取数）：节点 `c2` 拖 (80,50) 前后 ——
+  小地图缩略坐标 `[103,42]` → `[118,59]`（scale 0.2848→0.2622，fit 会随包围盒重标定）；
+  世界坐标 `[461,272]` → `[549,328]`（= abs + 偏移）；`ownOffsetOf(c2)` = `{x:88.9,y:55.6}`、`syncCalls` 5。
+- 架构不变量守住：`renderer/minimap.js` 去注释后 `setInterval`/`setTimeout` **0 处**（唯一触发点仍是
+  `MM.minimapSync()`），`push(rects, view)` 的纯渲染契约未改。
+- ⚠️ 仍然存在、但**不属本卡**的同源现象：每次 `push` 都会重新 `fit()`（包围盒一变就整体重标定）
+  ⇒ 单个节点移动后，缩略坐标的变化会被整体缩放"吃掉一部分"，看起来像"动了一点点"。
 ### 画布版关联笔记：同一个列表 + 换色 + 点开进小窗画布 + 来源清单可回跳（tmwbqqsob，2026-11-11）
 
 - **数据（沿用 assoc 实体，不新造集合/入口）**：`assoc[].kind`（缺省 = 普通笔记 / `canvas` = 画布版）

@@ -103,7 +103,6 @@
     var relayout = function () { var w = tb.style.width; tb.style.width = '1px'; void tb.offsetWidth; tb.style.width = w; };
     window.addEventListener('resize', relayout);
     document.addEventListener('dsh-sidebar:layout', relayout);
-    spacer.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); btn.click(); });
     btn.addEventListener('click', function (e) {
       e.preventDefault(); e.stopPropagation();
       var next = tb.dataset.mmCollapsed !== '1';
@@ -140,9 +139,11 @@
     var spacer = document.createElement('div');
     spacer.id = 'mm-floatbar-db-spacer';
     spacer.title = '点击折叠 / 展开画布工具栏';
-    spacer.style.cssText = 'height:14px;flex:0 0 14px;width:100%;cursor:pointer;pointer-events:auto;';
+    spacer.style.cssText = 'height:20px;flex:0 0 20px;width:100%;cursor:pointer;pointer-events:auto;';   /* 20px：实测 14px 时与最下方工具只剩 6px，加到 20px 后约 12px（落在 8–16 区间） */
     db.appendChild(spacer);
     db.appendChild(btn);
+    /* 【tmwbw8xn7】spacer 整条可点（点它 = 点折叠按钮）——上一版这行被误删过，这里补回 */
+    spacer.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); btn.click(); });
     db.insertAdjacentHTML('beforeend', '\u003csvg id="mm-floatbar-db-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round"\u003e\u003cpath d="M3 2v12M8 2v12M13 2v5M13 11v3M11 12l2 2 2-2"/\u003e\u003c/svg\u003e');
 
     function apply(collapsed) {
@@ -246,14 +247,18 @@
     return window.MM_STATUS_TOAST;
   }
   function boot() {
-    var a = setupToolbar();
-    var b = setupDrawbar();
-    try { setupStatusToast(); } catch (e) { /* 浮层挂不上不影响两条栏 */ }
-    /* 画布工具栏由 app-drawbar.js 建，可能晚于本文件 ⇒ 最多等 20 拍 */
-    if (!b) { var tries = 0; var t = setInterval(function () { tries++; b = setupDrawbar(); if (b || tries > 20) clearInterval(t); }, 250); }
-    if (b) { window.MM_FLOATBAR && (window.MM_FLOATBAR.drawbar = b); }
+    /* 【tmwbw8xn7】每个 setup 单独 try/catch，且**先**挂 API：
+     * 之前 setupDrawbar 抛一次就把后面的 MM_FLOATBAR 赋值整段跳过（实测页面里 MM_FLOATBAR=undefined）。 */
+    window.__mmFloatBarErr = [];
+    function guard(name, fn) {
+      try { return fn(); } catch (e) { window.__mmFloatBarErr.push(name + ": " + ((e && e.message) || e)); return null; }
+    }
+    var a = guard("toolbar", setupToolbar);
+    var b = guard("drawbar", setupDrawbar);
+    var toast = guard("toast", setupStatusToast);
     window.MM_FLOATBAR = {
-      toolbar: a, drawbar: b,
+      toolbar: a, drawbar: b, toast: toast,
+      boot: function () { var b2 = guard("drawbar", setupDrawbar); if (b2) window.MM_FLOATBAR.drawbar = b2; return !!b2; },
       state: function () {
         var tb = document.getElementById('toolbar');
         var db = document.getElementById('draw-bar');
@@ -263,12 +268,21 @@
           toolbar: rect(tb), toolbarCollapsed: !!(tb && tb.dataset.mmCollapsed === '1'),
           drawbar: rect(db), drawbarCollapsed: !!(db && db.dataset.mmCollapsed === '1'),
           canvas: c ? { w: c.clientWidth, h: c.clientHeight } : null,
-          stored: { toolbar: ls(KEY_TB), drawbar: ls(KEY_DB) }
+          stored: { toolbar: ls(KEY_TB), drawbar: ls(KEY_DB) },
+          errors: window.__mmFloatBarErr
         };
       },
-      toggleToolbar: function () { var b2 = document.getElementById('mm-floatbar-tb-toggle'); if (b2) b2.click(); },
-      toggleDrawbar: function () { var b2 = document.getElementById('mm-floatbar-db-toggle'); if (b2) b2.click(); }
+      toggleToolbar: function () { var x = document.getElementById('mm-floatbar-tb-toggle'); if (x) x.click(); return !!x; },
+      toggleDrawbar: function () { var x = document.getElementById('mm-floatbar-db-toggle'); if (x) x.click(); return !!x; }
     };
+    /* 【tmwbw8xn7】画布工具栏晚于本文件创建 ⇒ 用 **MutationObserver** 兜底（不用 setInterval，
+     * 本工程刚对小地图立了"不许轮询"的规矩）。app-drawbar 建完后也会主动调一次 MM_FLOATBAR.boot()。 */
+    if (!b && window.MutationObserver) {
+      var mo = new MutationObserver(function () {
+        if (document.getElementById('draw-bar')) { mo.disconnect(); try { MM_FLOATBAR.boot(); } catch (e) { /* 忽略 */ } }
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

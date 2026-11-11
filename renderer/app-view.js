@@ -3062,8 +3062,12 @@
           let pn = ns[k];
           while (pn && pn.parent) { depth++; pn = pn.parent; }
           /* 【tmwbu1rru ①】abs_x/abs_y 是**自动布局**坐标，拖动只改偏移（CSS transform）⇒ 要把偏移加上，
-           * 否则拖完节点小地图纹丝不动（实测：canvas 像素签名前后完全相同）。 */
-          const off = (MM.ownOffsetOf && MM.ownOffsetOf(ns[k].id)) || { x: 0, y: 0 };
+           * 否则拖完节点小地图纹丝不动（实测：canvas 像素签名前后完全相同）。
+           * 【tmwbyn9r0】必须加**整条祖先链的和**（`treeOffsetFor`），不是"自己那一格"：
+           *   画布上每个节点的 transform 是 `treeOffsetFor(id)`（祖先偏移相加，见 applyTreeOffsetTo），
+           *   而 `ownOffsetOf` 只回自己那一项 ⇒ 拖**带子树的根**时，子节点在画布上跟着走了、
+           *   在小地图里却原地不动（"拖动后小地图不更新"的另一半）。两处用同一份真值，别再各算一套。 */
+          const off = treeOffsetFor(ns[k].id) || { x: 0, y: 0 };
           rects.push({ x: v.abs_x + (off.x || 0), y: v.abs_y + (off.y || 0), w: v.width || 1, h: v.height || 1,
             label: String(ns[k].topic || ''), depth: depth });
         }

@@ -37,6 +37,13 @@
   /* 【tmwbxri7l】并入主画布：小窗**不自己写盘**，只把两个项目名与父节点交给主进程，
    * 写盘由 CLI `apply --ops-file` 一次事务完成（失败整份拒绝、盘上零改动）。
    * 参数：{ targetProject, parentId } —— targetProject 是**主窗当前项目**，由调用方给。 */
+  /* 主进程复用同一个画布小窗时会发 `mini:switch-project`；不订阅就是"图标点了没反应"（实测缺口）。 */
+  try {
+    if (window.desktop && window.desktop.mini && window.desktop.mini.onSwitchProject) {
+      window.desktop.mini.onSwitchProject(function (name) { if (name) window.location.search = '?mini=1&project=' + encodeURIComponent(name); });
+    }
+  } catch (e) { }
+
   window.MM_MINI.mergeInto = function (opts) {
     var api = window.desktop && window.desktop.mini;
     if (!api || typeof api.mergeInto !== 'function') return Promise.resolve({ ok: false, reason: '这一版没有 mini:merge-into 通道' });
