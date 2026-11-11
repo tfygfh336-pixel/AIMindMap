@@ -619,7 +619,7 @@
       const ok = bar.members.length >= 2;
       return '<div class="rele-pane rele-pane--assoc">'
         + '<div class="rele-chips">' + chips + '</div>'
-        + '<input class="rele-mq" type="text" autocomplete="off" placeholder="再加一个成员：输入即搜…（成员 ≥2 才能新建）" value="' + esc(bar.mq) + '">'
+        + '<input class="rele-mq" type="text" autocomplete="off" placeholder="再加一个成员：输入即搜…" value="' + esc(bar.mq) + '">'
         + '<div class="rele-cands">' + (bar.mq.trim() === '' ? '' : (crows || '<div class="rele-empty">没有匹配的节点</div>')) + '</div>'
         + '<input class="rele-title" type="text" placeholder="标题（可选；留空则用成员主题拼接）" value="' + esc(bar.title) + '">'
         + '<textarea class="rele-note" rows="4" placeholder="笔记内容（Markdown；命令内转 HTML 后存储）">' + esc(bar.note) + '</textarea>'

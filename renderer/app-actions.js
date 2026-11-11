@@ -1239,7 +1239,7 @@
     if (closeBtn) {
       closeBtn.addEventListener('click', () => {
         closeConcBanner();
-        setStatus('已收起提示（盘上的改动仍在；再点保存会走三方合并）');
+        setStatus('已收起提示');
       });
     }
     const panelClose = concEl('conc-close');

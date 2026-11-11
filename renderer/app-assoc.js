@@ -552,7 +552,7 @@
       catch (e) { setStatus('打开小窗画布失败：' + ((e && e.message) || e), true); ok = false; }
       if (ok) return true;
     }
-    setStatus('小窗宿主未就绪（等 tmwbqqng5 提供 MM.openCanvasProject）；先打开这篇笔记页：' + proj, true);
+    setStatus('小窗宿主未就绪；先打开这篇笔记页：' + proj, true);
     MM.showAssocPage(a, anchorNode);
     return false;
   }

@@ -1466,7 +1466,7 @@
     return String(s || 'mermaid').replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'mermaid';
   }
 
-  /** 下载当前 SVG（Blob + `<a download>`；不经过任何 IPC，渲染层自足）。 */
+  /** 下载当前 SVG。 */
   function downloadSvgText(svgText, name) {
     const text = String(svgText || '');
     if (!text.trim()) return { ok: false, reason: 'empty-svg' };

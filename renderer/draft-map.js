@@ -620,7 +620,7 @@
 
   function doDiscard() {
     const d = api();
-    setStatus('已丢弃这份草稿（一个字节都没写进任何项目）');
+    setStatus('已丢弃这份草稿');
     if (d && d.close) setTimeout(() => { Promise.resolve(d.close()); }, 120);
     else window.close();
   }
@@ -643,7 +643,7 @@
     $('btn-add-child').addEventListener('click', () => withSelection('加子节点', (id) => editor.addChild(id)));
     $('btn-add-sibling').addEventListener('click', () => withSelection('加同级', (id) => {
       const r = editor.addSibling(id);
-      if (r === null && id === 'root') setStatus('根节点无法新增同级（要加顶层就点「加子节点」）', true);
+      if (r === null && id === 'root') setStatus('根节点无法新增同级', true);
     }));
     $('btn-del').addEventListener('click', () => withSelection('删除', (id) => editor.deleteNode(id)));
     $('btn-up').addEventListener('click', () => moveWithinSiblings(-1));

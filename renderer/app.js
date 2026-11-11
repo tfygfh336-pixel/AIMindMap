@@ -211,7 +211,7 @@
       if (!bar || document.getElementById('btn-close-map')) return;
       const btn = document.createElement('button');
       btn.id = 'btn-close-map';
-      btn.title = '关闭导图页（真卸载这一页：有未保存编辑会先问你；窗口 ✕ 才是退出应用）';
+      btn.title = '关闭导图页';
       btn.textContent = '✕';
       btn.style.marginLeft = '4px';
       btn.addEventListener('click', () => { MM.closeMapPage(); });

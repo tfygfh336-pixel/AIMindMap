@@ -240,7 +240,7 @@
    * ============================================================ */
   let impPreview = null;   // 当前预览 {kind, project, parent, parentTopic, files, dir, name, title, stub, preview, copy, error}
   let impBusy = false;     // 正在算预览 / 正在导
-  let impLast = null;      // 最近一次**真导入**的结果（播报面板与冒烟断言都读它）
+  let impLast = null;      // 最近一次**真导入**的结果
   let impBanner = '';      // 播报 banner 的那一句（断言也读它）
 
   const impEl = (id) => document.getElementById(id);
@@ -324,7 +324,7 @@
     if (!info) return;
     if (impBusy) {
       box.className = 'bind-plan busy';
-      box.textContent = '正在算预览…（在**演练副本**上跑既有 --dry-run 读法：你的项目此刻一个字节都没动）';
+      box.textContent = '正在算预览…';
       if (okBtn) okBtn.disabled = true;
       return;
     }

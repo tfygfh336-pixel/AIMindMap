@@ -43,7 +43,7 @@
          图标不占额外宽度，文字不被压住（输入框自身留右侧内边距）；点图标仍派发 Enter，走同一条搜索路径。 -->
     <span id="search-wrap">
       <input id="search-box" type="text" placeholder="搜索节点" title="全文搜索：标题/详情/图片备注/标签">
-      <button id="search-go" type="button" title="搜索（等同于在输入框里按 Enter）">🔍</button>
+      <button id="search-go" type="button" title="搜索">🔍</button>
     </span>
     <!-- 【tmw9bwhkw】弹性空白**整条删掉**：老板要求"保存 / ↶ / ↷ / 还原视图 / ⌘命令 全部紧跟搜索框、整体靠左"。
          上一版（tmw9b6unk）只是把 `spacer` 挪到保存之前 ⇒ 搜索框与保存之间留出一大段空白，仍不算"贴左"。
@@ -56,8 +56,8 @@
     <button id="btn-palette" title="命令面板（Ctrl+P）：一个框里搜节点与命令">⌘ 命令</button>
     <!-- 【tmwaorbjb】二级关联视图：**默认关闭**（老板定的口径）。打开才画"未被人工确认的自动关联"，
          画法与一级边不同层（独立 SVG 虚线层，一级 canvas 一个字节不动）；阈值默认 ≥15，可改。 -->
-    <button id="mm-secondary-toggle" title="二级关联：关闭（点一下打开；只画未被确认的自动关联，虚线）">二级关联</button>
-    <input id="mm-secondary-threshold" type="number" min="0" step="1" value="15" title="二级关联阈值（分数 ≥ 此值才画；默认 15）" style="width:56px" />
+    <button id="mm-secondary-toggle" title="二级关联：关闭">二级关联</button>
+    <input id="mm-secondary-threshold" type="number" min="0" step="1" value="15" title="二级关联阈值" style="width:56px" />
     <button id="mm-secondary-ignored" title="查看已忽略的二级关联对（存在 .mm-runtime/secondary/）">已忽略</button>
     <!-- 【R4】绑定工作区文件夹的**入口不在这里**（不在工具栏）：这一段工具栏在"侧栏开着"时可用宽度
          只剩 ~1000px，再加一个按钮就会把它挤成两行（实测 +33px 高）⇒ 所有"跨状态比绝对坐标"的判据
@@ -95,7 +95,7 @@
     <span class="mm-banner-icon" aria-hidden="true">⇄</span>
     <span id="bind-banner-text"></span>
     <button id="bind-banner-open" type="button" class="mm-banner-btn" title="打开只读面板：这次同步加进来/改到的是哪些节点（点一条跳到它）">看这次加了哪些</button>
-    <button id="bind-banner-close" type="button" class="mm-banner-close" title="收起这条播报（节点都在导图上，数据没有变）">✕</button>
+    <button id="bind-banner-close" type="button" class="mm-banner-close" title="收起这条播报">✕</button>
   </div>
 
   <!-- 【R4 第⑥步】待确认的删除：**逐条点名 + 确认**（设计排期第⑥步的落点）。
@@ -153,7 +153,7 @@
     <span class="mm-banner-icon" aria-hidden="true">📥</span>
     <span id="import-banner-text"></span>
     <button id="import-banner-open" type="button" class="mm-banner-btn" title="打开只读面板：这次导入加进来/改到的是哪些节点（点一条跳到它）">看这次加了哪些</button>
-    <button id="import-banner-close" type="button" class="mm-banner-close" title="收起这条播报（节点都在导图上，数据没有变）">✕</button>
+    <button id="import-banner-close" type="button" class="mm-banner-close" title="收起这条播报">✕</button>
   </div>
 
   <!-- 【W13】导入前预览（**这一层里没有一个字是界面估算的**）：三个数与逐条点名全部来自 CLI 既有的
@@ -186,7 +186,7 @@
     <span id="conc-banner-icon" aria-hidden="true">⇄</span>
     <span id="conc-banner-text"></span>
     <button id="conc-banner-open" type="button" title="打开只读差异预览（不写盘、不改内存）">看差异</button>
-    <button id="conc-banner-close" type="button" title="收起这条提示（盘上的改动仍在，看法见状态栏）">✕</button>
+    <button id="conc-banner-close" type="button" title="收起这条提示">✕</button>
   </div>
 
   <!-- 并发差异 / 冲突面板（v0.20）：**两种用途共用同一个面板与同一套行构造**（见 app-actions.js）
@@ -421,7 +421,7 @@
         <button class="fp-zoom-btn" data-zoom="page-fit" title="整页可见">整页</button>
         <button class="fp-zoom-btn" data-zoom="100" title="原始大小">100%</button>
       </span>
-      <button id="fp-folder" style="display:none" title="用系统默认程序打开该节点对应的本机链接（文件走默认关联；没有默认关联时系统会弹「打开方式」；目录会开文件管理器）">🔗 本机</button>
+      <button id="fp-folder" style="display:none" title="用系统默认程序打开该节点对应的本机链接">🔗 本机</button>
       <button id="fp-open" title="用系统默认应用打开">系统打开</button>
       <button id="fp-close" title="关闭预览（Esc）">✕</button>
     </div>

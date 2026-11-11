@@ -466,7 +466,7 @@
         const a = document.createElement('span');
         a.className = 'fd-localpath-link';
         a.textContent = lp;
-        a.title = '点击用系统默认程序打开（文件走默认关联，没有默认关联时系统会弹「打开方式」；目录会开文件管理器）'
+        a.title = '点击用系统默认程序打开'
           + '\n右键：打开 / 打开方式 / 在文件资源管理器中打开 / 取消链接';
         a.addEventListener('click', (e) => { e.stopPropagation(); MM.openLocalPath(lp); });
         a.addEventListener('contextmenu', (e) => {

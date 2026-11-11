@@ -225,7 +225,7 @@
     }
     const all = [].concat((r.seams && r.seams.concept) || [], (r.seams && r.seams.specToImpl) || [], (r.seams && r.seams.prereq) || []);
     if (!all.length) {
-      if (body) body.innerHTML = '<p class="rele-empty">这批书之间没有候选接缝（同概念/前置/规范→实现 三条都没命中）</p>';
+      if (body) body.innerHTML = '<p class="rele-empty">这批书之间没有候选接缝</p>';
       return { ok: true, count: 0 };
     }
     const rows = all.map((x) => '<li data-seam="' + esc(String(x.id)) + '">'

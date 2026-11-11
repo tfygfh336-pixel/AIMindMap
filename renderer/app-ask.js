@@ -68,7 +68,7 @@
       // ⑨ 把所选节点的上下文**直接送进右侧 DSH 侧栏输入框**（不代替你发送 ✗ —— 那边按了发送才进它的会话历史 ✓）
       + '<button type="button" class="mm-tb-btn mm-tb-close" data-act="close" title="关闭工具条（ESC 同效）">✕ 关闭</button>'
       + '<button type="button" class="mm-tb-btn mm-tb-side" data-act="side"'
-      + ' title="把所选节点的上下文送进右侧 DSH 侧栏输入框（到那边按发送；发了就进它的会话历史）">⇥ 侧栏</button>';
+      + ' title="把所选节点的上下文送进右侧 DSH 侧栏输入框">⇥ 侧栏</button>';
     // ⚠️ 挂在**与详情框同级**的卫星浮层里（不是 document.body 的 fixed 顶层）：位置才能由框的几何
     //    推导，且拖动框时与框同一次合成 ⇒ 零滞后（"用户报过浮动"那条教训的解法 ✓）。
     //    拿不到浮层（没有打开的项目/没有面板）才退回 body —— **不静默**：data-anchor 会写出来 ✓
@@ -1046,7 +1046,7 @@
       + '<button type="button" class="ask-send">发送</button>'
       // ⑩「在侧边栏打开」：把这段对话（含 AI 的回答）预填进侧栏输入框，之后由你在侧栏按发送 ✓
       //    ⇒ 那段对话就落进侧栏那个会话的工作区历史里 ✓（这里**不代替你发送** ✗）
-      + '<button type="button" class="ask-to-sidebar" title="把这段对话送进右边的 DSH 侧栏输入框（由你在那边按发送；发了就进它的会话历史）">⇥ 侧边栏</button>'
+      + '<button type="button" class="ask-to-sidebar" title="把这段对话送进右边的 DSH 侧栏输入框">⇥ 侧边栏</button>'
       + '</div>';
     dc.innerHTML = html;
     const input = dc.querySelector('.ask-input');
@@ -1376,8 +1376,8 @@
 
   /* ================= R6 五星评价 + 反馈闭环（会话级最小档） =================
    * 需求（用户 2026-10-14 逐字口径）：星星是**抽象的用户评价**（"满意/不满意"这一维），
-   *   不是"多少详细"的旋钮；点星**自动弹框**："这次会话哪点让您不满意/满意？"，
-   *   下面几个选项 + 「其他」（其他可展开输入）；**选项由本地算法从这次回答的信号得出**
+   *   不是"多少详细"的旋钮；点星**自动弹框**："这次会话哪里不满意？"，
+   *   下面几个选项 + 「其他」；**选项由本地算法从这次回答的信号得出**
    *   （AI 辅助的候选裁剪/补全 = 下一期 ✗ 本批如实只做本地，不假装有 AI ✗）。
    *   分析结果在**下次会话展示**（本批最小形态 = 打开会话时把已存反馈摘要展示出来；AI 深度分析 = 下一期 ✗）。
    *
@@ -1504,8 +1504,8 @@
     el.setAttribute('data-fb-index', String(index));
     el.setAttribute('data-fb-star', String(stars));
     el.setAttribute('role', 'dialog');
-    el.setAttribute('aria-label', '这次会话哪点让您不满意/满意？');
-    el.innerHTML = '<div class="ask-fb-head"><span class="ask-fb-title">这次会话哪点让您不满意/满意？</span>'
+    el.setAttribute('aria-label', '这次会话哪里不满意？');
+    el.innerHTML = '<div class="ask-fb-head"><span class="ask-fb-title">这次会话哪里不满意？</span>'
       + '<button type="button" class="ask-fb-close" aria-label="关闭（这次不反馈）"'
       + ' title="关掉＝这次不反馈；星已经记下了">✕</button></div>'
       + '<div class="ask-fb-opts">'
@@ -1547,7 +1547,7 @@
       }
       askFeedbackStore.append(makeFeedbackRecord(box, index, stars || null, picked.join('；'))).then((r) => {
         if (r && r.ok) {
-          note.textContent = '已记下，谢谢 ✓';
+          note.textContent = '已记下';
           setTimeout(() => { if (el.parentElement) el.parentElement.removeChild(el); }, 700);
         } else {
           note.textContent = '没存上：' + ((r && r.error) || '未知原因');   // 响亮 ✗ 不静默
@@ -1557,7 +1557,7 @@
     return el;
   }
 
-  /** 摘要一行的显示文本：星数 + 选项/其他文本（任务书口径 ✓）；只点星的如实说，不编内容 ✗ */
+  /** 摘要一行的显示文本：星数 + 选项/其他文本；只点星的如实说，不编内容 ✗ */
   function feedbackLineText(line) {
     const n = Number(line.stars);
     const starStr = (line.stars === null || line.stars === undefined || !(n >= 1 && n <= 5))

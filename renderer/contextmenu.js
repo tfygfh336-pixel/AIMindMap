@@ -1060,12 +1060,12 @@
     items.push('---');
     items.push({
       label: '编辑边的说明…',
-      title: '给这条边写一句说明（`custom` 自定义说明就是这句）。说明与类型分开存：清掉类型时说明还在',
+      title: '给这条边写一句说明。说明与类型分开存：清掉类型时说明还在',
       action: () => openEdgeLabelDialog(info)
     });
     items.push({
       label: '清除边的含义',
-      title: '删掉 `kind` 这个键（回到"没有语义类型"；说明文字不受影响）',
+      title: '删掉 `kind` 这个键',
       action: () => setEdgeKind(id, null)
     });
     openMenu(lastX, lastY, items);

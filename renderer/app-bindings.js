@@ -226,7 +226,7 @@
     }
     if (btnSync) {
       btnSync.style.display = '';
-      btnSync.title = '立刻同步一次（人点的动作；暂停中也能手动同步）';
+      btnSync.title = '立刻同步一次';
       btnSync.disabled = !!busy || rows.length > 1;
     }
     if (btnUnbind) {
@@ -403,7 +403,7 @@
      *   提议在界面上凭空消失 ✗）。所以这一档**不早退**，照旧把这一跳交给 CLI —— 由引擎那一侧
      *   用同一份判据 fail closed 并给出原话（界面只转述，不自己下结论）。 */
     if (!rows.length && !unreadable) {
-      if (MM.setStatus) MM.setStatus('没有待确认的删除提议 ⇒ 一个节点都没删（未确认之前盘上一个节点都不动）');
+      if (MM.setStatus) MM.setStatus('没有待确认的删除提议 ⇒ 一个节点都没删');
       renderPending();
       return { ok: false, error: '没有待确认的删除提议' };
     }
@@ -643,7 +643,7 @@
     box.className = 'bind-plan';
     if (previewBusy) {
       box.className = 'bind-plan busy';
-      box.textContent = '正在按既有 `--dry-run` 读法算"将要做什么"…（在一份演练副本上算，你的项目一个字节都没动）';
+      box.textContent = '正在按既有 `--dry-run` 读法算"将要做什么"…';
       return;
     }
     if (previewError) {
@@ -840,14 +840,14 @@
     const close = $('bind-banner-close');
     if (close) close.addEventListener('click', () => {
       closeBindBanner();
-      if (MM.setStatus) MM.setStatus('已收起这条播报（节点都在导图上；再点「立即同步」不会重复统计）');
+      if (MM.setStatus) MM.setStatus('已收起这条播报');
     });
 
     const cancel = $('bind-preview-cancel');
     if (cancel) cancel.addEventListener('click', () => {
       // 取消**什么都不会留**：预览全程零写入（演练副本），此刻用户项目里连绑定记录都还没有
       closePreview();
-      if (MM.setStatus) MM.setStatus('已取消：没有绑定任何东西（你的项目一个字节都没动）');
+      if (MM.setStatus) MM.setStatus('已取消：没有绑定任何东西');
     });
     const ok = $('bind-preview-ok');
     if (ok) ok.addEventListener('click', () => { bindPreviewConfirm(); });

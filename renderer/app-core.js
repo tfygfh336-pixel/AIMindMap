@@ -1817,7 +1817,7 @@
     } catch (e) { /* 问不到就等事件 */ }
     window.desktop.on('dsh-sidebar:status', (st) => {
       if (!st) return;
-      if (st.status === 'starting') setStatus('DSH 启动中…（首次启动需要几十秒）');
+      if (st.status === 'starting') setStatus('DSH 启动中…');
       else if (st.status === 'running') setStatus('DSH 就绪（Ctrl+B 切换侧边栏）');
       else if (st.status === 'error') setStatus('DSH 侧边栏异常：' + (st.error || '未知'), true);
     });
@@ -1998,7 +1998,7 @@
      * 复用既有手工偏移机制（`MM.setTreeOffsets`）⇒ 连线会跟着重画（`app-view.js` 的 show_lines override），
      * 不新增第二条渲染路；"回到自动布局"按钮即可复原。 */
     { id: 'radial-sunflower', cap: 'C-F4-09', mount: true, label: '径向/向日葵', graphHidden: true,
-      title: '把顶层主题排成一圈花瓣（概览=花；同深度同半径 + 相邻角距判据，放不下会报出来、不硬画）',
+      title: '把顶层主题排成一圈花瓣',
       run: function () {
         const jm = state.jm;
         if (!jm || typeof MM.radialLayout !== 'function') { console.warn('[径向布局] renderer/radial-layout.js 没加载'); setStatus('径向布局暂不可用', true); return; }

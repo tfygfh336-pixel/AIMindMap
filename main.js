@@ -4702,7 +4702,7 @@ function registerIpc() {
     }
     const win = BrowserWindow.fromWebContents(e.sender);
     const res = await dialog.showOpenDialog(win, {
-      title: '绑定工作区文件夹：选一个目录（它里面的内容会同步进这个项目）',
+      title: '绑定工作区文件夹：选一个目录',
       properties: ['openDirectory']
     });
     if (res.canceled || !res.filePaths || !res.filePaths.length) return { ok: false, canceled: true, stub: false };
