@@ -56,12 +56,20 @@
   function closeMenu() {
     const menu = document.getElementById(MENU_ID);
     if (menu) menu.style.display = 'none';
+    if (typeof closeSubmenu === 'function') closeSubmenu();   /* [tmwat5817] 子菜单跟着关 */
+    ctxActive = null;                                          /* [tmwat5817] 当前层清空 */
   }
+
+  /* 【tmwat5817】把 openMenu 暴露给外部（只读能力入口：demo / 冒烟 / AI 自查用；不改任何调用方） */
+  MM.openMenu = function (x, y, items) { return openMenu(x, y, items); };
+  MM.closeMenu = function () { return closeMenu(); };
 
   /* 菜单项：{ label, action, danger? } */
   function openMenu(x, y, items) {
     const menu = ensureMenu();
     menu.innerHTML = '';
+    closeSubmenu();
+    ctxActive = { menuEl: menu, subEl: null, parentEl: null };   /* [tmwat5817] 键盘/Esc 的当前层 */
     items.forEach((it) => {
       if (it === '---') {
         const sep = document.createElement('div');
@@ -70,12 +78,31 @@
         return;
       }
       const el = document.createElement('div');
-      el.className = 'ctx-item' + (it.danger ? ' ctx-danger' : '');
-      el.textContent = it.label;
+      el.className = 'ctx-item' + (it.danger ? ' ctx-danger' : '')
+        + (it.disabled ? ' ctx-disabled' : '')
+        + ((Array.isArray(it.children) && it.children.length) ? ' ctx-parent' : '');
+      el.textContent = it.label + ((Array.isArray(it.children) && it.children.length) ? ' ▸' : '');
       /* 悬停说明（可选）：本机链接那四项用它带上**完整路径** ——
        * 标签必须逐字是"打开 / 打开方式 / 在文件资源管理器中打开 / 取消链接"
        * （用户原话的那四项），长路径塞进标签会把菜单横向撑爆，所以走 title。 */
       if (it.title) el.title = it.title;
+      /* 【tmwat5817】禁用态：灰、不可点；悬停能看到**为什么**（disabledReason → title）。
+       * 只加能力、不改调用方：既有 29 个构造器不传 disabled ⇒ 与从前逐字一致。 */
+      if (it.disabled) {
+        el.setAttribute('aria-disabled', 'true');
+        if (it.disabledReason) el.title = it.disabledReason;
+        el.addEventListener('click', (e) => { e.stopPropagation(); /* 灰项点了不触发 action */ });
+        menu.appendChild(el);
+        return;
+      }
+      /* 【tmwat5817】一层子菜单：有 children 的项不直接执行，改为悬停/点击展开子菜单 */
+      if (Array.isArray(it.children) && it.children.length) {
+        el.setAttribute('aria-haspopup', 'true');
+        el.addEventListener('mouseenter', () => openSubmenu(menu, el, it.children));
+        el.addEventListener('click', (e) => { e.stopPropagation(); openSubmenu(menu, el, it.children); });
+        menu.appendChild(el);
+        return;
+      }
       el.addEventListener('click', (e) => {
         e.stopPropagation();
         closeMenu();
@@ -123,6 +150,137 @@
     menu.style.left = Math.round(left) + 'px';
     menu.style.top = Math.round(top) + 'px';
     menu.style.visibility = '';
+  }
+
+  /* ================= 【tmwat5817】一层子菜单（能力，不改调用方） =================
+   * 子菜单与一级菜单同一套"夹取"思想，只是方向不同：
+   *   · 水平：默认贴父项右侧（`pr.right + 2`）；**右边放不下就翻到左侧**（`pr.left - sw - 2`）；
+   *   · 竖直：默认与父项顶部对齐；下溢则上移（`pr.bottom - sh`）；仍放不下就贴视口下缘；
+   *   · 极矮窗口：给 maxHeight + overflowY，保证每一条都点得到（与一级菜单同一条兜底）。
+   * 键盘：↑↓ 在当前层移动高亮（跳过 `ctx-disabled`）；Esc **先关子菜单**、再关菜单；
+   *      只有开着菜单时这段才起作用（`ctxActive` 为空 ⇒ 直接 return），不干扰画布快捷键。 */
+  const SUB_ID = 'ctx-submenu';
+  let ctxActive = null;           // { menuEl, subEl, parentEl }
+  function subKeysHint() { return true; }
+
+  function ensureSubmenu() {
+    let sub = document.getElementById(SUB_ID);
+    if (!sub) {
+      sub = document.createElement('div');
+      sub.id = SUB_ID;
+      sub.className = 'ctx-menu ctx-submenu';
+      sub.style.display = 'none';
+      sub.style.position = 'fixed';
+      document.body.appendChild(sub);
+    }
+    return sub;
+  }
+
+  function closeSubmenu() {
+    const sub = document.getElementById(SUB_ID);
+    if (!sub) return false;
+    const wasOpen = sub.style.display !== 'none';
+    sub.style.display = 'none';
+    sub.innerHTML = '';
+    if (ctxActive && ctxActive.parentEl) ctxActive.parentEl.classList.remove('ctx-open');
+    if (ctxActive) { ctxActive.subEl = null; ctxActive.parentEl = null; }
+    return wasOpen;
+  }
+
+  /** 摆子菜单：右侧放不下翻左、下溢上移（读的是**真实尺寸**，所以先显示再量） */
+  function placeSubmenu(sub, parentEl) {
+    const pad = 4;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const pr = parentEl.getBoundingClientRect();
+    sub.style.maxHeight = '';
+    sub.style.overflowY = '';
+    sub.style.visibility = 'hidden';
+    sub.style.display = 'block';
+    const sw = sub.offsetWidth, sh = sub.offsetHeight;
+    let left = pr.right + 2;
+    if (left + sw + pad > vw) left = pr.left - sw - 2;          // 右放不下 ⇒ 翻到左侧
+    if (left < pad) left = Math.max(pad, vw - sw - pad);       // 左也放不下 ⇒ 贴能放下的边
+    let top = pr.top;
+    if (top + sh + pad > vh) top = pr.bottom - sh;             // 下溢 ⇒ 上移
+    if (top < pad) top = pad;
+    if (top + sh + pad > vh) top = vh - sh - pad;              // 还不行 ⇒ 贴视口下缘
+    if (sh > vh - pad * 2) { sub.style.maxHeight = (vh - pad * 2) + 'px'; sub.style.overflowY = 'auto'; }
+    sub.style.left = Math.round(left) + 'px';
+    sub.style.top = Math.round(top) + 'px';
+    sub.style.visibility = '';
+    return { left: Math.round(left), top: Math.round(top), w: sw, h: sh };
+  }
+
+  function renderSubItems(sub, children) {
+    sub.innerHTML = '';
+    children.forEach((it) => {
+      if (it === '---') {
+        const sep = document.createElement('div');
+        sep.className = 'ctx-sep';
+        sub.appendChild(sep);
+        return;
+      }
+      const el = document.createElement('div');
+      el.className = 'ctx-item' + (it.danger ? ' ctx-danger' : '') + (it.disabled ? ' ctx-disabled' : '');
+      el.textContent = it.label;
+      if (it.title) el.title = it.title;
+      if (it.disabled) {
+        el.setAttribute('aria-disabled', 'true');
+        if (it.disabledReason) el.title = it.disabledReason;
+        el.addEventListener('click', (e) => { e.stopPropagation(); });
+        sub.appendChild(el);
+        return;
+      }
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeSubmenu();
+        closeMenu();
+        it.action();
+      });
+      sub.appendChild(el);
+    });
+  }
+
+  function openSubmenu(menuEl, parentEl, children) {
+    const sub = ensureSubmenu();
+    renderSubItems(sub, children);
+    const prev = menuEl.querySelector('.ctx-open');
+    if (prev && prev !== parentEl) prev.classList.remove('ctx-open');
+    parentEl.classList.add('ctx-open');
+    ctxActive = { menuEl: menuEl, subEl: sub, parentEl: parentEl };
+    return placeSubmenu(sub, parentEl);
+  }
+
+  /* 键盘：↑↓ / Esc（只在菜单开着时生效） */
+  if (!openMenu.__keyBound) {
+    openMenu.__keyBound = true;
+    document.addEventListener('keydown', (e) => {
+      if (!ctxActive) return;
+      const sub = ctxActive.subEl;
+      const host = (sub && sub.style.display !== 'none') ? sub : ctxActive.menuEl;
+      const rows = Array.prototype.slice.call(host.children)
+        .filter((el) => el.classList.contains('ctx-item'));
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (closeSubmenu()) return;          // 先退一层子菜单
+        closeMenu();
+        ctxActive = null;
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!rows.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dir = e.key === 'ArrowDown' ? 1 : -1;
+        let idx = rows.findIndex((el) => el.classList.contains('ctx-active'));
+        for (let step = 1; step <= rows.length; step++) {
+          const cand = (idx + dir * step + rows.length * 2) % rows.length;
+          if (!rows[cand].classList.contains('ctx-disabled')) { idx = cand; break; }
+        }
+        rows.forEach((el, k) => el.classList.toggle('ctx-active', k === idx));
+      }
+    }, true);
   }
 
   /* ================= 菜单内容 ================= */
@@ -776,7 +934,8 @@
       }
       return;
     }
-    const hasChildren = !!(node.children && node.children.length);
+    const pend2 = (window.MM && MM.lazyPendingOf) ? MM.lazyPendingOf(id) : [];
+    const hasChildren = !!(node.children && node.children.length) || !!(pend2 && pend2.length);
     if (!hasChildren) {
       if (typeof MM.showDetail === 'function') {
         e.preventDefault();

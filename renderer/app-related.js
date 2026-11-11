@@ -246,9 +246,11 @@
     const W = p.clientWidth || p.offsetWidth || 1;
     const top0 = Math.max(0, Number(insetTop) || 0);
     const H = Math.max(1, (p.clientHeight || p.offsetHeight || 1) - top0);
-    const padX = Math.max(24, W * 0.12), padY = Math.max(24, H * 0.12);
-    const bw = Math.max(1, right - left), bh = Math.max(1, bottom - top);
-    const s = Math.max(0.15, Math.min(4, Math.min((W - 2 * padX) / bw, (H - 2 * padY) / bh)));
+    /* 【tmwas7mt1】老板实测：进关联视图/点标签开笔记时"一下子缩放太大"。
+     * 口径改成**保持当前 scale 不变**，只把目标包围盒挪到视口中间（不再按包围盒反算缩放）。 */
+    const cur = (typeof MM.getPanState === 'function') ? MM.getPanState() : null;
+    const s = (cur && isFinite(cur.s) && cur.s > 0) ? cur.s : 1;
+    void W; void H;
     const cx = (left + right) / 2, cy = (top + bottom) / 2;
     if (MM.setViewTransform) MM.setViewTransform({ s: s, x: W / 2 - cx * s, y: top0 + H / 2 - cy * s });
     return { s: s, box: { left, top, right, bottom }, count: rects.length };
@@ -262,6 +264,8 @@
 
   /** 展示关联节点（按钮入口） */
   async function showRelated(nodeId) {
+    /* 【tmwas7mt1】进入关联模式：工具栏才出现「二级关联」相关选项（老板定的门控） */
+    try { document.body.classList.add('mm-assoc-mode'); } catch (e) { /* 无 body 不影响功能 */ }
     const st = MM.getState && MM.getState();
     const project = st && st.project ? st.project.name : null;
     const jm = st && st.jm;
@@ -331,6 +335,8 @@
 
   /** 退出：清类、清线、清状态（幂等）。**编辑条与视图同生命周期** —— 一起收掉。 */
   function clearRelated() {
+    /* 【tmwas7mt1】退出关联模式 ⇒ 二级相关选项收起（不再占据工具栏） */
+    try { document.body.classList.remove('mm-assoc-mode'); } catch (e) { /* 忽略 */ }
     active = null;
     window.__mmAssocItems = null;
     closeBar();

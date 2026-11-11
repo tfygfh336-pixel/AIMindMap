@@ -77,3 +77,23 @@ jmnode {
   -webkit-line-clamp: 2 !important;
   overflow: hidden !important;
 }
+
+/* ============================================================
+ * 【tmwaj7wtl】"收起即不可见"——**这一条必须在上面那条 `display:-webkit-box !important` 之后**。
+ *
+ * 上面给 `jmnode` 压了 `display:-webkit-box !important`（为了两行截断）。jsMind 收起节点时写的是
+ * **内联** `display:none`（**不带 !important**）⇒ 被那条 !important 顶回去 ⇒ 老板实测"展开再折叠，
+ * 子节点仍留在原地、还能看见"。
+ *
+ * 修法选择：**用 CSS 让"内联 display:none"优先**，而不是回到 JS 里全量扫节点改写内联 display。
+ * 为什么不用 JS 全量扫（`MM.__syncNodeDisplay`）：那个函数对"可见"的节点会把 `display:none` **撤掉**，
+ * 于是重排过程中被临时判定为不可见的节点会被重新显示、位置还是上一次排版的 ⇒ 节点**重叠**
+ * （今天已翻过车，见 `.review/20261110-展开折叠回归/README.md`）。
+ * 本规则只会让节点**变不可见**，永远不会把隐藏节点重新显示出来 ⇒ 不可能造成重叠。
+ *
+ * 选择器说明：Chrome 把 `el.style.display = 'none'` 序列化成 `display: none;`，把
+ * `setProperty('display','none','important')` 序列化成 `display: none !important;` —— 两种都含
+ * 子串 `display: none`。可见节点没有这段内联样式，两行截断照旧生效。
+ * ============================================================ */
+jmnode[style*="display: none"] { display: none !important; }
+jmnode[style*="display:none"] { display: none !important; }

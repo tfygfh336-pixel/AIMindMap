@@ -43,6 +43,11 @@
     <button id="btn-redo" title="重做（Ctrl+Y）">↷</button>
     <button id="btn-reset-view" title="还原视图：把导图移回初始位置（根节点居中），防止把画布挪丢后找不到">还原视图</button>
     <button id="btn-palette" title="命令面板（Ctrl+P）：一个框里搜节点与命令">⌘ 命令</button>
+    <!-- 【tmwaorbjb】二级关联视图：**默认关闭**（老板定的口径）。打开才画"未被人工确认的自动关联"，
+         画法与一级边不同层（独立 SVG 虚线层，一级 canvas 一个字节不动）；阈值默认 ≥15，可改。 -->
+    <button id="mm-secondary-toggle" title="二级关联：关闭（点一下打开；只画未被确认的自动关联，虚线）">二级关联</button>
+    <input id="mm-secondary-threshold" type="number" min="0" step="1" value="15" title="二级关联阈值（分数 ≥ 此值才画；默认 15）" style="width:56px" />
+    <button id="mm-secondary-ignored" title="查看已忽略的二级关联对（存在 .mm-runtime/secondary/）">已忽略</button>
     <!-- 【R4】绑定工作区文件夹的**入口不在这里**（不在工具栏）：这一段工具栏在"侧栏开着"时可用宽度
          只剩 ~1000px，再加一个按钮就会把它挤成两行（实测 +33px 高）⇒ 所有"跨状态比绝对坐标"的判据
          随之漂移（域 37 的圆钮几何当场变红 ✗）。
@@ -488,6 +493,7 @@
 
   <!-- 脚本：第三方库（本地 vendor）→ 共享核心（UMD）→ 应用 -->
   <script src="vendor/jsmind.js"></script>
+  <script src="app-secondary.js"></script>
   <script src="../src/history.js"></script>
   <script src="../src/tree-utils.js"></script>
   <script src="../src/schema.js"></script>

@@ -223,6 +223,16 @@ jmnode.mm-rubber-hit {
   box-shadow: 0 0 0 4px var(--accent-a18);
 }
 
+/* 【tmwaokuut】AI 定位标记：把"我让你看这里"画出来。
+ * 写法照上面蓝色 mm-rubber-hit 那套（outline 外圈虚线 + 外发光，**不改背景色** —— 节点是蓝底白字，
+ * 覆写背景会让白字落在浅底上看不清）；**独立类名**，不与框选预览（mm-rubber-hit）混用。
+ * 何时消失：下次定位替换 / 6s 超时 / 用户按鼠标或敲键盘（由 app-core.js 的 aiLocateOn 管）。 */
+jmnode.mm-ai-locate {
+  outline: 2px dashed #f2b705;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 4px rgba(242, 183, 5, 0.30);
+}
+
 /* 仅侧边栏模式（v0.16.5，迭代期用）：隐藏思维导图页面，窗口只剩 DSH 侧边栏。
  * 由菜单「视图 → 仅 DSH 侧边栏」切换；此模式下侧栏「—」= 最小化窗口到任务栏。 */
 body.dsh-only #toolbar,
@@ -1566,3 +1576,25 @@ jmnode[data-node-id]:focus-visible {
 #mindmap-container.mm-folded-root jmnodes > jmnode:not(.root) { display: none !important; }
 #mindmap-container.mm-folded-root jmnodes > jmexpander { display: none !important; }
 #mindmap-container.mm-folded-root svg.jsmind { visibility: hidden !important; }
+
+/* ================= 【tmwas7mt1】关联模式（老板定的三条口径） =================
+ * ① 门控：只有进了关联模式（body.mm-assoc-mode）才显示「二级关联」三件；常规工具栏里它们**不占位**
+ *    （display:none 不参与布局 ⇒ 不会把工具栏挤成两行）。
+ * ③ 背景：进入关联/二级关联视图时画布底**深一档**（--assoc-surface），常规画布仍是 --surface。
+ * ② 不缩放属于几何口径，改在 renderer/app-related.js 的 fitToNodes（保持当前 scale）。 */
+#mm-secondary-toggle, #mm-secondary-threshold, #mm-secondary-ignored { display: none; }
+body.mm-assoc-mode #mm-secondary-toggle,
+body.mm-assoc-mode #mm-secondary-threshold,
+body.mm-assoc-mode #mm-secondary-ignored { display: inline-block; }
+body.mm-assoc-mode #mindmap-container { background: var(--assoc-surface); }
+
+/* ================= 【tmwat5817】右键菜单：禁用态 / 子菜单 / 键盘高亮 =================
+ * 与既有 .ctx-item 同一套几何（padding/min-height 都沿用），只加三种状态：
+ *   .ctx-disabled 灰且不响应（点不出 action，pointer-events 仍保留 ⇒ 悬停能看到 disabledReason）；
+ *   .ctx-active   ↑↓ 键盘高亮（与 hover 同一底色，键盘与鼠标看起来一致）；
+ *   .ctx-submenu  一层子菜单（定位在 JS 里夹取，这里只管外观）。 */
+.ctx-item.ctx-disabled { color: var(--ink-3, #9aa3ad); cursor: default; }
+.ctx-item.ctx-disabled:hover { background: transparent; color: var(--ink-3, #9aa3ad); }
+.ctx-item.ctx-active { background: var(--hover); color: var(--accent-ink); }
+.ctx-item.ctx-parent::after { content: "▸"; margin-left: auto; padding-left: 12px; color: var(--ink-3, #9aa3ad); }
+.ctx-menu.ctx-submenu { z-index: 10001; min-width: 160px; }

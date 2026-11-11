@@ -173,7 +173,15 @@
       btn.textContent = '✕';
       btn.style.marginLeft = '4px';
       btn.addEventListener('click', () => { MM.closeMapPage(); });
-      bar.appendChild(btn);
+      /* 【tmwaorfwb】老板定的顺序：**⌘ 命令 → ✕ → 实时状态信息**。
+       * ✕ 原来 appendChild 到最末尾（在状态信息右边）；现在紧跟「⌘ 命令」右邻，
+       * 再把 `#status-text` 挪到 ✕ 右邻 —— 状态信息仍在它右边，只是换了邻居。
+       * 只调 DOM 顺序，不改 ✕ 的接线（仍是 MM.closeMapPage）。 */
+      const palette = document.getElementById('btn-palette');
+      if (palette) palette.insertAdjacentElement('afterend', btn);
+      else bar.appendChild(btn);
+      const statusEl = document.getElementById('status-text');
+      if (statusEl) btn.insertAdjacentElement('afterend', statusEl);
     })();
 
     // 图片灯箱：滚轮缩放 / 双击或点击遮罩关闭 / Esc 关闭

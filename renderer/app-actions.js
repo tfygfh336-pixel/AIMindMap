@@ -1428,16 +1428,37 @@
    *  边界如实说：根节点没有可展开子层、叶子节点没有子节点 ⇒ 给一句状态说明（不静默 ✗）。 */
   function toggleNodeExpanded(id) {
     const jm = state.jm;
+    const n0 = MM.adapter.available(jm) ? MM.adapter.getNode(jm, id) : null;
+    if (!n0) { setStatus('节点不存在：' + id, true); return false; }
+    if (n0.isroot) { setStatus('根节点没有可展开的子层'); return false; }
+    /* 【tmwajkasq】分岔要用**补层之前**的展开态：jsMind 的 `jm.add_node` 内部会 `_refresh_node_ui(parent)`
+     * → `expand_node(parent)`，把父节点 expanded 顺手改成 true ⇒ 补完再读 `n.expanded` 一定是 true，
+     * 于是"第一次双击"永远走**收起**分支（状态栏「已收起」+ 画面零变化），第二次才真展开。
+     * 老板 18:2x 报的就是这个。 */
+    const wasExpanded = !!n0.expanded;
+    /* 【tmwah5e2w · 回归修复】`1fb6c78` 的口径搬回来：**双击 = 收起 / 展开**（不是"只展开一层"）。
+     * 与 `1fb6c78` 唯一的不同是懒建树：那时子树全在内存里，`children` 一定非空；现在边界节点的
+     * 子节点在 `state.pendingSubtrees` 里 ⇒ 先把**这一层**挂上来（`lazyMaterializeOne` = 一次真重排），
+     * 再照 `1fb6c78` 走 `expandNode` / `collapseNode`。
+     * 为什么不在这里补全整棵子树：那正是 4ecbf10 之后"双击卡死"的来源（comnet 5848 节点分钟级）。
+     * 展开出来的**可见层数仍按存档的 `expanded` 决定**（`expandNode` 的库语义）—— 没有"只展开一层"，
+     * 也没有强制把子节点的 `expanded` 改写成 false（那是 4ecbf10 新加进来的、与 `1fb6c78` 不同的语义）。 */
+    if (!(n0.children && n0.children.length) && MM.lazyPendingOf && MM.lazyPendingOf(id)) {
+      try { if (MM.lazyMaterializeOne) MM.lazyMaterializeOne(id); } catch (e) { /* 挂不上去也不阻断，下面如实说 */ }
+    }
     const n = MM.adapter.available(jm) ? MM.adapter.getNode(jm, id) : null;
     if (!n) { setStatus('节点不存在：' + id, true); return false; }
-    if (n.isroot) { setStatus('根节点没有可展开的子层'); return false; }
     if (!(n.children && n.children.length)) { setStatus('「' + n.topic + '」没有子节点'); return false; }
-    if (n.expanded) {
+    if (wasExpanded) {
       MM.adapter.collapseNode(jm, id);
       if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();
       setStatus('已收起：' + n.topic);
     }
-    else { expandOneLevel(id); }
+    else {
+      MM.adapter.expandNode(jm, id);
+      if (MM.scheduleViewStateSave) MM.scheduleViewStateSave();
+      setStatus('已展开：' + n.topic);
+    }
     return true;
   }
   MM.toggleNodeExpanded = toggleNodeExpanded;

@@ -2478,6 +2478,27 @@
         p: { x: L.px, y: L.py }, c: { x: L.cx, y: L.cy } }));
       const gel = this.graph.element();
       if (!lines.length) {
+        /* 【tmwahsexf · 症状 B】**别在这一拍把画布擦白**。
+         * `lines` 只算"可见 + 两端边框取得到"的父子对；补节点/重排的**中间帧**里会出现一瞬
+         * `is_visible(t) === false` 或边框取不到的节点 ⇒ 这一帧算出 0 条线 ⇒ 原实现 clear 并 return
+         * ⇒ 用户看到"线突然没了"，下一次重排又画回来 = **闪断**。
+         * 现在：有前一帧、且**按数据本该有线**（存在可见的非根节点，主题模式下不算被跳过的 root 连线）
+         * ⇒ 保留上一帧位图（不清空）；真没有线可画（例如主题模式只显示顶层主题）⇒ 照旧清空。
+         * `__mmLinesStaleKept` 只是读数（这一档发生过几次）。 */
+        const want = [];
+        for (const id2 in nodes) {
+          const t2 = nodes[id2];
+          if (t2.isroot || !t2.parent) continue;
+          if (!this.layout.is_visible(t2)) continue;
+          if (fdHideRootLinks && t2.parent.isroot) continue;
+          want.push(id2);
+        }
+        const hadPrev = !!(window.__mmLineEndpoints && window.__mmLineEndpoints.length);
+        if (hadPrev && want.length > 0) {
+          window.__mmLinesStaleKept = (window.__mmLinesStaleKept || 0) + 1;
+          try { fdApplyView(); } catch (e) { /* 变换失败不影响这一帧 */ }
+          return;
+        }
         gel.dataset.ox = ''; gel.dataset.oy = '';
         gel.style.left = '0px'; gel.style.top = '0px';
         this.clear_lines();

@@ -155,6 +155,12 @@
         pendingCount += 1;
         const bare = Object.assign({}, node);
         delete bare.children;
+        /* 【tmwajkasq】**数据必须与画面一致**：子节点被剪到 pending 里 ⇒ 画面上它就是折叠的
+         * （没有可展开的东西）。而存档里这些节点往往写着 expanded:true（用户上次确实展开过），
+         * 于是"数据说展开、画面显示折叠" —— 第一次双击走的是**收起**分支（状态栏「已收起」、
+         * 画面零变化），第二次才真正展开。老板 18:2x 报的就是这个。
+         * 这里把它们的 expanded 直接置 false：首屏看到什么，数据就说什么；双击第一次就是"展开"。 */
+        bare.expanded = false;
         return bare;
       }
       return Object.assign({}, node, { children: kids.map((c) => cut(c, level + 1)) });
@@ -211,6 +217,48 @@
     if (!Object.keys(pending).length) state.pendingSubtrees = null;
     return { parents: restored, nodes: added };
   }
+  /** 【tmwah5e2w】**只补一个父节点的直接子节点**（双击展开时用），返回补了几个。
+   *
+   *  为什么需要它：`1fb6c78` 的 `toggleNodeExpanded` 要求 `node.children.length > 0`；懒建树把边界节点的
+   *  子节点留在 `pendingSubtrees` 里 ⇒ 双击直接落到"没有子节点"。补**这一层**就够了：
+   *  `expandNode` 随后按各子节点自己的 `expanded` 决定可见层数（= `1fb6c78` 的口径）。
+   *
+   *  为什么只补一层、不调 `lazyMaterialize()`：后者是整树补全（comnet 5848 节点实测分钟级），
+   *  那正是 4ecbf10 之后"双击卡死"的来源。
+   *
+   *  重绘纪律（硬要求）：批量挂节点期间只把**重绘**这一跳临时让开，挂完**恢复并真排一次**。
+   *  `layout.layout` **不许让开** —— 新节点的 `_data.layout` 就是那一次 layout 建出来的，
+   *  让开会在收尾重排里抛 `Cannot set properties of undefined (setting 'outer_height')`。 */
+  function lazyMaterializeOne(jm, pid) {
+    const pending = state.pendingSubtrees;
+    if (!pending || !jm || !pid) return 0;
+    const kids = pending[String(pid)];
+    if (!kids || !kids.length) return 0;
+    if (!jm.get_node(pid)) return 0;
+    const view = jm.view;
+    const origShow = (view && typeof view.show === 'function') ? view.show : null;
+    let added = 0;
+    if (origShow) view.show = function () { return true; };
+    try {
+      (kids || []).forEach((child) => {
+        if (jm.get_node(child.id)) return;
+        try {
+          jm.add_node(String(pid), child.id, child.topic, Object.assign({}, child, { children: [] }),
+            undefined, child.expanded !== false);
+          added += 1;
+        } catch (e) { /* 单个挂不上不废整层 */ }
+        if (Array.isArray(child.children) && child.children.length) {
+          pending[String(child.id)] = child.children;   // 孙辈留到下次展开
+        }
+      });
+    } finally {
+      if (origShow) view.show = origShow;
+    }
+    delete pending[String(pid)];
+    if (!Object.keys(pending).length) state.pendingSubtrees = null;
+    try { if (view && typeof view.relayout === 'function') view.relayout(); } catch (e) { /* 排不上不阻断 */ }
+    return added;
+  }
   /** 【tmw9bwcvh / A′】给"边界节点"（有 pending 子节点、但 `children` 为空）画一个**纯 DOM** 的 `+` 占位。
    *
    *  为什么需要：懒建树把第 2 层以下的子树留在 `pendingSubtrees` 里，边界节点 `children` 为空 ⇒
@@ -222,44 +270,63 @@
   function lazyDrawPlaceholders(jm) {
     const pending = state.pendingSubtrees;
     if (!jm || !jm.mind || !document) return 0;
-    /* 清掉过期占位（pid 已不在 pending ⇒ 子树已补全） */
+    /* 清掉过期占位（pid 已不在 pending ⇒ 子树已补全）。
+     * ⚠️ 现在那个 `jmexpander` **是库自己的元素**（不再是我们 append 的）⇒ 只清标记并藏起来，
+     * **绝不 remove()**（删掉库的元素会让这个节点以后永远没有展开圆钮）。 */
     Array.prototype.slice.call(document.querySelectorAll('jmexpander[data-lazy-plus]')).forEach((p) => {
       const pid0 = p.getAttribute('data-lazy-plus');
       if (!pending || !pending[pid0]) {
-        if (p.parentElement) p.parentElement.__lazyPlus = null;
-        p.remove();
+        p.removeAttribute('data-lazy-plus');
+        p.style.display = 'none';
+        p.style.visibility = 'hidden';
       }
     });
     if (!pending) return 0;
-    /* 占位必须挂在**节点层**（`jmnodes`）里、用绝对坐标定位，不能塞进 `jmnode` 里面：
-     * 实测塞进节点元素会被节点的 `overflow` 裁掉 ⇒ DOM 里有、截图里看不见（老板要的是画面上的 +）。 */
-    const layer = document.querySelector('jmnodes');
-    if (!layer) return 0;
     let n = 0;
+    /* 【tmwahsexf】**复用库自己的 `jmexpander`，不再另造一个 DOM 圆钮**。
+     * 症状 A（圆钮移位）的真因就是"两套实现两种算法"：
+     *   · 我们以前 append 的 `data-lazy-plus` 圆钮：`left = offsetLeft + offsetWidth + 2`、`top = …-7`；
+     *   · 库自己的 `jmexpander`：`_show_expander` 用 `layout.get_expander_point(node)` + `view.get_view_offset()`。
+     * 两者差 1–2px（实测：折叠前 (-0.8,-2) → 折叠后 (-1.8,-0.7) → 再展开 (-2.3,-0.7)），
+     * 而且**边界节点一旦补出子节点就换成库那个元素** ⇒ 用户看到圆钮"跳一下"。
+     * 现在统一到库那一套：同一个元素、同一个公式 ⇒ 三时刻偏移一致（判据见 `.review/20261110-圆钮与连线回归`）。
+     * 另一个副作用一起消掉：旧实现点 `+` 走的是 `lazyMaterialize(jm)`（**整树补全**）——
+     * comnet 上点一下就 500MB 内存 + 分钟级跑飞；现在只补**这一层**。 */
     Object.keys(pending).forEach((pid) => {
       const node = jm.get_node(pid);
       if (!node || (node.children && node.children.length)) return;
-      const el = node._data && node._data.view && node._data.view.element;
-      if (!el || el.offsetParent === null) return;      // 节点不可见就别画
-      const exist = Array.prototype.filter.call(layer.children, (c) => c.getAttribute && c.getAttribute('data-lazy-plus') === pid)[0];
-      if (exist) return;
-      const plus = document.createElement('jmexpander');
-      plus.textContent = '+';
-      plus.setAttribute('data-lazy-plus', pid);
-      plus.title = '展开（子树按需加载）';
-      const left = el.offsetLeft + el.offsetWidth + 2;
-      const top = el.offsetTop + Math.round(el.offsetHeight / 2) - 7;
-      plus.style.cssText = 'position:absolute;left:' + left + 'px;top:' + top + 'px;'
-        + 'width:14px;height:14px;line-height:12px;text-align:center;border:1px solid var(--accent,#2f6fdb);'
-        + 'border-radius:50%;background:#fff;color:var(--accent,#2f6fdb);cursor:pointer;font-size:12px;z-index:6;';
-      plus.addEventListener('click', function (e) {
-        e.stopPropagation();
-        e.preventDefault();
-        try { lazyMaterialize(jm); } catch (err) { /* 补全失败不阻断后续 */ }
-        try { jm.expand_node(pid); } catch (err) { }
-        try { lazyDrawPlaceholders(jm); } catch (err) { }
-      });
-      layer.appendChild(plus);
+      const v = node._data && node._data.view;
+      const el = v && v.element;
+      const ex = v && v.expander;
+      if (!el || !ex) return;                                   // 没有自己的 expander 就不画（不另造）
+      const cs = (typeof getComputedStyle === 'function') ? getComputedStyle(el) : null;
+      if (cs && cs.display === 'none') return;                   // 节点不可见就别画
+      /* 位置：与库 `_show_expander` 逐字同一个公式（同一份 layout 缓存 + 同一个 view offset） */
+      let pt = null;
+      try { pt = jm.layout.get_expander_point(node); } catch (e) { pt = null; }
+      if (!pt) return;
+      let off = { x: 0, y: 0 };
+      try { off = jm.view.get_view_offset() || off; } catch (e) { /* 取不到就用 0 */ }
+      ex.textContent = '+';
+      /* 【tmwaiwozw】坐标统一由 placeExpanders 摆（同一份公式 ⇒ 不会在两套算法间跳） */
+      ex.style.display = '';
+      ex.style.visibility = 'visible';
+      ex.setAttribute('data-lazy-plus', pid);                    // 只是标记（供清理/读数），不参与定位
+      if (!ex.__lazyBound) {
+        ex.__lazyBound = true;
+        ex.addEventListener('click', function (e) {
+          /* 自己处理：**只补这一层**，然后显式展开；并阻止库的 click_handle 再 toggle 一次
+           * （否则同一个点击会"补一层 + 展开 + 收起"，一看就是没反应）。 */
+          e.stopPropagation();
+          e.preventDefault();
+          const cur = jm.get_node(pid);
+          if (cur && !(cur.children && cur.children.length)) {
+            try { lazyMaterializeOne(jm, pid); } catch (err) { /* 补不上不阻断 */ }
+          }
+          try { jm.expand_node(pid); } catch (err) { /* 展开失败不阻断 */ }
+          try { lazyDrawPlaceholders(jm); } catch (err) { /* 画不出不影响展开结果 */ }
+        });
+      }
       n += 1;
     });
     return n;
@@ -292,17 +359,14 @@
       } catch (e) { /* 同步失败不影响收起状态本身 */ }
     }
     MM.__syncNodeDisplay = syncNodeDisplay;
-    const oe = jm.expand_node, ot = jm.toggle_node, oc = jm.collapse_node;
-    jm.expand_node = function (n) { try { lazyMaterialize(jm); } catch (e) { /* 不阻断 */ } const r = oe.call(jm, n); syncNodeDisplay(); return r; };
-    jm.toggle_node = function (n) { try { lazyMaterialize(jm); } catch (e) { /* 不阻断 */ } const r = ot.call(jm, n); syncNodeDisplay(); return r; };
-    if (typeof oc === 'function') {
-      jm.collapse_node = function (n) {
-        const r = oc.apply(jm, arguments);
-        try { if (jm.view && typeof jm.view.relayout === 'function') jm.view.relayout(); } catch (e) { /* 忽略 */ }
-        syncNodeDisplay();
-        return r;
-      };
-    }
+    /* 【tmwah5e2w · 回归修复】**这里原先的三个包装全部撤掉**（2026-11-10 17:xx）：
+     *   · `jm.expand_node` / `jm.toggle_node` 里先 `lazyMaterialize(jm)` —— 那是**整树补全**，
+     *     双击一次就把 5848 节点全挂上（comnet 实测分钟级）；而且它是在**库里那次重排的中途**加节点，
+     *     加完没有再排一次 ⇒ 新节点停在旧坐标上 ⇒ 老板截图里"M1–M4 标签压在节点框上"的**重叠**。
+     *   · `jm.collapse_node` 里补 `jm.view.relayout()` —— 库自己已经排过一次 ⇒ 双倍重排。
+     *   · `view.relayout` 钩子里再 `syncNodeDisplay()`（全量扫所有节点改写内联 display）——
+     *     把库里"不可见"的节点重新显示出来，但它们的位置还是上一次排版的坐标 ⇒ 同样造成重叠。
+     * 现在：库怎么排就是怎么排（一次 `show` 一次 `relayout`），我们只在重排后把 `+` 占位贴回去。 */
     /* 每次重排后把占位重新贴回去（jsMind 的 show_nodes 只摆它自己创建的元素，不会动我们 append 的）。 */
     const vw = jm.view;
     if (vw && typeof vw.relayout === 'function' && !vw.__lazyRelayoutHooked) {
@@ -310,18 +374,466 @@
       const orig = vw.relayout;
       vw.relayout = function () {
         const r = orig.apply(vw, arguments);
-        try { syncNodeDisplay(); } catch (e) { /* 显示同步失败不影响重排 */ }
         try { lazyDrawPlaceholders(jm); } catch (e) { /* 画不出来不影响重排结果 */ }
+        try { placeExpanders(jm); } catch (e) { /* 圆钮摆不上不影响重排结果 */ }
         return r;
       };
     }
   }
+
+  /** 【tmwaiwozw】**所有节点的圆钮用同一个公式摆**：贴在节点右侧、竖直居中、留一道白缝。
+   *
+   *  为什么要盖掉库自己的位置：jsMind 的 `_show_expander` 算的是"节点右缘**零间隙**"，
+   *  实测 `dx = -2.4px` —— 圆钮压进节点边框里（截图里那个 `−` 半截盖在蓝框上，正是老板说的
+   *  "圆钮贴得不对"）。参考图（老板给的对照）里圆钮在节点**右侧外面**、留一道白缝。
+   *
+   *  为什么必须"所有节点一个公式"：以前只有懒建树的边界节点用我们自己的 `+`（另一套算法），
+   *  一旦补出子节点就换回库的位置 ⇒ 同一位置在两套公式间跳 1–2px = 老板报的**圆钮移位**。
+   *  现在库的 `_show_expander` 照跑（它管 `+`/`−` 文字与显示/隐藏），我们在**重排之后统一重摆一次坐标**。
+   *
+   *  不改的：不碰 `display/visibility`（那是库与 `lazyDrawPlaceholders` 的事）、
+   *  不改节点位置、不碰数据；取不到元素的节点跳过。 */
+  const EXPANDER_GAP = 4;          // 圆钮与节点右缘之间的白缝（e_panel 逻辑像素）
+  function placeExpanders(jm) {
+    const layer = document.querySelector('jmnodes');
+    if (!layer || !jm) return 0;
+    let n = 0;
+    const list = layer.querySelectorAll('jmexpander');
+    for (let i = 0; i < list.length; i++) {
+      const ex = list[i];
+      const id = ex.getAttribute('nodeid') || ex.getAttribute('data-lazy-plus');
+      if (!id) continue;
+      const node = jm.get_node(id);
+      const el = node && node._data && node._data.view && node._data.view.element;
+      if (!el) continue;
+      if (getComputedStyle(el).display === 'none') continue;      // 节点不可见就别摆它
+      const eh = ex.offsetHeight || 14;
+      /* 闭环校正：先按 offset 摆一次，再**量屏幕上的残差**把它补掉 —— 这样 60%/100%/任意缩放下
+       * 都落在"节点右缘 + 一道缝、竖直居中"，不靠写死的魔法像素（A 判据"三时刻偏移一致"靠它成立）。 */
+      ex.style.left = (el.offsetLeft + el.offsetWidth + EXPANDER_GAP) + 'px';
+      ex.style.top = (el.offsetTop + Math.round((el.offsetHeight - eh) / 2)) + 'px';
+      try {
+        const nr = el.getBoundingClientRect();
+        const er = ex.getBoundingClientRect();
+        const sc = (el.offsetHeight ? (nr.height / el.offsetHeight) : 1) || 1;
+        const dxScreen = (nr.right + EXPANDER_GAP * sc) - er.left;
+        const dyScreen = (nr.top + nr.height / 2) - (er.top + er.height / 2);
+        if (isFinite(dxScreen) && sc) ex.style.left = (parseFloat(ex.style.left) + dxScreen / sc) + 'px';
+        if (isFinite(dyScreen) && sc) ex.style.top = (parseFloat(ex.style.top) + dyScreen / sc) + 'px';
+      } catch (e) { /* 量不到就保留上面那一版 */ }
+      n += 1;
+    }
+    return n;
+  }
   MM.lazyPrune = lazyPrune;
   MM.lazyMaterialize = () => lazyMaterialize(state.jm);
+  /* 【tmwah5e2w】只补一层（双击展开用）；见 lazyMaterializeOne 的头注释 */
+  MM.lazyMaterializeOne = (pid) => lazyMaterializeOne(state.jm, pid);
   MM.lazyPendingOf = lazyPendingOf;
   MM.lazyInstallHooks = lazyInstallHooks;
   MM.lazyDrawPlaceholders = () => lazyDrawPlaceholders(state.jm);
   MM.setLazyOpen = (on) => { MM.lazyOpen = !!on; return MM.lazyOpen; };
+
+  /** 【tmwalesph】**遮挡读数（只读）** —— 让 AI 在开发渲染 / 在画布上绘制时能自查"我遮挡了没有"。
+   *
+   *  为什么需要：现有断言里没有"遮挡"这一项，节点大面积重叠只有人眼看得出来；AI 改完布局/绘制
+   *  拿不到任何反馈 ⇒ 只能等老板截图。这个函数**只读、不改 DOM、不改数据、不阻断任何东西**：
+   *  不抛错、不做门禁、不提供自动避让 —— 改不改、怎么改由人和 AI 判断（老板明确要求）。
+   *
+   *  口径：
+   *    · 只算**可见**节点：display/visibility 正常、rect 宽高 ≥ 2px；被收起/被摘掉的不参与。
+   *    · "互相遮挡" = 两个 rect **严格相交**（宽高都 > 0）；边贴边不算。
+   *    · `overlapPx2` = 相交矩形面积（屏幕 CSS 像素²，已含缩放）；
+   *    · `ratio` = overlapPx2 / min(areaA, areaB) —— **占较小那个节点的比例**（0–1）。
+   *    · 性能：按 left 排序的扫描线（只比"左边界 < 当前右边界"的候选），5848 节点也不退化。
+   */
+  function occlusionReport(opts) {
+    const o = opts || {};
+    const minRatio = (typeof o.minRatio === 'number' && o.minRatio > 0) ? o.minRatio : 0;
+    const minOverlap = (typeof o.minOverlapPx2 === 'number' && o.minOverlapPx2 > 0) ? o.minOverlapPx2 : 1;
+    const topN = (typeof o.top === 'number' && o.top > 0) ? Math.floor(o.top) : 5;
+    const includeBlocks = o.includeBlocks !== false;   // 默认把节点内嵌块也算进来
+    const jm = state.jm;
+    const empty = { project: (state.project && state.project.name) || '', visibleNodes: 0,
+      pairCount: 0, involvedNodes: 0, worstRatio: 0,
+      threshold: { minRatio: minRatio, minOverlapPx2: minOverlap }, top: [] };
+    if (!jm || !jm.mind || !jm.mind.nodes) return empty;
+
+    /* ① 收集可见节点的屏幕矩形（只读一次 rect，后面全算数） */
+    const items = [];
+    const nodes = jm.mind.nodes;
+    for (const id in nodes) {
+      const n = nodes[id];
+      const el = n && n._data && n._data.view && n._data.view.element;
+      if (!el || !el.getBoundingClientRect) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      items.push({ id: id, title: String(n.topic || '').slice(0, 40), kind: 'node', owner: null,
+        l: r.left, t: r.top, r: r.right, b: r.bottom, area: r.width * r.height });
+      /* 块级对象：节点里内嵌的块（图表 / mermaid / SVG / 沙箱 / 交互块…）**比标题条大得多**，
+       * 老板说的"画布上大面积遮挡"多半是它们盖住了别的东西 ⇒ 一起参与判定；
+       * 宿主节点与它自己的块天然相交，判据里跳过这一对（见下面 owner 过滤）。 */
+      if (includeBlocks) {
+        const blocks = el.querySelectorAll('.mm-embed-block');
+        for (let bi = 0; bi < blocks.length; bi++) {
+          const be = blocks[bi];
+          const bcs = getComputedStyle(be);
+          if (bcs.display === 'none' || bcs.visibility === 'hidden') continue;
+          const br = be.getBoundingClientRect();
+          if (br.width < 2 || br.height < 2) continue;
+          items.push({ id: id + '::block' + (bi ? '#' + bi : ''),
+            title: (String(n.topic || '') + '（内嵌块）').slice(0, 40), kind: 'block', owner: id,
+            l: br.left, t: br.top, r: br.right, b: br.bottom, area: br.width * br.height });
+        }
+      }
+    }
+    if (items.length < 2) return Object.assign({}, empty, { visibleNodes: items.length });
+
+    /* ② 扫描线：按左边界排序，只在"左 < 当前右"的候选里判相交（避免 n² 全量比较） */
+    items.sort((a, b) => a.l - b.l);
+    const pairs = [];
+    const involved = Object.create(null);
+    let worst = 0;
+    for (let i = 0; i < items.length; i++) {
+      const A = items[i];
+      for (let k = i + 1; k < items.length; k++) {
+        const B = items[k];
+        if (B.l >= A.r) break;                       // 后面更靠右：不可能再和 A 相交
+        const ox = Math.min(A.r, B.r) - Math.max(A.l, B.l);
+        if (ox <= 0) continue;
+        const oy = Math.min(A.b, B.b) - Math.max(A.t, B.t);
+        if (oy <= 0) continue;
+        const ov = ox * oy;
+        if (ov < minOverlap) continue;
+        /* 宿主节点 vs 它自己的块：天然相交，不算遮挡 */
+        if ((A.kind === 'block' && A.owner === B.id) || (B.kind === 'block' && B.owner === A.id)) continue;
+        const ratio = ov / Math.min(A.area, B.area);
+        if (ratio < minRatio) continue;
+        if (ratio > worst) worst = ratio;
+        involved[A.id] = 1; involved[B.id] = 1;
+        pairs.push({ a: A.id, aKind: A.kind, aTitle: A.title, b: B.id, bKind: B.kind, bTitle: B.title,
+          overlapPx2: Math.round(ov), ratio: Math.round(ratio * 1000) / 1000,
+          areaA: Math.round(A.area), areaB: Math.round(B.area) });
+      }
+    }
+    /* ③ 按 ratio 降序（同分按面积降序 ⇒ 两次跑结果稳定） */
+    pairs.sort((x, y) => (y.ratio - x.ratio) || (y.overlapPx2 - x.overlapPx2));
+    return { project: (state.project && state.project.name) || '',
+      visibleNodes: items.length, pairCount: pairs.length,
+      involvedNodes: Object.keys(involved).length,
+      worstRatio: Math.round(worst * 1000) / 1000,
+      threshold: { minRatio: minRatio, minOverlapPx2: minOverlap },
+      top: pairs.slice(0, topN) };
+  }
+  MM.occlusionReport = occlusionReport;
+
+  /* ================= 【tmwaloe2g】AI 可"带老板看"：移动视角 + 打开面板（只读、不落盘） =================
+   * 老板要的是：AI 想让老板看哪里，就直接把画布带到那里。四个动作都在这里；
+   * **一律复用既有实现**（`MM.centerOnNode` / `MM.showDetail` / `MM.showAssocPage` / `MM.openFilePreview`），
+   * 不写第二份定位/渲染逻辑 —— 否则"AI 打开的样子"和"用户点开的样子"会慢慢分叉。
+   *
+   * 三条纪律：
+   *  1) **不打断用户**：用户正在拖动（画布 `mm-dragging` / 详情框 `dragging`）时，请求先**排队**
+   *     （默认最多等 1200ms，每 100ms 看一次）；期间用户只要按下鼠标（pointerdown）就**放弃**这一拍，
+   *     返回 `{deferred:true}`，用户继续操作不受影响。AI 想再来一次就再调一次。
+   *  2) **不落盘**：视角变化只是 transform / 滚动位置，`aiView` 里**不调** scheduleViewStateSave，
+   *     也不碰项目 JSON（`.view-state.json` 都不写）。
+   *  3) **每个动作都给读数**：视口中心（client 坐标）与节点中心的前后值、面板 id/标题/可见性。
+   */
+  const AI_VIEW_WAIT_MS = 1200;
+  let aiViewAborted = false;
+  function aiUserBusy() {
+    try {
+      if (document.body && document.body.classList.contains('mm-dragging')) return true;
+      if (document.querySelector('.fd-box.dragging, .draft-box.dragging')) return true;
+      return false;
+    } catch (e) { return false; }
+  }
+  /** 当前缩放（从任一节点的 rect/offset 比值得出；没有节点就按 1 算） */
+  function aiScale() {
+    const el = document.querySelector('jmnodes jmnode');
+    if (!el || !el.offsetWidth) return 1;
+    return Math.round((el.getBoundingClientRect().width / el.offsetWidth) * 1000) / 1000;
+  }
+  function aiNodeWidth(id) {
+    const jm = state.jm;
+    const n = jm && MM.adapter.available(jm) ? MM.adapter.getNode(jm, id) : null;
+    const el = n && n._data && n._data.view && n._data.view.element;
+    return el ? Math.round(el.getBoundingClientRect().width) : null;
+  }
+  /* 定位标记：黄色虚线框。样式照蓝色 mm-rubber-hit 的写法（outline + 外发光，**不改背景色**），
+   * 但用**独立类名** `mm-ai-locate`，绝不与框选预览混用。
+   * 何时消失：①下一次定位替换它；②6s 自动超时；③用户按下鼠标 / 敲键盘（用户接管即刻让位）。 */
+  let aiLocateTimer = null;
+  function aiLocateOff() {
+    if (aiLocateTimer) { clearTimeout(aiLocateTimer); aiLocateTimer = null; }
+    const el = document.querySelector('jmnode.mm-ai-locate');
+    if (el) el.classList.remove('mm-ai-locate');
+  }
+  function aiLocateOn(id, ms) {
+    aiLocateOff();
+    const el = document.querySelector('jmnode[nodeid="' + id + '"]');
+    if (!el) return { marked: false, reason: 'no-element' };
+    el.classList.add('mm-ai-locate');
+    const cs = getComputedStyle(el);
+    aiLocateTimer = setTimeout(aiLocateOff, (typeof ms === 'number' && ms > 0) ? ms : 6000);
+    document.addEventListener('pointerdown', aiLocateOff, { capture: true, once: true });
+    document.addEventListener('keydown', aiLocateOff, { capture: true, once: true });
+    return { marked: true, outlineColor: cs.outlineColor, outlineStyle: cs.outlineStyle,
+      outlineWidth: cs.outlineWidth, boxShadow: cs.boxShadow, autoOffMs: ms || 6000 };
+  }
+
+  /** 懒建树下"深层节点可能还没挂到 jsMind"（子树在 pendingSubtrees 里）。
+   *  做法：先在 pending 的**原始子树**里找出到目标的祖先链，再逐层 `lazyMaterializeOne` 补出来
+   *  （每次只补一层、只重排一次 —— 与双击展开同一条路，不会把整棵树挂上来）。 */
+  async function aiEnsureNode(id) {
+    const get = () => { const j = state.jm; return (j && MM.adapter.available(j)) ? MM.adapter.getNode(j, id) : null; };
+    if (get()) return get();
+    const pending = state.pendingSubtrees || {};
+    const chain = [];
+    const walk = (node, path) => {
+      if (!node || chain.length) return;
+      if (String(node.id) === String(id)) { chain.push.apply(chain, path); return; }
+      const kids = Array.isArray(node.children) ? node.children : [];
+      for (let i = 0; i < kids.length; i++) walk(kids[i], path.concat([String(node.id)]));
+    };
+    Object.keys(pending).forEach((pid) => { if (!chain.length) walk({ id: pid, children: pending[pid] }, [pid]); });
+    if (!chain.length) return get();                      // 连原始数据里都没有：如实报"没有这个节点"
+    for (let i = 0; i < chain.length; i++) {
+      const pid = chain[i];
+      try { if (MM.lazyMaterializeOne) MM.lazyMaterializeOne(pid); } catch (e) { /* 补不动就停在这一层 */ }
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    return get();
+  }
+
+  function aiViewCenter() {
+    const p = document.getElementById('mindmap-container');
+    if (!p) return null;
+    const r = p.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  }
+  function aiNodeCenter(id) {
+    const jm = state.jm;
+    const n = jm && MM.adapter.available(jm) ? MM.adapter.getNode(jm, id) : null;
+    const el = n && n._data && n._data.view && n._data.view.element;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2) return null;
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  }
+  /** 排队等用户空闲；用户中途按下鼠标 ⇒ 放弃（返回 false） */
+  async function aiWaitIdle(ms) {
+    aiViewAborted = false;
+    const until = Date.now() + (typeof ms === 'number' ? ms : AI_VIEW_WAIT_MS);
+    const onDown = () => { aiViewAborted = true; };
+    document.addEventListener('pointerdown', onDown, true);
+    try {
+      while (aiUserBusy()) {
+        if (aiViewAborted || Date.now() >= until) return false;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return !aiViewAborted;
+    } finally {
+      document.removeEventListener('pointerdown', onDown, true);
+    }
+  }
+
+  const aiView = {
+    /** 当前视角读数（不改任何东西） */
+    state() {
+      const c = aiViewCenter();
+      const jm = state.jm;
+      return { project: (state.project && state.project.name) || '', viewportCenter: c,
+        zoom: (typeof MM.getZoom === 'function' ? MM.getZoom() : null),
+        visibleNodes: [].filter.call(document.querySelectorAll('jmnode'), (e) => {
+          const cs = getComputedStyle(e); return cs.display !== 'none' && cs.visibility !== 'hidden'; }).length,
+        busy: aiUserBusy() };
+    },
+    /** 把某节点带到视口中央。opts.always=true 时即使已完整可见也居中（默认 true：AI 说了算） */
+    async focusNode(id, opts) {
+      const before = { viewportCenter: aiViewCenter(), nodeCenter: aiNodeCenter(id) };
+      const ok0 = await aiWaitIdle(opts && opts.waitMs);
+      if (!ok0) return { ok: false, deferred: true, reason: 'user-busy', before, after: aiViewCenter() };
+      if (typeof MM.centerOnNode !== 'function') return { ok: false, reason: 'no-centerOnNode', before };
+      const ensured = await aiEnsureNode(id);
+      if (!ensured) return { ok: false, reason: 'no-node', node: id, before, after: aiViewCenter() };
+      MM.centerOnNode(id, { always: !(opts && opts.always === false) });
+      await new Promise((r) => setTimeout(r, 60));     // 等一拍 transform 落 DOM 再量
+      /* 【tmwaokuut · 症状①】"定位后缩得太小"：centerOnNode 会把整个子树塞进视口 ⇒ 节点被缩成一条。
+       * 口径：节点屏幕宽 ≥ max(120px, 视口宽 × 8%) 才算"看得清"；不够就**放大**（最多 3×，不无限放大），
+       * 放大后再居中一次（绕中心缩放会带走位置）。 */
+      const panel = document.getElementById('mindmap-container');
+      const vw = panel ? panel.getBoundingClientRect().width : 0;
+      const minW = Math.max(120, Math.round(vw * 0.08));
+      const w0 = aiNodeWidth(id);
+      let factor = 1;
+      /* 上限 6x：极端缩小(缩到 0.3)时要放大约 3.3x 才够 120px，卡在 3x 会差 13px。 */
+      if (w0 && w0 < minW) factor = Math.min(6, Math.max(1, Math.round(((minW + 2) / w0) * 100) / 100));
+      if (factor > 1 && typeof MM.zoomViewAt === 'function') {
+        MM.zoomViewAt(NaN, NaN, factor, 0.15, 4);      // px/py 传非有限值 ⇒ 以视口中心为锚点缩放
+        await new Promise((r) => setTimeout(r, 60));
+        MM.centerOnNode(id, { always: true });
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const mark = aiLocateOn(id, opts && opts.markMs);
+      return { ok: true, node: id, moved: true,
+        before: before,
+        after: { viewportCenter: aiViewCenter(), nodeCenter: aiNodeCenter(id) },
+        zoom: { scale: aiScale(), factorApplied: factor },
+        nodeWidth: { before: w0, after: aiNodeWidth(id), minAcceptable: minW },
+        mark: mark,
+        note: factor > 1 ? ('视野已移动并放大 ' + factor + '×') : '视野已移动' };
+    },
+    /** 打开节点详情框（复用用户点节点的那条路） */
+    async openDetail(id, opts) {
+      const before = aiViewCenter();
+      const ok0 = await aiWaitIdle(opts && opts.waitMs);
+      if (!ok0) return { ok: false, deferred: true, reason: 'user-busy', before };
+      const node = await aiEnsureNode(id);
+      if (!node) return { ok: false, reason: 'no-node', id: id };
+      if (typeof MM.showDetail !== 'function') return { ok: false, reason: 'no-showDetail' };
+      MM.showDetail(node);
+      await new Promise((r) => setTimeout(r, 80));
+      const box = document.querySelector('.float-detail:not([style*="display: none"])');
+      /* 【tmwaokuut · 症状②】"详情与节点都要看得清"：
+       *  ① 先把节点带进视口中心（不放大——放大是 focus 的事，详情这里只需要"看得见"）；
+       *  ② 量两者矩形：若相交或详情框出界 ⇒ 把框挪到**空间更大的那一侧**并夹进视口。
+       * 只动框的 style.left/top（界面位置，不写数据、不落盘）。 */
+      let laidOut = false;
+      const panel = document.getElementById('mindmap-container');
+      const pr = panel ? panel.getBoundingClientRect() : null;
+      const nodeEl = node._data && node._data.view && node._data.view.element;
+      /* 框比视口还大时（用户之前拉过大）根本没法"两者都在视口内" ⇒ 先把它夹到能放下的尺寸。
+       * 只改这一次打开时的内联尺寸，不写数据。 */
+      if (pr && box) {
+        const br0 = box.getBoundingClientRect();
+        /* 收窄到 0.32/0.55：节点居中时（视口 916 宽、节点 249 宽）再宽的框没有地方放 ——
+         * 只会和节点重叠，读数就是 intersects=true。 */
+        const maxW = Math.round(pr.width * 0.32);
+        const maxH = Math.round(pr.height * 0.38);   // box height clamp: keep it below the node inside the viewport
+        if (br0.width > maxW || br0.height > maxH) {
+          box.style.width = Math.min(br0.width, maxW) + 'px';
+          box.style.height = Math.min(br0.height, maxH) + 'px';
+          await new Promise((r) => setTimeout(r, 60));
+        }
+      }
+      /** 不相交且都在视口内才算"看得清"：先按侧边可用空间收窄框宽，再与节点**横向并排**。
+       *  为什么横向：竖直方向放不下（节点在视口中段、框一高就顶出视口底部），横向一定能放
+       *  —— 视口宽 > 节点宽 + 最小可读框宽。位移用 transform（框子自己的定位逻辑不碰它）。 */
+      const tryLayout = () => {
+        if (!pr || !box || !nodeEl) return false;
+        box.style.removeProperty('transform');
+        let nr = nodeEl.getBoundingClientRect();
+        let br = box.getBoundingClientRect();
+        const spaceRight = pr.right - nr.right;
+        const spaceLeft = nr.left - pr.left;
+        const toRight = spaceRight >= spaceLeft;
+        const avail = Math.max(240, (toRight ? spaceRight : spaceLeft) - 20);
+        if (br.width > avail) {
+          box.style.setProperty('width', Math.round(avail) + 'px', 'important');
+          box.style.removeProperty('transform');
+          br = box.getBoundingClientRect();
+        }
+        const inter0 = Math.min(nr.right, br.right) - Math.max(nr.left, br.left) > 0
+          && Math.min(nr.bottom, br.bottom) - Math.max(nr.top, br.top) > 0;
+        const out0 = br.left < pr.left + 4 || br.top < pr.top + 4
+          || br.right > pr.right - 4 || br.bottom > pr.bottom - 4;
+        if (!inter0 && !out0) return false;
+        let targetLeft = toRight ? (nr.right + 12) : (nr.left - 12 - br.width);
+        targetLeft = Math.max(pr.left + 8, Math.min(targetLeft, pr.right - br.width - 8));
+        const targetTop = Math.max(pr.top + 8, Math.min(nr.top, pr.bottom - br.height - 8));
+        const dx = Math.round(targetLeft - br.left);
+        const dy = Math.round(targetTop - br.top);
+        box.style.setProperty('transform', 'translate(' + dx + 'px,' + dy + 'px)', 'important');
+        return true;
+      };
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (!tryLayout()) break;
+        laidOut = true;
+        await new Promise((r) => setTimeout(r, 140));   // 让框自己的 40ms 重定位跑完再量
+      }
+      const nr2 = node._data && node._data.view && node._data.view.element
+        ? node._data.view.element.getBoundingClientRect() : null;
+      const br2 = box ? box.getBoundingClientRect() : null;
+      const intersects = !!(nr2 && br2
+        && Math.min(nr2.right, br2.right) - Math.max(nr2.left, br2.left) > 0
+        && Math.min(nr2.bottom, br2.bottom) - Math.max(nr2.top, br2.top) > 0);
+      const inView = (r) => !!(r && pr && r.left >= pr.left - 1 && r.top >= pr.top - 1
+        && r.right <= pr.right + 1 && r.bottom <= pr.bottom + 1);
+      const rectOf = (r) => r ? { x: Math.round(r.left), y: Math.round(r.top),
+        w: Math.round(r.width), h: Math.round(r.height) } : null;
+      return { ok: true, panel: 'detail', nodeId: id, nodeTitle: String(node.topic || ''),
+        boxId: box ? box.dataset.boxId || null : null,
+        nodeRect: rectOf(nr2), boxRect: rectOf(br2),
+        intersects: intersects, bothInViewport: inView(nr2) && inView(br2),
+        laidOut: laidOut,
+        viewportCenter: aiViewCenter() };
+    },
+    /** 打开关联笔记（给 assocId 直接开；给 nodeId 则取该节点的第一篇关联笔记） */
+    async openAssoc(assocId, anchorNodeId, opts) {
+      const ok0 = await aiWaitIdle(opts && opts.waitMs);
+      if (!ok0) return { ok: false, deferred: true, reason: 'user-busy' };
+      if (typeof MM.showAssocPage !== 'function') return { ok: false, reason: 'no-showAssocPage' };
+      let assoc = null;
+      let list = [];
+      try {
+        const pname = (state.project && state.project.name) || '';
+        if (window.desktop && window.desktop.app && window.desktop.app.assoc && pname) {
+          const res = await window.desktop.app.assoc(pname, anchorNodeId || null);
+          list = (res && res.items) || [];
+        }
+      } catch (e) { /* 取不到就当没有 */ }
+      if (list.length) assoc = list.filter((a) => a.id === assocId)[0] || (assocId ? null : list[0]);
+      /* 这个节点上没有 → 再按 id 在**全项目**的关联笔记里找一次（AI 通常手里只有 assocId） */
+      if (!assoc && assocId) {
+        try {
+          const pname2 = (state.project && state.project.name) || '';
+          if (window.desktop && window.desktop.app && window.desktop.app.assoc && pname2) {
+            const res2 = await window.desktop.app.assoc(pname2, null);
+            const all = (res2 && res2.items) || [];
+            assoc = all.filter((a) => a.id === assocId)[0] || null;
+            if (assoc) list = all;
+          }
+        } catch (e) { /* 忽略 */ }
+      }
+      if (!assoc && assocId) return { ok: false, reason: 'assoc-not-found', assocId: assocId, listed: list.length };
+      if (!assoc) return { ok: false, reason: 'no-assoc-on-node', anchorNodeId: anchorNodeId };
+      const anchor = anchorNodeId ? await aiEnsureNode(anchorNodeId) : null;
+      const box = MM.showAssocPage(assoc, anchor);
+      await new Promise((r) => setTimeout(r, 80));
+      return { ok: !!box, panel: 'assoc', assocId: assoc.id,
+        title: assoc.effectiveTitle || assoc.title || assoc.id,
+        boxId: box && box.el ? (box.el.dataset.boxId || null) : null,
+        listedOnNode: list.length };
+    },
+    /** 打开节点的附件 / 图片预览 */
+    async openFilePreview(nodeId, rel, opts) {
+      const ok0 = await aiWaitIdle(opts && opts.waitMs);
+      if (!ok0) return { ok: false, deferred: true, reason: 'user-busy' };
+      const node = await aiEnsureNode(nodeId);
+      if (!node) return { ok: false, reason: 'no-node', nodeId: nodeId };
+      if (typeof MM.openFilePreview !== 'function') return { ok: false, reason: 'no-openFilePreview' };
+      const files = (node.files || (node.data && node.data.files) || []).map((f) => f.file);
+      let target = rel;
+      if (!target && files.length) target = files[0];
+      if (!target) return { ok: false, reason: 'no-attachment', nodeId: nodeId, files: files };
+      MM.openFilePreview(node, target);
+      await new Promise((r) => setTimeout(r, 120));
+      const panel = document.querySelector('#file-preview, .fp-box, #fp-title');
+      const title = document.getElementById('fp-title');
+      const shown = !!(panel && (panel.offsetWidth || panel.offsetHeight
+        || (panel.closest && panel.closest('[style*="display: none"]') === null)));
+      return { ok: true, panel: 'file-preview', nodeId: nodeId, file: target,
+        title: title ? String(title.textContent || '') : null, visible: shown,
+        available: files };
+    }
+  };
+  aiView.locateOff = () => { aiLocateOff(); return true; };
+  MM.aiView = aiView;
+
 
   function serializeTree() {
     const jm = state.jm;
