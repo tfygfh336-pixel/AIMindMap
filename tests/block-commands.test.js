@@ -140,7 +140,7 @@ describe('B `shape-set`：与界面同一个语义（rect = 删键）', () => {
     const before = rawProject();
     const r = run(['shape-set', PROJ, 'n1', '--shape', 'star']);
     expect(r.code).not.toBe(0);
-    expect(r.out).toContain('只认 rect / diamond / round');
+    expect(r.out).toContain('只认 rect / diamond / round / circle');   // 【tmwbq26ss】第 4 档圆
     expect(rawProject()).toBe(before);
     /* 节点不存在也要拒绝（不是"当无事发生"） */
     expect(run(['shape-set', PROJ, 'nope', '--shape', 'diamond']).code).not.toBe(0);

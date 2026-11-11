@@ -95,17 +95,17 @@ describe('形状贴 DOM：类名与属性（抽成共用模块后必须与抽取
   });
 
   it('类名映射只有一个来源：本模块用的类名 === `MM.shapeClass()` 给的（不自己拼字符串）', () => {
-    ['rect', 'diamond', 'round'].forEach((s) => {
+    ['rect', 'diamond', 'round', 'circle'].forEach((s) => {
       const el = fakeEl();
       MM.applyShapeToEl(el, s);
       const want = MM.shapeClass(s);
-      const got = ['mm-shape-diamond', 'mm-shape-round'].filter((c) => el._classes.has(c)).join(',');
+      const got = ['mm-shape-diamond', 'mm-shape-round', 'mm-shape-circle'].filter((c) => el._classes.has(c)).join(',');
       expect(got).toBe(want || '');
     });
   });
 
   it('形状清单读的是 `render-receipt.js` 那一份（不在这里再列一遍）', () => {
     expect(Array.isArray(MM.NODE_SHAPES)).toBe(true);
-    expect(MM.NODE_SHAPES).toEqual(['rect', 'diamond', 'round']);
+    expect(MM.NODE_SHAPES).toEqual(['rect', 'diamond', 'round', 'circle']);   // 【tmwbq26ss】加第 4 档圆
   });
 });

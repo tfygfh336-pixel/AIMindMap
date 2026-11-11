@@ -46,9 +46,13 @@ const assertions = [
     }
   },
   {
-    name: '主题模式：容器根隐藏 + 其连线被跳过 + 标题转角标',
+    name: '主题模式：容器根隐藏 + 其连线被跳过 + 左上角项目名角标已删除',
     run: async (ctx) => {
       // 需求：顶层主题要"独立"，不被中心节点连线牵着
+      /* 【tmwbxrdcg】左上角那个"项目名/根名"角标（#mm-root-label）已随 `tmwbxplhz` **删掉代码**
+       * （不是 display:none）⇒ 这条断言从「角标文本 == 根节点标题」改成「角标**不存在**」。
+       * 其余三样照旧守着主题模式的核心：根节点隐藏（mm-container-root）、根连线被跳过、切回单中心能复原。
+       * ⚠️ 只改断言，不动任何渲染逻辑。 */
       const chk = await ctx.exec(
         `(function () {
           try {
@@ -56,14 +60,12 @@ const assertions = [
           var st = app.getState();
           if (!st.jm) return { ok: false, text: 'no jm' };
           var wasThemed = app.isThemeMode();
-          var topic = (st.jm.get_node('root') || {}).topic;
           app.setRootMode('themes');
           var jm2 = app.getState().jm;
           var rootEl = document.querySelector('#jsmind_container jmnode[nodeid="root"]');
           var hidden = !!(rootEl && rootEl.classList.contains('mm-container-root'));
           var vis = rootEl ? getComputedStyle(rootEl).visibility : '?';
-          var label = document.getElementById('mm-root-label');
-          var labelText = label ? label.textContent : null;
+          var label = document.querySelector('#mm-root-label');
           var kids = ((jm2.get_node('root') || {}).children || []).length;
           var skippedThemes = window.__mmSkippedLines || 0;
           app.setRootMode('tree'); // 切回单中心
@@ -72,9 +74,9 @@ const assertions = [
           var restored = !back || !back.classList.contains('mm-container-root');
           if (wasThemed) app.setRootMode('themes'); // 复原
           return {
-            ok: hidden && vis === 'hidden' && labelText === topic
+            ok: hidden && vis === 'hidden' && label === null
               && skippedThemes === kids && skippedTree === 0 && kids > 0 && restored,
-            text: 'hidden=' + hidden + ' visibility=' + vis + ' label=' + labelText
+            text: 'hidden=' + hidden + ' visibility=' + vis + ' rootLabel=' + (label ? 'STILL-THERE' : 'null')
               + ' rootKids=' + kids + ' skippedThemes=' + skippedThemes
               + ' skippedTree=' + skippedTree + ' restored=' + restored
           };

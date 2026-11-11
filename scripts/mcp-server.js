@@ -255,7 +255,7 @@ const TOOLS = [
    * 界面右键菜单能造的块（形状 / 分层块 / Mermaid 块），AI 也必须能造 —— 否则「同一份数据能力
    * 对人开放、对 AI 关闭」。两条工具都**只转发 CLI**（判定、取值表、写盘闸门全在 CLI 侧）。 */
   T('set_shape', '设节点的**形状**（`node.shape`）：与界面右键「矩形（缺省）/ 菱形 / 圆角」同一份语义'
-    + '（纯转发 CLI `shape-set`）。取值只有 rect / diamond / round（取自 `src/schema.js`，与写盘闸门同一份）；'
+    + '（纯转发 CLI `shape-set`）。取值 rect / diamond / round / circle（取自 `src/schema.js`，与写盘闸门同一份；circle = 圆形，2026-11-11 新增）；'
     + '**rect = 删键**（缺省档，盘上与"从没设过形状"逐字节相同），不是写 `shape:"rect"`。'
     + '不认识的取值会被 CLI 当场拒（界面会把它静默归成 rect ⇒ 写进去等于"看不见地失效"）。'
     + '**幂等**：盘上已是目标形状 ⇒ 报「未变化」且一个字节都不写', {

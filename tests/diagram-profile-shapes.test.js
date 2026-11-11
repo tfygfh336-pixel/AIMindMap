@@ -49,7 +49,7 @@ function docLogicShapes() {
 /* ------------------------------------------------------------------
  * 夹具：六种形状各一个（故意做成"全都不在 logic 允许集里"的极端）
  * ------------------------------------------------------------------ */
-const ALL = ['rect', 'round', 'diamond', 'pill', 'cylinder', 'row'];
+const ALL = ['rect', 'round', 'diamond', 'pill', 'cylinder', 'row', 'circle'];   // 【tmwbq26ss】第 7 档圆
 
 function shapeDoc(profile, types) {
   const nodes = types.map((t, i) => ({ id: 'n-' + i, type: t, title: '节点 ' + (i + 1) }));
@@ -71,7 +71,7 @@ describe('§4.2 六形状：剖面 → 允许形状表（与设计稿逐字对�
     expect(D.shapesForProfile('logic')).toEqual(fromDoc);
   });
 
-  it('形状表的键集 === 五个剖面；每格都在六型的全集里，且 `complex`/`module` 六型全给', () => {
+  it('形状表的键集 === 五个剖面；每格都在七型的全集里，且 `complex`/`module` 七型全给', () => {
     expect(Object.keys(D.PROFILE_SHAPES).sort()).toEqual(profiles.PROFILES.slice().sort());
     Object.keys(D.PROFILE_SHAPES).forEach((p) => {
       D.PROFILE_SHAPES[p].forEach((t) => expect(ALL).toContain(t));

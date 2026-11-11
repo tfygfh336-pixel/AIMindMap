@@ -14,6 +14,52 @@
 
 ## [Unreleased]
 
+### 画布版关联笔记：同一个列表 + 换色 + 点开进小窗画布 + 来源清单可回跳（tmwbqqsob，2026-11-11）
+
+- **数据（沿用 assoc 实体，不新造集合/入口）**：`assoc[].kind`（缺省 = 普通笔记 / `canvas` = 画布版）
+  + `canvas{project, sources[], at}`。理由：老板要的是"一样是类似于关联笔记的 UI 去打开"——
+  新集合必然带来第二个列表与第二套计数口径。旧 23 篇**不写 `kind`** ⇒ 落盘字节与校验行为都不变
+  （判据：校验只读，JSON 过一遍后逐字相同）。
+- **形状校验**：未知 `kind` / 有 `canvas` 却无 `kind` / 缺 `canvas.project` / 来源 `type` 非法 /
+  未知键 ⇒ **点名拒绝**（与 `anchors` 同一口径）。
+- **CLI**：`assoc-add … --kind canvas --canvas-project <画布项目>`；来源清单由命令侧**从那个画布项目算一次快照**
+  （节点 `links[]` / `files[]` / `localPath` 三类，去重、DFS 前序），回显 `画布项目=… · 来源 N 条（节点 a / 文件 b）`。
+- **界面**：画布版在**同一个关联笔记列表**里，带 `is-canvas` + `data-kind="canvas"` + 🖼 图标；
+  色值：普通 = 既有 `--accent-border` / `--hover`，画布版 = `#7c5cff`（标题 `#4b34c9`）。
+  点开 ⇒ `MM.openCanvasProject(画布项目)`（宿主由 `tmwbqqng5` 提供）；**宿主没就绪时如实说**
+  并退到笔记页（来源清单仍可点），不假装打开了画布。
+- **来源清单**：画布版笔记页里列出「来源清单（画布项目 X · N 条：节点 a / 文件 b）」+ 每行可点 ——
+  节点行复用既有 `followNodeRef`（`data-node`/`data-project`），文件行走 `MM.openByChain`；另列来源快照时间。
+- **读数**：沙箱 comnet 加一篇画布版 ⇒ 关联数 23→**24**；`assoc-list --json` 里该条 `kind:"canvas"`、
+  `canvas.project=学习链路-7书`、**sources 560 条**（节点 560 / 文件 0）；真库 `comnet` 仍是 **23** 篇、
+  sha256 `c7c05e6d…` 一字未变；判据 `tests/assoc-canvas.test.js` **10 条全绿**。
+- ⚠️ **未验**：真实"小窗画布"窗口（等 `tmwbqqng5` 提供 `MM.openCanvasProject`）—— 本批验到的是
+  调用契约与兜底路径（有宿主 ⇒ 调它且不开笔记页；没宿主 ⇒ 报"未就绪" + 退笔记页）。
+- 契约同步：`docs/DATA-FORMAT.md` §2.6 的 assoc 字段表加了 `kind` / `canvas` / `canvas.sources[]` 三行。
+
+### 浮层承载多种内容：一个入口 / 四种 kind / 详情里点链接看的是对应内容（tmwbpgbzr，2026-11-11）
+
+- **一个入口**：`MM.openInOverlay(kind, id[, opts])`（`renderer/overlay-content.js`，新文件）。
+  kind 四种：`subtree`（节点子树）· `project`（整个项目概览）· `note`（独立笔记 = 关联笔记实体）·
+  `visual`（mm-visual 块四种，复用 `mm-visual-block.js` 的 `MM.mmvRender`，**不另写渲染器**）。
+  加一种内容 = 加一个分支 + 在 `KINDS` 里登记；不认识的 kind ⇒ **响亮拒绝并点名可选集合**，不白屏不猜。
+- **内容由 id 决定**：节点 id / 关联笔记 id / 项目名（省略 = 当前项目）。同一 kind 换 id = 换内容，
+  浮层根恒 1（`.mm-overlay` 数 = 1）。渲染结果带 DOM 读数：`data-mm-oc=<kind>` · `-title` · `-count`。
+- **详情里点站内链接 ⇒ 看到对应内容**：`app-md.js` 的 `openRefOverlay` 在有分派器时开 `kind:'subtree'`
+  （显示目标节点子树），没有时**退回** `kind:'ref'` 的老文本框 —— 两条路的导航语义一样（先选中+滚到、再开浮层），
+  老环境报文逐字不变。`paintRefBody` 加了 kind 守卫，避免把内容层覆盖成两行纯文本。
+- **分工写进代码注释**（文件头）：轻内容（看一眼就走）开浮层；重内容（要拖动 / 长时间看 / 要和人来回改）
+  开独立小窗 `draft-map`。正文仍可静态展示，"要操作"的走这两条。
+- **读数**（`npx vitest run tests/overlay-content.test.js`，DOM 读数不是截图）：
+  `subtree` title=甲：传输层 / count=4 / rows=4 · `project` title=probe-proj / count=6 / rows=2 ·
+  `note` title=独立笔记一：两个队列为什么必要 / count=2 · `visual` title=`flow · 判据用流程图` / count=3；
+  点 `aimm://probe-proj/n-a` ⇒ `overlay.info() = {open:true, kind:'subtree', id:'n-a'}` 且正文 4 行；
+  删掉分派器再点 ⇒ `kind:'ref'` 且正文含「站内引用：probe-proj/n-a」。判据 **15 条全绿**。
+- **不变量**：`aimm://` 既有语义未改（同项目选中/滚动、`note/` 打开笔记照旧）；不改数据格式；
+  不放开白名单；不碰折叠/连线/根折叠/小地图那几张在改的。
+- ⚠️ **静态图那半条后接**：正文里"静态 SVG（无事件）vs 小窗里真形态（有事件）"的对照要等
+  `tmwbpg5qf`（抽离共享渲染核心）；本批交付的是**内容类型与打开链路**，那条读数如实标"未做"。
+
 ### 新命令 `assoc-candidates`：二级关联候选（三路信号 + 分数 + 依据，旁路不落 edges）（tmwal7cgi，2026-11-10）
 
 - **它解决什么**：`links` / `assoc` 都要求人先想到"该把哪两个节点连起来"；comnet 有 5848 节点 / 796 带标签，

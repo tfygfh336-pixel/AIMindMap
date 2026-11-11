@@ -513,6 +513,9 @@ Markdown 语法占比 **0%**。
 | members | ✓ | array | 成员列表：**至少 2 个**且**不可重复**（同一 `project` + `id` 出现两次即报错）。每项含 `project`（项目目录名）+ `id`（节点 id），两者都必填。<br>⚠️ 与 `anchors` 的关系是「**二选一必填**」：`members ≥ 2` **或** `anchors ≥ 1`（见下） |
 | anchors | - | array | **锚点**（详情渲染批，用户 2026-10-16 拍板）：这篇笔记**从哪儿点得进来**。每项 = `{project?, id?}` + **恰好一种**锚点：`{tag:'工具'}`（标签锚点，不要求 project/id）/ `{project,id,text:'三次握手'}`（片段锚点）/ `{project,id,item:'摘要-2'}`（条目锚点）。**恰好一种**、`text` 非空、`tag` 非空、不接受未知键 |
 | note | - | string | 关联正文。**HTML**，与节点 `detail` 同约定（见 §2.5）；Markdown 只出现在命令行边界（`assoc-add`/`assoc-edit` 的 `--note-md`，命令内转 HTML 后存储） |
+| kind | - | string | **种类**（卡 `tmwbqqsob`，2026-11-11）：只有 `note` / `canvas` 两个值。**缺省 = 普通笔记**（不写这个键 ⇒ 旧数据一个字节都不变）。`canvas` = **画布版关联笔记**：它在**同一个关联笔记列表**里出现（老板口径"一样是类似于关联笔记的 UI 去打开"），但换色，且点开进的是**小窗画布**（`tmwbqqng5` 的独立画布项目），不是普通笔记页 |
+| canvas | - | object | **只有 `kind:'canvas'` 时才有**，且此时**必填**（有 `canvas` 却没 `kind` 也判红）。三个键：`project`（必填，指向那个独立画布项目 = `projects/<名>` 的目录名）/ `sources`（来源清单，见下）/ `at`（ISO 时间，说明这是**哪一刻算出来的快照**）。未知键判红 |
+| canvas.sources[] | - | array | 来源清单的每一条：`{type:'node', project, id, label?}` 或 `{type:'file', path, label?}`。**创建时从那个画布项目算一次快照**（节点 `links[]` / `files[]` / `localPath` 三类），因为渲染层读不到别的项目的盘；快照会过期，所以带 `at`。点节点行 ⇒ `followNodeRef` 跳节点，点文件行 ⇒ `openByChain` 开文件。未知键 / 未知 `type` 判红 |
 
 > ⚠️ **命名冲突（同名不同物，别混）**：`assoc[].anchors` 是**笔记锚点**；
 > `src/schema.js` 里还有一个 `anchors`（`{decl, ret}`）= **源码扫描的位置锚点**（`cloneNode` 字段表分析的返回值）。

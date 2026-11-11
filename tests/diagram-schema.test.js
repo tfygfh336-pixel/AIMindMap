@@ -45,8 +45,8 @@ function okGraph() {
 }
 
 describe('取值表是唯一的一处（文档与测试从这里取，别抄字面量）', () => {
-  it('六形状 / 四端口 / 三路由 / 三线型 / 两方向 / 五剖面', () => {
-    expect(GS.SHAPES).toEqual(['rect', 'round', 'diamond', 'pill', 'cylinder', 'row']);
+  it('七形状 / 四端口 / 三路由 / 三线型 / 两方向 / 五剖面', () => {
+    expect(GS.SHAPES).toEqual(['rect', 'round', 'diamond', 'pill', 'cylinder', 'row', 'circle']);   // 【tmwbq26ss】第 7 档圆
     expect(GS.PORTS).toEqual(['n', 'e', 's', 'w']);
     expect(GS.EDGE_ROUTES).toEqual(['straight', 'orthogonal', 'curve']);
     expect(GS.ROUTE_IMPLEMENTED).toEqual(['straight', 'orthogonal', 'curve']);   // MS2 补正交、2026-10-26 补曲线
