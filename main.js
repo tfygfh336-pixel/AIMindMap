@@ -391,34 +391,13 @@ function snapshotsDirOf(projectName) {
   return path.join(PROJECTS_DIR, String(projectName), '.snapshots');
 }
 
-/** 帧写盘（异步、只 warn）；返回 false 表示这次不需要写。
- *  ⚠️ 【tmw8nnu1b】时间轴回放已下线 ⇒ **本函数不再有调用方**（保留代码只为不破坏历史帧的可读性；不写新帧）。 */
-function scheduleKeyframe(projectName, projectFile, payloadBytes, rev) {
-  try {
-    const r = Number(rev);
-    if (!projectName || !projectFile || !isFinite(r) || r <= 0) return false;
-    const dir = snapshotsDirOf(projectName);
-    const file = path.join(dir, 'rev-' + r + '.json');
-    if (fs.existsSync(file)) return false;                       // 幂等：同一 rev 不重写
-    const K = require('./src/keyframes.js');
-    const existing = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => /^rev-\d+\.json$/.test(n)) : [];
-    const d = K.decide({ rev: r, payloadBytes: payloadBytes, existing: existing });
-    if (!d.write) return false;                                  // 分档频率 / 已有 / 非法
-    setTimeout(() => {
-      try {
-        fs.mkdirSync(dir, { recursive: true });
-        fs.copyFileSync(projectFile, file);                      // 字节复制：不重新序列化，零漂移
-      } catch (err) {
-        console.warn('warning: 关键帧写入失败（回放会退回计数口径，不影响主流程）：'
-          + ((err && err.message) || err));
-      }
-    }, 0);
-    return true;
-  } catch (err) {
-    console.warn('warning: 关键帧调度失败（忽略）：' + ((err && err.message) || err));
-    return false;
-  }
-}
+/* 【卡 tmwcdhmmu · 判定 A：真死代码，已删】这里原有 `scheduleKeyframe()`（保存后按
+ * `src/keyframes.js` 的频率规则写 `rev-N.json` 关键帧）。时间轴回放下线（卡 tmw8nnu1b）后它
+ * **一个调用方都不剩**：全仓 grep `scheduleKeyframe` 只剩它自己的定义 + `src/keyframes.js`
+ * 注释里一处历史说明（改前 main.js 命中 1 次 = 定义本身）。历史帧的**读取**走的是另一条路
+ * （`app:frames` / `app:frame`，用 `snapshotsDirOf` + fs 直读），**不依赖**这个写入函数 ⇒
+ * 删它不影响已有 `.snapshots/` 的可读性，也不删任何历史数据。
+ * 想再产帧：`node scripts/seal-frames.js`（规则仍在 `src/keyframes.js`，那里是唯一实现）。 */
 
 /* ---------------- 「项目资源基址」：`<img src>` 的根（**唯一推导处**） ----------------
  * 为什么要有（2026-11-17 建，`T-093`）：渲染侧 `<img src>` 原来是**相对 `renderer/index.html`**
@@ -3670,8 +3649,11 @@ function registerIpc() {
       console.error('warning: 变更日志写入失败（本次数据已写入，日志缺一条）：'
         + ((err && err.message) || err));
     }
-    /* 【tmw8nnu1b】时间轴回放已下线：**不再写新帧**（`.snapshots/` 写入挂点撤掉）。
-     * 已有帧**保留不删**（历史产物，删了不可逆；只是不再增长）。 */
+    /* 【卡 tmwcdhmmu · 判定 B：保留，改口径】保存这条链**仍然活着**（它就是 GUI 保存本身），
+     * 只是它**不再顺带写关键帧**：`scheduleKeyframe` 已于本卡删除（判定 A），`.snapshots/` 的
+     * 写入挂点因此不存在了。已有帧**保留不删**（历史产物，删了不可逆；只是不再增长）。
+     * 要补帧就跑 `node scripts/seal-frames.js`（规则唯一实现在 `src/keyframes.js`）。
+     * ⚠️ 这句话别写成"回放已下线"就完事 —— 下一个人会以为保存链也停了。 */
     return { ok: true, merged: merged, version: writtenVersion, file: file };
   });
 
@@ -4220,13 +4202,14 @@ function registerIpc() {
    *   不另起一套写盘逻辑；通道固定 `human-detail`（唯一的人类通道）；
    * · 返回 `{ ok, recorded, errors }`：失败**如实回报**（渲染层据此显示可见提示，见 app-heat-bars.js），
    *   绝不静默吞掉 —— "没记上"与"记上了"必须可分辨。 */
-  /* 【tmw7gaxze 时间轴回放】**只读**取项目内的变更日志（`projects/<项目>/.changes.jsonl`）。
-   * · 只读：这里不写任何字节（⑥ 要求回放期间 projects/ 前后一致）；
+  /* 【卡 tmwcdhmmu · 判定 C：保留，去掉"回放"字样】**只读**取项目内的变更日志
+   * （`projects/<项目>/.changes.jsonl`），IPC 名 `app:changes`。
+   * · 它**不是回放专用**：时间轴回放 UI 已于 2026-11-10 删除、`src/timeline-replay.js` 退役进
+   *   `_trash/`，但「最近改过的节点」等功能仍走这条只读通道 ⇒ **只读能力不等于可删**；
+   * · 只读：这里不写任何字节（读写两侧对 `projects/` 的唯一约束：只读路径零副作用）；
    * · 唯一真源：文件由 `src/changes.js` 维护，本处理器只把**原文**交出去，解析与口径在 CLI
    *   （`cli/commands/timeline.js`）；
-   * · 日志不存在 ⇒ 如实回 `{ok:false, error:'没有变更日志'}`，不伪造空日志（"没有"≠"没有变化"）。
-   * ⚠️ 2026-11-10（卡 tmwa5livu）：回放 UI 已删，`src/timeline-replay.js` 已退役（移入 `_trash/`），
-   *   这里不再引用它；本处理器保留是因为「最近改过的节点」仍走这条只读通道。 */
+   * · 日志不存在 ⇒ 如实回 `{ok:false, error:'没有变更日志'}`，不伪造空日志（"没有"≠"没有变化"）。 */
   /* 【tmw7kl96u】关键帧**只读**接口：列帧 / 取某一帧（或当前项目 json）。
    * 与 app:changes 同一纪律：只读、不写、不伪造（没有帧就回空列表）。 */
   /* 【tmw90mtv8】主题模式回写：把「视图」菜单三档的 checked 与真实模式对齐（radiogroup 只会有一个选中）。 */
