@@ -3505,6 +3505,31 @@ module.exports = {
 
   /** 主题布局：meta.layout = { left: [主题id], right: [主题id] }，决定顶层主题在导图中的左右分侧。
    *  不写侧 = 该主题保持 jsMind 默认（右侧）。渲染层据此刻画 direction。 */
+  /**
+   * 【tmwc7l2gb】项目级只读开关：`project-readonly <项目> --on|--off`。
+   * 语义：`meta.readOnly === true` ⇒ 界面只限制**编辑类**动作（复制/导出/查看照常）。
+   * 关 = **删键**（不写 false）：两种写法会让"哪个是关"有两个答案。
+   * 幂等：已经 on 再 on ⇒ **不写盘**（mtime 不变），命令照样返回 ok。
+   */
+  projectReadonly(ctx) {
+    const on = !!ctx.args.on;
+    const off = !!ctx.args.off;
+    if (on === off) ctx.error('要且只要一个：--on 或 --off');
+    const { data } = ctx.read();
+    const cur = !!(data.meta && data.meta.readOnly === true);
+    if (on && cur) { ctx.out('已是只读（盘上零变化）'); return; }
+    if (off && !cur) { ctx.out('本来就不是只读（盘上零变化）'); return; }
+    ctx.mutate((d) => {
+      if (off) { if (d.meta) delete d.meta.readOnly; }
+      else {
+        d.meta = d.meta || { name: ctx.projectName, version: MMConfig.APP_VERSION, formatVersion: 2 };
+        d.meta.readOnly = true;
+      }
+      return d;
+    });
+    ctx.out(off ? '已关闭只读（meta.readOnly 已删除）' : '已开启只读（meta.readOnly = true）');
+  },
+
   themeLayout(ctx) {
     const left = ctx.args.left;
     const right = ctx.args.right;

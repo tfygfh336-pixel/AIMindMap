@@ -176,9 +176,30 @@
   /* 【tmwc31s2m】捕获模式：命令面板要"从**同一批构造器**读条目"（不手写第二份清单）。
    * 置上 sink 后 `openMenu` 不再真的开菜单，只把条目收进数组 ⇒ 构造器一行都不用改。 */
   let captureSink = null;
+  /* 【tmwc7l2gb】项目只读判定：取渲染层的 state.metaReadOnly（载入时从 meta.readOnly 捕获）。
+   * **只看这一个标记**，不看文件系统权限 —— 那是两件事。 */
+  function isProjectReadOnly() {
+    try {
+      var st = (window.MMApp && window.MMApp.getState) ? window.MMApp.getState() : null;
+      return !!(st && st.metaReadOnly === true);
+    } catch (e) { return false; }
+  }
+  /* 编辑类动作的**标签特征**（只读时一律灰）：写类动词。
+   * 复制/导出/查看/详情/ID 这些**不在**名单里 ⇒ 只读项目照样能看能复制。 */
+  var READONLY_EDIT_RE = /编辑|删除|新增|加子节点|加同级|新建|重命名|粘贴|移到|移回|摆到|形状|撤销|重做|保存|绑定|拼接|拆分|合并/;
+  var READONLY_REASON = '项目是只读的（先关掉只读再改）';
+  function applyReadOnly(items) {
+    if (!isProjectReadOnly() || !Array.isArray(items)) return items;
+    return items.map(function (it) {
+      if (!it || it === '---') return it;
+      if (typeof it.label !== 'string' || !READONLY_EDIT_RE.test(it.label)) return it;
+      return Object.assign({}, it, { disabled: true, disabledReason: READONLY_REASON });
+    });
+  }
   function openMenu(x, y, items) {
     /* 【tmwbgg3ii】所有调用点都经过这里 ⇒ 统一按当前模式补条目（构造器原条目原样保留） */
     if (Array.isArray(items)) items = modeExtras(currentMode(), items);
+    items = applyReadOnly(items);   /* 【tmwc7l2gb】只读项目：编辑类全灰 */
     if (captureSink) { captureSink.push.apply(captureSink, items); return; }   // 捕获模式：只收不弹
     const menu = ensureMenu();
     menu.innerHTML = '';
@@ -720,6 +741,27 @@
     return items;
   }
 
+  /**
+   * 【tmwc90xvz】小窗宿主的**能力探针**（唯一判据处）：
+   *   ① 渲染层若已有 `MM.openCanvasProject`（别的会话接的桥）⇒ 用它；
+   *   ② 否则退回**既有 IPC** `desktop.mini.openCanvas(项目)` —— 主进程 `main-mini-tool.js` 的
+   *      `mini:open-canvas` 会 `openCanvasMini()` 现开一个 `index.html?mini=1&project=…` 窗口。
+   * **只看"这条通道在不在"，不看"窗口有没有已经开着"** —— 后者才是"恒灰"的根因。
+   */
+  function smallWinHost() {
+    const M = window.MM;
+    if (M && typeof M.openCanvasProject === 'function') {
+      return { kind: 'renderer', openCanvas: (p) => M.openCanvasProject(p) };
+    }
+    const d = window.desktop;
+    const mini = d && d.mini;
+    if (mini && typeof mini.openCanvas === 'function') {
+      return { kind: 'ipc', openCanvas: (p) => mini.openCanvas(p) };
+    }
+    return null;
+  }
+  MM.smallWinHostReady = () => !!smallWinHost();
+
   function nodeMenu(nodeId) {
     const app = () => window.MMApp;
     const jm = app().getState().jm;
@@ -733,14 +775,25 @@
       { label: '关联节点', action: () => { if (window.MM && window.MM.showRelated) window.MM.showRelated(nodeId); } },
       /* 【tmwc24v37 · 新定义】**小窗 ≠ 草稿**：小窗是一个**独立画布项目**（持久、可编辑、能看
        * assoc、能并入主画布），草稿是关窗即弃的临时窗。所以这条叫「在小窗画布中打开」，
-       * 绝不写"草稿"。宿主由 `tmwbqqng5` 提供（`MM.openCanvasProject(项目名)`）；
-       * 没就绪 ⇒ **灰** + 一句人话原因（不写模块名）。 */
+       * 绝不写"草稿"。 */
+      /* 【tmwc90xvz】**判据修正**：原来读的是 `MM.openCanvasProject` —— 那个渲染层全局**根本不存在**
+       * （宿主在**主进程**：`main-mini-tool.js` 的 `mini:open-canvas` ⇒ `openCanvasMini()` 开 BrowserWindow
+       * 加载 `index.html?mini=1&project=…`），所以这一项**恒灰**（老板"选了几个都是灰的"就是这个）。
+       * 现在按**能力可用**判：`desktop.mini.openCanvas` 在就算可用（它在 preload 里是既有 API）；
+       * 点它 = 直接调这条 IPC，小窗由主进程现开（不需要"先有窗口"）。
+       * 真没有这条通道（很旧的包 / 阉割版）⇒ 灰，且原因**告诉用户怎么办**。 */
       { label: '在小窗画布中打开',
-        disabled: typeof (window.MM && window.MM.openCanvasProject) !== 'function',
-        disabledReason: '小窗画布还没就绪',
+        disabled: !smallWinHost(),
+        disabledReason: '这个版本没有小窗通道；换完整版，或先用「文件 → 打开」在第二个窗口里看',
         action: () => {
-          try { window.MM.openCanvasProject((app().getState().project || {}).name); }
-          catch (e) { app().setStatus('打不开小窗画布：' + ((e && e.message) || e), true); }
+          const host = smallWinHost();
+          if (!host) { app().setStatus('打不开小窗画布：这个版本没有小窗通道', true); return; }
+          const proj = (app().getState().project || {}).name || '';
+          try {
+            Promise.resolve(host.openCanvas(proj)).then((r) => {
+              if (r && r.ok === false) app().setStatus('打不开小窗画布：' + (r.error || '未知原因'), true);
+            }).catch((e) => app().setStatus('打不开小窗画布：' + ((e && e.message) || e), true));
+          } catch (e) { app().setStatus('打不开小窗画布：' + ((e && e.message) || e), true); }
         } },
       { label: '新增子节点', action: () => app().addNode(nodeId) },
       /* 【tmwc24v37】根节点没有同级 ⇒ **灰**（不再"整条消失"）；原因写在 disabledReason 里。 */
@@ -859,6 +912,59 @@
       : { label: '开启复杂结构', title: '画节点之间的自由边', action: act('complex') };
   }
 
+  /**
+   * 【tmwc7cnn4】纯文本粘贴：剪贴板文本**按行**拆 ⇒ 每行建一个子节点。
+   *   · 落点：**当前选中节点**（多选时取第一个）的子节点；没有选中 ⇒ 挂到根下；
+   *   · 取不到文本（权限拒绝 / 空 / 环境没有剪贴板 API）⇒ `MM.setStatus('没有可粘贴的内容'…)`
+   *     —— **响亮说**，不静默（本卡硬要求 2、3）；
+   *   · 写完：选中并居中到**最后一个**新节点（`MM.centerOnNode` = 既有的"把节点摆进视口"唯一实现）；
+   *   · 撤销：动手前 `MM.recordHistory()` 压一次快照（与编辑器里 `commit` 前的那一拍同口径）。
+   * ⚠️ 本卡**不做节点剪贴板**（复制子树那种）；菜单里也不放"复制节点"，免得一个词两件事。
+   */
+  function pasteTextIntoSelection() {
+    const app = () => window.MMApp;
+    const say = (t, bad) => { try { if (MM.setStatus) MM.setStatus(t, !!bad); } catch (e) { /* 播报失败不阻断 */ } };
+    const clip = (typeof navigator !== 'undefined' && navigator.clipboard) ? navigator.clipboard : null;
+    if (!clip || typeof clip.readText !== 'function') {
+      say('没有可粘贴的内容（这个环境读不到剪贴板）', true);
+      return Promise.resolve({ ok: false, reason: 'no-clipboard-api' });
+    }
+    return Promise.resolve()
+      .then(() => clip.readText())
+      .then((text) => {
+        const lines = String(text == null ? '' : text).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        if (!lines.length) { say('没有可粘贴的内容', true); return { ok: false, reason: 'empty' }; }
+        const st = app().getState() || {};
+        const jm = st.jm;
+        if (!jm) { say('没有可粘贴的内容（导图还没载入）', true); return { ok: false, reason: 'no-jm' }; }
+        const sel = (MM.getSelection && MM.getSelection()) || {};
+        const ids = Array.isArray(sel.ids) ? sel.ids : [];
+        const first = ids.length && MM.adapter.getNode(jm, ids[0]) ? ids[0] : '';
+        const parentId = first || 'root';
+        const parentNode = MM.adapter.getNode(jm, parentId);
+        if (MM.recordHistory) { try { MM.recordHistory(); } catch (e) { /* 撤销栈满了也不阻断粘贴 */ } }
+        const made = [];
+        lines.forEach((line) => {
+          /* id 规范同节点（`^[a-z0-9][a-z0-9-]*$`）：`n` + 时间 base36 + 随机后缀 */
+          const id = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+          try { if (MM.adapter.addNode(jm, parentId, id, line, { detail: '' })) made.push(id); }
+          catch (e) { /* 单行失败继续：整体失败在下面统一响亮说 */ }
+        });
+        if (!made.length) { say('粘贴失败：一行也没加成', true); return { ok: false, reason: 'add-failed' }; }
+        const last = made[made.length - 1];
+        try { MM.adapter.selectNode(jm, last); } catch (e) { /* 选中失败不影响已建的节点 */ }
+        if (MM.centerOnNode) { try { MM.centerOnNode(last); } catch (e) { /* 居中失败不阻断 */ } }
+        say('已粘贴 ' + made.length + ' 行（挂在「'
+          + ((parentNode && parentNode.topic) || parentId) + '」下）', false);
+        return { ok: true, added: made.length, ids: made };
+      })
+      .catch((e) => {
+        say('没有可粘贴的内容（剪贴板读不出来：' + ((e && e.message) || e) + '）', true);
+        return { ok: false, reason: 'read-failed' };
+      });
+  }
+  MM.pasteTextIntoSelection = pasteTextIntoSelection;   // 便于读数/复访（与菜单同一条实现）
+
   function backgroundMenu() {
     const app = () => window.MMApp;
     // 主题模式判定必须走 MMApp.isThemeMode()。
@@ -867,6 +973,11 @@
     // 菜单也只显示"开启主题模式"，用户无法从右键关闭主题模式。
     const themed = !!(app().isThemeMode && app().isThemeMode());
     openMenu(lastX, lastY, [
+      /* 【tmwc7cnn4】「粘贴」：**只做纯文本**（本卡范围；节点剪贴板另开卡，不拿它冒充）。
+       * 不做假灰项：剪贴板状态在菜单弹出的这一拍读不到 ⇒ 不拿 `disabled` 假装判据
+       * （那是"看起来有判据、其实没有"）—— 点了才取，取不到就**明说**。 */
+      { label: '粘贴', title: '按行粘成子节点（纯文本）', action: () => pasteTextIntoSelection() },
+      '---',
       { label: '新增顶层主题', title: '不选父节点，直接挂在根下', action: () => app().addTopic() },
       { label: '新建子节点', title: '挂在根节点下', action: () => app().addNode('root') },
       '---',

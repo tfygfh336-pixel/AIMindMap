@@ -940,6 +940,7 @@
         ...(state.rootMode === 'themes' ? { rootMode: 'themes' } : {}),
         // 主题布局（左右分侧）需持久化，否则重新打开会退回全右侧堆叠
         ...(state.metaLayout ? { layout: state.metaLayout } : {}),
+        ...(state.metaReadOnly ? { readOnly: true } : {}),   /* 【tmwc7l2gb】只读标记必须写回 */
         // 树偏移同理：不写回就等于"拖了白拖"（用户报的正是"框选后的移动无法保存"）
         ...(Object.keys(themeOffsets).length ? { themeOffsets } : {}),
         ...(Object.keys(nodeOffsets).length ? { nodeOffsets } : {}),
@@ -1391,6 +1392,8 @@
     state.assoc = (data && Array.isArray(data.assoc)) ? data.assoc : [];
     // 主题布局随项目数据进来并持有（序列化时写回，防止界面保存丢失方向配置）
     state.metaLayout = (data && data.meta && data.meta.layout) || null;
+    /* 【tmwc7l2gb】项目级只读：载入时捕获、序列化时写回（不写回的话界面保存一次就把标记丢了）。 */
+    state.metaReadOnly = !!(data && data.meta && data.meta.readOnly === true);
     /* 图附加层（`graph`）：**只读**捕获一份（就为了在界面上说清"本项目带图附加层、本剖面不显示"）。
      * 两条口径：
      *   · **绝不写回** —— `serializeTree` 的字段白名单里没有它，盘上那份由主进程

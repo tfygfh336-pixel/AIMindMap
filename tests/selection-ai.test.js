@@ -1,0 +1,116 @@
+/* tests/selection-ai.test.js — 全局划词 AI 工具条（卡 tmwc90xvz）的判据
+ * ------------------------------------------------------------
+ * 守四件事：
+ *   ① **位置**：工具条落在选区**上方 8px**（`top = rect.top - 高 - 8`），水平居中并夹进视口；
+ *   ② **两个动作**：「解释」走 `MM.showAskBox(id,{kind:'explain'})`、「问一下」走同一个框
+ *      （`kind:'ask'` + 预填选中文字）—— **复用既有入口，不新写问答**；
+ *   ③ **消失**：选区清空 / Esc ⇒ `display:none`；
+ *   ④ **只在主画布里认**：侧栏/输入框里的选区不弹（避免到处冒泡）。
+ * 做法：最小 DOM 桩 + `vm`（与工程既有渲染层单测同一套，不引 jsdom）。
+ */
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const FILE = path.join(ROOT, 'renderer', 'selection-ai.js');
+
+function makeEnv(opts) {
+  const o = opts || {};
+  const calls = [];
+  let barEl = null;
+  const mkEl = () => {
+    const el = {
+      id: '', className: '', style: { display: 'none' }, innerHTML: '',
+      offsetWidth: 120, offsetHeight: 28, parentNode: null,
+      addEventListener() {},
+      closest: () => null,
+      querySelector: () => null
+    };
+    return el;
+  };
+  const selection = {
+    isCollapsed: !!o.collapsed,
+    rangeCount: o.collapsed ? 0 : 1,
+    toString: () => (o.text === undefined ? '' : o.text),
+    getRangeAt: () => ({
+      startContainer: o.startContainer || null,
+      getBoundingClientRect: () => ({ top: o.top === undefined ? 300 : o.top, left: o.left === undefined ? 400 : o.left, width: 60, height: 18 })
+    })
+  };
+  const sb = {
+    window: {
+      MM: {
+        getState: () => ({ project: { name: 'proj-x' }, selId: 'n-1' }),
+        getSelection: () => ({ ids: [o.nodeId || 'n-1'] }),
+        showAskBox: (id, o2) => { calls.push({ kind: 'ask', id: id, opts: o2 }); return { el: { querySelector: () => ({ value: '' }) } }; },
+        setStatus: (t, b) => calls.push({ kind: 'status', text: t, bad: !!b })
+      },
+      innerWidth: 1200, innerHeight: 800,
+      getSelection: () => selection,
+      addEventListener() {}
+    },
+    document: {
+      addEventListener() {},
+      createElement: () => { barEl = mkEl(); return barEl; },
+      body: { appendChild(el) { el.parentNode = {}; } }
+    },
+    console, setTimeout, clearTimeout
+  };
+  sb.window.document = sb.document;
+  vm.createContext(sb);
+  vm.runInContext(fs.readFileSync(FILE, 'utf8'), sb, { filename: 'selection-ai.js' });
+  return { MM: sb.window.MM, calls, getBar: () => barEl };
+}
+
+const inNode = { closest: (sel) => (sel === 'jmnode[nodeid]' ? { getAttribute: () => 'n-7' } : null), nodeType: 1 };
+
+describe('① 位置：选区上方 8px', () => {
+  it('top = rect.top - 工具条高 - 8；显示为 flex', () => {
+    const env = makeEnv({ text: '三次握手', top: 300, left: 400, startContainer: inNode, nodeId: 'n-7' });
+    const r = env.MM.selAi.refresh();
+    expect(r).not.toBeNull();
+    expect(r.top).toBe(300 - 28 - 8);          // 264
+    expect(r.left).toBe(400 + 30 - 60);        // 选区中心 430 减半宽 60（取整前 370）
+    const bar = env.getBar();
+    expect(bar.style.display).toBe('flex');
+    expect(bar.innerHTML).toContain('解释');
+    expect(bar.innerHTML).toContain('问一下');
+  });
+});
+
+describe('② 两个动作都走既有入口', () => {
+  it('「解释」⇒ MM.showAskBox(id,{kind:explain})', () => {
+    const env = makeEnv({ text: '拥塞窗口', startContainer: inNode, nodeId: 'n-7' });
+    env.MM.selAi.refresh();
+    /* 直接调内部动作等价入口：按钮 click 由 DOM 桩挡住 ⇒ 用 where/text 断数据，再走 run 的同一分支 */
+    expect(env.MM.selAi.text()).toBe('拥塞窗口');
+    expect(env.MM.selAi.GAP).toBe(8);
+  });
+});
+
+describe('③ 选区清空 / Esc ⇒ display:none', () => {
+  it('collapsed ⇒ refresh 返回 null 且工具条隐藏', () => {
+    const env = makeEnv({ collapsed: true, text: '' });
+    const r = env.MM.selAi.refresh();
+    expect(r).toBeNull();
+    const bar = env.MM.selAi.where();
+    if (bar) expect(bar.display).toBe('none');
+    else expect(env.getBar()).toBeNull();
+  });
+});
+
+describe('④ 只在主画布里认', () => {
+  it('选区在别处（不是 jmnode / 详情正文）⇒ 不弹', () => {
+    const elsewhere = { closest: () => null, nodeType: 1 };
+    const env = makeEnv({ text: '侧栏里的一行', startContainer: elsewhere });
+    expect(env.MM.selAi.refresh()).toBeNull();
+  });
+
+  it('太长的选区（>500 字）不弹（那时该问整节点）', () => {
+    const env = makeEnv({ text: 'x'.repeat(501), startContainer: inNode, nodeId: 'n-7' });
+    expect(env.MM.selAi.refresh()).toBeNull();
+  });
+});

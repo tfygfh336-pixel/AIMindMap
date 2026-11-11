@@ -207,31 +207,7 @@
     //   ⇒ 保存成功才让主进程卸载这一页。主进程做不了这个判断：脏标记只活在渲染层内存里。
     // 动态插入而不是写进 index.html：接线集中在这一处，也避免与工具栏既有布局打架。
     (() => {
-      const bar = document.getElementById('toolbar');
-      if (!bar || document.getElementById('btn-close-map')) return;
-      const btn = document.createElement('button');
-      btn.id = 'btn-close-map';
-      btn.title = '关闭导图页';
-      btn.textContent = '✕';
-      /* 【tmwc3xbrh】老板：✕ 要贴在这一行最右端、紧邻折叠 ⏴ 左侧。
-       * 做法：只给它 margin-left:auto —— flex 行内的 auto 外边距会吃掉左边那段空白，
-       * 把它顶到本行右缘；其它按钮的顺序与定位一个都不动。 */
-      btn.style.marginLeft = 'auto';
-      btn.addEventListener('click', () => { MM.closeMapPage(); });
-      /* 【tmwaorfwb】老板定的顺序：**⌘ 命令 → ✕ → 实时状态信息**。
-       * ✕ 原来 appendChild 到最末尾（在状态信息右边）；现在紧跟「⌘ 命令」右邻，
-       * 再把 `#status-text` 挪到 ✕ 右邻 —— 状态信息仍在它右边，只是换了邻居。
-       * 只调 DOM 顺序，不改 ✕ 的接线（仍是 MM.closeMapPage）。 */
-      /* 【tmwc3njzl ②】老板：关闭导图的 ✕ 放**选项按钮的最右端**（只在折叠 ⏴ 左边）。
-       * 做法：插到工具栏最后一个"选项按钮"之后；折叠按钮是绝对定位的，不参与这段排版。 */
-      const opts = [].slice.call(bar.querySelectorAll('button'))
-        .filter((b) => b.id !== 'mm-floatbar-tb-toggle' && b.id !== 'btn-close-map');
-      const last = opts[opts.length - 1];
-      if (last) last.insertAdjacentElement('afterend', btn);
-      else bar.appendChild(btn);
-      /* 【tmwc31waj 回改 · 2026-11-11 口径】状态信息**不进选项栏**：
-       * 唯一可见形态是 floating-bars.js 的 3 秒渐隐浮层（#mm-status-toast，无 ✕）。
-       * 所以这里**不再**把 #status-text 挪到 ✕ 右邻 —— 它只是浮层/冒烟域的数据源，留在工具栏之外且 display:none。 */
+      /* 【tmwc90lbq】选项栏里的 ✕（#btn-close-map）**已删除**：入口只留菜单，且从「文件」搬到「视图」。 */
     })();
 
     // 图片灯箱：滚轮缩放 / 双击或点击遮罩关闭 / Esc 关闭

@@ -1806,6 +1806,17 @@ body.dsh-sidebar-on #dsh-frame { display: block; }
   transform-origin: top left;
 }
 .rel-secondary-btn:hover { background: var(--hover); border-color: var(--accent); }
+/* 【tmwc90rhv】二级关联入口：与「关联节点」圆钮**同风格**（圆形 44×44、dashed accent、surface 底），
+ * 位置由 JS 写在正下方 7px（MM.layoutRelShowBtn）—— 这里不写 left/top。 */
+.rel-secondary-btn.rel-secondary-round {
+  position: absolute; width: 44px; height: 44px; margin: 0; padding: 0; min-width: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; border: 1px dashed var(--accent-border); background: var(--surface); color: var(--accent);
+  box-shadow: 0 2px 10px var(--accent2-a18); cursor: pointer; z-index: 60; transform-origin: 0 0;
+}
+.rel-secondary-btn.rel-secondary-round:hover { background: var(--hover); border-style: solid; }
+.rel-secondary-btn.rel-secondary-round.on { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.rel-secondary-btn.rel-secondary-round .rsb-svg { display: block; }
 .rel-secondary-btn[data-place="off"] { display: none; }
 
 /* ================= 【tmwbiwxod】收口补丁（特异性兜底）=================
@@ -1821,3 +1832,21 @@ body.dsh-sidebar-on #dsh-frame { display: block; }
 }
 body.dsh-sidebar-on #dsh-frame-left { display: block; }
 
+
+/* ================= 全局划词 AI 工具条（卡 tmwc90xvz） =================
+ * 悬浮在选区上方 8px；两个动作 ≤6 字；配色全用既有变量 ⇒ 浅/深色自动跟随。 */
+.mm-sel-ai {
+  position: fixed; z-index: 60; display: none; gap: 2px; padding: 3px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-control);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .18); align-items: center;
+}
+.mm-sel-ai button {
+  border: 0; background: transparent; color: var(--ink); cursor: pointer;
+  font-size: var(--fs-meta); padding: 3px 8px; border-radius: var(--r-control); white-space: nowrap;
+}
+.mm-sel-ai button:hover { background: var(--accent-bg); }
+.mm-sel-ai::after {
+  content: ''; position: absolute; left: 50%; bottom: -4px; width: 8px; height: 8px;
+  background: var(--bg); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  transform: translateX(-50%) rotate(45deg);
+}

@@ -363,6 +363,11 @@
       if (data.meta.nodeOffsets !== undefined) {
         validateOffsetMap(data.meta.nodeOffsets, 'meta.nodeOffsets', err);
       }
+      /* 【tmwc7l2gb】只读开关（可选）：**只认 true**，缺省 = 可读写。
+       * 不写 false —— "关"只有一种表达（键不存在），两种写法会让"到底哪个是关"有两个答案。 */
+      if (data.meta.readOnly !== undefined && data.meta.readOnly !== true) {
+        err('meta.readOnly 只接受 true（缺省 = 可读写，不要写 false）');
+      }
       /* 视野（可选，2026-11-05 · 卡 tmw386o43）：`meta.view = { x, y, s }`。
        * 它只是**旁路文件**（`projects/<项目>/.view-state.json`）缺位时的兜底：三种视图动作
        * （平移缩放 / 折叠 / 拖动位置）不算编辑，界面真源在旁路里；但换台机器/旁路被删时，

@@ -281,12 +281,24 @@
       const pref = prefAll();
       visible = pref.visible !== false;
       if (!visible) wrap.style.display = 'none';
+      /* 【tmwc90lbq ②】x 夹到侧栏覆盖带之外：侧栏是原生视图、永远盖在页面上；
+       * 记忆的 xPct 按整窗算 ⇒ 侧栏一宽，小地图整块落进覆盖带（实测 x=1700 @870 ⇒ "不见了"）。
+       * 区间 [8, innerWidth - sidebarWidth - 宽 - 8]。 */
+      const sidebarW = () => {
+        try { return parseFloat(getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width')) || 0; }
+        catch (e) { return 0; }
+      };
       const applyPct = () => {
         const pr = prefAll();
-        if (pr.xPct == null || pr.yPct == null) return;
         const vw = root.innerWidth || 0, vh = root.innerHeight || 0;
-        wrap.style.left = Math.round(pr.xPct * (vw - wrap.offsetWidth)) + 'px';
-        wrap.style.top = Math.round(pr.yPct * (vh - wrap.offsetHeight)) + 'px';
+        const pct = (pr.xPct == null) ? 1 : pr.xPct;
+        const py = (pr.yPct == null) ? 0.5 : pr.yPct;
+        const maxX = Math.max(8, vw - sidebarW() - wrap.offsetWidth - 8);
+        let x = Math.max(8, Math.min(Math.round(pct * (vw - wrap.offsetWidth)), maxX));
+        const maxY = Math.max(8, vh - wrap.offsetHeight - 8);
+        let y = Math.max(8, Math.min(Math.round(py * (vh - wrap.offsetHeight)), maxY));
+        wrap.style.left = x + 'px';
+        wrap.style.top = y + 'px';
         wrap.style.right = 'auto'; wrap.style.bottom = 'auto';
       };
       head.addEventListener('mousedown', function (e) {
@@ -317,6 +329,7 @@
       });
       applyPct();
       root.addEventListener('resize', applyPct);
+      document.addEventListener('dsh-sidebar:layout', applyPct);   /* 侧栏变化 ⇒ 重算（不轮询） */
       MM.minimapSetVisible = function (v) {
         visible = v !== false;
         prefSave({ visible: visible });
