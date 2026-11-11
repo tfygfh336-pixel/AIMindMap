@@ -126,6 +126,10 @@ contextBridge.exposeInMainWorld('desktop', {
     heat: (projectName, nodeId) => ipcRenderer.invoke('app:heat', projectName, nodeId),
     visit: (projectName, nodeId, channel) => ipcRenderer.invoke('app:visit', projectName, nodeId, channel),
     audit: (projectName) => ipcRenderer.invoke('app:audit', projectName),
+    /* 【tmwcejyyc】概念目录：候选清单（`ignoreList` = 本机忽略清单，渲染层从 localStorage 传来）
+     * 与**逐条**建为节点。⚠️ 没有"建全部"：`conceptPromote` 只收**一个**概念名。 */
+    conceptCandidates: (projectName, ignoreList, includeIdentifiers) => ipcRenderer.invoke('app:concept-candidates', projectName, ignoreList, includeIdentifiers),
+    conceptPromote: (projectName, conceptName) => ipcRenderer.invoke('app:concept-promote', projectName, conceptName),
     linkNodes: (projectName, fromId, toProject, toId, caption) =>
       ipcRenderer.invoke('app:link-nodes', projectName, fromId, toProject, toId, caption),
     unlinkNodes: (projectName, fromId, toProject, toId) =>

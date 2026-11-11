@@ -223,6 +223,17 @@
     </div>
   </div>
 
+  <!-- 概念目录 · 后半（app-concepts.js 渲染内容）：候选清单 + 逐条「建为节点 / 忽略」 -->
+  <div id="concepts-panel" class="overlay" style="display:none">
+    <div class="audit-card">
+      <div class="audit-head">
+        <span class="audit-title">概念目录</span>
+        <button id="concepts-close" title="关闭">✕</button>
+      </div>
+      <div id="concepts-body"></div>
+    </div>
+  </div>
+
   <!-- 关系审计面板（app-audit.js 渲染内容） -->
   <div id="audit-panel" class="overlay" style="display:none">
     <div class="audit-card">
@@ -554,6 +565,9 @@
   <script src="../src/related-model.js"></script>
   <script src="../src/highlight-model.js"></script>
   <script src="../src/sidebar-context.js"></script>
+  <!-- 【tmwcejyyc】概念目录的忽略清单：判定只有一份（`src/concept-ignore.js`，与单测共用），
+       渲染层不另写"怎么算忽略"。 -->
+  <script src="../src/concept-ignore.js"></script>
   <!-- 并发核心（v0.20）：差异指纹 / 对象名 / 差异行只有**这一份实现** —— 渲染层的
        「外部改动预览」与「冲突面板」都从这里取内容，界面里**不许**另写一套"哪里不一样"的判定
        （那就是同一件事的两处表达，必然漂移）。
@@ -659,6 +673,7 @@
        （要用那里导出的**同一个**只读面板渲染器 MM.renderConcPanel —— 界面里不许有第二套卡片） -->
   <script src="app-bindings.js"></script>
   <script src="app-audit.js"></script>
+  <script src="app-concepts.js"></script>
   <script src="app-palette.js"></script>
   <script src="app-assoc.js"></script>
   <script src="highlight.js"></script>

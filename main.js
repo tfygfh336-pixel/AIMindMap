@@ -2458,7 +2458,10 @@ function buildMenu(win) {
         { id: 'map-menu-import-json', label: '导入 JSON 打包…', click: () => importJsonDialog(win) }
       ]},
       { label: '导出', submenu: [
-        { id: 'map-menu-export-md', label: '导出 Markdown…', accelerator: 'CmdOrCtrl+E',
+        /* 【tmwceqxf4】Ctrl+E 与「编辑详情…」撞键（Electron 后注册者覆盖前者 ⇒ 按下去触发的是另一个）。
+             * 保留「编辑详情」的 Ctrl+E（E=Edit，肌肉记忆强），导出改用 **Ctrl+Alt+E**：
+             * 注意 **不能用 Ctrl+Shift+E** —— 那个已经是「展开全部」的键，换过去只会把重复键挪个位置。 */
+      { id: 'map-menu-export-md', label: '导出 Markdown…', accelerator: 'CmdOrCtrl+Alt+E',
           click: () => send('menu:export-md') },
         { id: 'map-menu-export-json', label: '导出 JSON 打包…', click: () => exportJsonDialog(win) },
         { id: 'map-menu-export-png', label: '导出当前导图为 PNG…', click: () => exportImageDialog(win) }
@@ -4418,6 +4421,24 @@ function registerIpc() {
     const orphans = parseAsync(['orphans', projectName, '--json', '--content-only', '--limit', '200']);
     const mentions = parseAsync(['mentions', projectName, '--json', '--limit', '200']);
     return { project: projectName, orphans: await orphans, mentions: await mentions };
+  });
+
+  /* 【tmwcejyyc】概念目录的**后半**：候选清单 + **逐条**建为节点。
+   * 两条都只经 CLI（清单只读；写操作走 `concept-promote` 的校验闸门 + 原子写）。
+   * ⚠️ **没有"建全部"的通道**：`app:concept-promote` 只收**一个**概念名，渲染层拿不到批量入口。 */
+  ipcMain.handle('app:concept-candidates', async (e, projectName, ignoreList, includeIdentifiers) => {
+    const args = ['concept-candidates'];
+    if (projectName) args.push(projectName);
+    if (Array.isArray(ignoreList) && ignoreList.length) args.push('--ignore', ignoreList.join(','));
+    if (includeIdentifiers) args.push('--include-identifiers');
+    args.push('--json', '--limit', '200');
+    try { return JSON.parse(await runCliTextAsync(args)); } catch (err) { return null; }
+  });
+  ipcMain.handle('app:concept-promote', (e, projectName, conceptName) => {
+    const text = runCli(['concept-promote', projectName, '--name', String(conceptName || ''), '--json']);
+    let j = null;
+    try { j = JSON.parse(String(text)); } catch (err) { j = null; }
+    return { ok: !!(j && j.ok), json: j, text: String(text).trim() };
   });
 
   /* 从审计面板「补链接」：写操作一律走 CLI（校验闸门 + 原子写都在 CLI 侧）。 */

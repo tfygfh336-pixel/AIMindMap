@@ -14,6 +14,43 @@
 
 ## [Unreleased]
 
+### 概念目录去噪：疑似代码标识符「标注 + 下沉 + 开关」（tmwcf52t3，2026-11-12）
+
+- **病灶（实测）**：`concept-candidates comnet` 582 条按提及次数降序，前 5 = `Makefile 1512 / Open 452 / IP 层 410 /
+  list 262 / call 255` —— 前四条是**代码标识符/通用词**，前排全是噪音。
+- **判定只有一处**：`src/concept-identifiers.js`（UMD 纯函数，CLI 与面板共用；白名单 `:24`、词表 `:34`）。
+  三条规则命中任一即标：`b` 常见编程词（open/list/call/…/true/false/null/if/else/…，先于 a 判因为更好解释）→
+  `a` 全 ASCII、≤12 字符、不在缩写白名单（`TCP/UDP/IP/DNS/CPU/GPU/TLS/HTTP/SQL/JSON…`；白名单里的缩写**本身就是概念**）
+  → `c` 全小写或全大写的单个英文词且不含中文。**含中文一律判概念**（`IP 层`）。
+- **只标注、不删条目**：`annotate()` 保留每一条并加 `identifier/identifierRule`；`conceptFirst()` 只把标识符挪到后面
+  （组内仍按提及次数降序）；文本档每条后缀 `[疑似标识符]`（不用 emoji）。
+- **开关**：CLI `--include-identifiers`（缺省**关** = 不显示疑似项）/ 面板勾选框「显示疑似代码标识符（默认关）」。
+  读数：**582 条里 90 条疑似（15.5%）** ⇒ 默认 **492** 条，开开关回到 **582**；默认前 5 变成
+  `IP 层 410 / 工具用法 159 / NAT 131 / API 110 / VLAN 105`（NAT/API/VLAN 命中白名单 ⇒ 判概念）。
+- 单测：`tests/concept.test.js` 增 D（判定四例，含 Makefile→疑似 / IP 层→概念 / TCP→白名单）= 4 条、E（开关读数）= 2 条，
+  全文件 **17 条全绿**。**不改** `concept-promote` 的单条语义、忽略清单机制、`mentions` 统计口径。
+
+### 概念目录补完后半：候选清单 + **逐条**「建为节点 / 忽略」（tmwcejyyc，2026-11-12）
+
+- **为什么不做"一键补"**：往用户笔记里塞节点是**不可逆**动作，口径已定 —— **必须逐个点头**，
+  所以本批**没有"全部建"**，只有「建已勾选的」，且勾选**默认全空**（每次打开面板清空）。
+- **新增两条 CLI**：
+  · `concept-candidates [<项目>…] [--min-mentions N] [--limit N] [--ignore a,b] [--json]` —— 跨项目聚合候选，
+    按**提及次数降序**，每条给 概念名 / 提及次数 / 项目（最多 3 个 + "等 N 个"）；口径与 `contents`
+    **同一份**（`src/mentions.js` 的 `conceptCatalog`）。实测 comnet：**582 条**，前 5 =
+    Makefile 1512 / Open 452 / IP 层 410 / list 262 / call 255。
+  · `concept-promote <项目> --name <概念> [--under <id>] [--dry-run] [--json]` —— **单条**建节点 + 把该概念的
+    **原有提及处补成链接**（`links[].caption` = 「概念目录：<概念名>」）；幂等（已存在则复用、已连过不重复）。
+    `--name` 带逗号 ⇒ **明确拒绝**。沙箱实测：节点 6→7、`links` 0→3、回执 `linked=3`；
+    复跑 `created=false linked=0 alreadyLinked=3`。
+- **界面**：新增「概念目录」面板（`renderer/app-concepts.js` + `index.html` + 命令面板入口）——每行两按钮
+  「建为节点」（建完**立刻跳到**新节点）/「忽略」；忽略清单只写本机 `localStorage`（键 `mm.conceptIgnore.v1`，
+  逻辑在 `src/concept-ignore.js`，与单测共用），可「恢复」；清单空时给一句话空态（不白屏）。
+- **不变量**：不改 `mentions` 统计口径；不碰标签体系；忽略列表**不写项目数据**（`--ignore` 只过滤显示：
+  实测 582→581、盘上文件一个字节不动）；`concept-promote` 登记进 `WRITE_COMMANDS` + `DRY_RUN_COMMANDS`
+  （漏了会被当成只读命令，`--dry-run` 当场被拒）。
+- 单测：`tests/concept.test.js` **11 条**（A 忽略清单 3 / B 候选清单 3 / C 单条建节点 5）。
+
 ### 右键菜单：六套上下文判定表 + 灰项（按 11-11 新术语改词）（tmwc24v37，2026-11-11）
 
 - **唯一的上下文判定**：新增 `MM.ctxContexts` / `MM.ctxResolve(e)`，顺序 = 优先级：

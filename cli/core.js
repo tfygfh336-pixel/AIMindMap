@@ -395,6 +395,9 @@ const WRITE_COMMANDS = Object.freeze([
   // `merge-project`（把若干个已有项目整棵并进一个已有项目）**也写盘**：走 `ctx.mutate` ⇒
   // 与别的写命令同一条闸门。不写这一行，它带 `--idem` 会被当成"只读命令"响亮拒绝。
   'merge-project',
+  // 【tmwcejyyc】`concept-promote` 单条建概念节点 + 把提及处补成链接（写盘，走 `ctx.mutate`）。
+  // 不登记 ⇒ `--dry-run` 会被当成"只读命令"拒掉，而本卡**要求**先给 dry-run 读数再真跑（实测踩到）。
+  'concept-promote',
   // 条目层写入（cli/commands/item.js / migrate.js，契约 docs/ITEM-MODEL.md §3）
   // 说明：这份清单是**手写的**（见上面注释：逐条登记才能被 `--idem` 的归属守门认得），
   // 新增写命令必须**同批**把名字加进来，否则它带 `--idem` 会被当成"只读命令"拒掉。
@@ -497,6 +500,9 @@ const DRY_RUN_COMMANDS = Object.freeze([
    * 走 `ctx.mutate` ⇒ 两份清单都要登记（漏了会被当成只读：带 --idem 被拒、带 --dry-run 被当成不写盘）；
    * dry-run 走**中央短路**（命令体里没有任何 dry-run 分支）。 */
   'node-offset',
+  /* 【tmwcejyyc】`concept-promote`：单条建概念节点 + 把提及处补成链接，走 `ctx.mutate`（中央短路）。
+   * 两份清单都要登记（`WRITE_COMMANDS` + `DRY_RUN_COMMANDS`），漏一边就会被当成只读命令。 */
+  'concept-promote',
   // ① 走中央短路
   'add', 'add-root', 'edit', 'move', 'remove', 'clone', 'expand-depth',
   'link', 'unlink',

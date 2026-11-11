@@ -50,11 +50,14 @@
 | `backlinks` | backlinks <项目> <id> [--json] |
 | `related` | related <项目> <id> [--json] [--depth N] |
 | `source-chain` | source-chain <项目> <id> [--json] [--depth N] [--reverse] |
+| `concept-candidates` | concept-candidates [<项目>…] [--min-mentions N] [--limit N] [--ignore a,b] [--include-identifiers] [--json] |
+| `concept-promote` | concept-promote <项目> --name <概念名> [--under <父节点id>] [--json] [--dry-run] |
 | `book-seams` | book-seams [--list] [--json] ｜ book-seams --apply --pick <编号…> [--json] ｜ book-seams --undo --pick <编号…> [--json] |
 | `book-seams-undo` | (内部) 由 book-seams 的撤销分支调用：只接 --pick <编号…>，不单独暴露 |
 | `graph-stage` | graph-stage <项目> --file <json> [--batch <id>] [--json] ｜ graph-stage [<项目>] --list [--json] |
 | `graph-merge` | graph-merge <项目> --batch <id> [--pick id,id] ｜ graph-merge <项目> --revert <批次> [--dry-run] ｜ graph-merge <项目> --discard <批次> |
 | `ask` | ask <项目> [<节点id>] [--nodes a,b,c] [--question "..."] [--kind explain|ask] [--effort low|medium|high|xhigh] [--json] [--timeout 秒] [--dry-run] [--no-presearch] [--verify-first N] [--evidence] [--top-k N] [--user-data <应用数据目录>] [--provider <id>] [--model <id>] [--api-key-env <变量名>] [--base-url <url>] [--no-skill-rules] |
+| `project-readonly` | project-readonly <项目> [--on|--off] |
 | `theme-layout` | theme-layout <项目> [--left a,b] [--right c,d] [--clear] [--dry-run] |
 | `node-offset` | node-offset <项目> <id> (--x <n> [--y <n>] | --clear) [--json] |
 | `video-summary` | video-summary <目录|.m3u8> [--method auto|subtitle|ffmpeg|hybrid] [--level coarse|detailed] [--json] |
@@ -110,7 +113,7 @@
 | `mentions` | mentions <项目> [--json] [--min-length n] [--include-structural] [--cross] [--limit n] |
 | `contents` | contents <项目> [--json] [--depth N] [--parent <id>] [--min-count N] [--apply] [--dry-run] |
 | `assoc-list` | assoc-list <项目> [--node <id>] [--json] [--raw] |
-| `assoc-add` | assoc-add <项目> --members a,b,c | --anchor "项目/节点id#text:关键词" [--anchor …] [--title 标题] [--note html | --note-md markdown] [--id id] [--force] [--dry-run] |
+| `assoc-add` | assoc-add <项目> --members a,b,c | --anchor "项目/节点id#text:关键词" [--anchor …] [--title 标题] [--note html | --note-md markdown] [--kind note|canvas --canvas-project <画布项目>] [--id id] [--force] [--dry-run] |
 | `assoc-edit` | assoc-edit <项目> <assocId> [--title 标题] [--note html | --note-md markdown] [--clear-note] [--members a,b,c] [--anchor …] [--clear-anchors] [--dry-run] |
 | `assoc-remove` | assoc-remove <项目> <assocId> [--dry-run] |
 | `assoc-prune` | assoc-prune <项目> [--nodes a,b] [--dry-run] |
@@ -120,6 +123,7 @@
 | `changes` | changes [<项目>] [--since <rev|版本号>] [--json] [--limit n] |
 | `timeline` | timeline [<项目>] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>] [--limit n] [--json] [--created] |
 | `visit` | visit <项目> <节点id> --channel <通道> [--json] |
+| `visual` | visual <项目> <节点id> [--detail] [--depth n] | visual <项目> --assoc <assocId> [--kind tree|layers] | visual <项目> --selected --port <端口> |
 | `heat` | heat <项目> [--json] [--limit <n>] [--node <id>] [--derived <summary|keys>] |
 | `docs-gen` | docs-gen [--check] [--json] |
 | `release` | release [版本号] [--major|--minor|--patch] |
@@ -345,6 +349,22 @@ node cli/mm-cli.js related <项目> <id> [--json] [--depth N]
 node cli/mm-cli.js source-chain <项目> <id> [--json] [--depth N] [--reverse]
 ```
 
+### concept-candidates
+
+**概念目录候选清单**（只读）：跨项目聚合「被反复提到」的概念，按**提及次数降序**，每条给 概念名 / 提及次数 / 出现在哪几个项目（最多 3 个 + "等 N 个"）。口径与 `contents` **同一份**（`src/mentions.js` 的 `conceptCatalog`，不另算一遍）；给项目名 = 只扫这几个，不给 = 全库。`--ignore a,b` 传本机忽略清单（来自界面 `localStorage`，**只过滤显示、不写任何数据**）。**没有"全部建"**：本命令只列清单，建节点走 `concept-promote` 且**一次一个**。
+
+```
+node cli/mm-cli.js concept-candidates [<项目>…] [--min-mentions N] [--limit N] [--ignore a,b] [--include-identifiers] [--json]
+```
+
+### concept-promote
+
+**单条**把概念补成节点（`tmwcejyyc`，**禁止批量**）：在 `--under`（缺省 root）下建一个以概念名命名的节点，并把该概念**原有的提及处**补成指向它的链接（`links[].caption` 写「概念目录：<概念名>」）—— 只建空节点没有意义，补链接才是"补成节点"的意义。**幂等**：同 id 节点已存在 ⇒ 复用；某处已连过 ⇒ 不重复加（回执里 `alreadyLinked`）。**`--name` 只收一个**：带逗号/多个名字会被**明确拒绝**（不给批量入口）；写盘走 `ctx.mutate`（校验/原子写/`--dry-run`/幂等键全复用）。
+
+```
+node cli/mm-cli.js concept-promote <项目> --name <概念名> [--under <父节点id>] [--json] [--dry-run]
+```
+
 ### book-seams
 
 **7 本书的书间接缝**：不加参数打印**可勾选清单**（编号 / 从哪本→到哪本 / 理由（引章名）/ 源节点→目标节点 / 建议标签 / **现状**（未写 · 目标链已存在））；`--apply --pick 1,3` **只写勾中的那几对**（写 links，caption 存那句理由；**写前先备份**到 `.review/book-seams-backup/<项目>/<时间戳>.json`，什么都不写时不造备份）；`--undo --pick 1` 按 from 节点+目标匹配删回。没有 pick 一律不写；pick 里编号不存在 ⇒ 响亮拒绝；同一条链不重复写（重跑同一条 pick 盘上零变化）。**不提供 `--dry-run`**：`--list` 打印的那一条就是 `--apply` 会写下去的那一条（清单即预览），另造一份"计划"只会与写盘口径漂。`--json` 给机械可读的清单 / 写入结果（`wrote` / `skipped` / `backups` / `undo`）。
@@ -383,6 +403,14 @@ node cli/mm-cli.js graph-merge <项目> --batch <id> [--pick id,id] ｜ graph-me
 
 ```
 node cli/mm-cli.js ask <项目> [<节点id>] [--nodes a,b,c] [--question "..."] [--kind explain|ask] [--effort low|medium|high|xhigh] [--json] [--timeout 秒] [--dry-run] [--no-presearch] [--verify-first N] [--evidence] [--top-k N] [--user-data <应用数据目录>] [--provider <id>] [--model <id>] [--api-key-env <变量名>] [--base-url <url>] [--no-skill-rules]
+```
+
+### project-readonly
+
+项目级只读开关（meta.readOnly；--off 删键）
+
+```
+node cli/mm-cli.js project-readonly <项目> [--on|--off]
 ```
 
 ### theme-layout
@@ -823,7 +851,7 @@ node cli/mm-cli.js assoc-list <项目> [--node <id>] [--json] [--raw]
 新增关联笔记（成员 ≥2 **或** 锚点 ≥1；跨项目写 项目/节点id；锚点语法 `#tag:工具` / `项目/节点id#text:关键词` / `项目/节点id#item:条目id`）
 
 ```
-node cli/mm-cli.js assoc-add <项目> --members a,b,c | --anchor "项目/节点id#text:关键词" [--anchor …] [--title 标题] [--note html | --note-md markdown] [--id id] [--force] [--dry-run]
+node cli/mm-cli.js assoc-add <项目> --members a,b,c | --anchor "项目/节点id#text:关键词" [--anchor …] [--title 标题] [--note html | --note-md markdown] [--kind note|canvas --canvas-project <画布项目>] [--id id] [--force] [--dry-run]
 ```
 
 ### assoc-edit
@@ -896,6 +924,14 @@ node cli/mm-cli.js timeline [<项目>] [--since <ISO|Nd|Nh|Nm|Nw>] [--now <ISO>]
 
 ```
 node cli/mm-cli.js visit <项目> <节点id> --channel <通道> [--json]
+```
+
+### visual
+
+**从画布内容源直接生成 `mm-visual` 内联块**（只读，不落盘）：把「项目 + 节点子树」/「关联笔记成员」/「当前选中节点」排成阉割版卡片的围栏文本，AI 复制即用，不用手写 JSON。tree 上限 64 节点 / 4 层（超了**截断并写进 stats.truncated**，不静默丢）；`--detail` 把节点详情（或 assoc 的 note）作为卡片里的一支「详情（N 字）」渲染，前 8 段、每段 80 字。`--assoc <id>` 取某篇关联笔记的成员；`--selected` 走 `scripts/ui-probe.js` 读界面当前选中（需要应用带 `--remote-debugging-port` 起来，端口用 `--port`，默认 9337）。规格不复制：四 kind 写法与上限的唯一权威是插件自述 `dsh-inline-visual/README.md`。**只读**：不写 `projects/`、不改卡片规格与围栏名、不碰 `renderer/` 与 `main.js`。
+
+```
+node cli/mm-cli.js visual <项目> <节点id> [--detail] [--depth n] | visual <项目> --assoc <assocId> [--kind tree|layers] | visual <项目> --selected --port <端口>
 ```
 
 ### heat

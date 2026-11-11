@@ -15,9 +15,9 @@
 
 | 事实 | 值 | 来源 |
 |------|----|------|
-| CLI 命令数 | 103 | `cli/registry.js`（`registry.list().length`） |
+| CLI 命令数 | 106 | `cli/registry.js`（`registry.list().length`） |
 | MCP 工具数 | 67 | `scripts/mcp-server.js`（导出的 `TOOLS.length`） |
-| 单元测试 | 5067 用例 / 309 文件 | `tests/*.test.js`（vitest） |
+| 单元测试 | 5119 用例 / 316 文件 | `tests/*.test.js`（vitest） |
 | CLI 集成断言 | 711 | `scripts/cli-integration.js` |
 | 冒烟断言 | 500 | `scripts/smoke-assertions.js` |
 | 视觉断言（L2 关键区域） | 2 | `scripts/vision/roi-assertions.js`（`ROIS.length`） |

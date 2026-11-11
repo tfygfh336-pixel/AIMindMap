@@ -314,6 +314,28 @@ function init() {
   register({ name: 'related', usage: 'related <项目> <id> [--json] [--depth N]', options: ['json', 'depth'], desc: '查看节点相关知识点（我引用谁 + 谁引用我，双向合并去重；--depth N 扩到 N 跳邻域，N 任意正整数，防环 + 结果上限 500 条，超限响亮报错）', fn: loadFile('relations').related });
   register({ name: 'source-chain', usage: 'source-chain <项目> <id> [--json] [--depth N] [--reverse]', options: ['json', 'depth', 'reverse'], desc: '**经验来源链（产品代号 `SC`，台账 `W17`）**：**只沿** `links[].caption` 以「出自：」开头的边多跳溯源，逐跳给出节点与那一跳的出处原文；`--reverse` 反查"谁把我当出处"（同一张图的入边方向，不需要第二套语义）。**与 `related` 的分工**：那个是**无类型区分**的双向邻域（浏览相关），这个是**有向 + 有类型**的溯源 ⇒ 判据只有一处（`src/source-chain.js`）。**三条硬口径**：① **只读**（不进写命令、不碰 `.changes.jsonl`、**不记热度** ⇒ `--json` 两跑逐字节相同：键序固定、无时间戳、无随机、排序一律码点序）；② **成环响亮拒绝并逐条点名环上的边**（含每条的 caption 与路径，**一条边都不丢**、也不替你挑一条断掉）；③ **撞上限响亮报错**（`--depth` 1–`MAX_DEPTH`、链条数/边条数各一档），绝不静默截断。`otherPrefixes` 如实报"这些边我没跟"（caption 前缀计数）——真实数据里 `来源：` 560 条由 `learn-path` 生成，**本命令有意不认**（词表唯一权威是 `docs/TAGS.md` §11，不越权替它认第 6 种写法）；`nearMiss` 报"以「出自」开头但不是「出自：」"的写法（`出自:` 这类会让一条出处声明**静默失效**）', fn: loadFile('relations').sourceChain });
 
+  /* 【tmwcejyyc】概念目录的**后半**：候选清单 + **逐条**建为节点（禁止全自动批量建） */
+  register({
+    name: 'concept-candidates',
+    usage: 'concept-candidates [<项目>…] [--min-mentions N] [--limit N] [--ignore a,b] [--include-identifiers] [--json]',
+    options: ['minMentions', 'limit', 'ignore', 'includeIdentifiers', 'json'],
+    desc: '**概念目录候选清单**（只读）：跨项目聚合「被反复提到」的概念，按**提及次数降序**，每条给 概念名 / 提及次数 / 出现在哪几个项目（最多 3 个 + "等 N 个"）。'
+      + '口径与 `contents` **同一份**（`src/mentions.js` 的 `conceptCatalog`，不另算一遍）；给项目名 = 只扫这几个，不给 = 全库。'
+      + '`--ignore a,b` 传本机忽略清单（来自界面 `localStorage`，**只过滤显示、不写任何数据**）。'
+      + '**没有"全部建"**：本命令只列清单，建节点走 `concept-promote` 且**一次一个**。',
+    fn: loadFile('concept').conceptCandidates
+  });
+  register({
+    name: 'concept-promote',
+    usage: 'concept-promote <项目> --name <概念名> [--under <父节点id>] [--json] [--dry-run]',
+    options: ['name', 'under', 'json'],
+    desc: '**单条**把概念补成节点（`tmwcejyyc`，**禁止批量**）：在 `--under`（缺省 root）下建一个以概念名命名的节点，'
+      + '并把该概念**原有的提及处**补成指向它的链接（`links[].caption` 写「概念目录：<概念名>」）—— 只建空节点没有意义，'
+      + '补链接才是"补成节点"的意义。**幂等**：同 id 节点已存在 ⇒ 复用；某处已连过 ⇒ 不重复加（回执里 `alreadyLinked`）。'
+      + '**`--name` 只收一个**：带逗号/多个名字会被**明确拒绝**（不给批量入口）；写盘走 `ctx.mutate`（校验/原子写/`--dry-run`/幂等键全复用）。',
+    fn: loadFile('concept').conceptPromote
+  });
+
   // 内置 AI（功能 1 的后端通道：一次性问答；--dry-run 只打印提示词、不调模型）
   /* 【tmw503qph #5】AI 生成图的**暂存窗**（最小 CLI 档）：先 stage（写 .staging/，不碰 projects/），
    * 人 --pick 之后才 merge 进项目；merge 时记一份并入清单，--revert 按清单撤销。
