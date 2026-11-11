@@ -132,11 +132,42 @@
   });
   window.addEventListener('scroll', () => hide(), true);
 
+  /* 【tmwca4oy6】Alt 划选开关：**只在按住 Alt 时**把节点文字放开成可选。
+   * 两件事一起做：
+   *   ① body 加/去 `mm-alt-select` 类（CSS 那条规则的入口）；
+   *   ② 再把**可见的** jmnode 逐个写内联 `user-select:text` —— 因为实测（同一台机器、同一份
+   *      style.css）光靠类那条规则不够：`getComputedStyle(jmnode).userSelect` 仍是 `none`
+   *      （vendor `.jsmind-inner` 的 none 压住了子元素的普通声明；只有内联/!important 才翻过来）。
+   *      内联是最确定的一份：松开 Alt 时逐条清空，节点不会带残留样式。
+   * 代价：只遍历**已物化**的节点（视口裁剪下就是屏幕上那几十个），与 5k 节点规模无关。 */
+  function applySelectable(on) {
+    const list = document.querySelectorAll('#jsmind_container jmnode');
+    for (let i = 0; i < list.length; i++) {
+      const el = list[i];
+      if (!el || !el.style) continue;
+      el.style.webkitUserSelect = on ? 'text' : '';
+      el.style.userSelect = on ? 'text' : '';
+    }
+    return list.length;
+  }
+
+  function setAltSelect(on) {
+    const b = document.body;
+    if (!b) return 0;
+    if (on) b.classList.add('mm-alt-select'); else b.classList.remove('mm-alt-select');
+    return applySelectable(!!on);
+  }
+  window.addEventListener('keydown', (e) => { if (e.key === 'Alt') setAltSelect(true); }, true);
+  window.addEventListener('keyup', (e) => { if (e.key === 'Alt') setAltSelect(false); }, true);
+  window.addEventListener('blur', () => setAltSelect(false));
+
   MM.selAi = {
     refresh: refresh,
     hide: hide,
     where: () => (bar ? { display: bar.style.display, left: bar.style.left, top: bar.style.top } : null),
     text: () => (bar && bar.__pick ? bar.__pick.text : ''),
-    GAP: GAP
+    GAP: GAP,
+    altSelect: (on) => setAltSelect(!!on),
+    altOn: () => !!(document.body && document.body.classList.contains('mm-alt-select'))
   };
 })();

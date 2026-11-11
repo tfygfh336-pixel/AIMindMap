@@ -107,6 +107,35 @@
    *   （**不许**进 `sendNodesToSidebar`：那不是节点 id）。
    * 两个终点都要能收：① 页面内松手 ⇒ `selDragEnd` 回执（本文件问）；② 松在原生侧栏上 ⇒ 主进程
    *   `dsh-sidebar:sel-drop`（`renderer/app-view.js` 收到后**先问本文件**）。两条路都只投一次（`fed` 闸）。 */
+  /* 【tmwc913b9】拖详情框进侧栏时，虚影要**和详情框一样大**（原来 look=null ⇒ 主进程用兜底 240×40，
+   *  进侧栏后看起来只剩「一小块」）。这里把详情框的**视觉矩形 + computed style 白名单**打包成 look，
+   *  与选区拖拽（renderer/app-view.js 的 selDragLook）同一套形状：{w,h,cards:[{x,y,w,h,text,css}]}。
+   *  ⚠️ 白名单与主进程 GHOST_STYLE_KEYS 同一份内容（主进程仍会再过滤一次）。 */
+  const FD_LOOK_CSS_KEYS = [
+    'backgroundColor', 'color', 'borderColor', 'borderWidth', 'borderStyle', 'borderRadius',
+    'boxShadow', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing',
+    'textAlign', 'textShadow', 'padding', 'whiteSpace', 'wordBreak', 'boxSizing'
+  ];
+
+  /** 详情框这一拖的虚影外观：尺寸取**视觉矩形**（含画布缩放后的真实大小）。null = 读不出来 ⇒ 主进程用兜底。 */
+  function fdDragLook(box) {
+    const el = box && box.el;
+    if (!el || !el.getBoundingClientRect) return null;
+    try {
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return null;
+      const cs = window.getComputedStyle(el);
+      const css = {};
+      FD_LOOK_CSS_KEYS.forEach(function (k) {
+        const v = cs[k];
+        if (v && typeof v === "string") css[k] = v;
+      });
+      const w = Math.round(r.width), h = Math.round(r.height);
+      /* text 传空：虚影要的是"整块框"的形状与尺寸，不是把正文再画一遍（正文会溢出） */
+      return { w: w, h: h, cards: [{ x: 0, y: 0, w: w, h: h, text: "", css: css }] };
+    } catch (e) { return null; }
+  }
+
   const FD_DROP_PREFIX = 'fdbox:';
   let fdDropArmed = null;      // { box, l, t, synthetic, fed }
   const fdDropCounts = { armed: 0, feeds: 0, normalEnds: 0, alreadyEnded: 0, feedsBy: { sidebar: 0, page: 0 } };
@@ -125,7 +154,7 @@
       desktop.dsh.selDragStart([synthetic], {
         kind: 'single', count: 1,
         label: (box.kind === 'assoc' ? '关联笔记' : ((box.node && box.node.topic) || '节点详情')),
-        toDsh: true, look: null
+        toDsh: true, look: fdDragLook(box)   /* 【tmwc913b9】虚影尺寸 = 详情框尺寸（原来是 null ⇒ 兜底 240×40 的小块） */
       });
     } catch (e) { /* 没有通道 ⇒ 退化：框照旧能拖（不静默报成功） */ }
     return synthetic;
@@ -291,6 +320,7 @@
   MM.applyFdResize = applyFdResize;
   MM.fdEndDrag = fdEndDrag;
   MM.fdEndResize = fdEndResize;
+  MM.fdDragLook = fdDragLook;                   // 【tmwc913b9】虚影外观（判据可直接驱动：不必真拖）
   MM.fdDragArm = fdDragArm;                       // 起势：给"拖浮框到侧栏"上报起点（app-detail.js 调）
   MM.fdDropToSidebar = fdDropToSidebar;           // 投喂 + 回原位 + 复位（判据可单独驱动）
   MM.fdDropFromSidebarIds = fdDropFromSidebarIds; // app-view 的 sel-drop 收到后**先问它**（合成 id 前缀）

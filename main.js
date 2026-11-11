@@ -2487,13 +2487,6 @@ function buildMenu(win) {
       { type: 'separator' },
       { id: 'map-menu-bind-workspace', label: '绑定工作区文件夹…',
         click: () => send('menu:bind-workspace') },
-      { type: 'separator' },
-      { id: MAP_PAGE_ITEM_IDS.close, label: '关闭思维导图页（只留 DSH 侧栏）',
-        click: () => send('menu:close-map-page') },
-      { id: MAP_PAGE_ITEM_IDS.open, label: '重新加载思维导图页', enabled: false,
-        click: () => dshSidebar.openMapPage().catch((e) => {
-          console.log('[dsh-sidebar] openMapPage 失败: ' + ((e && e.message) || e));
-        }) }
     ]},
     { label: '编辑', submenu: [
       { id: 'map-menu-save', label: '保存', accelerator: 'CmdOrCtrl+S', click: () => send('menu:save') },
@@ -2553,7 +2546,14 @@ function buildMenu(win) {
       { type: 'separator' },
       { label: '切换 DSH 侧边栏', accelerator: 'CmdOrCtrl+B', click: () => dshSidebar.toggle() },
       { label: '切换停靠面板（第 4 面板）', accelerator: 'CmdOrCtrl+Shift+D',
-        click: () => dshSidebar.toggleDockPanel() }
+        click: () => dshSidebar.toggleDockPanel() },
+      /* 【tmwc90lbq】导图页开关从「文件」搬到「视图」（老板：只留菜单入口，且放进这一组）。 */
+      { id: MAP_PAGE_ITEM_IDS.close, label: '关闭思维导图页（只留 DSH 侧栏）',
+        click: () => send('menu:close-map-page') },
+      { id: MAP_PAGE_ITEM_IDS.open, label: '重新加载思维导图页', enabled: false,
+        click: () => dshSidebar.openMapPage().catch((e) => {
+          console.log('[dsh-sidebar] openMapPage 失败: ' + ((e && e.message) || e));
+        }) }
     ]},
     /* 【tmwc2298u】新增一级「窗口」：三条原生窗口动作从「视图」移过来（accelerator 未变）。 */
     { label: '窗口', submenu: [
@@ -3044,6 +3044,17 @@ const GHOST_STYLE_KEYS = [
   'boxShadow', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing',
   'textAlign', 'textShadow', 'padding', 'whiteSpace', 'wordBreak', 'boxSizing'
 ];
+/** 虚影**高度**的硬上限（px）。
+ *  为什么是 1200：详情框的 CSS `max-height` 是 560，但**人手动改过大小之后** `maxHeight` 被清成
+ *  `none`（`renderer/app-detail-drag.js` 的 `startFdResize`）⇒ 高度实际上没有上限；内容多的笔记
+ *  很容易过 600。原来的 600 会把它夹小，正是"进侧栏后虚影只剩一小块"的第二根因（第一根因是
+ *  `look: null` 落兜底 240×40）。
+ *  为什么不是无限：`ghostRectFor` 要求虚影**完整落在客户区内**且不许盖住光标，越大的矩形越容易
+ *  一个候选都放不下（虚影整个不显示）。1200 覆盖常见的高窗口；真装不下时由 `selDragGhostTick`
+ *  按客户区**等比**收一档（见那里的注释），而不是在这里砍成 600。 */
+const GHOST_MAX_H = 1200;
+/** 虚影**宽度**上限（px）：与原来一致（2000）。 */
+const GHOST_MAX_W = 2000;
 /** 一次拖拽最多往虚影里放几张卡（超出只放前 N 张 —— 上限存在的理由：虚影是一块 view，
  *  卡片越多 view 越大，越大越容易"挤不出合规位置"而整体不显示；8 张足够看出"是一批"）。 */
 const GHOST_MAX_CARDS = 8;
@@ -3085,7 +3096,7 @@ function ghostLookOf(raw) {
   list.forEach((c) => {
     if (!c || typeof c !== 'object') return;
     const w = Math.round(Number(c.w)), h = Math.round(Number(c.h));
-    if (!(w >= 8 && w <= 2000) || !(h >= 8 && h <= 600)) return;
+    if (!(w >= 8 && w <= GHOST_MAX_W) || !(h >= 8 && h <= GHOST_MAX_H)) return;
     const src = (c.css && typeof c.css === 'object') ? c.css : {};
     const css = {};
     GHOST_STYLE_KEYS.forEach((k) => {
@@ -3102,7 +3113,7 @@ function ghostLookOf(raw) {
    * 这里再夹一次上下界：越界的尺寸会让 `ghostRectFor` 一个候选都放不下（虚影不显示）。 */
   let vw = 0, vh = 0;
   cards.forEach((c) => { vw = Math.max(vw, c.x + c.w); vh = Math.max(vh, c.y + c.h); });
-  return { w: Math.max(8, Math.min(2000, vw)), h: Math.max(8, Math.min(600, vh)), cards: cards };
+  return { w: Math.max(8, Math.min(GHOST_MAX_W, vw)), h: Math.max(8, Math.min(GHOST_MAX_H, vh)), cards: cards };
 }
 
 /** 外观的**去重键**：一模一样就不重推（每拍一次 JS 往返会掉帧）。 */
@@ -5582,7 +5593,13 @@ function registerIpc() {
     if (!st.pt) return;                                  // 还没取到光标 ⇒ 这一拍不摆（下一拍再说）
     if (!st.win || (st.win.isDestroyed && st.win.isDestroyed())) { hideGhost('no-window'); return; }
     const look = (st.subject && st.subject.look) || null;
-    const size = look ? { width: look.w, height: look.h } : GHOST_FALLBACK_SIZE;
+    /* 【tmwc913b9】尺寸就用 look（= 详情框自己的矩形）。只有**客户区真装不下**时才等比收一档 ——
+     *  不这样做的话 `ghostRectFor` 四个候选全越界 ⇒ 虚影整个不显示（比"小一点"更糟）。 */
+    let size = look ? { width: look.w, height: look.h } : GHOST_FALLBACK_SIZE;
+    if (cb && cb.width > 0 && cb.height > 0) {
+      const k = Math.min(1, cb.width / size.width, cb.height / size.height);
+      if (k < 1) size = { width: Math.max(8, Math.round(size.width * k)), height: Math.max(8, Math.round(size.height * k)) };
+    }
     const ptC = { x: st.pt.x - cb.x, y: st.pt.y - cb.y };   // 屏幕 → 客户区
     const rect = ghostRectFor(ptC, { width: cb.width, height: cb.height },
       SEL_GHOST_OFFSET, GHOST_MIN_GAP, size);

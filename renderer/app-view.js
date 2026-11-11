@@ -1851,6 +1851,10 @@
         return;
       }
       fdSelDragClickSwallow = 0;     // 任何一次新按下 ⇒ 上一次的"要吞"作废（一次性语义，见声明处③）
+      /* 【tmwca4oy6】**按住 Alt 的按下 = 划选文字，不是拖节点**（"不破拖拽"的放开方式）。
+       * 只看 `e.altKey`：为真就**不挂拖拽**、也不 preventDefault ⇒ 浏览器自己做选区；
+       * 不按 Alt 时这一行什么都不做 ⇒ 默认拖拽手感与从前逐字节一致。 */
+      if (e.altKey) return;
       const cont = document.getElementById('mindmap-container');
       if (!cont || !cont.contains(e.target)) return;
       if ((e.target.closest && (e.target.closest('.float-detail') || e.target.closest('#mm-node-toolbar')))

@@ -26,6 +26,7 @@ function makeEnv(opts) {
       id: '', className: '', style: { display: 'none' }, innerHTML: '',
       offsetWidth: 120, offsetHeight: 28, parentNode: null,
       addEventListener() {},
+      querySelectorAll: () => [],
       closest: () => null,
       querySelector: () => null
     };
@@ -54,8 +55,9 @@ function makeEnv(opts) {
     },
     document: {
       addEventListener() {},
+      querySelectorAll: () => [],
       createElement: () => { barEl = mkEl(); return barEl; },
-      body: { appendChild(el) { el.parentNode = {}; } }
+      body: { appendChild(el) { el.parentNode = {}; }, classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); } }, className: '' }
     },
     console, setTimeout, clearTimeout
   };
@@ -112,5 +114,29 @@ describe('④ 只在主画布里认', () => {
   it('太长的选区（>500 字）不弹（那时该问整节点）', () => {
     const env = makeEnv({ text: 'x'.repeat(501), startContainer: inNode, nodeId: 'n-7' });
     expect(env.MM.selAi.refresh()).toBeNull();
+  });
+});
+
+describe('⑤ Alt 划选开关（卡 tmwca4oy6）', () => {
+  it('altSelect(true/false) 切 body.mm-alt-select，且 altOn() 跟着变', () => {
+    const env = makeEnv({ text: '三次握手', startContainer: inNode, nodeId: 'n-7' });
+    expect(env.MM.selAi.altOn()).toBe(false);
+    env.MM.selAi.altSelect(true);
+    expect(env.MM.selAi.altOn()).toBe(true);
+    env.MM.selAi.altSelect(false);
+    expect(env.MM.selAi.altOn()).toBe(false);
+  });
+
+  it('样式里：默认仍是 none，只有 body.mm-alt-select 才放开成 text', () => {
+    const css = fs.readFileSync(path.join(ROOT, 'renderer', 'style.css'), 'utf8');
+    expect(css).toContain('body.mm-alt-select');
+    expect(css).toContain('user-select: text');
+  });
+
+  it('拖拽入口在 Alt 按下时不挂拖拽（默认手感不动的那一行）', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'renderer', 'app-view.js'), 'utf8');
+    const i = src.indexOf('【tmwca4oy6】');
+    expect(i).toBeGreaterThan(-1);
+    expect(src.slice(i, i + 260)).toContain('if (e.altKey) return;');
   });
 });

@@ -1850,3 +1850,18 @@ body.dsh-sidebar-on #dsh-frame-left { display: block; }
   background: var(--bg); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
   transform: translateX(-50%) rotate(45deg);
 }
+
+/* ================= Alt 划选：让节点文字可选（卡 tmwca4oy6） =================
+ * 默认**不加**这个类 ⇒ 节点文字仍是 user-select:none（jsMind 的 .jsmind-inner 也是 none），
+ * 拖拽手感与从前逐字节一致；只有按住 Alt 时才放开成可选，用来划词喂 AI 工具条。
+ * ⚠️ 必须同时写 .jsmind-inner：vendor 的 user-select:none 挂在它身上。
+ * ⚠️ `!important` 也是必需的：不加时实测 getComputedStyle(jmnode).userSelect 仍是 none
+ *    （vendor 的 .jsmind-inner:none 压住了子元素的普通声明），加了之后同一处读数变 text、
+ *    getSelection().toString() 从 0 字变 14 字 —— 这是量出来的，不是猜的。 */
+body.mm-alt-select .jsmind-inner,
+body.mm-alt-select .jsmind-inner jmnode,
+body.mm-alt-select jmnode {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  cursor: text;
+}
