@@ -33,6 +33,10 @@
   }
 
   /* ---------------- 顶部选项栏 ---------------- */
+  /* 【tmwc1fhlu ②】折叠动画**两条栏统一**：同一个常量，且 transition 里 width/height 都写上 ⇒
+   * `getComputedStyle(el).transition` 两条栏是**逐字节相同**的字符串（只写自己那个方向会对不上）。 */
+  var FB_TRANS = 'width 160ms ease, height 160ms ease';
+
   function setupToolbar() {
     var tb = document.getElementById('toolbar');
     if (!tb || tb.dataset.mmFloat === '1') return null;
@@ -70,7 +74,7 @@
     tb.style.borderBottom = '0';
     radiusShadow(tb);
     tb.style.overflow = 'hidden';
-    tb.style.transition = 'width 160ms ease';
+    tb.style.transition = FB_TRANS;
 
     /* 右下角折叠按钮 */
     /* 【tmwbw8xn7 追加 ①】选项栏的折叠判定也是**一整条**：底部 16px 高的整条都能点。 */
@@ -78,6 +82,8 @@
     strip.id = 'mm-floatbar-tb-strip';
     strip.title = '点击折叠 / 展开选项栏';
     strip.style.cssText = 'position:absolute;left:0;right:0;bottom:0;height:16px;cursor:pointer;background:transparent;z-index:1;';
+    /* 【tmwc1fhlu ②】真正被改尺寸的**子元素**也必须带上同一个 transition，否则父元素有动画、子元素没有（实测 strip 是 'all'） */
+    strip.style.transition = FB_TRANS;
     tb.appendChild(strip);
     var btn = document.createElement('button');
     btn.type = 'button';
@@ -142,7 +148,7 @@
     db.dataset.mmFloat = '1';
     radiusShadow(db);
     db.style.overflow = 'hidden';
-    db.style.transition = 'height 160ms ease';
+    db.style.transition = FB_TRANS;
 
     var btn = document.createElement('button');
     btn.type = 'button';

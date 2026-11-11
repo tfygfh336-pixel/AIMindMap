@@ -103,7 +103,7 @@
     if (!t) { MM.setStatus('标签名是空的', true); return null; }
     if (!window.MMTree || typeof window.MMTree.nodesByTag !== 'function') {
       // 响亮：缺了它就等于"成员从哪来"说不清（不静默退化成空视图）
-      MM.setStatus('src/tree-utils.js 没加载：检查 index.html 的 script 标签', true);
+      console.warn('[标签视图] src/tree-utils.js 没加载：检查 index.html 的 script 标签'); MM.setStatus('标签视图暂不可用', true);
       return null;
     }
     // ⚠️ `MM.serializeTree()` 返回的是**整份工程对象**（`{meta, format, data}`），

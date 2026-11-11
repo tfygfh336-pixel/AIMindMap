@@ -443,7 +443,7 @@
     if (!last) { if (MM.setStatus) MM.setStatus('这次导入的读数还没有（先导一次再看）', true); return false; }
     const cc = window.MMConcurrency;
     if (!cc || typeof cc.diffRows !== 'function' || !MM.renderConcPanel) {
-      if (MM.setStatus) MM.setStatus('导入播报不可用：渲染层没有加载 src/concurrency.js 或共用面板渲染器', true);
+      console.warn('[导入播报] 渲染层没有加载 src/concurrency.js 或共用面板渲染器'); if (MM.setStatus) MM.setStatus('导入播报暂不可用', true);
       return false;
     }
     const name = last.project || impCurProject();

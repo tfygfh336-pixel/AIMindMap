@@ -723,7 +723,7 @@
   function addTopic() {
     const jm = state.jm;
     const root = jm && MM.adapter.getNode(jm, 'root');
-    if (!root) { setStatus('导图尚未就绪'); return; }
+    if (!root) { setStatus('稍等，正在准备…'); return; }
     if (state.rootMode !== 'themes') {
       state.rootMode = 'themes'; // 顶层主题 = 独立主题
       applyRootModeVisual(jm, true);
@@ -1059,7 +1059,7 @@
     const cc = window.MMConcurrency;
     if (!cc || typeof cc.diffRows !== 'function') {
       // 响亮：渲染层没加载并发核心时**不许**退回"自己算一套差异"（那等于第二份实现）
-      setStatus('差异预览不可用：渲染层没有加载 src/concurrency.js（index.html 的脚本清单）', true);
+      console.warn('[差异预览] 渲染层没有加载 src/concurrency.js（index.html 的脚本清单）'); setStatus('差异预览暂不可用', true);
       return null;
     }
     const base = r.base;                                    // 界面读到的那一份（与保存闸门同一份基线）
@@ -1173,7 +1173,7 @@
     const d = diskDiff;
     if (!d) { setStatus('没有可预览的外部改动（可能已被同步或已切换项目）'); return false; }
     const cc = window.MMConcurrency;
-    if (!cc) { setStatus('差异预览不可用：渲染层没有加载 src/concurrency.js', true); return false; }
+    if (!cc) { console.warn('[差异预览] 渲染层没有加载 src/concurrency.js'); setStatus('差异预览暂不可用', true); return false; }
     const L = sideLabels();
     // 两侧顺序 = 面板左右：左"我的改动"、右"盘上现状"（**同一条 diffRows**，内容不重复写）
     const sides = [{ label: L.mine, data: d.mine }, { label: L.theirs, data: d.theirs }];

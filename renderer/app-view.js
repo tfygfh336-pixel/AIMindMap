@@ -2669,7 +2669,7 @@
 
   /** 切换主题模式（立即生效：方框显隐 + 连线重画） */
   function setRootMode(mode) {    const jm = state.jm;
-    if (!jm) { setStatus('导图尚未就绪'); return; }
+    if (!jm) { setStatus('稍等，正在准备…'); return; }
     const want = mode === 'themes' ? 'themes' : 'tree';
     if (state.rootMode === want) { setStatus('已是该模式'); return; }
     state.rootMode = want;
@@ -2742,7 +2742,7 @@
 
   /** 还原视图：把根节点重新居中（纯平移，不依赖滚动范围），并复位所有树偏移 */
   function resetView() {
-    if (!state.jm) { setStatus('导图尚未就绪'); return; }
+    if (!state.jm) { setStatus('稍等，正在准备…'); return; }
     fdView.s = 1;                       // 缩放回到 100%
     const jm = state.jm;
     if (jm && jm.view) jm.view.zoom_current = 1;

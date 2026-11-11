@@ -122,7 +122,7 @@
     const api = window.MMContextMenu;
     if (!api || typeof api.getBindedNodeId !== 'function') {
       if (MM.setStatus) {
-        MM.setStatus('双击判别：拿不到 MMContextMenu.getBindedNodeId（见 contextmenu.js），本次没能抑制单击副作用', true);
+        MM.setStatus('双击判别暂不可用，本次没能抑制单击副作用', true);
       }
       return null;
     }
@@ -473,7 +473,7 @@
           e.preventDefault();
           e.stopPropagation();
           if (!window.MMContextMenu || typeof window.MMContextMenu.localPathItems !== 'function') {
-            setStatus('右键菜单没加载：renderer/contextmenu.js 的 localPathItems', true);
+            console.warn('[右键菜单] renderer/contextmenu.js 的 localPathItems 没加载'); setStatus('右键菜单暂不可用', true);
             return;
           }
           // **同一份四项**：条目由 contextmenu.js 的 `localPathItems` 给（这里不列第二份）
@@ -1152,7 +1152,7 @@
   async function openLocalPath(p, opts) {
     if (!p) return;
     if (!window.MMPathChain || typeof window.MMPathChain.decide !== 'function') {
-      setStatus('路径判据模块没加载：src/path-chain.js', true);
+      console.warn('[路径判据] src/path-chain.js 没加载'); setStatus('路径判断暂不可用', true);
       return;
     }
     const d = window.MMPathChain.decide({ kind: 'localPath', raw: p, project: state.project });
@@ -1161,7 +1161,7 @@
       return;
     }
     if (!window.MM.requestOpen) {
-      setStatus('打开入口没加载：renderer/app-media.js 的 requestOpen', true);
+      console.warn('[打开入口] renderer/app-media.js 的 requestOpen 没加载'); setStatus('打开入口暂不可用', true);
       return;
     }
     const mode = (opts && opts.mode) || 'system';        // 左键默认 = 系统默认程序（不打扰）

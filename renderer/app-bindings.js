@@ -496,7 +496,7 @@
     const name = currentProject();
     const cc = window.MMConcurrency;
     if (!cc || typeof cc.diffRows !== 'function' || !MM.renderConcPanel) {
-      if (MM.setStatus) MM.setStatus('变更播报不可用：渲染层没有加载 src/concurrency.js 或共用面板渲染器', true);
+      console.warn('[变更播报] 渲染层没有加载 src/concurrency.js 或共用面板渲染器'); if (MM.setStatus) MM.setStatus('变更播报暂不可用', true);
       return false;
     }
     const read = lastReadings || { keys: [], added: [], removed: [], modified: [], labels: [] };

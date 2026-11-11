@@ -2001,7 +2001,7 @@
       title: '把顶层主题排成一圈花瓣（概览=花；同深度同半径 + 相邻角距判据，放不下会报出来、不硬画）',
       run: function () {
         const jm = state.jm;
-        if (!jm || typeof MM.radialLayout !== 'function') { setStatus('径向布局不可用：renderer/radial-layout.js 没加载', true); return; }
+        if (!jm || typeof MM.radialLayout !== 'function') { console.warn('[径向布局] renderer/radial-layout.js 没加载'); setStatus('径向布局暂不可用', true); return; }
         const root = MM.adapter.getRoot(jm);
         const groups = (root && root.children) ? root.children : [];
         const view = function (n) { const v = n && n._data && n._data.view; return v ? { x: v.abs_x, y: v.abs_y, w: v.width, h: v.height } : null; };
@@ -3419,7 +3419,7 @@
     if (!MM.installEdgeInteract) {                 // 模块没加载 ⇒ 只喊一次，不影响其它功能
       if (!edgeWarned) {
         edgeWarned = true;
-        setStatus('拖拽连线不可用：edge-interact.js 没加载（检查 index.html 的 script 顺序）', true);
+        console.warn('[拖拽连线] edge-interact.js 没加载（检查 index.html 的 script 顺序）'); setStatus('拖拽连线暂不可用', true);
       }
       return { ok: false, reason: 'edge-interact 未加载' };
     }

@@ -120,7 +120,7 @@
       kind: input.kind, raw: input.raw, project: state.project, force: input.force
     });
     if (!d.ok) { setStatus('打不开：' + d.reason + '｜' + String(input.raw), true); return Promise.resolve(false); }
-    if (!window.MM.requestOpen) { setStatus('打开入口没加载：renderer/app-media.js 的 requestOpen', true); return Promise.resolve(false); }
+    if (!window.MM.requestOpen) { console.warn('[打开入口] renderer/app-media.js 的 requestOpen 没加载'); setStatus('打开入口暂不可用', true); return Promise.resolve(false); }
     // 行号：调用方给了就带（详情正文里的 `file:line` 引用走这条），没给就只打开文件。
     return MM.requestOpen(d.abs, { line: input.line, col: input.col, kind: d.kind }).then((r) => r && r.ok !== false);
   }

@@ -71,12 +71,12 @@
   };
 
   const TOOLS = [
-    { id: 'select', label: '选择', hint: '选择 / 框选（Esc 回到这里）' },
-    { id: 'embed', label: '内嵌块', hint: '放一个内嵌块（分层 / mermaid / 图表 / 交互 / svg / frame / sandbox）', group: 'embed' },
-    { id: 'shape', label: '形状', hint: '矩形 / 菱形 / 圆角 / 圆形（同类项都在角标里）', group: 'shape' },
-    { id: 'edge', label: '连线', hint: '依次点两个节点连一条边' },
-    { id: 'text', label: '文本', hint: '编辑选中节点的标题' },
-    { id: 'note', label: '便签', hint: '给选中节点加一个子节点（便签）' }
+    { id: 'select', label: '选择', hint: '选择或框选节点' },
+    { id: 'embed', label: '内嵌块', hint: '插入内嵌块', group: 'embed' },
+    { id: 'shape', label: '形状', hint: '修改节点形状', group: 'shape' },
+    { id: 'edge', label: '连线', hint: '连接两个节点' },
+    { id: 'text', label: '文本', hint: '编辑节点标题' },
+    { id: 'note', label: '便签', hint: '添加子节点' }
   ];
   /* 工具条上**显示的**按钮：连线收进形状类的角标里，不单独占一格（老板要的"同类收进角标"） */
   /* 【tmwbq26ss】连线**独立成一项**（老板 14:1x：不该塞在形状角标里）；形状角标只剩形状类 */
@@ -273,8 +273,9 @@
       b.setAttribute('data-tool', t.id);
       b.setAttribute('data-active', t.id === 'select' ? 'true' : 'false');
       b.setAttribute('aria-pressed', t.id === 'select' ? 'true' : 'false');
+      /* 【tmwc1fhlu】只留 aria-label（无障碍），**删掉原生 title** —— 否则浏览器自己弹一个、
+       * 页面内 `#mm-draw-tooltip` 再弹一个，同一句话出现两次。 */
       b.setAttribute('aria-label', t.label + '：' + t.hint);
-      b.title = t.label + '：' + t.hint;
       if (t.id === 'select') b.classList.add('is-active');
       if (t.group) { b.setAttribute('data-group', t.group); b.setAttribute('aria-haspopup', 'menu'); }
       const g = d.createElement('span');
