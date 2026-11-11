@@ -839,8 +839,18 @@ function main() {
   const pass = rows.filter((r) => r.verdict === 'PASS');
 
   const record = { at: new Date().toISOString(), pass: pass.length, warn: warn.length, fail: fail.length, rows };
-  if (!noOut) {
+  /* 【卡 tmwa5ksja】**自检/过滤档不许覆盖"最近一次体检"**。
+   * 事故：有人跑 `--only V-013 --inject V-013`（自检档，本意是证明这条判据能红），
+   * 它把 `pass:0 warn:0 fail:1` + 一行 `[--inject 自检] 强制判红：0 张` 写进了
+   * `.mm-runtime/verify-last.json` ⇒ 晨报 ④ 读成 `verify 0P/0W/1F`、③ 读成「判据判红 1」，
+   * 看起来像"真丢件/判据空转"，其实是**自检档污染了体检记录**。
+   * 口径：`--only` / `--inject` / `--perturb` 任意一个在场 ⇒ 只打印，**不写** verify-last.json。 */
+  const isFilteredRun = !!((onlyIds && onlyIds.length) || injectId || args.includes('--perturb'));
+  if (!noOut && !isFilteredRun) {
     try { fs.mkdirSync(path.dirname(outFile), { recursive: true }); writeFileAtomic(outFile, JSON.stringify(record, null, 2)); } catch (e) { /* 写不进去不影响结论 */ }
+  }
+  if (isFilteredRun && !noOut) {
+    console.log('ℹ️ 本次是**过滤/自检档**（--only / --inject / --perturb）⇒ 不覆盖 `' + path.relative(ROOT, outFile) + '`（那个位置只放全量体检结果）');
   }
 
   if (wantJson) {

@@ -50,18 +50,26 @@ module.exports = [{
         chain: chain,
         rect: r ? { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) } : null,
         inViewport: !!r && r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight,
+        /* 【tmw5b79j5 / V1】真判据：中心点命中自身（抓遮挡）。rect 在"被裁掉/被盖住"时与正常显示完全一样，
+         * 只有命中测试能读出来。 */
+        hitSelf: (function () {
+          if (!r) return false;
+          var hit = document.elementFromPoint(Math.round((r.left + r.right) / 2), Math.round((r.top + r.bottom) / 2));
+          return !!(hit && el2 && (hit === el2 || el2.contains(hit)));
+        })(),
         vw: window.innerWidth, vh: window.innerHeight });
     })()`);
     let d = {};
     try { d = JSON.parse(String(raw)); } catch (e) { d = {}; }
     if (!d.ok) return { ok: false, text: '无法取证：' + (d.why || String(raw).slice(0, 160)) };
-    const ok = d.collapsed.offsetParentNull && d.visibleAfter && d.chainAllExpanded && d.inViewport && d.visAfter > d.visBefore;
+    const ok = d.collapsed.offsetParentNull && d.visibleAfter && d.chainAllExpanded && d.inViewport && d.visAfter > d.visBefore && d.hitSelf === true;
     return { ok: ok,
       text: '收起后不可见=' + d.collapsed.offsetParentNull
         + '（display=' + d.collapsed.display + ' 容器类=' + JSON.stringify(d.collapsed.containerCls) + '）'
         + ' ｜跳转后可见=' + d.visibleAfter
         + ' ｜祖先链=' + d.chain.map(function (c) { return c.id + ':' + c.expanded; }).join('>')
         + ' ｜jmnode ' + d.totalBefore + '→' + d.totalAfter + '（可见 ' + d.visBefore + '→' + d.visAfter + '）'
-        + ' ｜rect=' + JSON.stringify(d.rect) + ' 视口=' + d.vw + '×' + d.vh + ' 在视口内=' + d.inViewport };
+        + ' ｜rect=' + JSON.stringify(d.rect) + ' 视口=' + d.vw + '×' + d.vh + ' 在视口内=' + d.inViewport
+        + ' ｜中心命中自身=' + d.hitSelf + '（elementFromPoint）' };
   }
 }];

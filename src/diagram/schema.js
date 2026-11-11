@@ -103,7 +103,10 @@ const EDGE_KINDS = Object.freeze(['support', 'refute', 'relate', 'custom']);
     gapMax: 400,
     gapNodeMax: 400,     // `graph.gap.node`（层内节点间距）上界
     gapRankMax: 800,     // `graph.gap.rank`（层间距）上界
-    items: { layers: 64, containers: 256, edges: 2048, annotations: 512, pinned: 4096 }  // 逐类上限（防坏数据把渲染拖死）
+    /* 边的上限：2048 → 8192（卡 tmwaheg36「comnet 覆盖率」：书侧 391 小节 + 课程侧 5279 节点要各自挂边，
+     * 2048 在 5848 节点的库上先撞上限）。这条只挡"明显异常数据"，不是业务判据；
+     * ⚠️ 同步抬高的是**渲染压力**：边多到这个量级时画布开图/拖动的耗时必须实测一次（本次未量）。 */
+    items: { layers: 64, containers: 256, edges: 8192, annotations: 512, pinned: 4096 }  // 逐类上限（防坏数据把渲染拖死）
   });
 
   /** 一条错误进数组的**唯一一处**（与 `src/schema.js` 的 `makeCollector` 同形：

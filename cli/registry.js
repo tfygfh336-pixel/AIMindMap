@@ -297,6 +297,17 @@ function init() {
   /* 【tmw4la2zp】链接「为什么」的覆盖度 + 实验基线（只读） */
   register({ name: 'link-why', usage: 'link-why [<项目>…] [--json] [--ask]', options: ['json', 'ask'], desc: "**量\"链接有没有写为什么\"并留基线**（只读；tmw4la2zp 的自省提示那半）。实测：1091 条跨项目链接 100% 带 `caption`、17 篇关联笔记 100% 带 `note`，且 `related` 已回显 caption⇒ **字段与读侧都不缺**，缺的是\"写的时候没人提醒要说为什么\"。所以最便宜的实验 = 加一句提示 + 两周后用**同一条命令**再量。给：覆盖率 / 缺理由条数 / 短到像标签（<8 字）条数 / **\"为什么型\"占比**（含 因为·所以·对照·依赖·否则·前提…）/ 长度区间；`--json` 另给逐项目与 `baseline`。⚠️ \"为什么型\"是**粗判据**：能说\"像在解释\"，说不了\"解释得对不对\" ⇒ 只报数、不判好坏。**`--ask`** 给**每一条连出边**一句反问「我当初为什么这么连「<目标>」？」（指向具体那一对节点，**不需要任何模型、不消耗一次调用**），并按 caption 判**答不答得上**：`ok`（有理由）/ `tooShort`（<8 字，像标签）/ `missing`（空缺）—— 口径与覆盖率同源。读数给：**问得出来**（多少节点 / 多少条边）与**答不上来**（多少条，含空缺与过短各几条）。它是把人和 AI **拉回现场**的工具，不是打分器：分数会让人去优化分数，一句反问才会让人想起当时的判断。只读。", fn: loadFile('link-why').linkWhy });
   register({ name: 'init', usage: 'init <项目> [--title 标题] [--dry-run]', options: ['title'], desc: '创建空项目（meta + root 节点）', fn: loadFile('project').init });
+  /* 【tmwal7cgi】二级关联**候选**（离线、只读、旁路落盘）：三路信号 + 分数 + 人可读依据，不写 graph.edges */
+  register({
+    name: 'assoc-candidates',
+    usage: 'assoc-candidates <项目> [--n 200] [--out <目录>] [--json]',
+    options: ['n', 'out', 'json'],
+    desc: '**二级关联候选**（离线、**只读项目数据**）：给一个项目生成 N 条「像是有关联」的节点对，每条带**分数**与**人可读依据**，落成**旁路文件**（缺省 `.review/<YYYYMMDD>-二级关联候选/candidates.json`）。'
+      + '三路信号各出依据、每条标出**主要**来自哪一路：① `tag` 标签共现（共享标签按 idf 加权，近义标签「互为子串且 ≥2 字」按 0.5 计）② `kw` 关键词重合（`topic + detail` 的实词：汉字二元组 + 英文词，idf 余弦）③ `struct` 结构邻近（**同父 1.0** / **已有 links 的传递 0.9** / **同章 0.6**）。权重 `0.45 / 0.35 / 0.20`、分数 0–100。'
+      + '**三条硬约束（命令层自己守）**：① **绝不写 `graph.edges`**（输出的 `graphEdges.before/after` 就是证据）② `--out` 落在任何 `projects/` 下 ⇒ **当场拒绝**（旁路文件不许混进数据目录）③ **不写死 comnet**：项目名来自位置参数，课程侧/书侧靠**树结构**判定（根下最大的两个子树），换项目也成立。'
+      + '**它只产候选、不产结论**：已存在的一阶关系（`links` / `graph.edges`）与父子祖孙关系一律排除；`--json` 两跑逐字节相同（无时间戳、排序 = 分数降序 → a.id → b.id）。',
+    fn: loadFile('assoc-candidates').assocCandidates
+  });
   /* 【F-011 第一步】打标签时的**历史建议**：手里有一个草稿词，问"库里历史上像它的是哪几个"。 */
   register({ name: 'tag-suggest', usage: 'tag-suggest <项目> <草稿词> [--node <节点id>] [--limit <n>] [--json]', options: ['node', 'limit', 'json'], desc: '**打标签时给历史建议**（只读；F-011 第一步：**纯字面命中，不引语义**）。候选池**只来自本库历史真的用过的标签**（扫全部项目现算）；`docs/TAGS.md` §4 的词只用来标 `inVocab`，**不往池子里加词**（"词表里有、库里没人用过"是"该不该新增"，不是"历史怎么叫"）。命中四档按优先级：`exact` > `prefix` > `substring` > `subsequence`（子序列**复用** `src/palette-rank.js` 的 `fuzzyMatch` —— 与命令面板/`search` 同一个谓词，不写第二套）。每条建议带**两样证据**：`nodes`（多少节点在用）与 `lastAt`（这些节点最后一次被改动的时间，取自变更日志 —— 如实说明：**不是**"标签是哪天加上的"，全库没有标签级时间戳）；另附 `projects` / `inProject`（本项目几个）/ `inVocab`（在不在受控词表）。`--node <id>` 会把**该节点已有的标签排除**并单列（`excludedAlreadyOnNode`），节点不存在则点名拒绝。`--limit` 1–' + '50（缺省 8）。**零命中是明确的零结果**：如实报"库里没有相近的历史标签"，并给出扫了多少节点/多少标签、以及"词表里有 N 个从没被用过"这个参考读数，绝不拿词表凑数。与邻居分工：`tags` = 清单 / `tags --candidates` = 该不该收编 / `tag-suggest` = 怎么叫 / `alias-list` = 检索侧同义词（另一条轴，不在这里合并）。只读、零写盘、不进 `WRITE_COMMANDS`', fn: loadFile('tag-suggest').tagSuggest });
   register({ name: 'backlinks', usage: 'backlinks <项目> <id> [--json]', options: ['json'], desc: '查看节点反向链接（谁引用了我，跨项目）', fn: loadFile('relations').backlinks });
@@ -741,6 +752,16 @@ function init() {
       + '**不许调用方自报**；通道权重表只有一处（`src/heat.js` 的 `CHANNELS`），未知通道**响亮拒绝**。'
       + '时间取**写入时刻**（一次访问不该有两个时间 ⇒ 本命令没有 `--at`）。合法通道与权重见报错报文',
     fn: loadFile('heat').visit
+  });
+  register({
+    name: 'visual',
+    usage: 'visual <项目> <节点id> [--detail] [--depth n] | visual <项目> --assoc <assocId> [--kind tree|layers] | visual <项目> --selected --port <端口>',
+    options: ['json', 'detail', 'depth', 'kind', 'assoc', 'selected', 'port', 'node', 'project'],
+    desc: '**从画布内容源直接生成 `mm-visual` 内联块**（只读，不落盘）：把「项目 + 节点子树」/「关联笔记成员」/「当前选中节点」排成阉割版卡片的围栏文本，AI 复制即用，不用手写 JSON。'
+      + 'tree 上限 64 节点 / 4 层（超了**截断并写进 stats.truncated**，不静默丢）；`--detail` 把节点详情（或 assoc 的 note）作为卡片里的一支「详情（N 字）」渲染，前 8 段、每段 80 字。'
+      + '`--assoc <id>` 取某篇关联笔记的成员；`--selected` 走 `scripts/ui-probe.js` 读界面当前选中（需要应用带 `--remote-debugging-port` 起来，端口用 `--port`，默认 9337）。'
+      + '规格不复制：四 kind 写法与上限的唯一权威是插件自述 `dsh-inline-visual/README.md`。**只读**：不写 `projects/`、不改卡片规格与围栏名、不碰 `renderer/` 与 `main.js`。',
+    fn: loadFile('visual').main
   });
   register({
     name: 'heat',

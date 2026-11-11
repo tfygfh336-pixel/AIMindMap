@@ -589,7 +589,10 @@ const assertions = [
         for (var i = 0; i < all.length; i++) {
           var cand = all[i].getAttribute('nodeid');
           var nn = jm.get_node(cand);
-          if (nn && !nn.isroot && nn.children && nn.children.length) {
+          /* 【tmwa9as9o】懒建树下边界节点的子树在 pendingSubtrees 里（children 为空）⇒
+           * 只看 children 会在这条上判「找不到候选」（实测 2026-11-10 就是这样红的）。两个都认。 */
+          var pend = (window.MM.lazyPendingOf && MM.lazyPendingOf(cand)) || [];
+          if (nn && !nn.isroot && ((nn.children && nn.children.length) || pend.length)) {
             return { ok: true, id: cand, expanded: nn.expanded !== false };
           }
         }
@@ -1148,7 +1151,168 @@ const assertions = [
   }
 ];
 
-/* 夹具元信息（与 `01-core.js` / `10-assoc.js` 同形）：一份数据 / 一处写盘 / 一处删除；不参与断言。 */
+/* 【tmwa6gelt / tmwa7nxve】**懒建树边界节点的双击**必须展开/收起，不许被当成叶子去开详情。
+ *
+ * 为什么单开一条：`03` 上面那条 C 用的是 `with-kids` 夹具（子树已全部在 `mind.nodes` 里），
+ * 覆盖不到真正的回归现场 —— 懒建树下**边界节点 `children` 是空的、子树在 `pendingSubtrees`**，
+ * 旧代码按 `node.children.length` 判"有没有孩子" ⇒ 双击走"叶子⇒开详情"，老板报的正是这个。 */
+assertions.push({
+  name: '双击边界节点（懒建树 pending）：必须展开/收起，且不许被当叶子开详情',
+  run: async (ctx) => {
+    if (!ctx.input) return { ok: false, text: '没有真输入底座（ctx.input 缺失）⇒ 判红' };
+    const big = 'comnet';
+    /* 必须**强制重载** comnet：`openProject('comnet')` 在"本来就是 comnet"时不会重建树，
+     * 而前面那条「双击节点 = 展开/收起」已经把 comnet 的边界节点补过一层 ⇒ pending 空了 ⇒
+     * 这条断言会以"采不到边界节点"判红（实测 2026-11-10 就是这样，与产品行为无关）。
+     * 做法：先开一个小项目再切回来（一次性重建 + 懒建树回到 2 层）。 */
+    await ctx.exec(`(async function () {
+      try { await window.MMApp.openProject('book-80211-guide'); } catch (e) {}
+      await window.MMApp.openProject(${JSON.stringify(big)});
+      return true;
+    })()`);
+    /* 等**装载落定**再取点：固定睡 2.5s 不够（comnet 9.58MB；实测重载后 jmnode 还是 display:none，
+     * 取点就会"一个候选都没有"）。条件：屏上 jmnode ≥ 3 且还存在 pending 边界节点，最多等 12s。 */
+    for (let i = 0; i < 60; i++) {
+      const st = JSON.parse(String(await ctx.exec(`(function () {
+        var jm = window.MMApp.getState().jm;
+        var dom = document.querySelectorAll('jmnode').length;
+        var shown = [].filter.call(document.querySelectorAll('jmnode'), function (e) {
+          return getComputedStyle(e).display !== 'none'; }).length;
+        var ids = Object.keys((jm && jm.mind && jm.mind.nodes) || {});
+        var boundary = 0;
+        for (var k = 0; k < ids.length; k++) {
+          var n = jm.mind.nodes[ids[k]];
+          if (!n || n.isroot) continue;
+          var pend = (window.MM.lazyPendingOf && MM.lazyPendingOf(n.id)) || [];
+          if (pend.length && !(n.children && n.children.length)) boundary += 1;
+        }
+        return JSON.stringify({ dom: dom, shown: shown, boundary: boundary,
+          project: (window.MMApp.getState().project || {}).name });
+      })()`)));
+      if (st.project === big && st.dom >= 3 && st.shown >= 3 && st.boundary > 0) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const PICK_SRC = [
+      "(function () {",
+      "  var jm = window.MMApp.getState().jm;",
+      "  var ids = Object.keys(jm.mind.nodes || {});",
+      "  var offs = [[0.5,0.5],[0.5,0.35],[0.35,0.5],[0.65,0.5],[0.5,0.65]];",
+      "  var cands = [];",
+      "  for (var i = 0; i < ids.length; i++) {",
+      "    var n = jm.mind.nodes[ids[i]];",
+      "    if (!n || n.isroot) continue;",
+      "    var pend = (window.MM.lazyPendingOf && MM.lazyPendingOf(n.id)) || null;",
+      "    if (!pend || !pend.length) continue;",
+      "    if (n.children && n.children.length) continue;",
+      "    var el = n._data && n._data.view && n._data.view.element;",
+      "    if (!el) continue;",
+      "    if (getComputedStyle(el).display === 'none') continue;",
+      "    cands.push({ id: n.id, pend: pend.length, el: el });",
+      "  }",
+      /* 取点必须过**命中测试**：几何上"在节点里"不等于点得到（顶部工具栏/浮层会接走这一击），
+       * 实测 2026-11-10 就是这样"可见 3→3、什么都没发生"的红。 */
+      "  for (var c = 0; c < cands.length; c++) {",
+      "    try { jm.scroll_node_to_center(jm.get_node(cands[c].id)); } catch (e) {}",
+      "    var r = cands[c].el.getBoundingClientRect();",
+      "    if (r.width < 4 || r.height < 4) continue;",
+      "    for (var o = 0; o < offs.length; o++) {",
+      "      var x = Math.round(r.left + r.width * offs[o][0]);",
+      "      var y = Math.round(r.top + r.height * offs[o][1]);",
+      "      if (y < 8 || y > window.innerHeight - 8) continue;",
+      "      var top = document.elementFromPoint(x, y);",
+      "      var nd = top && top.closest ? top.closest('jmnode') : null;",
+      "      if (nd && nd.getAttribute('nodeid') === cands[c].id) {",
+      "        return JSON.stringify({ id: cands[c].id, x: x, y: y, pend: cands[c].pend, expanded: !!jm.get_node(cands[c].id).expanded });",
+      "      }",
+      "    }",
+      "  }",
+      "  return JSON.stringify({ none: true });",
+      "})()"
+    ].join(String.fromCharCode(10));
+    const pick = JSON.parse(String(await ctx.exec(PICK_SRC)));
+    if (pick.none) return { ok: false, text: '项目 ' + big + ' 里没有"可见的边界节点（子树在 pending）"⇒ 这条判据什么都没验到，判红' };
+    /* 可见数必须读**真实显示**：jsMind 收起时只写内联 display:none，而 jmnode 是绝对定位 ⇒
+    * `offsetParent` 对 display:none 的节点仍可能非 null（实测：收起后有 7 个 display:none，
+    * offsetParent 却照样数成可见）⇒ 只看 offsetParent 的判据会**假绿**。两个条件都要过。 */
+    const vis = "[].filter.call(document.querySelectorAll('jmnode'),function(e){return e.offsetParent!==null && getComputedStyle(e).display!=='none'}).length";
+    const dlgOf = "(function(){var d=document.querySelector('.float-detail');return d?getComputedStyle(d).display:'no-el'})()";
+    /* 判据以 **expanded 翻转**为准（"可见数变"只在展开方向才必然成立）：
+     * 边界节点的初始 `expanded` 来自存档：true ⇒ 双击的正确结果就是**收起**（可见数 3→3 是正常的，
+     * 因为它本来就只有一个可见子节点都没有）；false ⇒ 展开（可见数必然 +）。实测 2026-11-10
+     * 就是因为只认"可见数变"，把一次**正确的收起**判成了红。
+     * 另外留一拍重试：输入层偶尔吃掉一击（同一份代码 CDP 手打有时也这样，装计数器再打就稳定）。 */
+    const readNode = (id) => `(function(){var jm=window.MMApp.getState().jm,n=jm.get_node(${JSON.stringify(id)});
+      return JSON.stringify({expanded:n?!!n.expanded:null,kids:n?(n.children||[]).length:-1,
+        pend:(window.MM.lazyPendingOf&&MM.lazyPendingOf(${JSON.stringify(id)})||[]).length,vis:${vis}});})()`;
+    /* 【大项目判据】项目规模必须 ≥5000 节点（comnet 5848）—— 这条断言的意义就在"大项目"，
+     * 规模不够时不许悄悄当小项目验过（判红并说清）。计数走 `MM.serializeTree()`（**纯读**，
+     * 会把 pending 里的子树一起算进来；用 `jm.mind.nodes` 只会数到懒建树的 3 个，读数没意义）。 */
+    /* 【大项目判据】规模必须 ≥5000 节点（comnet 5848）。计数**从沙箱里的项目 JSON 直接数**：
+     * 懒建树下 jm.mind.nodes 只有 3 个、pending 只存子树入口 ⇒ 渲染层数不出真规模；主进程读盘最直。 */
+    const sizeInfo = (function () {
+      const dir = process.env.AI_MINDMAP_PROJECTS_DIR;
+      const file = path.join(dir, big, big + '.json');
+      let n = 0;
+      try {
+        const data = JSON.parse(require('fs').readFileSync(file, 'utf8'));
+        (function walk(x) { if (!x) return; n += 1; (x.children || []).forEach(walk); })(data && data.data);
+      } catch (e) { n = -1; }
+      return { nodes: n };
+    })();
+    const vis0 = Number(await ctx.exec(vis));
+    let r0 = JSON.parse(String(await ctx.exec(readNode(pick.id))));
+    let before = vis0, after = before, dlg = 'no-el', tries = 0, pickNow = pick, r1 = r0;
+    let flipMs = null;                       // **双击耗时**：从发第一下到 expanded 真翻转
+    while (tries < 2) {
+      tries += 1;
+      if (tries > 1) {
+        const again = JSON.parse(String(await ctx.exec(PICK_SRC)));   // 重新取点（布局可能动过）
+        if (!again.none) pickNow = again;
+        r0 = JSON.parse(String(await ctx.exec(readNode(pickNow.id))));
+        before = Number(await ctx.exec(vis));
+      }
+      await ctx.input.sendList([{ type: 'mouseMove', x: pickNow.x, y: pickNow.y, modifiers: [] }], 0);
+      const t0 = Date.now();
+      await ctx.input.sendList([
+        { type: 'mouseDown', x: pickNow.x, y: pickNow.y, button: 'left', clickCount: 1, modifiers: [] },
+        { type: 'mouseUp', x: pickNow.x, y: pickNow.y, button: 'left', clickCount: 1, modifiers: [] },
+        { type: 'mouseDown', x: pickNow.x, y: pickNow.y, button: 'left', clickCount: 2, modifiers: [] },
+        { type: 'mouseUp', x: pickNow.x, y: pickNow.y, button: 'left', clickCount: 2, modifiers: [] }
+      ], 10);
+      /* 轮询到 expanded 翻转为止再记耗时（不靠"固定睡 1.6s 再读"——那样量不出 300ms 这条线） */
+      flipMs = null;
+      for (let i = 0; i < 75; i++) {
+        const s = JSON.parse(String(await ctx.exec(readNode(pickNow.id))));
+        if (s.expanded !== r0.expanded) { flipMs = Date.now() - t0; r1 = s; break; }
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      if (flipMs === null) { await new Promise((r) => setTimeout(r, 800)); r1 = JSON.parse(String(await ctx.exec(readNode(pickNow.id)))); }
+      after = Number(await ctx.exec(vis));
+      dlg = String(await ctx.exec(dlgOf));
+      if (r1.expanded !== r0.expanded) break;   // 已经翻转过 ⇒ 这一拍有效
+    }
+    const flipped = r1.expanded !== r0.expanded;
+    const grew = r1.expanded === true ? after > before : true;   // 展开方向必须真的多出可见节点
+    const bigEnough = sizeInfo.nodes >= 5000;
+    const fastEnough = flipMs !== null && flipMs <= 300;
+    const bad = [];
+    if (!bigEnough) bad.push('项目只有 ' + sizeInfo.nodes + ' 个节点（<5000）⇒ 不是"大项目双击折叠"这条判据要验的场景');
+    if (!flipped) bad.push('双击后 expanded 没翻转（' + r0.expanded + ' → ' + r1.expanded + '）⇒ 双击没展开/收起');
+    if (!grew) bad.push('展开后可见节点数没增加（' + before + ' → ' + after + '）');
+    if (!fastEnough) bad.push('双击耗时 ' + (flipMs === null ? '未在 3s 内翻转' : flipMs + 'ms') + '（上限 300ms）');
+    if (dlg !== 'no-el' && dlg !== 'none') bad.push('双击后详情框被打开了（display=' + dlg + '）⇒ 仍被当成叶子');
+    return {
+      ok: bad.length === 0,
+      text: (bad.length ? '不达标：' + bad.join(' · ') + ' ｜ ' : '')
+        + '项目规模=' + sizeInfo.nodes + ' 节点'
+        + '｜ 边界节点=' + pickNow.id + '（pending ' + (pickNow.pend || pick.pend) + ' 个子节点）'
+        + '｜ expanded ' + r0.expanded + ' → ' + r1.expanded + ' ｜ kids ' + r0.kids + ' → ' + r1.kids
+        + ' ｜ pending ' + r0.pend + ' → ' + r1.pend + ' ｜ 可见 ' + before + ' → ' + after
+        + ' ｜ 双击耗时=' + (flipMs === null ? '未翻转' : flipMs + 'ms') + '（上限 300ms）'
+        + ' ｜ 详情框=' + dlg + ' ｜ 拍数=' + tries
+    };
+  }
+});
 assertions.fixture = {
   name: FIXTURE, node: 'tcp-handshake', leaf: 'tcp-reliable',
   ids: ['root', 'tcp-handshake', 'tcp-reliable', 'dns'],

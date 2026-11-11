@@ -89,7 +89,12 @@ const ROOT = path.resolve(__dirname, '..');
  *  其内容由 scripts/vendor-dsh.js 以哈希清单锁定，编码完整性由该清单负责） */
 const SKIP_DIRS = new Set([
   'node_modules', '.git', 'build', 'dist', 'dist-portable',
-  'backups', '.tmp-img', '.tmp-svg', 'vendor'
+  'backups', '.tmp-img', '.tmp-svg', 'vendor',
+  /* 【卡 tmwa6g9yj】运行转储与取证产物**不参与编码判定**：
+   * `.mm-runtime/robocopy-result.txt` 被 robocopy 写成带 BOM ⇒ 曾让整条验证链**第一步就红**
+   * （链停 G1、后面 15 步全没跑），而它既不是源码、也没人该去"修"它 ⇒ 典型的环境假红
+   * （定性照 `testing-for-ai` A5「环境给不出 ≠ 我们没做到」）。`.review/` 同理：取证转储，不是源码。 */
+  '.mm-runtime', '.review'
 ]);
 
 /** 参与检查的文本扩展名。
