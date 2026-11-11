@@ -151,6 +151,10 @@ contextBridge.exposeInMainWorld('desktop', {
       catch (e) { return ''; }
     },
     assoc: (projectName, nodeId) => ipcRenderer.invoke('app:assoc', projectName, nodeId),
+    /* 【tmwaorbjb】二级关联视图：候选与忽略清单都旁路（.mm-runtime/secondary/，不碰 projects/） */
+    secondaryCandidates: (projectName) => ipcRenderer.invoke('app:secondary-candidates', projectName),
+    secondaryIgnored: (projectName) => ipcRenderer.invoke('app:secondary-ignored-get', projectName),
+    secondaryIgnore: (projectName, pairKey) => ipcRenderer.invoke('app:secondary-ignored-add', projectName, pairKey),
     // members: 本项目节点 id 数组（≥2 由 CLI 判定）；title / noteMd 可为空串（表示不写）
     assocAdd: (projectName, members, title, noteMd) =>
       ipcRenderer.invoke('app:assoc-add', projectName, members, title, noteMd),

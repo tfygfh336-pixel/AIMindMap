@@ -1110,6 +1110,45 @@ function listProjects() {
  * @param {string} [projectsDirOverride] 只给【R4 绑定前预览】用：把子进程的 `AI_MINDMAP_PROJECTS_DIR`
  *   指到一份**演练副本**上（`app:bind-preview` 的解释见那里）。不给 ⇒ 与从前逐字节相同（走真实沙箱根）。
  */
+/**
+ * 【tmwa9as9o · P0】**只读通道**的异步 CLI：与 `runCli` 同语义（成功返回 stdout 文本、失败抛错），
+ * 但**不阻塞主进程事件循环**。
+ *
+ * 为什么必须有它（实测读数，`.review/20261110-dblclick/probe-98.jsonl`，comnet 5848 节点）：
+ *   `app:audit` **6315ms** ｜ `app:search` 869 ｜ `app:backlinks` 799 ｜ `app:related` 777
+ *   ｜ `app:nodes` 702 ｜ `app:timeline` 607 —— 这些通道原来全走 `runCli` = **`spawnSync`**，
+ *   CLI 子进程跑多久，主进程就**同步**停多久。
+ * 为什么这会被误读成"渲染层卡死"：界面的 eval/CDP 派发要经过主进程 ⇒ 主进程一停，
+ *   `Runtime.evaluate` 就 5s 不回；而渲染层 JS 本身**全程 idle**（前任 Profiler：3009ms idle + 51ms program）
+ *   ⇒ 从渲染层采样看是"没有热点却卡死"。双击「书」实测 **5021ms** 与这条形状吻合。
+ * 边界：只给**只读**通道用。写通道仍走 `runCli`（写要在同一拍里完成"版本推进/失败判红"，
+ *   语义一变就容易出静默差异），本批不动它们。 */
+function runCliTextAsync(args) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(process.execPath, [CLI].concat(args), {
+        cwd: ROOT,
+        env: Object.assign({}, process.env, {
+          ELECTRON_RUN_AS_NODE: '1',
+          AI_MINDMAP_PROJECTS_DIR: PROJECTS_DIR,
+          MM_WRITER: 'gui-cli'
+        })
+      });
+    } catch (err) { reject(err); return; }
+    let out = '', err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', (e) => reject(e));
+    child.on('close', (code) => {
+      const o = String(out || '').trim();
+      const e2 = String(err || '').trim();
+      if (code !== 0 || /^error:/.test(o)) { reject(new Error(e2 || o || 'mm-cli exited ' + code)); return; }
+      resolve(o);
+    });
+  });
+}
+
 async function runCliAsync(args, projectsDirOverride) {
   return new Promise((resolve) => {
     let child;
@@ -3964,31 +4003,31 @@ function registerIpc() {
   });
 
   // Obsidian 融合：全文搜索 / 反向链接 / 相关知识点（渲染层只读调用，逻辑全在 CLI）
-  ipcMain.handle('app:search', (e, projectName, keyword) => {
-    const text = runCli(['search', projectName, keyword, '--full', '--json']);
-    try { return JSON.parse(text); }
-    catch (err) { return { keyword, hits: [], error: text }; }
+  /* 【tmwa9as9o】只读：**异步跑 CLI**（`runCliTextAsync`），详见该函数头部的实测读数。
+   * 原来这里用 `runCli`（`spawnSync`）⇒ comnet 上一次检索把主进程同步停 869ms（同类通道 0.5–6.3s）。 */
+  ipcMain.handle('app:search', async (e, projectName, keyword) => {
+    try {
+      return JSON.parse(await runCliTextAsync(['search', projectName, keyword, '--full', '--json']));
+    } catch (err) { return { keyword, hits: [], error: String((err && err.message) || err) }; }
   });
 
   /* 【F-013】时间线（只读）：节点级"最后改过"。
    *  `--since` 的**相对**写法必须配 `--now`（CLI 不读墙钟）；而"现在"只有主进程知道
    *  （渲染层读墙钟 ⇒ 同一次点击两跑结果不同）⇒ 在这里补 `--now`，界面上永远看不到那条报错。 */
-  ipcMain.handle('app:timeline', (e, projectName, days) => {
+  ipcMain.handle('app:timeline', async (e, projectName, days) => {
     const args = ['timeline', String(projectName || ''), '--json'];
     const n = Number(days);
     if (Number.isFinite(n) && n > 0) args.push('--since', String(n) + 'd', '--now', new Date().toISOString());
-    return parseCliJson(runCli(args));
+    try { return parseCliJson(await runCliTextAsync(args)); } catch (err) { return parseCliJson('error: ' + ((err && err.message) || err)); }
   });
-  ipcMain.handle('app:backlinks', (e, projectName, nodeId) => {
-    const text = runCli(['backlinks', projectName, nodeId, '--json']);
-    try { return JSON.parse(text); }
-    catch (err) { return { error: text }; }
+  /* 【tmwa9as9o】两条都改异步：comnet 上 `backlinks` 799ms / `related` 777ms 会把主进程同步停住。 */
+  ipcMain.handle('app:backlinks', async (e, projectName, nodeId) => {
+    try { return JSON.parse(await runCliTextAsync(['backlinks', projectName, nodeId, '--json'])); }
+    catch (err) { return { error: String((err && err.message) || err) }; }
   });
-
-  ipcMain.handle('app:related', (e, projectName, nodeId) => {
-    const text = runCli(['related', projectName, nodeId, '--json']);
-    try { return JSON.parse(text); }
-    catch (err) { return { error: text }; }
+  ipcMain.handle('app:related', async (e, projectName, nodeId) => {
+    try { return JSON.parse(await runCliTextAsync(['related', projectName, nodeId, '--json'])); }
+    catch (err) { return { error: String((err && err.message) || err) }; }
   });
 
   /* ---- 热度条（第三件 · A）：界面的两条热度条 + 那次人类访问的采样 ----
@@ -4025,9 +4064,11 @@ function registerIpc() {
    *   绝不静默吞掉 —— "没记上"与"记上了"必须可分辨。 */
   /* 【tmw7gaxze 时间轴回放】**只读**取项目内的变更日志（`projects/<项目>/.changes.jsonl`）。
    * · 只读：这里不写任何字节（⑥ 要求回放期间 projects/ 前后一致）；
-   * · 唯一真源：文件由 `src/changes.js` 维护，本处理器只把**原文**交出去，解析与口径在
-   *   `src/timeline-replay.js`（渲染层与 CLI 共用同一份算法，不各写一套）；
-   * · 日志不存在 ⇒ 如实回 `{ok:false, error:'没有变更日志'}`，不伪造空日志（"没有"≠"没有变化"）。 */
+   * · 唯一真源：文件由 `src/changes.js` 维护，本处理器只把**原文**交出去，解析与口径在 CLI
+   *   （`cli/commands/timeline.js`）；
+   * · 日志不存在 ⇒ 如实回 `{ok:false, error:'没有变更日志'}`，不伪造空日志（"没有"≠"没有变化"）。
+   * ⚠️ 2026-11-10（卡 tmwa5livu）：回放 UI 已删，`src/timeline-replay.js` 已退役（移入 `_trash/`），
+   *   这里不再引用它；本处理器保留是因为「最近改过的节点」仍走这条只读通道。 */
   /* 【tmw7kl96u】关键帧**只读**接口：列帧 / 取某一帧（或当前项目 json）。
    * 与 app:changes 同一纪律：只读、不写、不伪造（没有帧就回空列表）。 */
   /* 【tmw90mtv8】主题模式回写：把「视图」菜单三档的 checked 与真实模式对齐（radiogroup 只会有一个选中）。 */
@@ -4225,16 +4266,17 @@ function registerIpc() {
   /* 关系审计面板：orphans（无引用但有内容）+ mentions（正文提到却没建链接）。
    * 两个命令都走 CLI —— 渲染层不复制任何判定逻辑（分层铁律）。
    * 任一命令失败只让对应字段为 null，另一部分仍可用（面板不至于整体打不开）。 */
-  ipcMain.handle('app:audit', (e, projectName) => {
-    const parse = (args) => {
-      const text = runCli(args);
-      try { return JSON.parse(text); } catch (err) { return null; }
+  /* 【tmwa9as9o · P0】这两条原来是 `runCli`（`spawnSync`）：comnet 5848 节点上
+   * `orphans` + `mentions` 两条 CLI 合计 **6315ms**，而它俩是**同步**跑的 ⇒ 主进程整整停 6.3s
+   * ⇒ 这段时间里界面的 eval/CDP 一律不派发（渲染层 idle 却"卡死"），与老板报的 5021ms 同一形状。
+   * 改 `runCliTextAsync`：CLI 还是老实跑完（判据没变），但主进程不再停。 */
+  ipcMain.handle('app:audit', async (e, projectName) => {
+    const parseAsync = async (args) => {
+      try { return JSON.parse(await runCliTextAsync(args)); } catch (err) { return null; }
     };
-    return {
-      project: projectName,
-      orphans: parse(['orphans', projectName, '--json', '--content-only', '--limit', '200']),
-      mentions: parse(['mentions', projectName, '--json', '--limit', '200'])
-    };
+    const orphans = parseAsync(['orphans', projectName, '--json', '--content-only', '--limit', '200']);
+    const mentions = parseAsync(['mentions', projectName, '--json', '--limit', '200']);
+    return { project: projectName, orphans: await orphans, mentions: await mentions };
   });
 
   /* 从审计面板「补链接」：写操作一律走 CLI（校验闸门 + 原子写都在 CLI 侧）。 */
@@ -4310,14 +4352,51 @@ function registerIpc() {
   });
 
   /* 命令面板用的节点清单（扁平淡信息，供模糊搜索）。走 CLI list --json。 */
-  ipcMain.handle('app:nodes', (e, projectName) => {
-    const text = runCli(['list', projectName, '--json']);
-    try { return JSON.parse(text); }
-    catch (err) { return { error: text }; }
+  ipcMain.handle('app:nodes', async (e, projectName) => {
+    try { return JSON.parse(await runCliTextAsync(['list', projectName, '--json'])); }
+    catch (err) { return { error: String((err && err.message) || err) }; }
   });
 
   /* 「关联笔记」（N 元关联实体）：节点详情里的入口 + 二级页面读取。
    * nodeId 给定时只回该节点所属的关联（CLI 侧过滤，渲染层不做判定）。 */
+  /* ================= 【tmwaorbjb】二级关联视图（只读候选 + 忽略清单，不走 CLI、不碰 projects/） =================
+   * 候选由 dev-search 离线产出（`.review/20261110-二级关联候选/comnet-candidates.json`），
+   * 界面**旁路读取**：运行时缓存放 `<ROOT>/.mm-runtime/secondary/<project>.json`；
+   * 忽略清单也放同一目录（`ignored-<project>.json`）—— 都是运行时状态，**不进项目数据**。 */
+  function secondaryDir() {
+    const dir = path.join(ROOT, '.mm-runtime', 'secondary');
+    try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { /* 建不了就返回原路径，调用方会拿到 null */ }
+    return dir;
+  }
+  ipcMain.handle('app:secondary-candidates', (e, projectName) => {
+    try {
+      const f = path.join(secondaryDir(), String(projectName || '') + '.json');
+      if (!fs.existsSync(f)) return { ok: false, reason: 'no-candidates', file: f, pairs: [] };
+      const d = JSON.parse(fs.readFileSync(f, 'utf8'));
+      const pairs = Array.isArray(d) ? d : (d.pairs || []);
+      return { ok: true, project: String(projectName || ''), pairs: pairs,
+        meta: { n: d.n || pairs.length, graphEdges: d.graphEdges || null, dist: d.dist || null } };
+    } catch (err) { return { ok: false, reason: 'read-failed', error: String(err && err.message || err), pairs: [] }; }
+  });
+  ipcMain.handle('app:secondary-ignored-get', (e, projectName) => {
+    try {
+      const f = path.join(secondaryDir(), 'ignored-' + String(projectName || '') + '.json');
+      if (!fs.existsSync(f)) return { ok: true, ignored: [] };
+      const d = JSON.parse(fs.readFileSync(f, 'utf8'));
+      return { ok: true, ignored: Array.isArray(d.ignored) ? d.ignored : [] };
+    } catch (err) { return { ok: false, ignored: [], error: String(err && err.message || err) }; }
+  });
+  ipcMain.handle('app:secondary-ignored-add', (e, projectName, pairKey) => {
+    try {
+      const f = path.join(secondaryDir(), 'ignored-' + String(projectName || '') + '.json');
+      let cur = [];
+      if (fs.existsSync(f)) { try { const d = JSON.parse(fs.readFileSync(f, 'utf8')); cur = Array.isArray(d.ignored) ? d.ignored : []; } catch (e2) { cur = []; } }
+      if (pairKey && cur.indexOf(pairKey) < 0) cur.push(pairKey);
+      fs.writeFileSync(f, JSON.stringify({ project: projectName, ignored: cur, at: new Date().toISOString() }, null, 1), 'utf8');
+      return { ok: true, ignored: cur };
+    } catch (err) { return { ok: false, ignored: [], error: String(err && err.message || err) }; }
+  });
+
   ipcMain.handle('app:assoc', (e, projectName, nodeId) => {
     // --raw：一并返回原始实体，供渲染层把内存与磁盘对齐（见 cli/commands/assoc.js 注释）
     const args = ['assoc-list', projectName, '--json', '--raw'];
