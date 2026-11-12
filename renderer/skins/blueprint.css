@@ -110,3 +110,19 @@ html[data-skin="blueprint"][data-theme="dark"] {
   --node-secondary-dash: #8fa6bf;
   --node-radius: 0px;
 }
+
+/* 【tmwdhdeup】别名层：把皮肤的语义值接到既有 legacy 变量名上（**只引变量，不改色值**）。
+ * 不这么做的话，style.css 里 100+ 处 var(--ground/--panel/--border/--ink…) 不会跟着皮肤变 ⇒
+ * 详情浮层 / 右键菜单 / 状态浮层 / 各对话框 / 横幅 在三套皮肤下**算出来完全一样**（= 漏项）。 */
+html[data-skin="blueprint"][data-theme="light"] {
+  --hover: #e4ebf3;
+  --accent-a10: #0b62c41a;
+}
+
+/* 【tmwdhdeup】别名层：把皮肤的语义值接到既有 legacy 变量名上（**只引变量，不改色值**）。
+ * 不这么做的话，style.css 里 100+ 处 var(--ground/--panel/--border/--ink…) 不会跟着皮肤变 ⇒
+ * 详情浮层 / 右键菜单 / 状态浮层 / 各对话框 / 横幅 在三套皮肤下**算出来完全一样**（= 漏项）。 */
+html[data-skin="blueprint"][data-theme="dark"] {
+  --hover: #1d252f;
+  --accent-a10: #4da3ff1a;
+}

@@ -41,7 +41,7 @@ body { display: flex; flex-direction: column; background: var(--ground); color: 
 }
 /* 状态浮层 #mm-status-toast：圆角 8px 与面板壳不同，单独一条 */
 .mm-fb-toast {
-  border-radius: 8px;
+  border-radius: var(--r-card);
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: 0 6px 20px var(--ink-a12);
@@ -51,8 +51,8 @@ body { display: flex; flex-direction: column; background: var(--ground); color: 
 /* 出错时：次级文字色 → --danger-ink（原来在 JS 里三元写内联） */
 .mm-fb-toast.is-err { color: var(--danger-ink); }
 /* 拖动把手（选项栏/画布工具栏）= 3px 圆角；小地图把手 = 4px */
-.mm-drag-handle { border-radius: 3px; color: var(--ink-3); background: transparent; }
-.mm-mini-grip { border-radius: 4px; color: var(--ink-3); background: transparent; }
+.mm-drag-handle { border-radius: var(--r-chip); color: var(--ink-3); background: transparent; }
+.mm-mini-grip { border-radius: var(--r-chip); color: var(--ink-3); background: transparent; }
 .mm-drag-handle:hover, .mm-mini-grip:hover { background: var(--hover); }/* 拖动中保持透明（原来靠 `h.__drag` 判在 JS 里写内联，现在由类兜住） */
 .mm-drag-handle.is-drag, .mm-drag-handle.is-drag:hover,
 .mm-mini-grip.is-drag, .mm-mini-grip.is-drag:hover { background: transparent; }
@@ -156,28 +156,28 @@ jmexpander { color: var(--ink-2); }
 #toolbar > #btn-palette { order: 2; }
 #toolbar > #project-select { order: 3; }
 #toolbar > * { order: 10; }
-.sc-head { padding: 14px 18px 10px; border-bottom: 1px solid var(--line); }
-.sc-title { font-size: 15px; font-weight: 700; color: var(--ink); }
+.sc-head { padding: 16px 16px 8px; border-bottom: 1px solid var(--line); }
+.sc-title { font-size: var(--fs-title); font-weight: 700; color: var(--ink); }
 .sc-hint { margin-top: 4px; font-size: var(--fs-meta); color: var(--muted); }
-.sc-body { padding: 10px 18px 14px; overflow: auto; }
-.sc-group { margin: 10px 0 14px; }
-.sc-group-title { font-size: var(--fs-control); font-weight: 700; color: var(--ink); margin-bottom: 6px; }
+.sc-body { padding: 8px 16px 16px; overflow: auto; }
+.sc-group { margin: 8px 0 16px; }
+.sc-group-title { font-size: var(--fs-control); font-weight: 700; color: var(--ink); margin-bottom: 4px; }
 .sc-count { margin-left: 4px; font-weight: 400; font-size: var(--fs-meta); color: var(--muted); }
-.sc-row { display: flex; align-items: baseline; gap: 12px; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+.sc-row { display: flex; align-items: baseline; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
 .sc-row:last-child { border-bottom: none; }
 .sc-name { flex: 1 1 auto; font-size: var(--fs-control); color: var(--ink); }
 .sc-key { flex: 0 0 auto; font-size: var(--fs-meta); color: var(--muted);
   font-family: var(--font-mono, ui-monospace, Consolas, monospace); }
-.sc-empty { padding: 18px 0; color: var(--muted); font-size: var(--fs-control); }
-.sc-foot { padding: 10px 18px 14px; border-top: 1px solid var(--line); text-align: right; }
-.sc-close { padding: 4px 14px; border: 1px solid var(--line); border-radius: var(--r-control);
+.sc-empty { padding: 16px 0; color: var(--muted); font-size: var(--fs-control); }
+.sc-foot { padding: 8px 16px 16px; border-top: 1px solid var(--line); text-align: right; }
+.sc-close { padding: 4px 16px; border: 1px solid var(--line); border-radius: var(--r-control);
   background: var(--hover); color: var(--ink); cursor: pointer; font-size: var(--fs-control); }
 .sc-close:hover { background: var(--accent-bg); }
 
 /* ---------------- 工具栏搜索框 ---------------- */
 #search-box {
-  width: 100%; min-width: 0; height: 100%; padding: 0 26px 0 8px;
-  border: 0; background: transparent; border-radius: inherit;
+  width: 100%; min-width: 0; height: 100%; padding: 0 24px 0 8px;
+  border: 0; background: transparent; border-radius: 0;
   font-size: var(--fs-control); outline: none;
 }
 #search-box:focus { outline: none; }
@@ -193,7 +193,7 @@ jmexpander { color: var(--ink-2); }
   position: absolute; right: 0; top: 0; width: 24px; height: 100%;
   display: flex; align-items: center; justify-content: center;
   border: 0; background: transparent; color: var(--ink-3); cursor: pointer;
-  font-size: 13px; line-height: 1; padding: 0;
+  font-size: var(--fs-control); line-height: 1; padding: 0;
 }
 #search-go:hover { color: var(--accent-ink); }
 
@@ -854,7 +854,7 @@ jmnode.mm-container-root { visibility: hidden !important; }
 /* 【tmwc31s2m · P1-2】命令面板里的禁用项与它的原因（可搜到、点了不执行） */
 .palette-item--off { opacity: .62; }
 .palette-item--off .palette-label { text-decoration: line-through dotted; }
-.palette-why { color: var(--ink-3); font-size: var(--fs-meta); margin-left: auto; padding-left: 10px; }
+.palette-why { color: var(--ink-3); font-size: var(--fs-meta); margin-left: auto; padding-left: 8px; }
 .palette-empty { padding: 12px 16px; color: var(--ink-3); font-size: var(--fs-control); }
 
 /* ---------------- 关联笔记：入口 + 二级页面（app-assoc.js） ---------------- */
@@ -1205,6 +1205,11 @@ jmnode.mm-tag-dim { opacity: 0.30; }
  *  不需要调用方再去过滤可见性 —— 判据越简单，越不容易空转）。 */
 /* 【tmw8nz6jz】空条消除（纯 CSS）：剖面控件都没内容时整条不占高度。
  * 【tmwcvll6t】profile-note 整块已删，这一条只剩 cap-bar 一个判据。 */
+/* 【卡 tmwdhdaj7 · 可点区台账⑥】台账要求这两条**真的写下**尺寸下限（此前只有注释约定、没有声明）。
+ *  里的控件与工具栏同档（密集行 ⇒ ≥ --hit-min 32）；重展开圆钮是孤立手势 ⇒ ≥ --hit-gesture 44。
+ * 这两条只声明下限、不改布局：控件本来就比下限高时 min-height 不会生效。 */
+#profile-bar select, #profile-bar button { min-height: var(--hit-min); min-width: var(--hit-min); }
+#dsh-restore-fab { min-width: var(--hit-gesture); min-height: var(--hit-gesture); }
 #profile-bar:has(> #cap-bar:empty) {
   display: none !important;
 }
@@ -1622,13 +1627,13 @@ jmnode[data-node-id]:focus-visible {
 
 /* 【tmw78u9jy】节点热度徽标：挂在节点框**上沿之上**（top 为负）⇒ 不遮标题；
  * pointer-events:none ⇒ 不让它吃掉节点点击；两条数分开（人/AI 各一个 span）。 */
-.mm-heat-badge { position: absolute; right: 0; top: -20px; display: inline-flex; gap: 6px; padding: 1px 6px;
-  font-size: 11px; line-height: 16px; border-radius: var(--r-chip); white-space: nowrap;
-  background: color-mix(in srgb, var(--surface, #fff) 88%, transparent);
+.mm-heat-badge { position: absolute; right: 0; top: -20px; display: inline-flex; gap: 4px; padding: 0 8px;
+  font-size: var(--fs-meta); line-height: 16px; border-radius: var(--r-chip); white-space: nowrap;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   pointer-events: none; user-select: none; z-index: 3; }
-.mm-heat-badge .mm-heat-part[data-who="human"] { color: var(--accent, #2563eb); }
-.mm-heat-badge .mm-heat-part[data-who="ai"] { color: var(--heat-ai, #7c3aed); }
+.mm-heat-badge .mm-heat-part[data-who="human"] { color: var(--who-human); }
+.mm-heat-badge .mm-heat-part[data-who="ai"] { color: var(--who-ai); }
 
 
 /* ---------------- 自绘菜单行（tmw8uqjii）：原生菜单条已隐藏 ----------------
@@ -1638,7 +1643,7 @@ jmnode[data-node-id]:focus-visible {
  * 所以唯一可靠的做法是让这一行本身变窄，按钮自然贴到收缩后的右缘 —— 不用覆盖窗、不靠 z-index。 */
 #menu-row {
   /* 【tmwboq4q5】压扁：行高 = 按钮高（上下边界贴住按钮，不留内边距）。 */
-  display: flex; align-items: center; gap: 2px;
+  display: flex; align-items: center; gap: 4px;
   height: 24px; padding: 0; margin: 0;
   background: var(--surface); border-bottom: 1px solid var(--border);
   flex: 0 0 auto; overflow: visible;
@@ -1663,12 +1668,12 @@ body.mm-frame-custom #menu-row { -webkit-app-region: drag; }
 .win-btn {
   width: 22px; height: 22px; padding: 0; margin: 0;
   display: flex; align-items: center; justify-content: center;
-  border: 0; border-radius: 4px; background: transparent;
+  border: 0; border-radius: var(--r-chip); background: transparent;
   color: var(--ink-2); cursor: default;
 }
 .win-btn:hover { background: var(--hover); }
 .win-btn:active { background: var(--line, rgba(20,30,50,.12)); }
-#win-btn-close:hover { background: #d93026; color: #fff; }
+#win-btn-close:hover { background: var(--danger-ink); color: var(--surface); }
 /* frameless 下取消 overlay 的右侧留白（系统三键不存在了，我们自己画在行尾） */
 body.mm-frame-custom #menu-row { padding-right: 0; }
 body.mm-tb-overlay #menu-row .menu-label,
@@ -1706,10 +1711,10 @@ body.mm-assoc-mode #mindmap-container { background: var(--assoc-surface); }
  *   .ctx-disabled 灰且不响应（点不出 action，pointer-events 仍保留 ⇒ 悬停能看到 disabledReason）；
  *   .ctx-active   ↑↓ 键盘高亮（与 hover 同一底色，键盘与鼠标看起来一致）；
  *   .ctx-submenu  一层子菜单（定位在 JS 里夹取，这里只管外观）。 */
-.ctx-item.ctx-disabled { color: var(--ink-3, #9aa3ad); cursor: default; }
-.ctx-item.ctx-disabled:hover { background: transparent; color: var(--ink-3, #9aa3ad); }
+.ctx-item.ctx-disabled { color: var(--ink-3); cursor: default; }
+.ctx-item.ctx-disabled:hover { background: transparent; color: var(--ink-3); }
 .ctx-item.ctx-active { background: var(--hover); color: var(--accent-ink); }
-.ctx-item.ctx-parent::after { content: "▸"; margin-left: auto; padding-left: 12px; color: var(--ink-3, #9aa3ad); }
+.ctx-item.ctx-parent::after { content: "▸"; margin-left: auto; padding-left: 12px; color: var(--ink-3); }
 .ctx-menu.ctx-submenu { z-index: 10001; min-width: 160px; }
 
 /* ================= 【tmwbgfz3h】关联 / 二级关联 两档视觉 =================
@@ -1738,7 +1743,7 @@ body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
 #mm-view-fab button { padding: 8px 12px; border-radius: var(--r-card); border: 1px solid var(--accent-border);
   background: var(--surface); color: var(--ink); cursor: pointer; font-size: var(--fs-control);
   box-shadow: 0 2px 10px var(--accent-a18); }
-#mm-view-fab button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+#mm-view-fab button.on { background: var(--accent); color: var(--surface); border-color: var(--accent); }
 /* 关联编辑条里的「二级关联」入口 */
 #mm-rel-edit .mm-rele-secondary { margin-left: 8px; }
 
@@ -1750,14 +1755,14 @@ body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
  * 还换了底色与左侧竖条，色弱也能看出）。 */
 .mm-draw-bar {
   position: fixed; left: 12px; top: 50%; transform: translateY(-50%);
-  z-index: 650; display: flex; flex-direction: column; gap: 3px;
-  padding: 5px; background: var(--surface); border: 1px solid var(--border);
+  z-index: 650; display: flex; flex-direction: column; gap: 4px;
+  padding: 4px; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--r-card); box-shadow: 0 4px 16px var(--ink-a18);
 }
 .mm-draw-btn {
   position: relative; display: flex; align-items: center; gap: 8px;
   /* 【2026-11-11 补充】平时只有图标：宽度收到 44px（图标 + 内边距），名字 hide */
-  width: 44px; padding: 5px 12px; overflow: hidden;
+  width: 44px; padding: 4px 12px; overflow: hidden;
   font: inherit; font-size: var(--fs-meta);
   color: var(--ink-2); background: transparent; border: 0; border-radius: var(--r-chip);
   cursor: pointer; text-align: left; transition: width .12s ease;
@@ -1783,12 +1788,12 @@ body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
 .mm-draw-label { white-space: nowrap; }
 /* 当前工具：底色 + 左侧竖条 + 加粗（三种通道，不只是颜色） */
 .mm-draw-btn[data-active="true"] {
-  color: var(--accent); background: var(--hover); font-weight: 600;
+  color: var(--accent-ink); background: var(--hover); font-weight: 600;
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .mm-draw-bar[data-edge-from]::after {
   content: "选终点（Esc 取消）"; position: absolute; left: calc(100% + 8px); bottom: 6px;
-  padding: 2px 6px; font-size: var(--fs-meta); color: var(--ink-2);
+  padding: 4px 8px; font-size: var(--fs-meta); color: var(--ink-2);
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-chip);
   white-space: nowrap;
 }
@@ -1800,7 +1805,7 @@ body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
 .mm-draw-pop[hidden] { display: none; }
 .mm-draw-pop-head { padding: 4px 8px; font-size: var(--fs-meta); color: var(--ink-3); border-bottom: 1px solid var(--rule); }
 .mm-draw-pop-item {
-  display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; font: inherit; font-size: var(--fs-meta);
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; font: inherit; font-size: var(--fs-meta);
   color: var(--ink-2); background: transparent; border: 0; border-radius: var(--r-chip);
   text-align: left; cursor: pointer;
 }
@@ -1882,13 +1887,13 @@ body.dsh-sidebar-on #dsh-frame-left { display: block; }
 /* ================= 全局划词 AI 工具条（卡 tmwc90xvz） =================
  * 悬浮在选区上方 8px；两个动作 ≤6 字；配色全用既有变量 ⇒ 浅/深色自动跟随。 */
 .mm-sel-ai {
-  position: fixed; z-index: 60; display: none; gap: 2px; padding: 3px;
+  position: fixed; z-index: 60; display: none; gap: 4px; padding: 4px;
   background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-control);
   box-shadow: 0 6px 18px rgba(0, 0, 0, .18); align-items: center;
 }
 .mm-sel-ai button {
   border: 0; background: transparent; color: var(--ink); cursor: pointer;
-  font-size: var(--fs-meta); padding: 3px 8px; border-radius: var(--r-control); white-space: nowrap;
+  font-size: var(--fs-meta); padding: 4px 8px; border-radius: var(--r-control); white-space: nowrap;
 }
 .mm-sel-ai button:hover { background: var(--accent-bg); }
 

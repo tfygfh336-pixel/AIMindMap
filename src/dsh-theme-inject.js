@@ -186,8 +186,8 @@
     'paper/dark': { '--bg': '#1b1917', '--surface': '#242019', '--line': '#3b352c', '--line-control': '#9b9284', '--text': '#efe9dc', '--sub': '#b9b1a2', '--accent': '#d98873', '--accent-ink': '#1b1917', '--danger': '#e0776a' },
     'blueprint/light': { '--bg': '#eef1f4', '--surface': '#ffffff', '--line': '#cfd8e2', '--line-control': '#6b7783', '--text': '#12181f', '--sub': '#56616d', '--accent': '#0b62c4', '--accent-ink': '#ffffff', '--danger': '#b3261e' },
     'blueprint/dark': { '--bg': '#0f141a', '--surface': '#161d25', '--line': '#2b3542', '--line-control': '#8494a6', '--text': '#e6edf5', '--sub': '#9fb0c2', '--accent': '#4da3ff', '--accent-ink': '#0f141a', '--danger': '#ff7b72' },
-    'modern/light': { '--bg': '#ffffff', '--surface': '#f7f8fa', '--line': '#e9ebef', '--line-control': '#7f858f', '--text': '#1a1d21', '--sub': '#5b616b', '--accent': '#6c4df6', '--accent-ink': '#ffffff', '--danger': '#e5484d' },
-    'modern/dark': { '--bg': '#0f1013', '--surface': '#171a20', '--line': '#262a32', '--line-control': '#8d95a3', '--text': '#eef0f4', '--sub': '#a3adbd', '--accent': '#a48bff', '--accent-ink': '#0f1013', '--danger': '#ff6b70' }
+    'modern/light': { '--bg': '#fbfbfc', '--surface': '#ffffff', '--line': '#e3e5e8', '--line-control': '#7b828c', '--text': '#111417', '--sub': '#565d66', '--accent': '#2459d8', '--accent-ink': '#ffffff', '--danger': '#c62a2f' },
+    'modern/dark': { '--bg': '#101214', '--surface': '#191c1f', '--line': '#2a2e33', '--line-control': '#868d97', '--text': '#e9ecef', '--sub': '#a0a8b3', '--accent': '#5b9bff', '--accent-ink': '#101214', '--danger': '#ff7a7f' }
   };
 
   function keyOf(skin, theme) { return String(skin) + '/' + String(theme); }
