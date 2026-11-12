@@ -145,11 +145,22 @@
   }
 
   /** 内容范围：**全树优先**。pendingSubtrees 非空时先一次性挂载（每项目只做一次），再求并集。 */
+  /* 【tmwdq70ww · 守卫】draw → fit → materialize → relayout → draw 会递归把主线程顶满
+   * （实测：561 节点的项目一开，renderer 就卡到 CDP 都不响应）。两道闸：
+   *   · materializeDone：**每个项目只补全一次**（按项目名记；先置位，抛错也不重试）；
+   *   · fitting + lastBounds：重入时直接返回上一次结果，绝不再次触发挂载。 */
+  var materializeDone = null, fitting = false, lastBounds = null;
   function boundsOfAll() {
-    const st = (MM.state || {});
-    if (st.pendingSubtrees && Object.keys(st.pendingSubtrees).length && MM.lazyMaterialize) {
-      try { MM.lazyMaterialize(); } catch (e) { /* 挂不动就按现有节点算，不让小地图整个挂掉 */ }
-    }
+    if (fitting && lastBounds) return lastBounds;
+    fitting = true;
+    try {
+      const st = (MM.state || {});
+      const projName = (st.project && st.project.name) || '';
+      if (st.pendingSubtrees && Object.keys(st.pendingSubtrees).length
+        && MM.lazyMaterialize && materializeDone !== projName) {
+        materializeDone = projName;
+        try { MM.lazyMaterialize(); } catch (e) { /* 挂不动就按现有节点算 */ }
+      }
     const jm = jmOf();
     const all = (jm && jm.mind && jm.mind.nodes) ? jm.mind.nodes : {};
     const out = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, n: 0 };
@@ -162,7 +173,9 @@
       if (x + ww > out.maxX) out.maxX = x + ww; if (y + hh > out.maxY) out.maxY = y + hh;
     });
     if (!out.n) { out.minX = out.minY = 0; out.maxX = 1; out.maxY = 1; }
+    lastBounds = out;
     return out;
+    } finally { fitting = false; }
   }
   /** 纯绘制：给定矩形清单，等比缩放后画进 canvas */
   function paintList(list) {
