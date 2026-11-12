@@ -168,7 +168,7 @@
         const top = Math.max(0, Math.round(c.getBoundingClientRect().top));
         /* 【tmwbiwxod】样式**全部内联**：本工程 style.css 尾部追加的规则实测不进样式表，
          * 内联最稳（与 minimap 让位同一教训）。 */
-        const sw = parseFloat(getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width')) || 0;
+        const sw = (MM.pageRect && MM.pageRect().sidebarWidth) || 0;   /* 【tmwd0grsp】统一真源 */
         const on = document.body.classList.contains('dsh-sidebar-on');
         line.style.position = 'fixed';
         line.style.top = '0';

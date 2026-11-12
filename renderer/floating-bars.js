@@ -49,12 +49,11 @@
     tb.style.right = 'auto';
     /* 【tmwbzyi9j ①】宽度**写死**（基准 920px），只受两个限制：窗口左边距 + DSH 侧栏左缘。 */
     /* 宽度在 JS 里算：`min(基准, 窗口可用宽 - 侧栏宽 - 左右边距)`。
-     * 不用 CSS calc(--dsh-sidebar-width)：侧栏关着时这个变量是**空串**，calc 整体失效会退回 auto（实测宽度不跟侧栏变）。 */
+     * 不用 CSS calc(侧栏宽度变量)：侧栏关着时那个变量是**空串**，calc 整体失效会退回 auto（实测宽度不跟侧栏变）。 */
     var BASE_W = 920;
     function applyWidth() {
-      var sw = 0;
-      try { sw = parseFloat(getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width')) || 0; } catch (e) { sw = 0; }
-      var avail = Math.max(240, window.innerWidth - sw - 24);
+      /* 【tmwd0grsp】可用宽度只认 MM.pageWidth()。 */
+      var avail = Math.max(240, (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 24);
       var w = Math.min(BASE_W, avail);
       if (tb.dataset.mmCollapsed === '1') { tb.style.setProperty('width', COLLAPSED_PX + 'px', 'important'); return w; }
       tb.style.setProperty('width', w + 'px', 'important');
@@ -67,8 +66,9 @@
     document.addEventListener('dsh-sidebar:layout', applyWidth);
     tb.__applyWidth = applyWidth;
     /* 【tmwbw8xn7 追加】与 DSH 侧栏**互斥**：原生视图永远在页面之上 ⇒ 只能让位。
-     * 右边界必须停在侧栏左缘之前（用同一个 --dsh-sidebar-width 变量，与 #dsh-frame / 小地图让位同一套）。 */
-    tb.style.maxWidth = 'calc(100vw - var(--dsh-sidebar-width, 0px) - 24px)';
+     * 右边界必须停在侧栏左缘之前（统一读 MM.pageWidth()，与 #dsh-frame / 小地图让位同一套）。 */
+    /* 【tmwd0grsp】可用宽度读 MM.pageWidth()（唯一真源），不再用 CSS calc 自己算一遍。 */
+    tb.style.maxWidth = (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 24 + 'px';
     tb.style.zIndex = '60';
     tb.style.padding = '4px 28px 4px 8px';   /* 右侧 28px 是折叠按钮的固定列 */
     tb.style.borderBottom = '0';
@@ -226,7 +226,7 @@
     src.style.display = 'none';
     var t = document.createElement('div');
     t.id = 'mm-status-toast';
-    t.style.cssText = 'position:fixed;left:12px;z-index:70;max-width:calc(100vw - var(--dsh-sidebar-width,0px) - 24px);'
+    t.style.cssText = 'position:fixed;left:12px;z-index:70;max-width:' + ((MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 24) + 'px;'
       + 'padding:4px 10px;border-radius:8px;background:var(--surface,#fff);border:1px solid var(--border,#e4e7ec);'
       + 'box-shadow:0 6px 20px var(--ink-a12,rgba(20,30,50,.12));font-size:12px;color:var(--ink-2,#4b5563);'
       + 'display:none;opacity:0;transition:opacity 400ms ease;pointer-events:none;';
@@ -279,13 +279,13 @@
   }
   /* 【tmwbzl77b ⑤】菜单行上方加一条 1px 横线，**与 DSH 侧栏上边线同高**。
    * 侧栏视图的几何来自 src/panel-geometry.js：`rect(bandX, y=1, viewW, winHeight-2)`（我们为了四边框把上边内缩了 1px）
-   * ⇒ 侧栏上边线就在 **y = 1**。所以这条线取 top:1px，右端停在侧栏左缘（用同一个 --dsh-sidebar-width 变量）。 */
+   * ⇒ 侧栏上边线就在 **y = 1**。所以这条线取 top:1px，右端停在侧栏左缘（宽度读 MM.pageWidth()）。 */
   function setupMenuTopLine() {
     if (document.getElementById('mm-menu-topline')) return true;
     var ln = document.createElement('div');
     ln.id = 'mm-menu-topline';
     /* 【tmwc202ti】top 由 1px 改成 **0**： 的上边框占 y 0..1，横线原来在 1..2 ⇒ 比面板顶边低 1px（量到就是 1px 台阶）。 */
-    ln.style.cssText = 'position:fixed;left:0;top:0;height:1px;width:calc(100vw - var(--dsh-sidebar-width, 0px));'
+    ln.style.cssText = 'position:fixed;left:0;top:0;height:1px;width:' + (MM.pageWidth ? MM.pageWidth() : window.innerWidth) + 'px;'
       + 'background:var(--border,#e4e7ec);pointer-events:none;z-index:70;';
     document.body.appendChild(ln);
     return true;

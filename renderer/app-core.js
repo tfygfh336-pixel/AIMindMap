@@ -1786,7 +1786,7 @@
       // 教训：上一版把它们放进"状态没变就 return"的守卫里 ⇒ 一旦某条路径没触发状态变化，
       // 就让位变量/FAB 落空，用户看到"灰色背景"和"重开圆钮不见了"。守卫只该守住**扰动视图**的那件事。
       document.body.classList.toggle('dsh-sidebar-on', width > 0);
-      // `--dsh-sidebar-width` 必须显式写：不写就回落到 style.css 的兜底值 420px，
+      // 侧栏宽度变量必须显式写：不写就回落到 style.css 的兜底值 420px，
       // 而侧栏实际可能只有 308 ⇒ 页面多留 112px ⇒ 就是用户看到的"侧栏隔壁灰色背景"。
       document.body.style.setProperty('--dsh-sidebar-width', width + 'px');
       window.__dshSidebarW = width;
@@ -3409,6 +3409,26 @@
    * 节点数 = jsMind 平表 `jm.mind.nodes` 的键数，耗时 = 这次 renderMind 的墙钟毫秒。
    * ============================================================ */
   /* 【tmwc3njzl ③】选中信息 / 渲染读数两段**已整体删除**（老板：不需要显示；grep 确认无调用点）。 */
+
+  /* 【tmwd0grsp】**可用页面矩形：唯一真源**。
+   * 病根：一半元素按"窗口宽"定位（会被原生侧栏盖），一半按"窗口宽 − 侧栏宽"让位 ⇒ 两套宽度来源。
+   * 从现在起：谁要摆东西，一律读这里 —— **不许各文件自己再读一次 CSS 变量算一遍**。
+   * pageSidebarW() 是**全仓唯一**读侧栏宽度变量的地方（侧栏关着时它是 0）；侧栏变化时由既有
+   * dsh-sidebar:layout 事件触发各调用方重算（不轮询）。 */
+  function pageSidebarW() {
+    try {
+      var v = getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width');
+      return parseFloat(v) || 0;
+    } catch (e) { return 0; }
+  }
+  function pageRect() {
+    var iw = window.innerWidth || 0;
+    var ih = window.innerHeight || 0;
+    var sw = pageSidebarW();
+    return { left: 0, top: 0, width: Math.max(0, iw - sw), height: ih, sidebarWidth: sw };
+  }
+  MM.pageRect = pageRect;
+  MM.pageWidth = function () { return pageRect().width; };
 
   MM.renderMind = renderMind;
   /** 带上渲染读数的包装：**不改 renderMind 本体**，只在外层量一次墙钟并喂第二/三段。 */

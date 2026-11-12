@@ -61,7 +61,7 @@
     });
 
     /* 【tmw9494xx】老板改回 A：➖/❌ 放回**主窗口菜单行右侧**。
-     * `#menu-row` 的宽度随 `--dsh-sidebar-width` 收缩（style.css），所以这两颗永远落在侧栏覆盖带
+     * `#menu-row` 的宽度随侧栏收缩（见 applyRowWidth 读 MM.pageWidth），所以这两颗永远落在侧栏覆盖带
      * 左边（`right = innerWidth - sidebarWidth - 8`）；侧栏收起时贴右缘（`right = innerWidth - 8`）。 */
     const right = document.createElement('div');
     right.className = 'menu-right';
@@ -86,12 +86,11 @@
      * 只搬 DOM 位置 + 加大字号压制；选项栏高度不变（量过：见 .review/20261111-UI微调）。 */
     /* 【tmwcx4wb6】➖/❌ 被侧栏盖住的根因：#menu-row 宽度**没随侧栏收缩**（实测 innerW 1424 时仍是 1424，
      * 而按钮排在 1378..1424 —— 正好落在侧栏覆盖带 [554,1424] 里 ⇒ 看不见也点不到）。
-     * 这里把行宽夹到侧栏左缘（同一个 --dsh-sidebar-width，与 #dsh-frame / 小地图同一套让位口径），
+     * 这里把行宽夹到侧栏左缘（统一读 MM.pageWidth()，与 #dsh-frame / 小地图同一套让位口径），
      * 侧栏出现/消失/拖宽时按事件重算（不轮询）。 */
     function applyRowWidth() {
-      var sw = 0;
-      try { sw = parseFloat(getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width')) || 0; } catch (e) { sw = 0; }
-      var w = Math.max(320, (window.innerWidth || 0) - sw);
+      /* 【tmwd0grsp】不再自己读 CSS 变量：可用宽度只认 MM.pageWidth()（唯一真源）。 */
+      var w = Math.max(320, (MM.pageWidth ? MM.pageWidth() : (window.innerWidth || 0)));
       row.style.width = w + 'px';
       row.style.maxWidth = w + 'px';
       row.style.overflow = 'visible';

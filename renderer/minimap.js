@@ -100,6 +100,15 @@
   }
 
   /** 纯绘制：给定视口状态 {s,x,y}，画视口框（尺寸用主画布面板的实际像素换算） */
+  /* 【tmwd0o20i】侧栏变化时**立刻**重画蓝框（之前只重算位置，蓝框要等下一次平移缩放才更新）。 */
+  function repaintFrameNow() {
+    try {
+      lastPan = '';
+      const px = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 };
+      paintViewAt(px);
+    } catch (e) { /* 画不出来不影响位置重算 */ }
+  }
+
   function paintViewAt(px) {
     if (!boxEl) return;
     const p0 = px || { s: 1, x: 0, y: 0 };
@@ -284,19 +293,25 @@
       /* 【tmwc90lbq ②】x 夹到侧栏覆盖带之外：侧栏是原生视图、永远盖在页面上；
        * 记忆的 xPct 按整窗算 ⇒ 侧栏一宽，小地图整块落进覆盖带（实测 x=1700 @870 ⇒ "不见了"）。
        * 区间 [8, innerWidth - sidebarWidth - 宽 - 8]。 */
-      const sidebarW = () => {
-        try { return parseFloat(getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width')) || 0; }
-        catch (e) { return 0; }
-      };
+      /* 【tmwd0grsp】可用宽度读 MM.pageWidth()（唯一真源），不再自己算一遍。 */
+      const sidebarW = () => 0;
+      const pageW = () => (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0));
+      /* 【tmwd04qzo】首帧陷阱：applyPct() 第一次跑时布局未定，wrap.offsetWidth 可能读到 0
+       * ⇒ pct*(vw-0) 退化成 pct*vw（实测 x=1414 > maxX 1208，整个跑出窗口外），之后没人重算。
+       * 三道保险：① 尺寸取可靠值（读不到用面板固有宽）② 首帧后再算一次（只一次，不轮询）
+       * ③ 夹取无条件生效。 */
+      const PANEL_W = 208, PANEL_H = 154;   /* 与 style.css 的 #mm-minimap 尺寸一致 */
       const applyPct = () => {
         const pr = prefAll();
         const vw = root.innerWidth || 0, vh = root.innerHeight || 0;
+        const w = wrap.offsetWidth || PANEL_W;
+        const h = wrap.offsetHeight || PANEL_H;
         const pct = (pr.xPct == null) ? 1 : pr.xPct;
         const py = (pr.yPct == null) ? 0.5 : pr.yPct;
-        const maxX = Math.max(8, vw - sidebarW() - wrap.offsetWidth - 8);
-        let x = Math.max(8, Math.min(Math.round(pct * (vw - wrap.offsetWidth)), maxX));
-        const maxY = Math.max(8, vh - wrap.offsetHeight - 8);
-        let y = Math.max(8, Math.min(Math.round(py * (vh - wrap.offsetHeight)), maxY));
+        const maxX = Math.max(8, pageW() - w - 8);
+        const maxY = Math.max(8, vh - h - 8);
+        const x = Math.max(8, Math.min(Math.round(pct * (pageW() - w)), maxX));
+        const y = Math.max(8, Math.min(Math.round(py * (vh - h)), maxY));
         wrap.style.left = x + 'px';
         wrap.style.top = y + 'px';
         wrap.style.right = 'auto'; wrap.style.bottom = 'auto';
@@ -329,7 +344,11 @@
       });
       applyPct();
       root.addEventListener('resize', applyPct);
-      document.addEventListener('dsh-sidebar:layout', applyPct);   /* 侧栏变化 ⇒ 重算（不轮询） */
+      /* 【tmwd04qzo ②】首帧重算：布局定下来后再对一次（只跑一次，不轮询）。 */
+      if (root.requestAnimationFrame) root.requestAnimationFrame(function () { try { applyPct(); } catch (e) {} });
+      setTimeout(function () { try { applyPct(); } catch (e) {} }, 0);
+      document.addEventListener('dsh-sidebar:layout', function () { applyPct(); repaintFrameNow(); });
+      root.addEventListener('resize', function () { applyPct(); repaintFrameNow(); });
       MM.minimapSetVisible = function (v) {
         visible = v !== false;
         prefSave({ visible: visible });
@@ -365,8 +384,7 @@
     /* 【tmwbiwxod】侧栏让位必须写**内联**：拖动过标题条后位置改用 left/top 表达，
      * 内联 right 压过样式表（连 !important 也压）⇒ 只能在这里算。 */
     const sidebarOffsetPx = () => {
-      try { return parseFloat(getComputedStyle(document.body).getPropertyValue('--dsh-sidebar-width')) || 0; }
-      catch (e) { return 0; }
+      return (MM.pageRect && MM.pageRect().sidebarWidth) || 0;   /* 【tmwd0grsp】统一真源 */
     };
     const applySidebarOffset = () => {
       if (wrap.dataset.mmDragged === '1') return;   // 用户手动拖过 ⇒ 尊重它的 left/top
@@ -376,7 +394,7 @@
     step('before-applySidebarOffset');
     try { applySidebarOffset(); step('after-applySidebarOffset'); } catch (e) { step('applySidebarOffset', e); }
     window.addEventListener('resize', applySidebarOffset);
-    document.addEventListener('dsh-sidebar:layout', applySidebarOffset);
+    document.addEventListener('dsh-sidebar:layout', function () { applySidebarOffset(); repaintFrameNow(); });
     /* 【tmwbiwxod】让位不再轮询：由 MM.minimapSync（布局变化时）与 resize/dsh-sidebar:layout 事件驱动 */
     step('before-prefRead');
     /* 【tmwbiwxod 根因】原来这里写的是 prefRead()，但本模块只有 prefAll()/prefSave() ⇒ 抛 ReferenceError ⇒ mount 在此中断、timer 与首帧 draw 都没装上。 */
