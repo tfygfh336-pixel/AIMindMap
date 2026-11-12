@@ -18,6 +18,8 @@ html[data-skin="paper"][data-theme="light"] {
   --assoc-accent-ink: #5232a0;
   /* 【tmwdh4bm0】定位高亮黄 */
   --hi-locate: #b8860b;
+  /* 【tmwdhdeup】外罩色也跟皮肤走（原来固定 rgba(15,23,42,.45) 三套一样 = 漏项） */
+  --ink-a45: color-mix(in srgb, var(--text) 45%, transparent);
   --hover: #f0e7d8;
   --focus-ring: #9c3d2e;
   --font-xs: 12px;
@@ -58,6 +60,8 @@ html[data-skin="paper"][data-theme="dark"] {
   --assoc-accent-ink: #5232a0;
   /* 【tmwdh4bm0】定位高亮黄 */
   --hi-locate: #b8860b;
+  /* 【tmwdhdeup】外罩色也跟皮肤走（原来固定 rgba(15,23,42,.45) 三套一样 = 漏项） */
+  --ink-a45: color-mix(in srgb, var(--text) 45%, transparent);
   --hover: #2e2921;
   --focus-ring: #d98873;
   --font-xs: 12px;
@@ -125,6 +129,8 @@ html[data-skin="paper"][data-theme="dark"] {
  * 不这么做的话，style.css 里 100+ 处 var(--ground/--panel/--border/--ink…) 不会跟着皮肤变 ⇒
  * 详情浮层 / 右键菜单 / 状态浮层 / 各对话框 / 横幅 在三套皮肤下**算出来完全一样**（= 漏项）。 */
 html[data-skin="paper"][data-theme="light"] {
+  /* 【tmwdhdeup】外罩色也跟皮肤走（原来固定 rgba(15,23,42,.45) 三套一样 = 漏项） */
+  --ink-a45: color-mix(in srgb, var(--text) 45%, transparent);
   --hover: #f0e7d8;
   --accent-a10: #9c3d2e1a;
 }
@@ -133,6 +139,8 @@ html[data-skin="paper"][data-theme="light"] {
  * 不这么做的话，style.css 里 100+ 处 var(--ground/--panel/--border/--ink…) 不会跟着皮肤变 ⇒
  * 详情浮层 / 右键菜单 / 状态浮层 / 各对话框 / 横幅 在三套皮肤下**算出来完全一样**（= 漏项）。 */
 html[data-skin="paper"][data-theme="dark"] {
+  /* 【tmwdhdeup】外罩色也跟皮肤走（原来固定 rgba(15,23,42,.45) 三套一样 = 漏项） */
+  --ink-a45: color-mix(in srgb, var(--text) 45%, transparent);
   --hover: #2e2921;
   --accent-a10: #d988731a;
 }

@@ -63,7 +63,7 @@
      * `background: var(--dsw-specific-input-major)`（light = neutral-bluish-00 = #ffffff，
      * dark = -850）⇒ 与 `--dsw-alias-bg-layer-1` **无关**，所以输入框底三套都白。 */
     { group: '底', to: '--dsw-specific-input-major', from: '--surface', exact: true },
-    { group: '底', to: '--dsw-specific-login-input', from: '--surface', exact: false, why: '登录框底：同一个"输入底"语义，DSH 另起了一个名' },
+    /* --dsw-specific-login-input 已撤：全包 grep `var(--dsw-specific-login-input)` = **0 处读者** ⇒ 不为它留没人读的映射。 */
 
     /* ── 文字 ────────────────────────────────────────────────── */
     { group: '文字', to: '--dsw-alias-label-primary', from: '--text', exact: true },
@@ -143,7 +143,7 @@
   /** 必需变量（单测逐条钉住：少一个就红）—— 每个分组至少一条，防"某一组整组漏了" */
   const REQUIRED = [
     /* 底 */ '--dsw-alias-bg-base', '--dsw-alias-bg-layer-1', '--dsw-alias-bg-layer-2', '--dsw-alias-bg-layer-3',
-    '--dsw-specific-input-major', '--dsw-specific-login-input',   /* 输入框/登录框底（tmwdkecqa） */
+    '--dsw-specific-input-major',   /* 输入卡片底（tmwdkecqa；6 处读者） */
     '--dsw-alias-bg-overlay', '--dsw-alias-bg-skeleton',
     /* 文字 */ '--dsw-alias-label-primary', '--dsw-alias-label-secondary', '--dsw-alias-label-tertiary',
     '--dsw-alias-label-dimmed', '--dsw-alias-label-caption', '--dsw-alias-label-primary-foreground',
