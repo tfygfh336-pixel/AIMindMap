@@ -2430,10 +2430,30 @@
    *  只重画 canvas 上的线、绝不触碰节点 DOM（区别于曾导致节点全消失的 view.reset()）。
    *  注意：get_node_point_in/out 返回带 _offset_/_pout_ 缓存的复用对象，
    *  改坐标前必须拷贝，否则会污染布局缓存导致后续布局错乱。 */
+  /** 【tmwdgnd53】连线色跟皮肤。
+   *  jsMind 的 canvas 连线只认 draw_line 的第 4 个参数，CSS 管不到它 ⇒
+   *  在既有 override 里注入：读 CSS 变量 --node-line（skins 是唯一真源），取不到退回 jsMind 默认。
+   *  缓存按 data-skin + data-theme 键控 ⇒ 切皮肤后下一次取色自动重读（不用重载页面）。 */
+  const __lineColorCache = { key: null, value: "" };
+  function skinLineColor(fallback) {
+    try {
+      const el = document.documentElement;
+      const key = (el.dataset.skin || "") + "|" + (el.dataset.theme || "");
+      if (__lineColorCache.key !== key) {
+        const v = getComputedStyle(el).getPropertyValue("--node-line").trim();
+        __lineColorCache.key = key;
+        __lineColorCache.value = v || "";
+      }
+      return __lineColorCache.value || fallback;
+    } catch (e) { return fallback; }
+  }
+  MM.skinLineColor = skinLineColor;
+
   function installRootLineOverride(jm) {
     const view = jm.view;
     window.__mmSkippedLines = 0;
     view.show_lines = function () {
+      // 【tmwdgnd53】切皮肤后重画：属性变化 ⇒ 颜色缓存键变 ⇒ 重新取色（见 skinLineColor）
       const nodes = this.jm.mind.nodes;
       const HM = this.opts.hmargin, VM = this.opts.vmargin;
       window.__mmSkippedLines = 0;
@@ -2484,7 +2504,7 @@
           const cx = cb.cx < pb.cx ? cb.right : cb.left;
           const cy = cb.cy;
           lines.push({ parent: pid, child: p.t.id, px: px, py: py, cx: cx, cy: cy,
-            color: p.t.data && p.t.data['leading-line-color'] });
+            color: (p.t.data && p.t.data['leading-line-color']) || skinLineColor(null) });
           if (px < minX) minX = px; if (cx < minX) minX = cx;
           if (py < minY) minY = py; if (cy < minY) minY = cy;
           if (px > maxX) maxX = px; if (cx > maxX) maxX = cx;
@@ -2547,6 +2567,14 @@
       }
       fdApplyView();
     };
+      /* 【tmwdgnd53】切皮肤/明暗后主动重画一次连线（不必等下一次布局）：
+       * 只监听 html 的 data-skin / data-theme 两个属性，不碰任何交互逻辑。 */
+      if (!window.__mmLineSkinObserver && typeof MutationObserver === "function") {
+        window.__mmLineSkinObserver = new MutationObserver(function () {
+          try { if (jm && jm.view && typeof jm.view.show_lines === "function") jm.view.show_lines(); } catch (e) { }
+        });
+        window.__mmLineSkinObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-skin", "data-theme"] });
+      }
   }
 
   /** 隐藏/显示容器根方框 + 角标，并重绘连线（安全，只动 canvas） */

@@ -62,3 +62,41 @@ html[data-skin="blueprint"][data-theme="dark"] {
   /* 图标口径（给 icons.js 读）：线宽 1.4 / butt / miter */
 }
 
+
+/* 节点组（卡 tmwdfkvrm）：值逐字取自 .review/20261112-UI优化/skins/C-blueprint/light/tokens.json 的 node 组 */
+html[data-skin="blueprint"][data-theme="light"] {
+  --node-bg: #ffffff;
+  --node-text: #12181f;
+  --node-border: #94a3b3;
+  --node-hover-bg: #f2f6fa;
+  --node-sel-ring: #0b62c4;
+  --node-root-bg: #dbe7f4;
+  --node-root-text: #0d1319;
+  --node-chip-bg: #eaf1f8;
+  --node-chip-text: #3f4b57;
+  --node-chip-border: #8fa0b2;
+  --node-line: #68798e;
+  --node-cross-line: #0b62c4;
+  --node-assoc-line: #a15c00;
+  --node-secondary-dash: #6b7f94;
+  --node-radius: 0px;
+}
+
+/* 节点组（卡 tmwdfkvrm）：值逐字取自 .review/20261112-UI优化/skins/C-blueprint/dark/tokens.json 的 node 组 */
+html[data-skin="blueprint"][data-theme="dark"] {
+  --node-bg: #1a222c;
+  --node-text: #e8eff7;
+  --node-border: #54637a;
+  --node-hover-bg: #212b37;
+  --node-sel-ring: #6fb4ff;
+  --node-root-bg: #20303f;
+  --node-root-text: #eef5ff;
+  --node-chip-bg: #223040;
+  --node-chip-text: #b9c9da;
+  --node-chip-border: #4e5f74;
+  --node-line: #7d8ea3;
+  --node-cross-line: #6fb4ff;
+  --node-assoc-line: #ffcf6e;
+  --node-secondary-dash: #8fa6bf;
+  --node-radius: 0px;
+}

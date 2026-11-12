@@ -447,16 +447,19 @@
     grip.setAttribute('aria-label', '拖动小地图');
     grip.style.cssText = 'position:absolute;left:4px;top:4px;width:16px;height:16px;'
       + 'display:flex;align-items:center;justify-content:center;cursor:grab;'
-      + 'border-radius:4px;color:var(--ink-3,#68707d);background:transparent;z-index:4;'
+      /* 内联→CSS：原 `border-radius:4px;color:var(--ink-3,…);background:transparent`
+       * 已由 `.mm-mini-grip` 给出（卡 tmwdfkitr）；这里只留几何与交互手感。 */
+      + 'z-index:4;'
       + 'touch-action:none;user-select:none;';
+    grip.className = 'mm-mini-grip';
     grip.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" '
       + 'style="pointer-events:none;display:block">'
       + '<path d="M2 3h8M2 6h8M2 9h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
-    grip.addEventListener('mouseenter', function () { grip.style.background = 'var(--hover, rgba(20,30,50,.08))'; });
-    grip.addEventListener('mouseleave', function () { grip.style.background = 'transparent'; });
+    /* 悬停底色原来靠 mouseenter/mouseleave 写内联 ⇒ 改成 `.mm-mini-grip:hover`（卡 tmwdfkitr） */
     grip.addEventListener('mousedown', function (ev) {
       grip.style.cursor = 'grabbing';
-      const done = function () { grip.style.cursor = 'grab'; };
+      grip.classList.add('is-drag');
+      const done = function () { grip.style.cursor = 'grab'; grip.classList.remove('is-drag'); };
       document.addEventListener('mouseup', done, { once: true });
       startPanelDrag(ev);
     });

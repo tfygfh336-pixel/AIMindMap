@@ -25,11 +25,14 @@
     return null;
   }
 
+  /** 【tmwdfkitr】面板壳的颜色改由样式表给（`.mm-fb-panel`）。
+   *  原来这里写 4 条内联：`borderRadius` / `boxShadow` / `background` / `border`
+   *  —— 内联优先级高于样式表 ⇒ 主题二期改 CSS 对这三个浮层完全不生效（实测踩过两次）。
+   *  几何（left/top/width/height/transform）不在本函数里，一行没动。
+   *  内联→CSS：原 `var(--r-card, 10px)` ⇒ `.mm-fb-panel { border-radius: var(--r-card) }`
+   *  内联→CSS：原 `0 6px 20px var(--ink-a12, …)` ⇒ `box-shadow: 0 6px 20px var(--ink-a12)` */
   function radiusShadow(el) {
-    el.style.borderRadius = 'var(--r-card, 10px)';
-    el.style.boxShadow = '0 6px 20px var(--ink-a12, rgba(20,30,50,.12))';
-    el.style.background = 'var(--surface, #fff)';
-    el.style.border = '1px solid var(--border, #e4e7ec)';
+    el.classList.add('mm-fb-panel');
   }
 
   /* ---------------- 顶部选项栏 ---------------- */
@@ -88,7 +91,8 @@
     tb.style.maxWidth = (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 24 + 'px';
     tb.style.zIndex = '60';
     tb.style.padding = '4px 28px 4px 8px';   /* 右侧 28px 是折叠按钮的固定列 */
-    tb.style.borderBottom = '0';
+    /* 内联→CSS：原 `tb.style.borderBottom = '0'` ⇒ `.mm-fb-toolbar { border-bottom: 0 }`（卡 tmwdfkitr） */
+    tb.classList.add('mm-fb-toolbar');
     radiusShadow(tb);
     tb.style.overflow = 'hidden';
     tb.style.transition = FB_TRANS;
@@ -98,7 +102,9 @@
     var strip = document.createElement('div');
     strip.id = 'mm-floatbar-tb-strip';
     strip.title = '点击折叠 / 展开选项栏';
-    strip.style.cssText = 'position:absolute;left:0;right:0;bottom:0;height:16px;cursor:pointer;background:transparent;z-index:1;';
+    /* 内联→CSS：原 `background:transparent` ⇒ `.mm-fb-strip`（卡 tmwdfkitr） */
+    strip.className = 'mm-fb-strip';
+    strip.style.cssText = 'position:absolute;left:0;right:0;bottom:0;height:16px;cursor:pointer;z-index:1;';
     /* 【tmwc1fhlu ②】真正被改尺寸的**子元素**也必须带上同一个 transition，否则父元素有动画、子元素没有（实测 strip 是 'all'） */
     strip.style.transition = FB_TRANS;
     tb.appendChild(strip);
@@ -107,8 +113,12 @@
     btn.id = 'mm-floatbar-tb-toggle';
     btn.title = '折叠选项栏（再点展开）';
     btn.textContent = '⏴';
-    btn.style.cssText = 'position:absolute;right:2px;bottom:2px;width:18px;height:16px;line-height:14px;padding:0;border:0;background:transparent;color:var(--ink-3,#6b7280);cursor:pointer;font-size:11px;z-index:6;'
-      + 'padding:0;border:0;background:transparent;color:var(--ink-3,#6b7280);cursor:pointer;font-size:10px;z-index:2;';
+    /* 内联→CSS：原 `padding:0;border:0;background:transparent;color:var(--ink-3,…);font-size:11px/10px`
+     * 两段重复声明（后段 font-size 10px 生效）⇒ `.mm-fb-collapse`（卡 tmwdfkitr）；
+     * 这里只留**几何**（right/bottom/width/height/line-height/z-index）与 cursor。 */
+    btn.className = 'mm-fb-collapse';
+    btn.style.cssText = 'position:absolute;right:2px;bottom:2px;width:18px;height:16px;line-height:14px;padding:0;z-index:6;'
+      + 'cursor:pointer;z-index:2;';
     tb.appendChild(btn);
     strip.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); btn.click(); });
     tb.insertAdjacentHTML('beforeend', '<svg id=\"mm-floatbar-tb-icon\" viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\" style=\"position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round\"><path d=\"M2 3h12M2 8h7M2 13h12M11 6l3 2-3 2\"/></svg>');
@@ -172,8 +182,11 @@
     btn.id = 'mm-floatbar-db-toggle';
     btn.title = '折叠画布工具栏（再点展开）';
     btn.textContent = '⏶';
-    btn.style.cssText = 'position:absolute;right:2px;bottom:2px;width:16px;height:14px;line-height:12px;z-index:4;'
-      + 'padding:0;border:0;background:transparent;color:var(--ink-3,#6b7280);cursor:pointer;font-size:10px;z-index:3;';
+    /* 内联→CSS：原 `padding:0;border:0;background:transparent;color:var(--ink-3,…);font-size:10px`
+     * ⇒ `.mm-fb-collapse`（卡 tmwdfkitr）；只留几何与 cursor。 */
+    btn.className = 'mm-fb-collapse';
+    btn.style.cssText = 'position:absolute;right:2px;bottom:2px;width:16px;height:14px;line-height:12px;padding:0;z-index:4;'
+      + 'cursor:pointer;z-index:3;';
     /* 【tmwbw8xn7 追加】折叠按钮上方留一段短空白，避免与工具栏最下面的工具误触。
      * 取 10px：小于 8px 时鼠标/触摸仍容易点串；大于 16px 会明显拉长整条工具栏、破坏紧凑感。 */
     /* 【tmwbw8xn7 追加 ①】防误触的这块空白**整条都可点**（不是只有箭头）：
@@ -256,9 +269,15 @@
     src.style.display = 'none';
     var t = document.createElement('div');
     t.id = 'mm-status-toast';
+    /* 【tmwdfkitr】圆角/背景/边框/阴影/字号/文字色全部收回样式表 `.mm-fb-toast`
+     * （原来这些在下面这条内联 cssText 里 ⇒ 内联优先级高于样式表，主题二期改 CSS 不生效）。
+     * 内联→CSS：原 `border-radius:8px;background:var(--surface,#fff);border:1px solid var(--border,…);
+     *               box-shadow:0 6px 20px var(--ink-a12,…);font-size:12px;color:var(--ink-2,…)`
+     *            ⇒ `.mm-fb-toast { … }`（值走 token）
+     * 剩下的都是**几何/状态**（fixed/left/z-index/max-width/padding/display/opacity/transition），照旧内联。 */
+    t.className = 'mm-fb-toast';
     t.style.cssText = 'position:fixed;left:12px;z-index:70;max-width:' + ((MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 24) + 'px;'
-      + 'padding:4px 10px;border-radius:8px;background:var(--surface,#fff);border:1px solid var(--border,#e4e7ec);'
-      + 'box-shadow:0 6px 20px var(--ink-a12,rgba(20,30,50,.12));font-size:12px;color:var(--ink-2,#4b5563);'
+      + 'padding:4px 10px;'
       + 'display:none;opacity:0;transition:opacity 400ms ease;pointer-events:none;';
     document.body.appendChild(t);
     var timer = null, fadeTimer = null;
@@ -272,7 +291,9 @@
     function show(text, isErr) {
       place();
       t.textContent = String(text || '');
-      t.style.color = isErr ? 'var(--danger, #c0392b)' : 'var(--ink-2, #4b5563)';
+      /* 内联→CSS：原 `t.style.color = isErr ? var(--danger,…) : var(--ink-2,…)`
+       * ⇒ 类 `.mm-fb-toast` + `.is-err`（卡 tmwdfkitr）。 */
+      t.classList.toggle('is-err', !!isErr);
       t.style.display = 'block';
       if (timer) clearTimeout(timer);
       if (fadeTimer) clearTimeout(fadeTimer);
@@ -347,11 +368,13 @@
     h.setAttribute('aria-label', '拖动位置');
     h.style.cssText = 'position:absolute;left:4px;top:4px;width:16px;height:16px;'
       + 'display:flex;align-items:center;justify-content:center;cursor:grab;z-index:6;'
-      + 'border-radius:3px;color:var(--ink-3,#68707d);background:transparent;touch-action:none;user-select:none;';
+      /* 内联→CSS：原 `border-radius:3px;color:var(--ink-3,…);background:transparent`
+       * 已由 `.mm-drag-handle` 给出（卡 tmwdfkitr）；这里只留几何与交互手感。 */
+      + 'touch-action:none;user-select:none;';
     h.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="pointer-events:none;display:block">'
       + '<path d="M2 3.5h8M2 6h8M2 8.5h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
-    h.addEventListener('mouseenter', function () { h.style.background = 'var(--hover, rgba(20,30,50,.08))'; });
-    h.addEventListener('mouseleave', function () { if (!h.__drag) h.style.background = 'transparent'; });
+    /* 悬停底色原来靠 mouseenter/mouseleave 写内联 ⇒ 改成 `.mm-drag-handle:hover`
+     * 与 `.is-drag` 两个类（拖动中保持透明，等价于原来的 `if (!h.__drag)` 判断）。 */
     h.addEventListener('mousedown', function (ev) {
       if (ev.button !== 0) return;
       ev.preventDefault();
@@ -368,6 +391,7 @@
       }
       var dx = ev.clientX - r0.left, dy = ev.clientY - r0.top;
       h.__drag = true;
+      h.classList.add('is-drag');    /* 内联→CSS：拖动中保持透明（原 `if (!h.__drag)` 判断的等价物） */
       h.style.cursor = 'grabbing';
       var move = function (e2) {
         var vw = (MM.pageWidth ? MM.pageWidth() : window.innerWidth);
@@ -386,8 +410,8 @@
         document.removeEventListener('mousemove', move);
         document.removeEventListener('mouseup', up);
         h.__drag = false;
+        h.classList.remove('is-drag');   /* 内联→CSS：原来这里写 `background='transparent'`（卡 tmwdfkitr） */
         h.style.cursor = 'grab';
-        h.style.background = 'transparent';
         var r1 = el.getBoundingClientRect();
         /* **只写 localStorage**：不通知项目层、不置脏、不触发保存确认。 */
         writePos(key, { x: Math.round(r1.left), y: Math.round(r1.top) });

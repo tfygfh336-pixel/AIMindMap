@@ -271,6 +271,11 @@ contextBridge.exposeInMainWorld('desktop', {
   skinSync: (skin) => ipcRenderer.invoke('app:skin-sync', skin),
   /* 【tmwdeo32p】标题栏 overlay 是否启用（渲染层据此给 body 打 class） */
   onTitlebarOverlay: (cb) => ipcRenderer.on('app:titlebar-overlay', (_e, p) => { try { cb(p); } catch (e) { } }),
+  /* 【tmwdeo32p · 第二轮】自绘标题栏的三键（frameless 下没有系统按钮，不给就关不了窗） */
+  winState: () => ipcRenderer.invoke('app:win-state'),
+  winMinimize: () => ipcRenderer.invoke('app:win-minimize'),
+  winToggleMax: () => ipcRenderer.invoke('app:win-toggle-max'),
+  winClose: () => ipcRenderer.invoke('app:win-close'),
   dsh: {
     status: () => ipcRenderer.invoke('dsh-sidebar:status'),
     // ⑩ 把一段对话预填进侧栏输入框（返回 {ok, reason} ✓ 失败不静默 ✗）

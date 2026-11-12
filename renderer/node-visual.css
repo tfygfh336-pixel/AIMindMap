@@ -129,3 +129,18 @@ jmnode[data-selected]:not(.mm-embed-host),
 jmnode.selected:not(.mm-embed-host) {
   box-shadow: 0 0 0 2px var(--node-sel-ring) !important;
 }
+
+/* ============================================================
+ * chip 与 hover 接元素（卡 tmwdfkvrm）
+ * ------------------------------------------------------------
+ * `--node-chip-*` / `--node-hover-bg` 三套皮肤都已给稿值，但此前没有选择器吃它们：
+ *   · hover：节点悬停底
+ *   · chip ：节点上的标签小胶囊（`.tag-chip` 在 jmnode 内时走节点稿色；详情框里的不动）
+ * 只改颜色，不动布局（padding/border-width 一个字没变）。
+ * ============================================================ */
+jmnode:not(.mm-embed-host):hover { background: var(--node-hover-bg) !important; }
+jmnode:not(.mm-embed-host) .tag-chip {
+  background: var(--node-chip-bg) !important;
+  color: var(--node-chip-text) !important;
+  border-color: var(--node-chip-border) !important;
+}

@@ -62,3 +62,41 @@ html[data-skin="paper"][data-theme="dark"] {
   /* 图标口径（给 icons.js 读）：线宽 1.2 / round / round */
 }
 
+
+/* 节点组（卡 tmwdfkvrm）：值逐字取自 .review/20261112-UI优化/skins/A-paper/light/tokens.json 的 node 组 */
+html[data-skin="paper"][data-theme="light"] {
+  --node-bg: #fffaf0;
+  --node-text: #1d1b17;
+  --node-border: #c9bfae;
+  --node-hover-bg: #f4ecdc;
+  --node-sel-ring: #8f3526;
+  --node-root-bg: #efe3cd;
+  --node-root-text: #20180f;
+  --node-chip-bg: #f3e8d4;
+  --node-chip-text: #5b564c;
+  --node-chip-border: #b9ad99;
+  --node-line: #847b6b;
+  --node-cross-line: #8a6a3c;
+  --node-assoc-line: #a8641f;
+  --node-secondary-dash: #8c7f6b;
+  --node-radius: 0px;
+}
+
+/* 节点组（卡 tmwdfkvrm）：值逐字取自 .review/20261112-UI优化/skins/A-paper/dark/tokens.json 的 node 组 */
+html[data-skin="paper"][data-theme="dark"] {
+  --node-bg: #241f18;
+  --node-text: #f0e9da;
+  --node-border: #5a5044;
+  --node-hover-bg: #2f2820;
+  --node-sel-ring: #e8a48f;
+  --node-root-bg: #2c2318;
+  --node-root-text: #f7f1e4;
+  --node-chip-bg: #332a1f;
+  --node-chip-text: #d8cbb6;
+  --node-chip-border: #6b5f4e;
+  --node-line: #8d8272;
+  --node-cross-line: #c39a6e;
+  --node-assoc-line: #e0a95e;
+  --node-secondary-dash: #b9a68c;
+  --node-radius: 0px;
+}

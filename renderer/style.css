@@ -11,6 +11,52 @@
 html, body { height: 100%; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: var(--fs-body); }
 body { display: flex; flex-direction: column; background: var(--ground); color: var(--ink); }
 
+/* ============================================================
+ * 浮层「颜色类」收回样式表（卡 tmwdfkitr）—— 为什么必须放在**前段**：
+ * 本工程 style.css **末尾追加的规则实测不生效**（见下面 tmwde0w9n 那段同样踩过）。
+ * ------------------------------------------------------------
+ * 病根：`renderer/floating-bars.js` / `renderer/minimap.js` 用 `el.style.background = …`
+ * 直接写内联样式 —— **内联优先级高于样式表** ⇒ 主题二期改 `style.css` / `skins/*.css`
+ * 对这些元素完全不生效（实测已踩两次）。这里只收回**颜色类**五项
+ * （背景 / 边框色 / 阴影 / 圆角 / 字号），`left/top/width/height/transform` 仍由 JS 算。
+ * 值一律走 `tokens.css` 的变量 ⇒ 三套皮肤勾选后自动跟着变。
+ * ============================================================ */
+/* 面板壳：选项栏 #toolbar / 画布工具栏 #drawbar / 状态浮层 #status-toast */
+.mm-fb-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  box-shadow: 0 6px 20px var(--ink-a12);
+}
+/* 画布工具栏：原来内联 `borderBottom = '0'` */
+.mm-fb-toolbar { border-bottom: 0; }
+/* 选项栏底部的折叠热区（整条可点）：原来内联 `background:transparent` */
+.mm-fb-strip { background: transparent; }
+/* 两条栏的折叠箭头按钮：原内联 `border:0;background:transparent;color:var(--ink-3);font-size:…` */
+.mm-fb-collapse {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: var(--fs-meta);   /* 内联→CSS：原 font-size:10px ⇒ var(--fs-meta)=12px（六档里最小档；10px 无对应 token，见报告） */
+}
+/* 状态浮层 #mm-status-toast：圆角 8px 与面板壳不同，单独一条 */
+.mm-fb-toast {
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 20px var(--ink-a12);
+  font-size: var(--fs-meta);   /* 内联→CSS：原 font-size:12px ⇒ var(--fs-meta) */
+  color: var(--ink-2);
+}
+/* 出错时：次级文字色 → --danger-ink（原来在 JS 里三元写内联） */
+.mm-fb-toast.is-err { color: var(--danger-ink); }
+/* 拖动把手（选项栏/画布工具栏）= 3px 圆角；小地图把手 = 4px */
+.mm-drag-handle { border-radius: 3px; color: var(--ink-3); background: transparent; }
+.mm-mini-grip { border-radius: 4px; color: var(--ink-3); background: transparent; }
+.mm-drag-handle:hover, .mm-mini-grip:hover { background: var(--hover); }/* 拖动中保持透明（原来靠 `h.__drag` 判在 JS 里写内联，现在由类兜住） */
+.mm-drag-handle.is-drag, .mm-drag-handle.is-drag:hover,
+.mm-mini-grip.is-drag, .mm-mini-grip.is-drag:hover { background: transparent; }
+
 /* ---------------- 焦点可见（键盘可达性） ----------------
  * 改版前全表只有 4 处 `:focus`，且都只改 `border-color` —— 用键盘 Tab 到工具栏按钮 / 对话框按钮 /
  * 菜单项时**画面没有任何变化**（`app-screens.md` §2.4「Every control … works from the keyboard
@@ -1610,11 +1656,31 @@ jmnode[data-node-id]:focus-visible {
  *   · 右侧留 140px 给系统画的 ─ □ ✕（overlay 自带，点击由系统处理）。
  * 只在 body.mm-tb-overlay 下生效 ⇒ 降级（原生标题栏）时布局一个字不变。 */
 body.mm-tb-overlay #menu-row { -webkit-app-region: drag; padding-right: 140px; }
+/* 【tmwdeo32p · 第二轮】frameless：整行也是拖拽区（没有系统标题栏了） */
+body.mm-frame-custom #menu-row { -webkit-app-region: drag; }
+/* 【tmwdeo32p · 第二轮】frameless 自绘标题栏的三键（22×22，跟皮肤走） */
+#menu-row #win-btns { -webkit-app-region: no-drag; }
+.win-btn {
+  width: 22px; height: 22px; padding: 0; margin: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 4px; background: transparent;
+  color: var(--ink-2); cursor: default;
+}
+.win-btn:hover { background: var(--hover); }
+.win-btn:active { background: var(--line, rgba(20,30,50,.12)); }
+#win-btn-close:hover { background: #d93026; color: #fff; }
+/* frameless 下取消 overlay 的右侧留白（系统三键不存在了，我们自己画在行尾） */
+body.mm-frame-custom #menu-row { padding-right: 0; }
 body.mm-tb-overlay #menu-row .menu-label,
+body.mm-frame-custom #menu-row .menu-label,
+body.mm-frame-custom #menu-row button,
 body.mm-tb-overlay #menu-row button,
+body.mm-frame-custom #menu-row input,
 body.mm-tb-overlay #menu-row input,
+body.mm-frame-custom #menu-row a,
 body.mm-tb-overlay #menu-row a,
-body.mm-tb-overlay #menu-row #app-title { -webkit-app-region: no-drag; }
+body.mm-tb-overlay #menu-row #app-title,
+body.mm-frame-custom #menu-row #app-title { -webkit-app-region: no-drag; }
 /* 【tmwd9gqub】菜单行右侧的 ➖/❌ 已删，它们的三条样式（.menu-right / .menu-side / :hover）一并删除 —— 留着就是死规则。 */
 
 /* 【tmw9avlu9】平树「收起到树根」：只剩根节点。

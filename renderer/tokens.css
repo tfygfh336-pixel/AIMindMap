@@ -228,15 +228,6 @@
   --r-control: var(--radius-s, 6px);
   --r-card: var(--radius-m, 10px);
   /* 节点/连线/详情/小地图：皮肤还没提供时先映射到壳层语义（二期接 skins 的 node/detail/minimap 组时替换此处） */
-  --node-bg: var(--surface, #ffffff);
-  --node-text: var(--ink, #1f2329);
-  --node-border: var(--control, #d5d9e0);
-  --node-hover-bg: var(--hover, #f0f4ff);
-  --node-sel-ring: var(--accent, #2563eb);
-  --node-root-bg: var(--panel, #f7f8fa);
-  --node-root-text: var(--ink, #1f2329);
-  --node-line: var(--border, #e4e7ec);
-  --node-radius: var(--r-control, 6px);
 }
 
 /* 暗色回落（有皮肤时仍以皮肤值为准：皮肤在 html[data-skin][data-theme=dark] 上定义了同名变量） */
@@ -249,14 +240,6 @@
   --ink: var(--text, #e6e9ee);
   --ink-2: var(--sub, #a8b0ba);
   --danger-ink: var(--danger, #ef6b6b);
-  --node-bg: var(--surface, #1b1f24);
-  --node-text: var(--ink, #e6e9ee);
-  --node-border: var(--control, #3a424a);
-  --node-hover-bg: var(--hover, #232a33);
-  --node-sel-ring: var(--accent, #6ea8ff);
-  --node-root-bg: var(--panel, #1f242a);
-  --node-root-text: var(--ink, #e6e9ee);
-  --node-line: var(--border, #2c3238);
 }
 
 /* 皮肤别名层（第二段）：与 skins 同特异度的兜底 —— 上面 `:root` 那条在**有皮肤**时会被
@@ -279,9 +262,6 @@ html[data-skin][data-theme="light"] {
   --ink: var(--text, #1f2329);
   --ink-2: var(--sub, #4e5969);
   --danger-ink: var(--danger, #c0392b);
-  --node-bg: var(--surface, #ffffff);
-  --node-text: var(--ink, #1f2329);
-  --node-border: var(--control, #d5d9e0);
 }
 html[data-skin][data-theme="dark"] {
   --ink-3: var(--sub, #98a2ae);
@@ -300,7 +280,4 @@ html[data-skin][data-theme="dark"] {
   --ink: var(--text, #e6e9ee);
   --ink-2: var(--sub, #a8b0ba);
   --danger-ink: var(--danger, #ef6b6b);
-  --node-bg: var(--surface, #1b1f24);
-  --node-text: var(--ink, #e6e9ee);
-  --node-border: var(--control, #3a424a);
 }

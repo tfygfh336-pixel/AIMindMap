@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="skins/modern.css">
 <!-- 图标底座（第一期只建 API，不替换既有图标） -->
 <script src="icons.js"></script>
+<script src="icons-mount.js"></script>
 <!-- 节点的「形状」画法：**与草稿图窗共用这一份**（`renderer/node-visual.css`）。
      为什么排在 `style.css` 之后：抽出去之前这些规则就在 `style.css` 中段，排到它后面只会更"晚"
      —— 而 `style.css` 里排在它们之后**没有任何 `jmnode` 规则**（抽取时逐行核过）。
@@ -35,6 +36,9 @@
 #btn-undo-redo .ur-half + .ur-half { border-left: 1px solid var(--border); }   /* 中间那一条分隔线 */
 #btn-undo-redo .ur-half:hover:not([disabled]) { background: var(--accent-weak, rgba(64,120,255,.12)); }
 #btn-undo-redo .ur-half[disabled] { color: var(--ink-4, #b7bcc4); cursor: default; background: transparent; }
+/* 【tmwdgnh79】矢量图标槽：尺寸跟字号走（1em），颜色跟文字（currentColor） */
+.mm-ico { display:inline-flex; align-items:center; justify-content:center; width:1em; height:1em; line-height:1; vertical-align:-0.125em; }
+.mm-ico svg { width:100%; height:100%; display:block; }
 </style>
 <style>
 /* 【tmwd5a2p3】导入 AI 悬浮条：外观**继承 .mm-sel-ai**（圆角/边框/阴影/字号），这里只补宽度与纵向布局。
@@ -152,7 +156,7 @@
     <span class="mm-banner-icon" aria-hidden="true">⇄</span>
     <span id="bind-banner-text"></span>
     <button id="bind-banner-open" type="button" class="mm-banner-btn" title="打开只读面板：这次同步加进来/改到的是哪些节点（点一条跳到它）">看这次加了哪些</button>
-    <button id="bind-banner-close" type="button" class="mm-banner-close" title="收起这条播报">✕</button>
+    <button id="bind-banner-close" type="button" class="mm-banner-close" title="收起这条播报" aria-label="收起播报"><i class="mm-ico" data-icon="close" aria-hidden="true"></i></button>
   </div>
 
   <!-- 【R4 第⑥步】待确认的删除：**逐条点名 + 确认**（设计排期第⑥步的落点）。
@@ -210,7 +214,7 @@
     <span class="mm-banner-icon" aria-hidden="true">📥</span>
     <span id="import-banner-text"></span>
     <button id="import-banner-open" type="button" class="mm-banner-btn" title="打开只读面板：这次导入加进来/改到的是哪些节点（点一条跳到它）">看这次加了哪些</button>
-    <button id="import-banner-close" type="button" class="mm-banner-close" title="收起这条播报">✕</button>
+    <button id="import-banner-close" type="button" class="mm-banner-close" title="收起这条播报" aria-label="收起播报"><i class="mm-ico" data-icon="close" aria-hidden="true"></i></button>
   </div>
 
   <!-- 【W13】导入前预览（**这一层里没有一个字是界面估算的**）：三个数与逐条点名全部来自 CLI 既有的
@@ -243,7 +247,7 @@
     <span id="conc-banner-icon" aria-hidden="true">⇄</span>
     <span id="conc-banner-text"></span>
     <button id="conc-banner-open" type="button" title="打开只读差异预览（不写盘、不改内存）">看差异</button>
-    <button id="conc-banner-close" type="button" title="收起这条提示">✕</button>
+    <button id="conc-banner-close" type="button" title="收起这条提示" aria-label="收起提示"><i class="mm-ico" data-icon="close" aria-hidden="true"></i></button>
   </div>
 
   <!-- 并发差异 / 冲突面板（v0.20）：**两种用途共用同一个面板与同一套行构造**（见 app-actions.js）
@@ -255,7 +259,7 @@
       <div class="conc-head">
         <span class="conc-title" id="conc-title">并发差异</span>
         <span class="conc-meta" id="conc-meta"></span>
-        <button id="conc-close" title="关闭（只关这一层：不写盘、不改内存）">✕</button>
+        <button id="conc-close" title="关闭（只关这一层：不写盘、不改内存）" aria-label="关闭并发差异面板"><i class="mm-ico" data-icon="close" aria-hidden="true"></i></button>
       </div>
       <div id="conc-body"></div>
       <div class="conc-actions" id="conc-actions"></div>
@@ -267,7 +271,7 @@
     <div class="audit-card">
       <div class="audit-head">
         <span class="audit-title">概念目录</span>
-        <button id="concepts-close" title="关闭">✕</button>
+        <button id="concepts-close" title="关闭" aria-label="关闭概念目录"><i class="mm-ico" data-icon="close" aria-hidden="true"></i></button>
       </div>
       <div id="concepts-body"></div>
     </div>
@@ -278,7 +282,7 @@
     <div class="audit-card">
       <div class="audit-head">
         <span class="audit-title">关系审计</span>
-        <button id="audit-close" title="关闭">✕</button>
+        <button id="audit-close" title="关闭" aria-label="关闭关系审计"><i class="mm-ico" data-icon="close" aria-hidden="true"></i></button>
       </div>
       <div id="audit-body"></div>
     </div>
@@ -337,7 +341,7 @@
             <span class="fd-head-btns">
               <button class="fd-lock-map" title="小锁：锁定到导图位置，拖动导图时本框跟着移动（再点一次解除）">📌</button>
               <button class="fd-lock-screen" title="大锁：锁定到屏幕位置，本框的大小和位置都不再变化（再点一次解除）">🖥</button>
-              <button class="fd-close" title="关闭本详情框">✕</button>
+              <button class="fd-close" title="关闭本详情框" aria-label="关闭本详情框"><i class="mm-ico" data-icon="close" aria-hidden="true"></i></button>
             </span>
           </div>
           <div class="fd-scroll">
@@ -383,7 +387,7 @@
             <input type="checkbox" id="tag-view-nozoom" /> 只高亮不缩放
           </label>
           <button id="tag-view-search" type="button" title="用全文搜索看这个标签（改造前的老入口，留着不删）">🔍 用搜索看</button>
-          <button id="tag-view-close" type="button" title="关闭（Esc）">✕</button>
+          <button id="tag-view-close" type="button" title="关闭（Esc）" aria-label="关闭标签视图"><i class="mm-ico" data-icon="close" aria-hidden="true"></i></button>
         </div>
         <div id="tag-view-body"></div>
       </div>
@@ -412,7 +416,7 @@
            ============================================================ -->
       <div id="err-toast" role="alert" aria-live="assertive" hidden>
         <span id="err-toast-text"></span>
-        <button id="err-toast-close" type="button" title="收起这条报错（报错原文仍留在状态栏）">✕</button>
+        <button id="err-toast-close" type="button" title="收起这条报错（报错原文仍留在状态栏）" aria-label="收起报错条"><i class="mm-ico" data-icon="close" aria-hidden="true"></i></button>
       </div>
     </div>
   </div>
@@ -478,7 +482,7 @@
       </span>
       <button id="fp-folder" style="display:none" title="用系统默认程序打开该节点对应的本机链接">🔗 本机</button>
       <button id="fp-open" title="用系统默认应用打开">系统打开</button>
-      <button id="fp-close" title="关闭预览（Esc）">✕</button>
+      <button id="fp-close" title="关闭预览（Esc）" aria-label="关闭文件预览"><i class="mm-ico" data-icon="close" aria-hidden="true"></i></button>
     </div>
     <div id="fp-body">
       <div id="fp-md" style="display:none"></div>
@@ -722,6 +726,7 @@
   <script src="shortcuts-page.js"></script>  <!-- 【tmwc31odl】帮助 → 快捷键速查（数据从主进程菜单模板导出，页面不手抄） -->
   <script src="selection-ai.js"></script>  <!-- 【tmwc90xvz】全局划词 AI 工具条（解释 / 问一下，复用 MM.showAskBox） -->
   <script src="dock-toggle.js"></script>  <!-- 【tmwcx52u8】选项栏「停靠面板」按钮接线（独立挂，不依赖 bindDshSidebar） -->
+  <script src="win-controls.js"></script>  <!-- 【tmwdeo32p】frameless 自绘窗口三键 -->
   <script src="dsh-in-flow.js"></script>  <!-- 【tmwd3cwr3】A 二期：侧栏进 flex 布局流（默认关） -->
   <div id="dsh-frame"></div>
   <!-- 【tmwbiwxod】画布上方那一段的左边线（画布从 y=67 起，这一段没有画布边框可共用） -->

@@ -1262,11 +1262,10 @@ function createWindow(opts) {
     minWidth: 960,
     minHeight: 600,
     title: 'AI MindMap',
-    /* 【tmwdeo32p】原生标题栏交给 overlay：颜色随皮肤走（见 applyTitleBarOverlay） */
-    ...(process.platform === 'win32' && !process.env.MM_NO_TITLEBAR_OVERLAY ? {
-      titleBarStyle: 'hidden',
-      titleBarOverlay: Object.assign({ height: TITLE_BAR_H }, titleBarColors(currentSkin, titleThemeResolved))
-    } : {}),
+    /* 【tmwdeo32p · 第二轮】**不要原生标题栏**：整框由我们自己画（#menu-row 当标题栏）。
+     * 与上一轮 titleBarOverlay 的区别：overlay 只是给原生条上色，这条是**连边框都不要**。
+     * 退路：MM_NO_FRAMELESS=1 ⇒ 回到系统默认边框（保留原生标题栏，功能不残）。 */
+    ...(process.platform === 'win32' && !process.env.MM_NO_FRAMELESS ? { frame: false } : {}),
     show: (opts && opts.show) !== false,
     // 构造期直接声明不进任务栏：对从未显示过的隐藏窗口，事后 setSkipTaskbar
     // 的 Windows 样式不生效（14 号断言实测 isSkipTaskbar=false），必须走构造选项。
@@ -1286,24 +1285,10 @@ function createWindow(opts) {
   /* 【tmw8uqjii】原生菜单条藏起来：菜单模型仍由 setApplicationMenu 持有（快捷键照旧），
    * 顶部改由页面自绘一行（renderer/app-menubar.js），➖/❌ 放那一行最右。 */
   try { win.setMenuBarVisibility(false); } catch (e) { }
-  /* 【tmwdeo32p】overlay 探测：只有真的能 setTitleBarOverlay 才算开了（否则保持原生标题栏，不瞎改） */
-  try {
-    /* 显式降级开关：MM_NO_TITLEBAR_OVERLAY=1 ⇒ 保持原生标题栏（老板/用户环境不对时的退路） */
-    titleBarOverlayOn = (process.platform === 'win32') && !process.env.MM_NO_TITLEBAR_OVERLAY && (typeof win.setTitleBarOverlay === 'function');
-    if (titleBarOverlayOn) {
-      const r = applyTitleBarOverlay(win, currentSkin, titleThemeResolved);
-      titleBarOverlayOn = !!(r && r.ok);
-      /* 告诉渲染层：overlay 开了 ⇒ 它给 body 打 class，顶部行才变拖拽区（降级时不打） */
-      try { win.webContents.once('did-finish-load', () => { try { win.webContents.send('app:titlebar-overlay', { on: titleBarOverlayOn, height: TITLE_BAR_H }); } catch (e2) { } }); } catch (e1) { }
-      console.log('[titlebar] overlay ' + (titleBarOverlayOn ? '已启用 color=' + r.colors.color + ' symbolColor=' + r.colors.symbolColor
-        : '不可用 ⇒ 降级为原生标题栏') + '（高度 ' + TITLE_BAR_H + 'px）');
-    } else {
-      console.log('[titlebar] 本机不支持 titleBarOverlay ⇒ 保持原生标题栏（不改窗口样式）');
-    }
-  } catch (e) {
-    titleBarOverlayOn = false;
-    console.log('[titlebar] overlay 探测失败 ⇒ 保持原生标题栏：' + ((e && e.message) || e));
-  }
+  /* 【tmwdeo32p · 第二轮】frameless：没有原生标题栏可上色，overlay 那套不再启用。
+   * 窗口三键由渲染层自绘（renderer/win-controls.js），行为走下面三条 IPC。 */
+  titleBarOverlayOn = false;
+  console.log('[titlebar] frame=' + (process.platform === 'win32' && !process.env.MM_NO_FRAMELESS ? 'false（自绘标题栏）' : 'true（系统边框）'));
   return win;
 }
 
@@ -4408,6 +4393,23 @@ function registerIpc() {
       return { ok: true, skin: want, checked: checked, template: tpl };
     } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
   });
+
+  /* 【tmwdeo32p · 第二轮】自绘标题栏的三键：最小化 / 最大化(还原) / 关闭。
+   * 只动**发起请求的那个窗口**（多窗口时别误伤草稿窗）；每个都回执当前状态，便于读数。 */
+  const winOf = (e) => { try { return require('electron').BrowserWindow.fromWebContents(e.sender); } catch (err) { return null; } };
+  ipcMain.handle('app:win-state', (e) => {
+    const w = winOf(e);
+    if (!w) return { ok: false, reason: 'no-window' };
+    return { ok: true, isMinimized: w.isMinimized(), isMaximized: w.isMaximized(), isFullScreen: w.isFullScreen(),
+      frame: (process.platform === 'win32' && !process.env.MM_NO_FRAMELESS) ? 'custom' : 'system' };
+  });
+  ipcMain.handle('app:win-minimize', (e) => { const w = winOf(e); if (!w) return { ok: false }; w.minimize(); return { ok: true, isMinimized: w.isMinimized() }; });
+  ipcMain.handle('app:win-toggle-max', (e) => {
+    const w = winOf(e); if (!w) return { ok: false };
+    if (w.isMaximized()) w.unmaximize(); else w.maximize();
+    return { ok: true, isMaximized: w.isMaximized() };
+  });
+  ipcMain.handle('app:win-close', (e) => { const w = winOf(e); if (!w) return { ok: false }; w.close(); return { ok: true, closed: true }; });
 
   ipcMain.handle('app:ask-last', () => ({ ok: true, call: lastAskStubCall }));   // 只读：桩调用的参数原文
 
