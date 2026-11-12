@@ -403,6 +403,21 @@
       if (root.requestAnimationFrame) root.requestAnimationFrame(function () { try { applyPct(); } catch (e) {} });
       setTimeout(function () { try { applyPct(); } catch (e) {} }, 0);
       document.addEventListener('dsh-sidebar:layout', function () { applyPct(); repaintFrameNow(); });
+      /* 【tmwdci9w8】inFlow 的列是**后面才挂上**的（侧栏服务就绪之后）⇒ 首帧算夹取时还读不到 enabled，
+       * 会把面板按 overlay 口径夹回画布内（实测 reload 后 left 从 1224 退回 710）。
+       * 这里用一次性的 MutationObserver 等 `#dsh-in-flow-col` 出现，再重算一次并断开 —— 不是轮询。 */
+      var inFlowWatch = null;
+      try {
+        if (!document.getElementById('dsh-in-flow-col') && window.MutationObserver) {
+          inFlowWatch = new MutationObserver(function () {
+            if (document.getElementById('dsh-in-flow-col')) {
+              applyPct(); repaintFrameNow();
+              inFlowWatch.disconnect(); inFlowWatch = null;
+            }
+          });
+          inFlowWatch.observe(document.body, { childList: true, subtree: true });
+        }
+      } catch (e) { /* 无 MutationObserver：保持原行为 */ }
       root.addEventListener('resize', function () { applyPct(); repaintFrameNow(); });
       MM.minimapSetVisible = function (v) {
         visible = v !== false;

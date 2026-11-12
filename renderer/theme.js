@@ -194,6 +194,12 @@
       if (window.desktop && window.desktop.themeSync) window.desktop.themeSync(readPref());
       /* 【tmwde1ahz】皮肤的勾选态也要对齐（菜单是主进程构建的，它不会自己知道渲染层切过皮） */
       if (window.desktop && window.desktop.skinSync) window.desktop.skinSync(readSkin());
+      /* 【tmwdeo32p】标题栏 overlay：开了才让顶部行变拖拽区（降级时不动布局） */
+      if (window.desktop && window.desktop.onTitlebarOverlay) {
+        window.desktop.onTitlebarOverlay(function (p) {
+          try { document.body.classList.toggle('mm-tb-overlay', !!(p && p.on)); } catch (e) { }
+        });
+      }
     } catch (e) { /* 同步失败不影响主题本身 */ }
     return r;
   }

@@ -201,6 +201,12 @@
         [].forEach.call(db.querySelectorAll('.mm-draw-btn'), function (x) { x.style.width = '44px'; });
         [].forEach.call(db.querySelectorAll('.mm-draw-label'), function (x) { x.style.opacity = '0'; });
         db.style.height = COLLAPSED_PX + 'px';
+        /* 【tmwdcxlij ⑤】折叠态把下边整条钉在那 44px 里：不钉就会留在原布局位置（y 在条外），
+         * 变成画布上一条看不见的点击带（实测命中 theme-primary）。 */
+        spacer.style.position = 'absolute';
+        spacer.style.left = '0'; spacer.style.right = '0'; spacer.style.bottom = '0';
+        spacer.style.height = '14px'; spacer.style.margin = '0';
+        btn.style.top = 'auto'; btn.style.bottom = '0';
         var dic = document.getElementById('mm-floatbar-db-icon'); if (dic) dic.style.display = 'block';
         /* 【tmwdcxlij ⑤】折叠态也要保留**下边整条**可点：上一版把 spacer 一起藏了 ⇒ 折叠态只有 16×14 的小按钮能点，
          * 与展开态（整条 20px 宽）判定范围不一致。这里把 spacer 列为例外（它本来就是透明的）。 */
@@ -212,6 +218,10 @@
         [].forEach.call(db.querySelectorAll('.mm-draw-btn'), function (x) { x.style.width = ''; });
         [].forEach.call(db.querySelectorAll('.mm-draw-label'), function (x) { x.style.opacity = ''; });
         db.style.height = '';
+        /* 【tmwdcxlij ⑤】展开时还原 spacer/按钮的原始布局 */
+        spacer.style.position = ''; spacer.style.left = ''; spacer.style.right = '';
+        spacer.style.bottom = ''; spacer.style.height = ''; spacer.style.margin = '';
+        btn.style.top = ''; btn.style.bottom = '';
         var dic2 = document.getElementById('mm-floatbar-db-icon'); if (dic2) dic2.style.display = 'none';
         [].forEach.call(db.children, function (c) { c.style.visibility = ''; });
         db.style.top = '';
@@ -346,7 +356,16 @@
       if (ev.button !== 0) return;
       ev.preventDefault();
       ev.stopPropagation();
+      /* 【tmwdcxlij ②】抓取偏移必须"就着当前画面"算：画布工具栏原来靠 `top:50% + translateY(-50%)` 居中，
+       * 一改 top 就会带着 -50% 平移 ⇒ 观感是"面板突然跳到指针中心"。这里先把 transform 归零、
+       * 用**当前 rect** 钉回 left/top，再算 grabDX/grabDY —— 从此与按下点无关。 */
       var r0 = el.getBoundingClientRect();
+      if (getComputedStyle(el).transform !== 'none') {
+        el.style.left = Math.round(r0.left) + "px";
+        el.style.top = Math.round(r0.top) + "px";
+        el.style.transform = 'none';
+        r0 = el.getBoundingClientRect();
+      }
       var dx = ev.clientX - r0.left, dy = ev.clientY - r0.top;
       h.__drag = true;
       h.style.cursor = 'grabbing';
@@ -381,8 +400,18 @@
     el.setAttribute('data-mm-drag-handle-pad', '1');
     try {
       var cs = getComputedStyle(el);
-      var pl = parseFloat(cs.paddingLeft) || 0;
-      if (pl < 28) el.style.paddingLeft = "28px";
+      /* 【tmwdcxlij ①】扩展方向跟着朝向走：
+       *   横向条（选项栏 920×44）⇒ 留**左**边距，宽可变、高不变（行数不许变 2 行）；
+       *   竖向条（画布工具栏）⇒ 留**顶**边带，高可变、宽不变（不给它加左内边距，否则会被横向撑宽）。 */
+      /* 朝向按 key 判定（不能量尺寸：drawbar 刚创建时还没布局，offsetWidth/Height 都是 0 ⇒ 会被判成横条）。 */
+      var vertical = (key === 'drawbar');
+      if (vertical) {
+        var pt = parseFloat(cs.paddingTop) || 0;
+        if (pt < 20) el.style.paddingTop = "22px";
+      } else {
+        var pl = parseFloat(cs.paddingLeft) || 0;
+        if (pl < 28) el.style.paddingLeft = "28px";
+      }
     } catch (e) { /* 读不到就保持原样 */ }
     el.appendChild(h);
     /* 还原上一次的位置（若有） */

@@ -1262,6 +1262,11 @@ function createWindow(opts) {
     minWidth: 960,
     minHeight: 600,
     title: 'AI MindMap',
+    /* 【tmwdeo32p】原生标题栏交给 overlay：颜色随皮肤走（见 applyTitleBarOverlay） */
+    ...(process.platform === 'win32' && !process.env.MM_NO_TITLEBAR_OVERLAY ? {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: Object.assign({ height: TITLE_BAR_H }, titleBarColors(currentSkin, titleThemeResolved))
+    } : {}),
     show: (opts && opts.show) !== false,
     // 构造期直接声明不进任务栏：对从未显示过的隐藏窗口，事后 setSkipTaskbar
     // 的 Windows 样式不生效（14 号断言实测 isSkipTaskbar=false），必须走构造选项。
@@ -1281,6 +1286,24 @@ function createWindow(opts) {
   /* 【tmw8uqjii】原生菜单条藏起来：菜单模型仍由 setApplicationMenu 持有（快捷键照旧），
    * 顶部改由页面自绘一行（renderer/app-menubar.js），➖/❌ 放那一行最右。 */
   try { win.setMenuBarVisibility(false); } catch (e) { }
+  /* 【tmwdeo32p】overlay 探测：只有真的能 setTitleBarOverlay 才算开了（否则保持原生标题栏，不瞎改） */
+  try {
+    /* 显式降级开关：MM_NO_TITLEBAR_OVERLAY=1 ⇒ 保持原生标题栏（老板/用户环境不对时的退路） */
+    titleBarOverlayOn = (process.platform === 'win32') && !process.env.MM_NO_TITLEBAR_OVERLAY && (typeof win.setTitleBarOverlay === 'function');
+    if (titleBarOverlayOn) {
+      const r = applyTitleBarOverlay(win, currentSkin, titleThemeResolved);
+      titleBarOverlayOn = !!(r && r.ok);
+      /* 告诉渲染层：overlay 开了 ⇒ 它给 body 打 class，顶部行才变拖拽区（降级时不打） */
+      try { win.webContents.once('did-finish-load', () => { try { win.webContents.send('app:titlebar-overlay', { on: titleBarOverlayOn, height: TITLE_BAR_H }); } catch (e2) { } }); } catch (e1) { }
+      console.log('[titlebar] overlay ' + (titleBarOverlayOn ? '已启用 color=' + r.colors.color + ' symbolColor=' + r.colors.symbolColor
+        : '不可用 ⇒ 降级为原生标题栏') + '（高度 ' + TITLE_BAR_H + 'px）');
+    } else {
+      console.log('[titlebar] 本机不支持 titleBarOverlay ⇒ 保持原生标题栏（不改窗口样式）');
+    }
+  } catch (e) {
+    titleBarOverlayOn = false;
+    console.log('[titlebar] overlay 探测失败 ⇒ 保持原生标题栏：' + ((e && e.message) || e));
+  }
   return win;
 }
 
@@ -2427,6 +2450,53 @@ function setMapPageMenuEnabled(enabled) {
   return n;
 }
 
+/* 【tmwde1ahz】当前 skin：菜单是**主进程构建**的，模板里的 checked 只能从这里取。
+ * 为什么不用"改完 getMenuItemById 再读"那套（实测过）：radio 项的 checked 在运行时写下去，
+ * 回读到的仍是旧值（本机实测：skin=paper 时回读 paper:false / modern:true）⇒ 不可靠。
+ * 所以改成：**改状态 + 重建菜单**，勾选态永远由模板算出来。 */
+let currentSkin = 'paper';
+/** 【tmwde1ahz】菜单模板缓存（只给"重建菜单"用；见 app:skin-sync 的注释） */
+let menuTemplateCache = null;
+/* ============ 【tmwdeo32p】外层窗口标题栏主题化 ============
+ * Windows 的窗口标题栏由 DWM 画，CSS 管不到；能用的是 Electron 的 `titleBarOverlay`：
+ *   · `titleBarStyle: "hidden"` ⇒ 原生标题栏不画，窗口控制按钮（─ □ ✕）由系统**叠在页面右上**；
+ *   · `titleBarOverlay: { color, symbolColor }` ⇒ 那两个颜色由我们给，切皮时 `setTitleBarOverlay()` 运行期改。
+ * 色值不手抄：复用 `src/dsh-theme-inject.js` 的 `varsOf(skin, theme)`（它和 `renderer/skins/*.css`
+ * 由单测逐值对齐）⇒ 标题栏与侧栏/主窗同源，改一处三处一起变。
+ * 降级：`setTitleBarOverlay` 不可用（老 Windows / 非 win32）⇒ 保持原生标题栏，只记一次日志说明，
+ * 不静默什么都不做。
+ */
+let titleBarOverlayOn = false;   // 本机是否真的开了 overlay（降级时为 false）
+let titleThemeResolved = 'light'; // 渲染层推来的明暗（auto 已解析）
+function titleBarColors(skin, theme) {
+  try {
+    const inj = require('./src/dsh-theme-inject.js');
+    const vars = inj.varsOf(skin || currentSkin, theme || titleThemeResolved);
+    return {
+      color: vars['--dsw-alias-bg-base'] || '#ffffff',
+      symbolColor: vars['--dsw-alias-label-primary'] || '#1f2328'
+    };
+  } catch (e) {
+    return { color: '#ffffff', symbolColor: '#1f2328' };
+  }
+}
+/** 把颜色写到窗口标题栏；不可用则降级并只记一次 */
+function applyTitleBarOverlay(win, skin, theme) {
+  if (!win || win.isDestroyed()) return { ok: false, reason: 'no-window' };
+  const c = titleBarColors(skin, theme);
+  if (!titleBarOverlayOn || typeof win.setTitleBarOverlay !== 'function') {
+    return { ok: false, degraded: true, reason: 'setTitleBarOverlay 不可用（保持原生标题栏）', colors: c };
+  }
+  try {
+    win.setTitleBarOverlay({ color: c.color, symbolColor: c.symbolColor, height: TITLE_BAR_H });
+    return { ok: true, colors: c };
+  } catch (e) {
+    console.log('[titlebar] setTitleBarOverlay 失败，降级为原生标题栏：' + ((e && e.message) || e));
+    titleBarOverlayOn = false;
+    return { ok: false, degraded: true, reason: String((e && e.message) || e) };
+  }
+}
+const TITLE_BAR_H = 24;   // 与 #menu-row 的 24px 对齐（style.css 里那条 height:24px）
 function buildMenu(win) {
   const send = (channel, ...args) => { if (!win.isDestroyed()) win.webContents.send(channel, ...args); };
   const template = [
@@ -2520,11 +2590,11 @@ function buildMenu(win) {
       /* 【tmwd6j21d】皮肤三选一：与上面「浅色/深色/跟随系统」正交（那三项只决定明暗，这三项决定色板/形状语言）。
        * 老板 2026-11-12 拍板：默认 纸上账本 · 浅色。 */
       { label: '皮肤', submenu: [
-        { id: 'menu-skin-paper', label: '纸上账本', type: 'radio', checked: true,
+        { id: 'menu-skin-paper', label: '纸上账本', type: 'radio', checked: currentSkin === 'paper',
           click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:skin', 'paper'); } catch (e) { } } },
-        { id: 'menu-skin-blueprint', label: '蓝图网格', type: 'radio',
+        { id: 'menu-skin-blueprint', label: '蓝图网格', type: 'radio', checked: currentSkin === 'blueprint',
           click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:skin', 'blueprint'); } catch (e) { } } },
-        { id: 'menu-skin-modern', label: '现代', type: 'radio',
+        { id: 'menu-skin-modern', label: '现代', type: 'radio', checked: currentSkin === 'modern',
           click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:skin', 'modern'); } catch (e) { } } }
       ]},
       { label: '画布', submenu: [
@@ -2610,6 +2680,10 @@ function buildMenu(win) {
       }}
     ]}
   ];
+  /* 【tmwde1ahz】缓存这份模板：皮肤勾选态变化时只需**重新 setApplicationMenu**，
+   * 不能重新调 buildMenu() —— 它内部还会再注册一遍 IPC 处理器（实测会抛
+   * "Attempted to register a second handler for 'app:menu-model'"）。 */
+  menuTemplateCache = template;
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   /* 【tmw8uqjii】自绘菜单行从**同一份 template**取标签（不手抄第二份）；弹层用原生 submenu ⇒ 快捷键/勾选态照旧。 */
   ipcMain.handle('app:menu-model', () => {
@@ -4266,6 +4340,16 @@ function registerIpc() {
    * 与 app:changes 同一纪律：只读、不写、不伪造（没有帧就回空列表）。 */
   /* 【tmw90mtv8】主题模式回写：把「视图」菜单三档的 checked 与真实模式对齐（radiogroup 只会有一个选中）。 */
   ipcMain.handle('app:theme-sync', (e, mode) => {
+    /* 【tmwdeo32p】明暗也影响标题栏两色：auto 按系统解析，再写一次 overlay */
+    try {
+      const m = String(mode || 'auto');
+      titleThemeResolved = (m === 'auto')
+        ? (require('electron').nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
+        : (m === 'dark' ? 'dark' : 'light');
+      require('electron').BrowserWindow.getAllWindows().forEach(function (w) {
+        if (w && !w.isDestroyed()) applyTitleBarOverlay(w, currentSkin, titleThemeResolved);
+      });
+    } catch (e) { /* 改色失败不影响菜单同步 */ }
     try {
       const menu = require('electron').Menu.getApplicationMenu();
       if (!menu) return { ok: false };
@@ -4284,14 +4368,44 @@ function registerIpc() {
    * 主进程并不知道 ⇒ 不写这条就会永远停在构建时的 `checked:true`（纸上账本）上。 */
   ipcMain.handle('app:skin-sync', (e, skin) => {
     try {
+      const want = (skin === 'blueprint' || skin === 'modern') ? skin : 'paper';
+      currentSkin = want;
+      /* ⚠️ 不能在这里调 buildMenu(w)：它内部**同时注册 IPC 处理器** ⇒ 二次注册直接抛
+       *      "Attempted to register a second handler for 'app:menu-model'"（实测踩到）。
+       *      所以这里只写 currentSkin + 逐项写 checked（重建菜单那条路要先把 buildMenu
+       *      拆成"建模板"与"注册 IPC"两半，属于另一张卡的活）。 */
+      /* 【tmwdeo32p】切皮肤 ⇒ 标题栏立刻换色（不等重建菜单、不等重启） */
+      try {
+        require('electron').BrowserWindow.getAllWindows().forEach(function (w) {
+          if (w && !w.isDestroyed()) applyTitleBarOverlay(w, want, titleThemeResolved);
+        });
+      } catch (e) { /* 改色失败不影响菜单同步 */ }
+      const map = { paper: 'menu-skin-paper', blueprint: 'menu-skin-blueprint', modern: 'menu-skin-modern' };
+      /* ① 改缓存模板里那三项的 checked（模板里 checked 是构建时算的，必须同步改） */
+      const walk = (items) => (items || []).forEach((it) => {
+        if (!it) return;
+        if (typeof it.id === 'string' && /^menu-skin-/.test(it.id)) it.checked = (it.id === map[want]);
+        if (it.submenu) walk(it.submenu);
+      });
+      if (menuTemplateCache) walk(menuTemplateCache);
+      /* ② 重建菜单（只 setApplicationMenu，不重跑 buildMenu ⇒ 不二次注册 IPC） */
+      if (menuTemplateCache) {
+        const Menu = require('electron').Menu;
+        Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplateCache));
+      }
       const menu = require('electron').Menu.getApplicationMenu();
       if (!menu) return { ok: false };
-      const map = { paper: 'menu-skin-paper', blueprint: 'menu-skin-blueprint', modern: 'menu-skin-modern' };
       Object.keys(map).forEach(function (k) {
         const it = menu.getMenuItemById(map[k]);
-        if (it) it.checked = (k === skin);
+        if (it) it.checked = (k === want);
       });
-      return { ok: true, skin: skin };
+      /* 回执里带一份**实际写进去的勾选状态**（只读读数用：菜单在主进程，渲染层看不到 checked） */
+      const checked = {};
+      Object.keys(map).forEach(function (k) { const it = menu.getMenuItemById(map[k]); if (it) checked[map[k]] = !!it.checked; });
+      /* 模板缓存里的值（下次重建的依据；也是判据的旁证） */
+      const tpl = {};
+      if (menuTemplateCache) { const walk2 = (items) => (items || []).forEach((it) => { if (!it) return; if (typeof it.id === 'string' && /^menu-skin-/.test(it.id)) tpl[it.id] = !!it.checked; if (it.submenu) walk2(it.submenu); }); walk2(menuTemplateCache); }
+      return { ok: true, skin: want, checked: checked, template: tpl };
     } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
   });
 

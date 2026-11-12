@@ -269,6 +269,8 @@ contextBridge.exposeInMainWorld('desktop', {
   themeSync: (mode) => ipcRenderer.invoke('app:theme-sync', mode),
   /* 【tmwde1ahz】把当前 skin 回写给主进程 ⇒「视图 ▸ 皮肤」的勾选态跟着变 */
   skinSync: (skin) => ipcRenderer.invoke('app:skin-sync', skin),
+  /* 【tmwdeo32p】标题栏 overlay 是否启用（渲染层据此给 body 打 class） */
+  onTitlebarOverlay: (cb) => ipcRenderer.on('app:titlebar-overlay', (_e, p) => { try { cb(p); } catch (e) { } }),
   dsh: {
     status: () => ipcRenderer.invoke('dsh-sidebar:status'),
     // ⑩ 把一段对话预填进侧栏输入框（返回 {ok, reason} ✓ 失败不静默 ✗）

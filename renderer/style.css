@@ -23,6 +23,35 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* ============================================================
+ * 控件默认色（卡 tmwde0w9n）—— **一处修、多控件都变**
+ * ------------------------------------------------------------
+ * 病根：这些控件只写了尺寸/边框，没写 color（或写了 border:0）⇒ 三套皮肤下都落浏览器默认黑
+ * （扫描实测 color rgb(0,0,0)）。这里按"输入类 / 按钮类 / 文字符号"三组给默认值，全部走 token。
+ * ⚠️ 必须放在文件前段：本工程 style.css **末尾追加的规则实测不生效**（第二次踩）。
+ * ============================================================ */
+#search-box,
+#palette-input { color: var(--ink); }
+#search-box::placeholder,
+#palette-input::placeholder { color: var(--ink-2); }
+#search-box:focus,
+#palette-input:focus { border-color: var(--accent); }
+
+.mm-draw-bar button,
+#empty-guide button,
+.dialog-actions button,
+.mm-rele .rele-close {
+  color: var(--ink);
+  border-color: var(--control);
+}
+.mm-draw-bar button:hover,
+#empty-guide button:hover,
+.dialog-actions button:hover,
+.mm-rele .rele-close:hover { color: var(--ink); border-color: var(--accent); }
+
+jmexpander { color: var(--ink-2); }
+
+
 
 /* ---------------- 工具栏 ---------------- */
 /* flex-wrap：侧栏拖宽挤压空间时按钮自动换到下一行（不被遮挡）；
@@ -1575,6 +1604,17 @@ jmnode[data-node-id]:focus-visible {
   font: inherit; cursor: pointer;
 }
 #menu-row .menu-label:hover { background:var(--hover); }
+/* 【tmwdeo32p】标题栏 overlay 模式（Electron titleBarStyle:hidden）：
+ *   · 顶部菜单行整行作**拖拽区**（-webkit-app-region:drag）；
+ *   · 菜单项/按钮/输入框必须 no-drag，否则点不动（这是 macOS/Windows 通用的硬规矩）；
+ *   · 右侧留 140px 给系统画的 ─ □ ✕（overlay 自带，点击由系统处理）。
+ * 只在 body.mm-tb-overlay 下生效 ⇒ 降级（原生标题栏）时布局一个字不变。 */
+body.mm-tb-overlay #menu-row { -webkit-app-region: drag; padding-right: 140px; }
+body.mm-tb-overlay #menu-row .menu-label,
+body.mm-tb-overlay #menu-row button,
+body.mm-tb-overlay #menu-row input,
+body.mm-tb-overlay #menu-row a,
+body.mm-tb-overlay #menu-row #app-title { -webkit-app-region: no-drag; }
 /* 【tmwd9gqub】菜单行右侧的 ➖/❌ 已删，它们的三条样式（.menu-right / .menu-side / :hover）一并删除 —— 留着就是死规则。 */
 
 /* 【tmw9avlu9】平树「收起到树根」：只剩根节点。
@@ -1821,37 +1861,3 @@ body.mm-alt-select jmnode {
   background: var(--accent); border-color: var(--accent); color: var(--surface);
 }
 #btn-dock-toggle svg { display: block; }
-
-/* ============================================================
- * 控件默认色（卡 tmwde0w9n）—— **一处修、五个控件都变**
- * ------------------------------------------------------------
- * 病根：这几个控件没有自己的 `color` / `border-color` 声明（有的写了 `border:0`），
- * 于是三套皮肤下都落到浏览器默认黑（扫描实测 bg rgba(0,0,0,0) / color rgb(0,0,0) / border rgb(0,0,0)）。
- * 这里按"输入类 / 按钮类"分两组给默认值，全部走 token ⇒ 换皮肤即换色，不给每个控件各抄一份色值。
- * 注意：#search-box 的外框在 `#search-wrap` 上（输入框自身是 border:0），所以它只补文字与 placeholder。
- * ============================================================ */
-#search-box,
-#palette-input {
-  color: var(--ink);
-  background-color: transparent;   /* 底由各自容器给（#search-wrap / #palette） */
-}
-#search-box::placeholder,
-#palette-input::placeholder { color: var(--ink-2); }
-#search-box:focus,
-#palette-input:focus { border-color: var(--accent); }
-
-#drawbar button,
-#emptyguide button,
-#dlg .btn,
-.mm-rele .rele-close {
-  color: var(--ink);
-  border-color: var(--control);
-  background-color: var(--surface);
-}
-#drawbar button:hover,
-#emptyguide button:hover,
-#dlg .btn:hover,
-.mm-rele .rele-close:hover { background-color: var(--hover); border-color: var(--accent); }
-
-/* 展开器（jsMind 画的小三角）：文字/符号色三套曾完全相同 ⇒ 走 token */
-jmexpander { color: var(--ink-2); }
