@@ -16,6 +16,12 @@
   const MM = root.MM = root.MM || {};
   const MODES = Object.freeze(['auto', 'light', 'dark']);
   const KEY = 'aimm.theme';
+  /* 【tmwd6j21d】肤（skin）轴：纸上账本 / 蓝图网格 / 现代。默认 **paper**（老板 2026-11-12 拍板）。
+   * 与 theme 轴**正交**：skin 决定色板与形状语言，theme 决定浅/深。两者存在一起（同一份 localStorage）。 */
+  const SKINS = Object.freeze(['paper', 'blueprint', 'modern']);
+  const DEFAULT_SKIN = 'paper';
+  const DEFAULT_THEME = 'light';   /* 老板拍板：默认 纸上账本 · 浅色 */
+  const KEY_SKIN = 'aimm.skin';
   const LABEL = Object.freeze({ auto: '跟随系统', light: '浅色', dark: '深色' });
 
   function store() {
@@ -24,7 +30,7 @@
   function readPref() {
     try {
       const v = store() && store().getItem(KEY);
-      return MODES.indexOf(v) >= 0 ? v : 'auto';
+      return MODES.indexOf(v) >= 0 ? v : DEFAULT_THEME;
     } catch (e) { return 'auto'; }
   }
   function writePref(mode) {
@@ -39,12 +45,13 @@
     return osDark() ? 'dark' : 'light';
   }
   function apply(mode) {
-    const m = MODES.indexOf(mode) >= 0 ? mode : 'auto';
+    const m = MODES.indexOf(mode) >= 0 ? mode : DEFAULT_THEME;
     const resolved = resolve(m);
     try {
       const de = root.document && root.document.documentElement;
       if (de) {
         de.setAttribute('data-theme', resolved);
+        de.setAttribute('data-skin', readSkin());   /* 【tmwd6j21d】皮肤轴 */
         de.setAttribute('data-theme-mode', m);
       }
     } catch (e) { /* 没有 DOM（单测桩）时只返回读数 */ }
@@ -52,6 +59,26 @@
     refreshMenu();
     return { mode: m, theme: resolved };
   }
+
+  /* ---- 皮肤（skin）轴：读写 + 应用 ---- */
+  function readSkin() {
+    try {
+      var v = store() && store().getItem(KEY_SKIN);
+      return SKINS.indexOf(v) >= 0 ? v : DEFAULT_SKIN;
+    } catch (e) { return DEFAULT_SKIN; }
+  }
+  function applySkin(skin) {
+    var k = SKINS.indexOf(skin) >= 0 ? skin : DEFAULT_SKIN;
+    try {
+      var de = root.document && root.document.documentElement;
+      if (de) de.setAttribute('data-skin', k);
+    } catch (e) { /* 无 DOM 的桩 */ }
+    try { if (store()) store().setItem(KEY_SKIN, k); } catch (e) { /* 无痕模式：本轮生效 */ }
+    return k;
+  }
+  MM.applySkin = applySkin;
+  MM.skin = readSkin;
+  MM.SKINS = SKINS.slice();
 
   let menuEl = null;
   function refreshMenu() {

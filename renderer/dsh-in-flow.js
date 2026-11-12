@@ -33,6 +33,9 @@
      * 这里把**列宽**写进同一个变量，那些按变量让位的浮动件就自动挪到画布右侧；
      * #main 的 margin 让位已被 CSS 覆盖成 0（见 style.css 的 body.dsh-in-flow 那条）。 */
     try { document.body.style.setProperty('--dsh-sidebar-width', n + 'px'); } catch (e) { /* 忽略 */ }
+    /* 【tmwd69inb】列宽变了 ⇒ 派发一次**既有**布局事件，让按 pageWidth 摆位的浮动件（悬浮选项栏/小地图/菜单行）立刻重算。
+     * 一次性事件，不是轮询。 */
+    try { document.dispatchEvent(new Event('dsh-sidebar:layout')); } catch (e) { /* 忽略 */ }
     clampFloating();
     el.style.flex = '1 1 auto';
     el.style.minWidth = '0';
@@ -46,6 +49,28 @@
    *  这就是老板说的「还在遮挡」的真凶：小地图压在了侧栏列上。 */
   /** 折叠/展开的**唯一**落地：折叠 = 列收成 44px + webview 隐掉（保住进程与页面状态）、按钮留下；
    *  展开 = 回到折叠前的宽度。**不销毁 view、不停服务**（那是「关闭内置 DSH」的事，两者互不调用）。 */
+  /** 把手落位（唯一一处）：折叠 ⇒ body 上固定悬浮；展开 ⇒ 列内绝对定位贴左缘 */
+  function placeHandle(isCollapsedNow) {
+    if (!foldBtn) return;
+    const base = [
+      "position:" + (isCollapsedNow ? "fixed" : "absolute"),
+      "width:" + BTN_W + "px", "height:" + BTN_H + "px",
+      "display:flex", "align-items:center", "justify-content:center",
+      "padding:0", "border:1px solid var(--border,#e5e4ee)", "border-radius:5px",
+      "background:var(--surface,#fff)", "color:var(--ink-2,#4e5969)", "cursor:pointer",
+      "z-index:640", "box-shadow:0 1px 4px rgba(20,30,50,.10)"
+    ];
+    if (isCollapsedNow) {
+      /* 折叠：贴画布右缘、垂直居中 —— 与左侧 .mm-draw-bar(left:12px,top:50%) 左右分居 */
+      base.push("right:6px", "top:50%", "transform:translateY(-50%)");
+      if (foldBtn.parentNode !== document.body) document.body.appendChild(foldBtn);
+    } else {
+      /* 展开：贴侧栏列左缘、垂直居中（悬浮在画布上，不占列宽） */
+      base.push("left:-9px", "top:50%", "transform:translateY(-50%)");
+      if (col && foldBtn.parentNode !== col) col.appendChild(foldBtn);
+    }
+    foldBtn.style.cssText = base.join(";");
+  }
   function applyCollapsed(on) {
     collapsed = !!on;
     if (!col) return collapsed;
@@ -54,6 +79,14 @@
     col.style.flex = "0 0 " + w + "px";
     if (el) el.style.display = collapsed ? "none" : "flex";
     if (foldBtn) {
+      /* 【tmwd609nw】位置随折叠态换：
+       *   · 展开 ⇒ 贴列左缘、垂直居中（仍悬浮在画布上，不占布局）；
+       *   · 折叠 ⇒ 列宽 0，把手改挂到 body 上、固定在画布右缘中部（与左侧 .mm-draw-bar 左右分居，天然不打架）。
+       * z-index 取 **640**：高于画布内容与 .mm-draw-bar(650) 之下的浮层菜单？—— 实际取 640 的理由：
+       *   要盖住画布（100 级别）但**低于**右键菜单(200? 见 style.css .ctx-menu z-index:200 与浮层 700)
+       *   与 .mm-draw-bar(650) 同级以下，保证菜单永远在上面、把手不抢浮层的点击。
+       */
+      placeHandle(collapsed);
       foldBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
       foldBtn.title = collapsed ? "展开内置 DSH" : "折叠内置 DSH";
       foldBtn.innerHTML = collapsed ? ICON_EXPAND : ICON_COLLAPSE;
@@ -108,8 +141,11 @@
   let foldBtn = null;
   /* 【tmwd5gw3n】折叠宽度与按钮尺寸：比悬浮选项栏那颗（34×32）**稍大一档** ⇒ 40×36，
    * 折叠态列宽 = 44（按钮 40 + 左右各 2 留白），与主进程 COLLAPSED_W 同一个数。 */
-  const COLLAPSED_W = 44;
-  const BTN_W = 40, BTN_H = 36;
+  /* 【tmwd609nw】折叠态**不占列**（与主进程 COLLAPSED_W = 0 对齐）；把手自己悬浮，
+   * 尺寸按老板"窄一点、矮一点"改成 18×34 —— 竖向细条（像侧栏把手，不像一颗按钮）。 */
+  const COLLAPSED_W = 0;
+  const BTN_W = 18, BTN_H = 34;
+
   let collapsed = false;
   let grip = null;
   let drag = null;
@@ -194,7 +230,7 @@
     foldBtn.setAttribute("aria-expanded", "true");
     foldBtn.innerHTML = ICON_COLLAPSE;
     foldBtn.style.cssText = [
-      "position:absolute", "left:2px", "top:6px", "width:" + BTN_W + "px", "height:" + BTN_H + "px",
+      "position:absolute", "left:-9px", "top:50%", "transform:translateY(-50%)",
       "display:flex", "align-items:center", "justify-content:center",
       "padding:0", "border:1px solid var(--border,#e5e4ee)", "border-radius:8px",
       "background:var(--surface,#fff)", "color:var(--ink-2,#4e5969)", "cursor:pointer",

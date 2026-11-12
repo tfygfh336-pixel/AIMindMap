@@ -3504,7 +3504,13 @@
   MM.capProfile = capProfile;
   MM.defaultCapProfile = defaultCapProfile;   // 缺省剖面（= 第一个不用图渲染器的）；按性质算，不写死
   MM.applyCapSurface = applyCapSurface;
-  MM.refreshProfileNote = refreshProfileNote;
+  /* 【tmwd69nh8】这里原来还有一行 `MM.refreshProfileNote = refreshProfileNote;` —— 已删。
+   * 原因：`tmwcvll6t` 把那个函数**整段删了**（见本文件上方那条说明），导出却留着 ⇒
+   * 执行到这一行抛 **ReferenceError** ⇒ 本 IIFE **从这里往后全部不执行** ⇒
+   * `MM.bindDshSidebar`（本文件最后一行）永远不导出 ⇒ 渲染层从不订阅 `dsh-sidebar:layout` ⇒
+   * `body` 拿不到 `dsh-sidebar-on` / `--dsh-sidebar-width` ⇒ 回退模式（sidebarInFlow=false）下
+   * 页面不让位、390 宽的侧栏直接压在整窗画布上。这就是"回退也遮挡"的根因。
+   * ⚠️ 以后删函数必须同时删它的导出（这条注释就是给下一次删函数的人看的）。 */
   MM.capSurfaceRead = capSurfaceRead;
   /** 切剖面（唯一入口）：校验 + 落界面 + 人话回执。未知剖面**响亮拒绝**（不静默当全开）。 */
   MM.setCapProfile = function (profile) { return applyCapSurface(profile); };

@@ -10,6 +10,12 @@
 <title>AI MindMap — 智能笔记工具</title>
 <link rel="stylesheet" href="vendor/jsmind.css">
 <link rel="stylesheet" href="style.css">
+<!-- 【tmwd6j21d】皮肤层：只定义变量（html[data-skin][data-theme]），不改既有规则 -->
+<link rel="stylesheet" href="skins/paper.css">
+<link rel="stylesheet" href="skins/blueprint.css">
+<link rel="stylesheet" href="skins/modern.css">
+<!-- 图标底座（第一期只建 API，不替换既有图标） -->
+<script src="icons.js"></script>
 <!-- 节点的「形状」画法：**与草稿图窗共用这一份**（`renderer/node-visual.css`）。
      为什么排在 `style.css` 之后：抽出去之前这些规则就在 `style.css` 中段，排到它后面只会更"晚"
      —— 而 `style.css` 里排在它们之后**没有任何 `jmnode` 规则**（抽取时逐行核过）。

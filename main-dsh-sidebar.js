@@ -1625,7 +1625,8 @@ function relayout() {
   if (state.view) {
     if (state.collapsed && !state.inFlow) {
       const wb2 = state.win ? state.win.getContentBounds() : null;
-      if (wb2) state.view.setBounds({ x: wb2.width - COLLAPSED_W, y: 0, width: COLLAPSED_W, height: wb2.height });
+      /* 【tmwd609nw】折叠 = 不占列：老路径的 view 直接收成 0×0（页面靠 --dsh-sidebar-width=0 拿回全宽） */
+      if (wb2) state.view.setBounds({ x: wb2.width, y: 0, width: 0, height: wb2.height });
       else state.view.setBounds(GEOM_ZERO);
     } else {
       state.view.setBounds(state.inFlow ? GEOM_ZERO : (g.viewBounds || g.view || GEOM_ZERO));
@@ -2199,7 +2200,10 @@ function sidebarInFlowUrl() {
  * 关闭：closeSidebar()（view 销毁 + 停服务，主窗口不退出）；停止服务：stopService()（只停服务）。
  * 三个动作互不调用：本段只动几何与偏好，绝不碰 closeSidebar/stopService。
  */
-const COLLAPSED_W = 44;   // 折叠态只留按钮宽（按钮 32 + 左右留白）
+/* 【tmwd609nw】折叠态**不再占一列**：老板原话「折叠按钮应该悬浮显示在画布上面」⇒
+ * 折叠时页面让位量 = **0**（画布拿回全宽），那个把手由渲染层用**绝对/固定定位**悬浮在画布右缘，
+ * 只覆盖画布最右那一窄条，不参与布局。常量留 0 是为了让"折叠宽"这个概念只剩一个数（=不占）。 */
+const COLLAPSED_W = 0;
 function isCollapsed() { return !!state.collapsed; }
 /** 折叠态下这条带实际占的宽（0 表示没折叠） */
 function collapsedWidth() { return state.collapsed ? COLLAPSED_W : 0; }
