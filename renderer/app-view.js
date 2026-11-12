@@ -2186,6 +2186,12 @@
         const panel = fdPanel();
         if (panel && fdDragMode) panel.style.cursor = 'grab'; // 拖完回到可拖动光标
         document.body.classList.remove('mm-dragging');
+        /* 【tmwdqvcgo · 05-12】松手后再贴一次树偏移（**幂等**）。
+         * 拖动期间只在 `mousemove` 里推（nudgeOffsetRoot → refreshAfterOffsetChange）；
+         * 松手这一拍若别处清了 offset（取消/收尾/投递），就没人再贴回去 ——
+         * 现象正是 `jmexpander` 与 `jmnode` **一起**丢掉 `translate()`，域 05-12 的断言因此必红。
+         * 没有偏移时 applyTreeOffsets() 只是把 transform 清成 ''（空跑，零成本）。 */
+        applyTreeOffsets();
         return;
       }
       if (fdDragModePan) {
