@@ -36,7 +36,7 @@
     mask.className = CLS.mask;
     mask.style.position = 'absolute';
     mask.style.inset = '0';
-    mask.style.background = 'rgba(0,0,0,.32)';
+    /* 内联→CSS：原 'rgba(0,0,0,.32)' ⇒ .mm-overlay-mask（建议 token --scrim；卡 tmwdingku） */
     const box = d.createElement('div');
     box.className = CLS.box;
     box.style.position = 'absolute';
@@ -46,9 +46,7 @@
     box.style.maxWidth = 'min(880px, 88vw)';
     box.style.maxHeight = '78vh';
     box.style.overflow = 'auto';
-    box.style.background = 'var(--surface, #fff)';
-    box.style.borderRadius = '10px';
-    box.style.boxShadow = '0 18px 60px rgba(0,0,0,.28)';
+    /* 内联→CSS：原 background/borderRadius/boxShadow 三条 ⇒ .mm-overlay-box（卡 tmwdingku） */
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
     box.tabIndex = -1;

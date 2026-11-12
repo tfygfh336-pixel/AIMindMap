@@ -2559,6 +2559,9 @@
       this.clear_lines(); // canvas: 清新位图；svg: 移除旧 path（set_size 不清 svg）
       // 内部坐标 = e_panel 坐标 - 逻辑原点；屏幕对齐由 fdApplyView 的 transform 保证。
       for (const L of lines) {
+        /* 【tmwdhyexf 设计决定】**四级连线（父子/跨项目/关联/二级虚线）同宽 2px** —— 不是漏了分化：
+         * 设计稿各主题的 07-nodes.html 里四类线本来就同宽，只有颜色不同（颜色已由 --node-line 注入）。
+         * 若将来要分级，先在三份 tokens.json 加 --node-line-width 再在这里读，别直接写死数字。 */
         this.graph.draw_line( // draw_line(父端, 子端, offset, color)
           { x: L.px - ox, y: L.py - oy },
           { x: L.cx - ox, y: L.cy - oy },

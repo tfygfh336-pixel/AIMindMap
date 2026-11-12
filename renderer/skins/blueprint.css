@@ -29,6 +29,10 @@ html[data-skin="blueprint"][data-theme="light"] {
   --radius-l: 0px;
   --shadow-card: 0 0 0 1px #0000;
   --shadow-pop: 0 8px 20px -14px #12181f55;
+  /* 【tmwdhyexf】阴影三档（面板/浮层/选中环）：paper 最轻（纸面几乎不投影）、blueprint 硬（图纸描边感）、modern 柔和（卡片景深） */
+  --shadow-panel: 0 2px 0 rgba(18,24,31,0.12);
+  --shadow-float: 0 8px 20px -14px rgba(18,24,31,0.33);
+  --ring-sel: 0 0 0 2px #0b62c4;
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -64,6 +68,10 @@ html[data-skin="blueprint"][data-theme="dark"] {
   --radius-l: 0px;
   --shadow-card: 0 0 0 1px #0000;
   --shadow-pop: 0 8px 20px -14px #12181f55;
+  /* 【tmwdhyexf】阴影三档（面板/浮层/选中环）：paper 最轻（纸面几乎不投影）、blueprint 硬（图纸描边感）、modern 柔和（卡片景深） */
+  --shadow-panel: 0 2px 0 rgba(18,24,31,0.12);
+  --shadow-float: 0 8px 20px -14px rgba(18,24,31,0.33);
+  --ring-sel: 0 0 0 2px #0b62c4;
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;

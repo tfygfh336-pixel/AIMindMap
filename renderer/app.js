@@ -174,7 +174,8 @@
         line.style.top = '0';
         line.style.right = sw + 'px';
         line.style.width = '1px';
-        line.style.background = 'var(--border)';
+        /* 内联→CSS：原给让位竖线写内联背景 ⇒ .mm-sidebar-line（值 var(--border)；卡 tmwdingku） */
+        line.classList.add('mm-sidebar-line');
         line.style.pointerEvents = 'none';
         line.style.zIndex = '65';
         line.style.display = on ? 'block' : 'none';

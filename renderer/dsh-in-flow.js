@@ -232,8 +232,8 @@
     /* 【tmwd609nw】尺寸/定位只在 placeHandle() 里写一处（创建时先按"展开态"落位） */
     placeHandle(false);
     foldBtn.addEventListener("click", onFoldClick);
-    foldBtn.addEventListener("mouseenter", () => { foldBtn.style.background = "var(--hover, rgba(20,30,50,.06))"; });
-    foldBtn.addEventListener("mouseleave", () => { foldBtn.style.background = "var(--surface,#fff)"; });
+    /* 内联→CSS：原 mouseenter/leave 两条写背景 ⇒ .dsh-in-flow-fold 的默认态 + :hover（卡 tmwdingku） */
+    foldBtn.classList.add('dsh-in-flow-fold');
     col.appendChild(foldBtn);
     host.appendChild(col);           // ← 列作为 #main 的 flex 子项（在画布之后 = 右侧）
     document.body.classList.add('dsh-in-flow');

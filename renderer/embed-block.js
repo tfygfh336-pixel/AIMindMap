@@ -2184,7 +2184,8 @@
       ph.setAttribute('data-mm-embed-phase', 'pending');
       ph.textContent = MERMAID.PENDING_TEXT;
       ph.style.fontSize = 'var(--fs-meta)';
-      ph.style.color = 'var(--ink-3)';
+      /* 内联→CSS：原给占位元素写内联文字色 ⇒ .mm-embed-phase（值 var(--ink-3)；卡 tmwdingku） */
+      ph.classList.add('mm-embed-phase');
       body.appendChild(ph);
       el.setAttribute('data-mm-mermaid', 'pending');
       el.setAttribute('data-mm-mermaid-lines', String(mermaidLineCount(info.src)));
@@ -2217,7 +2218,8 @@
       hd.style.width = GESTURE.handlePx + 'px';
       hd.style.height = GESTURE.handlePx + 'px';
       hd.style.cursor = 'nwse-resize';
-      hd.style.background = 'linear-gradient(135deg, transparent 50%, var(--control) 50%)';
+      /* 内联→CSS：原给缩放手柄写内联背景（135° 渐变）⇒ .mm-embed-resize-hd（卡 tmwdingku） */
+      hd.classList.add('mm-embed-resize-hd');
       hd.style.borderBottomRightRadius = 'var(--r-card)';
       hd.addEventListener('mousedown', (e) => {
         if (e && e.button !== 0 && e.button !== undefined) return;

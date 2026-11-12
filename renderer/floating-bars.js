@@ -133,7 +133,12 @@
         /* 【tmwbw8xn7】折叠块**高度必须不变**：禁掉换行（否则按钮竖着堆成 300+ 高） */
         tb.style.flexWrap = 'nowrap';
         tb.style.height = expandedH + 'px';
-        [].forEach.call(tb.children, function (c) { if (c.id !== 'mm-floatbar-tb-toggle' && c.id !== 'mm-floatbar-tb-icon') c.style.visibility = 'hidden'; });
+        /* 【tmwdia6oe ①】选项栏折叠态也留住拖动块 */
+        [].forEach.call(tb.children, function (c) {
+          if (c.id === 'mm-floatbar-tb-toggle' || c.id === 'mm-floatbar-tb-icon') return;
+          if (c.classList && c.classList.contains('mm-drag-handle')) return;
+          c.style.visibility = 'hidden';
+        });
         var ic = document.getElementById('mm-floatbar-tb-icon'); if (ic) ic.style.display = 'block';
         btn.textContent = '⏵';
         btn.title = '展开选项栏';
@@ -223,7 +228,13 @@
         var dic = document.getElementById('mm-floatbar-db-icon'); if (dic) dic.style.display = 'block';
         /* 【tmwdcxlij ⑤】折叠态也要保留**下边整条**可点：上一版把 spacer 一起藏了 ⇒ 折叠态只有 16×14 的小按钮能点，
          * 与展开态（整条 20px 宽）判定范围不一致。这里把 spacer 列为例外（它本来就是透明的）。 */
-        [].forEach.call(db.children, function (c) { if (c.id !== 'mm-floatbar-db-toggle' && c.id !== 'mm-floatbar-db-icon' && c.id !== 'mm-floatbar-db-spacer') c.style.visibility = 'hidden'; });
+        /* 【tmwdia6oe ①】折叠态也要留住**拖动块**（`.mm-drag-handle`）—— 它挂在折叠块上、在展开按钮左侧，
+         * 两者不重叠。 */
+        [].forEach.call(db.children, function (c) {
+          if (c.id === 'mm-floatbar-db-toggle' || c.id === 'mm-floatbar-db-icon' || c.id === 'mm-floatbar-db-spacer') return;
+          if (c.classList && c.classList.contains('mm-drag-handle')) return;
+          c.style.visibility = 'hidden';
+        });
         btn.textContent = '⏷';
         btn.title = '展开画布工具栏';
       } else {
@@ -237,8 +248,18 @@
         btn.style.top = ''; btn.style.bottom = '';
         var dic2 = document.getElementById('mm-floatbar-db-icon'); if (dic2) dic2.style.display = 'none';
         [].forEach.call(db.children, function (c) { c.style.visibility = ''; });
-        db.style.top = '';
-        db.style.transform = '';
+        /* 【tmwdia6oe ②】位置是**用户偏好**：展开只还原尺寸，绝不把 left/top 抹回默认。
+         * 有偏好就按偏好摆（没有才清空回默认）。 */
+        db.style.transform = 'none';
+        /* 【tmwdijn92】展开时也走同一套比例换算（不再直写像素）。 */
+        try { if (window.MM_FLOATBAR && MM_FLOATBAR.drawbar && document.getElementById('draw-bar').__mmPlaceByPct) { document.getElementById('draw-bar').__mmPlaceByPct(); } } catch (e) { }
+        var savedDb = readPos()['drawbar'];
+        if (savedDb && typeof savedDb.x === 'number') {
+          db.style.left = savedDb.x + 'px';
+          db.style.top = savedDb.y + 'px';
+        } else {
+          db.style.top = '';
+        }
         btn.textContent = '⏶';
         btn.title = '折叠画布工具栏（再点展开）';
       }
@@ -291,8 +312,7 @@
     function show(text, isErr) {
       place();
       t.textContent = String(text || '');
-      /* 内联→CSS：原 `t.style.color = isErr ? var(--danger,…) : var(--ink-2,…)`
-       * ⇒ 类 `.mm-fb-toast` + `.is-err`（卡 tmwdfkitr）。 */
+      /* 内联→CSS：原用三元给浮层写内联文字色 ⇒ 类 `.mm-fb-toast` + `.is-err`（卡 tmwdfkitr）。 */
       t.classList.toggle('is-err', !!isErr);
       t.style.display = 'block';
       if (timer) clearTimeout(timer);
@@ -348,6 +368,34 @@
    * 跨项目、跨重启都保持（同一台机器同一份偏好）。
    * 夹取：仍夹在可视区内（右侧按 MM.pageWidth()，与其它浮动件同一套口径），无轮询。 */
   var POS_KEY = 'aimm.ui.floatPos.v1';
+  /* 【tmwdijn92 / tmwdpct-test】位置换算的**纯函数**（不碰 DOM，可单测）。
+   * 为什么分母用"拖动上限"而不是 pageWidth：
+   *   面板可能几乎和可用区一样宽（选项栏 902 vs 画布 926），此时 pageWidth − 面板宽 = 24，
+   *   一除就把 xPct 放大到 12.54（今天实测踩过）⇒ 分母必须取**可拖动范围**的上限。 */
+  function pxToPct(px, max) {
+    var m = Number(max);
+    if (!isFinite(m) || m <= 0) return 0;
+    var v = Number(px) / m;
+    if (!isFinite(v)) return 0;
+    return Math.max(0, Math.min(1, v));
+  }
+  function pctToPx(pct, max) {
+    var m = Number(max);
+    if (!isFinite(m) || m <= 0) return 0;
+    var v = Number(pct) * m;
+    if (!isFinite(v)) return 0;
+    return Math.max(0, Math.min(Math.round(v), Math.round(m)));
+  }
+  MM.floatPos = { pxToPct: pxToPct, pctToPx: pctToPx };
+
+  /** 【tmwdijn92】面板可拖动的水平/垂直上限 —— 比例存储的分母就是它，与拖动夹取**共用同一处定义**。 */
+  function dragMaxX(el) {
+    var vw = (MM.pageWidth ? MM.pageWidth() : window.innerWidth);
+    return Math.max(1, vw - Math.min(el.offsetWidth, Math.max(80, Math.round(vw * 0.25))));
+  }
+  function dragMaxY(el) {
+    return Math.max(1, window.innerHeight - Math.min(el.offsetHeight, 40));
+  }
   function readPos() {
     try { return JSON.parse(localStorage.getItem(POS_KEY) || '{}') || {}; } catch (e) { return {}; }
   }
@@ -414,7 +462,11 @@
         h.style.cursor = 'grab';
         var r1 = el.getBoundingClientRect();
         /* **只写 localStorage**：不通知项目层、不置脏、不触发保存确认。 */
-        writePos(key, { x: Math.round(r1.left), y: Math.round(r1.top) });
+        /* 【tmwdijn92】位置按**比例**存（像素在窗口缩放后会让相对位置漂移 —— 1424→1920 时
+         * left 不变，相对位置从 60% 掉到 45%，观感就是"跳太多"）。载体不变，仍是本机偏好。 */
+        var maxX = dragMaxX(el), maxY = dragMaxY(el);
+        writePos(key, { xPct: pxToPct(parseFloat(el.style.left) || 0, maxX),
+                        yPct: pxToPct(parseFloat(el.style.top) || 0, maxY) });
       };
       document.addEventListener('mousemove', move);
       document.addEventListener('mouseup', up);
@@ -440,11 +492,29 @@
     el.appendChild(h);
     /* 还原上一次的位置（若有） */
     var saved = readPos()[key];
-    if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
-      el.style.left = saved.x + 'px';
-      el.style.top = saved.y + 'px';
+    /* 【tmwdijn92】统一的"按比例摆"：窗口 resize / 侧栏变化 / 首次还原都只走这一处换算。 */
+    function placeByPct() {
+      var v = readPos()[key];
+      if (!v) return false;
+      var maxX = dragMaxX(el), maxY = dragMaxY(el);
+      if (typeof v.xPct !== 'number') {
+        /* 旧数据迁移：只有像素 {x,y}，按**当前**可用区折算成比例并存回（一次性）。 */
+        if (typeof v.x !== 'number') return false;
+        var mig = { xPct: pxToPct(v.x, maxX), yPct: pxToPct(v.y || 0, maxY) };
+        writePos(key, mig);
+        v = mig;
+      }
+      var x = pctToPx(v.xPct, maxX);
+      var y = pctToPx(v.yPct, maxY);
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
       el.style.right = 'auto';
+      return true;
     }
+    el.__mmPlaceByPct = placeByPct;
+    placeByPct();
+    window.addEventListener('resize', placeByPct);
+    document.addEventListener('dsh-sidebar:layout', placeByPct);
     return h;
   }
   MM.attachDragHandle = attachDragHandle;

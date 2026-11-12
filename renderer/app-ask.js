@@ -476,7 +476,9 @@
     const h = lseQ(embedEditor.el, ELS.hint);
     if (!h) return;
     h.textContent = msg || '';
-    h.style.color = isErr ? 'var(--danger-ink)' : 'var(--ink-3)';
+    /* 内联→CSS：原三元写 color ⇒ .mm-embed-hint + .is-err（卡 tmwdingku） */
+    h.classList.add('mm-embed-hint');
+    h.classList.toggle('is-err', !!isErr);
   }
 
   /** 一行 = 一层：标题 input + 条目 textarea（一行一个）+ 删层按钮 */
@@ -701,7 +703,9 @@
     const h = mseQ(mermaidEditor.el, MSE.hint);
     if (!h) return;
     h.textContent = msg || '';
-    h.style.color = isErr ? 'var(--danger-ink)' : 'var(--ink-3)';
+    /* 内联→CSS：原三元写 color ⇒ .mm-embed-hint + .is-err（卡 tmwdingku） */
+    h.classList.add('mm-embed-hint');
+    h.classList.toggle('is-err', !!isErr);
     mermaidEditor.hint = msg || '';
   }
 

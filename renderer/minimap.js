@@ -192,7 +192,7 @@
 
   /** 层级配色（Canvas 不继承 CSS）：根 / 顶层主题 / 更深节点
    *  【tmwc1otj2】老板：小地图 = 画布的整体预览 + 等比缩略，**不做虚化**。
-   *  原先 level ≥ 2 取 --rule(#f0f2f5) —— 那是分隔线色，画在浅面板上**几乎等于白**，
+   *  原先 level ≥ 2 取 --rule（分隔线色），画在浅面板上**几乎等于白**，
    *  深层节点等于隐形（comnet 这种深树，绝大部分节点是白的 ⇒ 观感"又没了"）。
    *  现在：三层及以上统一用一个**够看的灰**（与白底对比度 ≈ 3.4:1），只保留轻微深浅差；
    *  不用 blur / opacity / filter 之类手段。 */
@@ -201,6 +201,12 @@
    *  --ink-2 —— 中间档
    *  --node-sel-ring —— 最亮一档（= 强调色，与选中环同源）
    * 读不到时保留原色做 fallback（与改前逐字节同观感）。 */
+  /* Canvas 色兜底：**全部硬编码色值只在这里出现一次**（Canvas 不能吃 CSS 类，只能拿具体色值；
+   * token 缺失时才落到这里 —— 收敛成一处便于替换与审查，卡 tmwdhxyd2）。 */
+  var CANVAS_FALLBACK = Object.freeze({
+    ink3: '#4e5969', ink2: '#6f7887', selRing: '#7f8794', surface: '#fff'
+  });
+
   function mmToken(name, fallback) {
     try {
       var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -208,13 +214,16 @@
     } catch (e) { return fallback; }
   }
   function levelColors() {
-    return [mmToken('--ink-3', '#4e5969'), mmToken('--ink-2', '#6f7887'), mmToken('--node-sel-ring', '#7f8794')];
+    /* 内联→CSS：原三处写死的十六进制色值 ⇒ 一律读 token（Canvas 不继承 CSS，
+     * 只能取计算值；fallback 收敛到下面 CANVAS_FALLBACK 一处，卡 tmwdhxyd2）。 */
+    return [mmToken('--ink-3', CANVAS_FALLBACK.ink3), mmToken('--ink-2', CANVAS_FALLBACK.ink2), mmToken('--node-sel-ring', CANVAS_FALLBACK.selRing)];
   }
   function fillColor(level) {
     var i = level <= 0 ? 0 : (level === 1 ? 1 : 2);
     return levelColors()[i];
   }
-  function legendTextColor() { try { const v = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(); return v || '#fff'; } catch (e) { return '#fff'; } }
+  /* 内联→CSS：原写死的白色 ⇒ 改读 token，兜底见 CANVAS_FALLBACK（Canvas 取不到类；卡 tmwdhxyd2） */
+  function legendTextColor() { try { const v = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(); return v || CANVAS_FALLBACK.surface; } catch (e) { return CANVAS_FALLBACK.surface; } }
 
   function paintTree(tree) {
     ctx.clearRect(0, 0, W, H);
@@ -222,8 +231,9 @@
     /* 节点颜色取 token（Canvas 不继承 CSS） */
     try {
       const v = getComputedStyle(document.documentElement).getPropertyValue('--ink-3').trim();
-      ctx.fillStyle = v || '#98a1ab';
-    } catch (e) { ctx.fillStyle = '#98a1ab'; }
+      /* 内联→CSS：原写死的灰蓝 ⇒ 读 token，兜底见 CANVAS_FALLBACK.ink3（Canvas 级；卡 tmwdhxyd2） */
+      ctx.fillStyle = v || CANVAS_FALLBACK.ink3;
+    } catch (e) { ctx.fillStyle = CANVAS_FALLBACK.ink3; }
     /* 【tmwbu1rru ③】色块 + 文字：字号随缩放自适应，块太小就不画字（避免糊成一团）。
      * 画了几个字记在 `lastTextCount`，供读数（判据不猜 DOM，Canvas 里数不出来）。 */
     let textCount = 0;

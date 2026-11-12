@@ -694,6 +694,16 @@
  *                         注入：把 `jumpToNode` 里的 `MM.unfoldRootIfHidden()` 关掉 ⇒ ②③ 立刻红
  *                         （实测 `跳转后可见=false ｜可见 1→1 ｜rect 全 0`）。
  *
+ *   98-token-spots.js【B 类内联收回后：侧栏两档 canvasW + 5 个新类的三套皮肤计算值】
+ *                         ① 写 `--dsh-sidebar-width` 420/520 两档，读 `MM.pageWidth()`（唯一真源）；
+ *                         ② 临时建元素套 `.mm-overlay-box` / `.mm-overlay-mask` / `.mm-embed-phase` /
+ *                            `.dsh-in-flow-fold` / `.mm-sidebar-line`，`getComputedStyle` 取值后移除；
+ *                         ③ `MM.applySkin` 轮三套皮肤（结束切回原皮肤）。
+ *                         守的是：颜色内联搬进样式表后，**换皮肤真的会变**（内联会压住皮肤）。
+ *                         实测（2026-11-12）：侧栏 420 ⇒ canvasW 1020 ｜ 520 ⇒ 920；
+ *                         三套下取值不同的量点 4/5（只有遮罩 `rgba(0,0,0,.32)` 相同——它是字面量，
+ *                         待登记 `--scrim`）。注入：把某条规则改回内联 ⇒ 该量点三套相同、判据可发现。
+ *
  * ⚠️ **本索引是"断言注册面"**：新增一个 `scripts/smoke/NN-*.js` 就要在这里补一行 ——
  *   少了它，域**照样会跑**（自动发现），但接手者不知道它存在。由门禁 **S2** 判红
  *   （`node scripts/collateral-check.js`，表里那一行 = 改动类型「新增冒烟域」）。
