@@ -191,3 +191,114 @@
   --chart-7: #ff9d4d;
   --chart-8: #b9c0c9;
 }
+
+/* ============================================================
+ * 皮肤别名层（卡 tmwd99pam）—— 新皮肤变量名 → 既有语义名
+ * ------------------------------------------------------------
+ * 为什么需要：`renderer/skins/*.css` 提供的是 `--bg/--line/--text/--font-*/--radius-*`，
+ * 而 `style.css`（7800 行）与既有 token 吃的是 `--ground/--border/--ink/--fs-*/--r-*`。
+ * 不改名也能接上：**在变量层做一次转接**，style.css 一行不用动。
+ *
+ * 取值优先级（重要）：
+ *   ① 有皮肤（html[data-skin]）⇒ 用皮肤值（--bg 等由 skins/*.css 提供）
+ *   ② 没皮肤 ⇒ 回落到本文件既有的亮/暗取值（写成 fallback，避免 var 解析失败变透明）
+ * 为什么把 fallback 写死在这里而不是省略：一旦 `--bg` 未定义，`--ground: var(--bg)` 会让整条声明失效，
+ * 页面上所有 `var(--ground)` 变成透明/黑色 —— 这是"看起来整个界面塌了"的那类事故。
+ *
+ * 例外（**不转接**，身份色/图表色）：`--r-pill`、`--chart-1..8`、`--heat-ai`。
+ * ============================================================ */
+:root {
+  /* 表面与线 */
+  --ground: var(--bg, #f5f6f8);
+  --panel: var(--surface, #f7f8fa);
+  --border: var(--line, #e4e7ec);
+  --control: var(--line-control, #d5d9e0);
+  /* 文字 */
+  --ink: var(--text, #1f2329);
+  --ink-2: var(--sub, #4e5969);
+  --danger-ink: var(--danger, #c0392b);
+  /* 字号五档 → 既有六档里的五个语义档 */
+  --fs-meta: var(--font-xs, 12px);
+  --fs-control: var(--font-sm, 13px);
+  --fs-body: var(--font-md, 14px);
+  --fs-section: var(--font-lg, 16px);
+  --fs-title: var(--font-xl, 20px);
+  /* 圆角三档 */
+  --r-chip: var(--radius-s, 4px);
+  --r-control: var(--radius-s, 6px);
+  --r-card: var(--radius-m, 10px);
+  /* 节点/连线/详情/小地图：皮肤还没提供时先映射到壳层语义（二期接 skins 的 node/detail/minimap 组时替换此处） */
+  --node-bg: var(--surface, #ffffff);
+  --node-text: var(--ink, #1f2329);
+  --node-border: var(--control, #d5d9e0);
+  --node-hover-bg: var(--hover, #f0f4ff);
+  --node-sel-ring: var(--accent, #2563eb);
+  --node-root-bg: var(--panel, #f7f8fa);
+  --node-root-text: var(--ink, #1f2329);
+  --node-line: var(--border, #e4e7ec);
+  --node-radius: var(--r-control, 6px);
+}
+
+/* 暗色回落（有皮肤时仍以皮肤值为准：皮肤在 html[data-skin][data-theme=dark] 上定义了同名变量） */
+:root[data-theme="dark"],
+[data-theme="dark"] {
+  --ground: var(--bg, #14171b);
+  --panel: var(--surface, #1f242a);
+  --border: var(--line, #2c3238);
+  --control: var(--line-control, #3a424a);
+  --ink: var(--text, #e6e9ee);
+  --ink-2: var(--sub, #a8b0ba);
+  --danger-ink: var(--danger, #ef6b6b);
+  --node-bg: var(--surface, #1b1f24);
+  --node-text: var(--ink, #e6e9ee);
+  --node-border: var(--control, #3a424a);
+  --node-hover-bg: var(--hover, #232a33);
+  --node-sel-ring: var(--accent, #6ea8ff);
+  --node-root-bg: var(--panel, #1f242a);
+  --node-root-text: var(--ink, #e6e9ee);
+  --node-line: var(--border, #2c3238);
+}
+
+/* 皮肤别名层（第二段）：与 skins 同特异度的兜底 —— 上面 `:root` 那条在**有皮肤**时会被
+ * skins 的高特异度规则压住（`html[data-skin][data-theme]` = 0,2,1 > `:root` = 0,1,0），
+ * 于是 `--ground` 仍取旧值；这里用同样的 (0,2,1) 声明一次，让两条轴真正接通。 */
+html[data-skin][data-theme="light"] {
+  --r-chip: var(--radius-s, 4px);
+  --r-control: var(--radius-s, 6px);
+  --r-card: var(--radius-m, 10px);
+  --fs-meta: var(--font-xs, 12px);
+  --fs-control: var(--font-sm, 13px);
+  --fs-body: var(--font-md, 14px);
+  --fs-section: var(--font-lg, 16px);
+  --fs-title: var(--font-xl, 20px);
+  --ground: var(--bg, #f5f6f8);
+  --panel: var(--surface, #f7f8fa);
+  --border: var(--line, #e4e7ec);
+  --control: var(--line-control, #d5d9e0);
+  --ink: var(--text, #1f2329);
+  --ink-2: var(--sub, #4e5969);
+  --danger-ink: var(--danger, #c0392b);
+  --node-bg: var(--surface, #ffffff);
+  --node-text: var(--ink, #1f2329);
+  --node-border: var(--control, #d5d9e0);
+}
+html[data-skin][data-theme="dark"] {
+  --r-chip: var(--radius-s, 4px);
+  --r-control: var(--radius-s, 6px);
+  --r-card: var(--radius-m, 10px);
+  --fs-meta: var(--font-xs, 12px);
+  --fs-control: var(--font-sm, 13px);
+  --fs-body: var(--font-md, 14px);
+  --fs-section: var(--font-lg, 16px);
+  --fs-title: var(--font-xl, 20px);
+  --ground: var(--bg, #14171b);
+  --panel: var(--surface, #1f242a);
+  --border: var(--line, #2c3238);
+  --control: var(--line-control, #3a424a);
+  --ink: var(--text, #e6e9ee);
+  --ink-2: var(--sub, #a8b0ba);
+  --danger-ink: var(--danger, #ef6b6b);
+  --node-bg: var(--surface, #1b1f24);
+  --node-text: var(--ink, #e6e9ee);
+  --node-border: var(--control, #3a424a);
+}

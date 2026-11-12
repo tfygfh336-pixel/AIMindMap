@@ -103,3 +103,29 @@ jmnode[style*="display:none"] { display: none !important; }
  * 用 50% 半径把矩形压成圆（节点宽高不等时是椭圆 —— 保留这一档更可读，
  * 真要做正圆得改 jsMind 的盒子几何，属另一件事，见报告）。 */
 jmnode.mm-shape-circle { border-radius: 50% !important; }
+
+/* ============================================================
+ * 节点外观跟随皮肤（卡 tmwd99pam · 施工图 #39）
+ * ------------------------------------------------------------
+ * 为什么必须 `!important`：节点底色/文字色来自 `vendor/jsmind.css` 的
+ *   `.jmnodes.theme-primary jmnode { background: …; color: … }`（写死 hex），
+ *   而 jsMind 每次 `show_nodes()` 还会重写内联样式 ⇒ 不加 `!important` 改不动（与菱形圆角同一条教训）。
+ * 取值全部走 token（`--node-*`，见 tokens.css 的别名层）⇒ 换皮肤即换节点外观，JS 一行不用动。
+ * 排除块宿主（`.mm-embed-host` 由 embed-block.css 自己画）与容器根（`.mm-container-root` 隐藏）。
+ * ============================================================ */
+jmnode:not(.mm-embed-host):not(.mm-container-root) {
+  background: var(--node-bg) !important;
+  color: var(--node-text) !important;
+  border: 1px solid var(--node-border) !important;
+  border-radius: var(--node-radius) !important;
+}
+jmnode[isroot="true"]:not(.mm-embed-host) {
+  background: var(--node-root-bg) !important;
+  color: var(--node-root-text) !important;
+}
+jmnode:not(.mm-embed-host):hover { background: var(--node-hover-bg) !important; }
+/* 选中：只加环，不改底色（避免与"高亮/虚化"的类打架） */
+jmnode[data-selected]:not(.mm-embed-host),
+jmnode.selected:not(.mm-embed-host) {
+  box-shadow: 0 0 0 2px var(--node-sel-ring) !important;
+}
