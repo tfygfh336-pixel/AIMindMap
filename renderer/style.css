@@ -26,7 +26,7 @@ body { display: flex; flex-direction: column; background: var(--ground); color: 
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-card);
-  box-shadow: 0 6px 20px var(--ink-a12);
+  box-shadow: var(--shadow-float, 0 6px 20px var(--ink-a12));
 }
 /* 画布工具栏：原来内联 `borderBottom = '0'` */
 .mm-fb-toolbar { border-bottom: 0; }
@@ -44,7 +44,7 @@ body { display: flex; flex-direction: column; background: var(--ground); color: 
   border-radius: var(--r-card);
   background: var(--surface);
   border: 1px solid var(--border);
-  box-shadow: 0 6px 20px var(--ink-a12);
+  box-shadow: var(--shadow-float, 0 6px 20px var(--ink-a12));
   font-size: var(--fs-meta);   /* 内联→CSS：原内联写死 12px 字号 ⇒ var(--fs-meta) */
   color: var(--ink-2);
 }
@@ -234,7 +234,7 @@ jmexpander { color: var(--ink-2); }
   position: absolute; top: 46px; left: 14px; z-index: 40;
   width: 430px; max-height: 60%; overflow: auto;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card);
-  box-shadow: 0 6px 20px var(--ink-a12); font-size: var(--fs-control);
+  box-shadow: var(--shadow-float, 0 6px 20px var(--ink-a12)); font-size: var(--fs-control);
 }
 #search-results .sr-head {
   padding: 8px 12px; font-weight: 600; border-bottom: 1px solid var(--rule);
@@ -461,7 +461,7 @@ jmnode[isroot="false"] ~ jmexpander { border-color: var(--accent); }
    * `margin: auto` 才是这种组合下的居中手段 —— 让它在 [0, 可用区域] 内左右等距。 */
   margin: 0 auto;
   max-width: 1560px; height: 90vh; max-height: 92vh;
-  border-radius: var(--r-card); overflow: hidden; box-shadow: 0 10px 40px var(--ink-a28);
+  border-radius: var(--r-card); overflow: hidden; box-shadow: var(--shadow-float, 0 10px 40px var(--ink-a28));
   /* ⚠️ 必须显式 stretch：本元素同时挂着 `.overlay` 类，而 `.overlay` 是
    * `align-items:center` —— 那是给"弹窗在遮罩里居中"用的，但它**同时**作用于本元素
    * 自己的子元素（它自己也是 flex 容器），于是 #fp-body 被收缩成内容宽（实测 300px，
@@ -760,7 +760,7 @@ jmnode.mm-container-root { visibility: hidden !important; }
   max-width: min(92vw, calc(100vw - var(--dsh-sidebar-width, 0px) - 32px));
   max-height: 88vh; border-radius: var(--r-chip);
   transform-origin: center center; user-select: none;
-  box-shadow: 0 12px 60px var(--ink-a50);
+  box-shadow: var(--shadow-float, 0 12px 60px var(--ink-a50));
 }
 #lightbox-hint {
   position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
@@ -772,7 +772,7 @@ jmnode.mm-container-root { visibility: hidden !important; }
 .ctx-menu {
   position: fixed; z-index: 200; min-width: 168px;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card);
-  box-shadow: 0 6px 24px var(--ink-a16); padding: 4px 0;
+  box-shadow: var(--shadow-float, 0 6px 24px var(--ink-a16)); padding: 4px 0;
   user-select: none;
 }
 .ctx-item {
@@ -801,7 +801,7 @@ jmnode.mm-container-root { visibility: hidden !important; }
   width: 480px; max-width: min(90vw, calc(100vw - var(--dsh-sidebar-width, 0px) - 32px));
   max-height: 85vh; overflow-y: auto;
   background: var(--surface); border-radius: var(--r-card); padding: 16px 20px;
-  box-shadow: 0 8px 30px var(--ink-a18);
+  box-shadow: var(--shadow-float, 0 8px 30px var(--ink-a18));
 }
 .dialog-box h3 { margin-bottom: 12px; font-size: var(--fs-title); }
 .dialog-box label { display: block; margin-bottom: 8px; font-size: var(--fs-control); color: var(--ink-2); }
@@ -835,7 +835,7 @@ jmnode.mm-container-root { visibility: hidden !important; }
 .audit-card {
   width: 720px; max-width: min(92vw, calc(100vw - var(--dsh-sidebar-width, 0px) - 32px));
   max-height: 84vh; display: flex; flex-direction: column;
-  background: var(--surface); border-radius: var(--r-card); box-shadow: 0 8px 30px var(--ink-a18); overflow: hidden;
+  background: var(--surface); border-radius: var(--r-card); box-shadow: var(--shadow-float, 0 8px 30px var(--ink-a18)); overflow: hidden;
 }
 .audit-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -871,7 +871,7 @@ jmnode.mm-container-root { visibility: hidden !important; }
 .palette-card {
   width: 560px; max-width: min(92vw, calc(100vw - var(--dsh-sidebar-width, 0px) - 32px));
   background: var(--surface); border-radius: var(--r-card);
-  box-shadow: 0 12px 40px var(--ink-a22); overflow: hidden;
+  box-shadow: var(--shadow-float, 0 12px 40px var(--ink-a22)); overflow: hidden;
 }
 #palette-input {
   width: 100%; border: none; border-bottom: 1px solid var(--border); outline: none;
@@ -976,7 +976,7 @@ jmnode.mm-tag-dim { opacity: 0.30; }
   display: flex; flex-direction: column;
   max-height: 34%;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card);
-  box-shadow: 0 6px 20px var(--ink-a12); font-size: var(--fs-control); overflow: hidden;
+  box-shadow: var(--shadow-float, 0 6px 20px var(--ink-a12)); font-size: var(--fs-control); overflow: hidden;
 }
 #tag-view-panel .tv-head {
   display: flex; align-items: center; gap: 8px;
@@ -1027,7 +1027,7 @@ jmnode.mm-tag-dim { opacity: 0.30; }
   position: absolute; left: 0; right: 0; top: 0; z-index: 31;
   display: flex; flex-direction: column; max-height: 72%;
   background: var(--panel); border-bottom: 1px solid var(--border);
-  box-shadow: 0 2px 8px var(--ink-a06);
+  box-shadow: var(--shadow-panel, 0 2px 8px var(--ink-a06));
   font-size: var(--fs-control); color: var(--ink);
 }
 /* 【tmwbxplhz】原 mm-rele-open 下的 #mm-root-label 让位规则随元素一起删除 */
@@ -1117,7 +1117,7 @@ jmnode.mm-tag-dim { opacity: 0.30; }
 .mm-tb {
   display: none; position: absolute; z-index: 60; gap: 4px; padding: 0;
   background: var(--surface); border: 1px solid var(--accent-border); border-radius: var(--r-card);
-  box-shadow: 0 4px 14px var(--ink-a14);
+  box-shadow: var(--shadow-panel, 0 4px 14px var(--ink-a14));
 }
 .mm-tb-btn {
   border: none; background: transparent; cursor: pointer; font-size: var(--fs-control);
@@ -1379,7 +1379,7 @@ jmnode.mm-sel-raw { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .conc-card {
   width: 860px; max-width: min(94vw, calc(100vw - var(--dsh-sidebar-width, 0px) - 32px));
   max-height: 86vh; display: flex; flex-direction: column;
-  background: var(--surface); border-radius: var(--r-card); box-shadow: 0 8px 30px var(--ink-a18); overflow: hidden;
+  background: var(--surface); border-radius: var(--r-card); box-shadow: var(--shadow-float, 0 8px 30px var(--ink-a18)); overflow: hidden;
 }
 .conc-head {
   display: flex; align-items: center; gap: 8px;
@@ -1510,7 +1510,7 @@ body.dsh-only #bind-bar, body.dsh-only #bind-banner { display: none !important; 
   padding: 8px 8px 8px 12px; border-radius: var(--r-card);
   background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger-ink);
   font-size: var(--fs-control); line-height: 1.5; word-break: break-word;
-  box-shadow: 0 8px 24px var(--ink-a18);   /* 它真的浮着 —— house rules 允许浮层有投影 */
+  box-shadow: var(--shadow-float, 0 8px 24px var(--ink-a18));   /* 它真的浮着 —— house rules 允许浮层有投影 */
   pointer-events: none;
 }
 #err-toast[hidden] { display: none; }   /* 必须排在 #err-toast 之后（同特异度，后写的赢） */
@@ -1646,7 +1646,7 @@ jmnode[data-node-id]:focus-visible {
    * 只能按 --dsh-sidebar-width 把位置挪开（侧栏关时该变量是 0 ⇒ 仍是原来的 16px）。 */
   position: fixed; right: calc(var(--dsh-sidebar-width, 0px) + 16px); bottom: 16px; z-index: 700;
   width: 208px; background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--r-card); box-shadow: 0 4px 16px var(--ink-a18);
+  border-radius: var(--r-card); box-shadow: var(--shadow-panel, 0 4px 16px var(--ink-a18));
   font-size: var(--fs-meta); color: var(--ink-2);
 }
 .mm-minimap[data-mm-minimap-collapsed="1"] .mm-minimap-stage { display: none; }
@@ -1811,7 +1811,7 @@ body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
   position: fixed; left: 12px; top: 50%; transform: translateY(-50%);
   z-index: 650; display: flex; flex-direction: column; gap: 4px;
   padding: 4px; background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--r-card); box-shadow: 0 4px 16px var(--ink-a18);
+  border-radius: var(--r-card); box-shadow: var(--shadow-panel, 0 4px 16px var(--ink-a18));
 }
 .mm-draw-btn {
   position: relative; display: flex; align-items: center; gap: 8px;
@@ -1854,7 +1854,7 @@ body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
 .mm-draw-pop {
   position: fixed; z-index: 651; min-width: 180px; max-height: 60vh; overflow: auto;
   padding: 4px; background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--r-card); box-shadow: 0 4px 16px var(--ink-a18);
+  border-radius: var(--r-card); box-shadow: var(--shadow-panel, 0 4px 16px var(--ink-a18));
 }
 .mm-draw-pop[hidden] { display: none; }
 .mm-draw-pop-head { padding: 4px 8px; font-size: var(--fs-meta); color: var(--ink-3); border-bottom: 1px solid var(--rule); }

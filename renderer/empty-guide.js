@@ -19,13 +19,13 @@
   const CSS = `
   #empty-guide { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
     z-index: 40; display: none; flex-direction: column; align-items: center; gap: 10px;
-    padding: 18px 22px; border: 1px solid var(--control); border-radius: 12px;
-    background: var(--surface); box-shadow: 0 8px 30px var(--ink-a18); }
+    padding: 18px 22px; border: 1px solid var(--control); border-radius: var(--r-card, 12px);
+    background: var(--surface); box-shadow: var(--shadow-float, 0 8px 30px var(--ink-a18)); }
   #empty-guide[data-on="1"] { display: flex; }
   #empty-guide .eg-tip { font-size: 13px; color: var(--ink-2); }
   #empty-guide .eg-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-  #empty-guide button { font: inherit; font-size: 13px; padding: 6px 12px; cursor: pointer;
-    border: 1px solid var(--control); border-radius: 8px; background: var(--surface); color: var(--ink); }
+  #empty-guide button { font: inherit; font-size: var(--fs-control, 13px); padding: 6px 12px; cursor: pointer;
+    border: 1px solid var(--control); border-radius: var(--r-chip, 8px); background: var(--surface); color: var(--ink); }
   #empty-guide button:hover { background: var(--hover); }
   `;
 

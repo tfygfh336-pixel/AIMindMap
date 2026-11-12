@@ -393,12 +393,17 @@ describe('改动面矩阵：表与真值必须对得上（自检判红 + 判别�
   });
 
   it('判别力：**写一个不存在的域号** ⇒ 判红并点名它是悬挂登记', () => {
+    /* 【卡 tmwdogqfb】原来硬写 `'99'` 当"不存在的域号" —— 2026-11-12 新增
+     * `scripts/smoke/99-empty-error.js`（域 99 真的存在了）⇒ 探针失效、这条变红。
+     * 改成**现算**一个一定不存在的号（当前最大域号 + 100）：以后再加域也不会假红。
+     * 判据没有放宽：仍然要求"写一个不存在的号 ⇒ 必报悬挂登记 + 点名它"。 */
+    const ghost = String(Math.max(0, ...domainNumbers.map((x) => Number(x) || 0)) + 100);
     const broken = SURFACES.map((s) => (s.id === 'main'
-      ? Object.assign({}, s, { domains: s.domains.concat(['99']) }) : s));
+      ? Object.assign({}, s, { domains: s.domains.concat([ghost]) }) : s));
     const chk = surfaceSelfCheck(domainNumbers, broken);
     expect(chk.ok).toBe(false);
     expect(chk.errors.join('\n')).toContain('悬挂登记');
-    expect(chk.errors.join('\n')).toContain('99');
+    expect(chk.errors.join('\n')).toContain(ghost);
   });
 
   it('判别力：**同一域被两个面登记** ⇒ 判红（"恰好一次"这条不是为了好看）', () => {

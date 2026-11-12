@@ -457,7 +457,14 @@ function markdownFiles() {
   // 不承担"权威事实副本"的责任 —— 纳入扫描只会把 G6 变成噪音源（假红）。
   // `changelog/` 是 `docs/changelog/`（滚动归档的历史版本段）：历史事实同样退出"当前事实"口径。
   // 与 `docs/archive/`（历史快照）同理：三者都不参与 G6 比对。
-  const SKIP = new Set(['node_modules', '.git', 'dist', 'dist-portable', 'build', 'backups', '.tmp-img', '.tmp-svg', 'projects', 'vendor', '.review', 'changelog', '.appdata', '.staging']);
+  const SKIP = new Set([
+    'node_modules', '.git', 'dist', 'dist-portable', 'build', 'backups', '.tmp-img', '.tmp-svg',
+    'projects', 'vendor', '.review', 'changelog', '.appdata', '.staging',
+    /* 【卡 tmwdogqfb】运行期/临时工作区：里面装的是**同一份文档的副本**（冒烟把 dsh-home 整份
+     * 拷进 userData）⇒ 扫它们既慢（实测 >60s，fact-outlet 两条超时）又会假命中（实测 2198 条
+     * "手抄副本"）。这些目录都在 .gitignore 里，本来就不是仓库内容 ⇒ 不进扫描面。 */
+    '.mm-runtime', '.realframe', '.runs', '.cache', 'coverage'
+  ]);
   (function walk(dir) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (SKIP.has(e.name)) continue;
@@ -793,8 +800,12 @@ function scanFactOutlets(rootDir, opts) {
     : (function walkMd(base) {
       const out = [];
       // 与 `markdownFiles()` 同一个 SKIP 面（依赖 / 构建产物 / 数据 / 工作产物区）
+      /* ⚠️ 这份 SKIP 与上面 `markdownFiles()` 那份**必须同步**（两处都是「哪些目录不进扫描面」）。
+       * 【卡 tmwdogqfb】补进运行期目录：冒烟会把 dsh-home 整份拷进 .mm-runtime/.realframe，
+       * 扫它们 ⇒ >60s 超时（本条测试就是这么红的）。 */
       const SKIP = new Set(['node_modules', '.git', 'dist', 'dist-portable', 'build', 'backups',
-        '.tmp-img', '.tmp-svg', 'projects', 'vendor', '.review', '.appdata', '.staging']);
+        '.tmp-img', '.tmp-svg', 'projects', 'vendor', '.review', '.appdata', '.staging',
+        '.mm-runtime', '.realframe', '.runs', '.cache', 'coverage']);
       (function rec(dir) {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
           if (SKIP.has(e.name)) continue;

@@ -2553,6 +2553,97 @@ function viewBounds() {
  *      （DSH 升级改了变量名时，这条是唯一能立刻发现的地方 —— 否则表现只是"没变色"）。
  * ⚠️ inFlow 模式下侧栏是页面里的 <webview>（另一个 webContents）⇒ 同一个函数在 guest 上也要跑。
  */
+/* ============ 【tmwdovxpa】DSH 主题映射表外置 ============
+ * 以前 46 条 `--dsw-* ← --令牌` 映射硬编码在 `src/dsh-theme-inject.js` 的 TABLE 里：
+ * 想改一条就得改代码 + 重启。现在落成 <dsh-home>/config/dsh-theme-map.json：
+ *   · 不存在 ⇒ 按内置默认值**生成一份**（生成的是"当前默认"的快照，不改变行为）；
+ *   · 存在 ⇒ 注入时**优先读它**；解析失败/结构非法 ⇒ **回退默认并点名**（不静默）；
+ *   · 每次注入都重新读 ⇒ 改完配置**不用重启**，切一次皮肤（或重新打开侧栏）就生效。
+ * 结构：{ "version":1, "groups":[ { "to":"--dsw-alias-bg-base", "from":"--bg", "exact":true } … ] }
+ * 不写项目数据：这份文件在 dsh-home 里（跟 userData 走，不进 projects/）。
+ * ====================================================== */
+function themeMapConfigPath() {
+  return path.join(dshHome(), 'config', 'dsh-theme-map.json');
+}
+/** 内置默认值 → 配置对象（结构就是我们要落盘的样子） */
+function defaultThemeMapConfig() {
+  const inj = themeInjector();
+  if (!inj) return { version: 1, groups: [] };
+  const groups = (inj.TABLE || []).map(function (r) {
+    const o = { to: r.to, from: r.from, exact: r.exact !== false };
+    if (r.group) o.group = r.group;
+    if (r.why) o.why = r.why;
+    if (r.literal !== undefined) { o.literal = r.literal; delete o.from; }
+    return o;
+  });
+  return { version: 1, groups: groups };
+}
+/** 配置文件不存在就生成一份（只在**不存在**时写，绝不动已有内容） */
+function ensureThemeMapConfig() {
+  const p = themeMapConfigPath();
+  try {
+    if (fs.existsSync(p)) return { path: p, created: false };
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify(defaultThemeMapConfig(), null, 2) + '\n', 'utf8');
+    log('[dsh-theme] 已生成映射表配置：' + p);
+    return { path: p, created: true };
+  } catch (e) {
+    log('[dsh-theme] 生成映射表配置失败（继续用内置默认）：' + ((e && e.message) || e));
+    return { path: p, created: false, error: String((e && e.message) || e) };
+  }
+}
+/** 读配置；坏掉就回退默认并**点名**（谁、哪一行都不装哑巴） */
+function loadThemeMapConfig() {
+  const def = defaultThemeMapConfig();
+  const p = themeMapConfigPath();
+  let raw;
+  try { raw = fs.readFileSync(p, 'utf8'); } catch (e) {
+    return { groups: def.groups, source: 'default', path: p, note: '配置文件读不到，用内置默认' };
+  }
+  let cfg;
+  try { cfg = JSON.parse(raw); } catch (e) {
+    const msg = '[dsh-theme] 映射表配置不是合法 JSON，已回退内置默认：' + p + '（' + ((e && e.message) || e) + '）';
+    log(msg);
+    return { groups: def.groups, source: 'default', path: p, note: msg };
+  }
+  if (!cfg || !Array.isArray(cfg.groups) || !cfg.groups.length) {
+    const msg = '[dsh-theme] 映射表配置结构不对（缺 groups 数组），已回退内置默认：' + p;
+    log(msg);
+    return { groups: def.groups, source: 'default', path: p, note: msg };
+  }
+  /* 校验 from：必须是 skins 里真有的令牌，否则点名 + 跳过该条（其余照常生效） */
+  const inj = themeInjector();
+  const known = {};
+  try {
+    const t = inj.tokensOf('paper', 'light');
+    Object.keys(t).forEach(function (k) { known[k] = true; });
+  } catch (e) { /* 拿不到就只跳过 literal 之外的校验 */ }
+  const bad = [];
+  const groups = [];
+  cfg.groups.forEach(function (g) {
+    if (!g || typeof g.to !== 'string') { bad.push('缺 to 的条目'); return; }
+    if (g.literal !== undefined) { groups.push({ to: g.to, literal: String(g.literal), exact: !!g.exact }); return; }
+    if (typeof g.from !== 'string') { bad.push(g.to + ' 缺 from'); return; }
+    if (Object.keys(known).length && !known[g.from]) { bad.push(g.to + ' ← ' + g.from + '（skins 里没有这个令牌）'); return; }
+    groups.push({ to: g.to, from: g.from, exact: g.exact !== false });
+  });
+  if (bad.length) log('[dsh-theme] 映射表配置有 ' + bad.length + ' 条不认（已跳过，其余生效）：' + bad.join('；'));
+  return { groups: groups, source: 'config', path: p, bad: bad };
+}
+/** 按（可能来自配置的）groups 产出 CSS；变量数与默认一致时都是 46 条 */
+function buildCssFromGroups(groups, skin, theme) {
+  const inj = themeInjector();
+  let tokens = {};
+  try { tokens = inj.tokensOf(skin, theme); } catch (e) { tokens = {}; }
+  const out = {};
+  groups.forEach(function (g) {
+    if (out[g.to] !== undefined) return;
+    if (g.literal !== undefined) { out[g.to] = g.literal; return; }
+    if (tokens[g.from] !== undefined) out[g.to] = tokens[g.from];
+  });
+  const lines = Object.keys(out).map(function (k) { return '  ' + k + ': ' + out[k] + ';'; });
+  return { css: '/* aimm theme: ' + skin + '/' + theme + ' (map: ' + groups.length + ' groups) */\nbody {\n' + lines.join('\n') + '\n}\n', vars: out };
+}
 function themeInjector() {
   try { return require('./src/dsh-theme-inject.js'); } catch (e) { return null; }
 }
@@ -2572,7 +2663,11 @@ function injectThemeInto(wc, skin, theme) {
   var inj = themeInjector();
   if (!inj) return Promise.resolve({ ok: false, reason: '注入模块不可用' });
   if (!wc || (wc.isDestroyed && wc.isDestroyed())) return Promise.resolve({ ok: false, reason: 'webContents 不可用' });
-  var css = inj.buildThemeCss(skin, theme);
+  /* 【tmwdovxpa】每次注入都重新读配置 ⇒ 改完 dsh-theme-map.json 切一次皮肤就生效（不用重启） */
+  ensureThemeMapConfig();
+  var mapCfg = loadThemeMapConfig();
+  var built = buildCssFromGroups(mapCfg.groups, skin, theme);
+  var css = built.css;
   /* 【tmwd7ak8e · 不要去掉这个 !important（有真机实测）】
    * DSH 自己用**更高优先级**的规则写同一批变量 ⇒ 我们裸的 `body{--dsw-alias-*:…}` 会被它压过。
    * 实测（hash 3f77c30）：补 !important **之前**，回读 --dsw-alias-bg-base = **#fff**（= DSH 自己的默认底）；
@@ -2581,7 +2676,7 @@ function injectThemeInto(wc, skin, theme) {
    * 只在注入这一步加工 —— `src/dsh-theme-inject.js` 的产出与单测口径一字不动。 */
   css = String(css).replace(/:\s*([^;\n]+);/g, ": $1 !important;");
   var attr = inj.buildBodyAttr(theme);
-  var expect = (inj.verifyCss(skin, theme) || {}).expect || {};
+  var expect = built.vars || {};   /* 【tmwdovxpa】期望值也来自同一张（配置）表 */
   var want = expect['--dsw-alias-bg-base'];
   return Promise.resolve(wc.insertCSS(css))
     .then(function () {
