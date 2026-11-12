@@ -229,13 +229,8 @@
     foldBtn.title = "折叠内置 DSH";
     foldBtn.setAttribute("aria-expanded", "true");
     foldBtn.innerHTML = ICON_COLLAPSE;
-    foldBtn.style.cssText = [
-      "position:absolute", "left:-9px", "top:50%", "transform:translateY(-50%)",
-      "display:flex", "align-items:center", "justify-content:center",
-      "padding:0", "border:1px solid var(--border,#e5e4ee)", "border-radius:8px",
-      "background:var(--surface,#fff)", "color:var(--ink-2,#4e5969)", "cursor:pointer",
-      "z-index:6", "box-shadow:0 1px 4px rgba(20,30,50,.10)"
-    ].join(";");
+    /* 【tmwd609nw】尺寸/定位只在 placeHandle() 里写一处（创建时先按"展开态"落位） */
+    placeHandle(false);
     foldBtn.addEventListener("click", onFoldClick);
     foldBtn.addEventListener("mouseenter", () => { foldBtn.style.background = "var(--hover, rgba(20,30,50,.06))"; });
     foldBtn.addEventListener("mouseleave", () => { foldBtn.style.background = "var(--surface,#fff)"; });
@@ -305,6 +300,8 @@
             const want = (v && typeof v.width === 'number' && v.width > 0) ? v.width
               : ((v && typeof v.sidebarWidth === 'number') ? v.sidebarWidth : 0);
             if (want > 0) applyBasis(want);
+            /* 【tmwd609nw】折叠态由主进程一起下发 ⇒ 菜单折叠与页面按钮折叠走同一条落地（都进 applyCollapsed） */
+            if (typeof v.collapsed === "boolean") applyCollapsed(v.collapsed);
           });
         }
       } catch (e) { /* 通道没接也不影响挂载 */ }
