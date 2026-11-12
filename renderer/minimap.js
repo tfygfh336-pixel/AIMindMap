@@ -111,14 +111,59 @@
     return out;
   }
 
-  function fit(tree) {
+  /** 【tmwdq70ww · 第三版】小地图 = **整棵树** + 视口框 = **我实际看的范围**（两者都要）。
+   * 根因（实测）：comnet 5956 节点里绝大多数在 state.pendingSubtrees（懒挂载）⇒ 只算已挂载节点时
+   * 内容 bounds 只有 114×96，而视口 1049×876 ⇒ 框被夹到铺满（老板「框彻底失效」）。
+   * 修法两步：
+   *   ① **先把内容范围补全**：若 pendingSubtrees 非空，调 MM.lazyMaterialize() 一次性挂载（只做一次/项目），
+   *      再按全部节点的 _data.view 求并集 ⇒ 缩略图才真的是「整棵树」；
+   *   ② 定标取 **min(fitScale, wantScale)**：
+   *      · 内容比视口大 ⇒ fitScale 更小 ⇒ 用 fitScale（整树铺进缩略图，框自然小且随缩放变小）；
+   *      · 内容比视口小 ⇒ fitScale 更大 ⇒ 用 wantScale（框 = 视口×1.5 ≈ 0.67，不再虚大铺满）。
+   * 几何夹取与拖动语义未动。 */
+  function fit(treeIgnored) {
+    /* 传进来的 tree 只当已就绪的信号：**范围一律用 boundsOfAll()**（= 全树，必要时先干活挂载） */
+    const tree = boundsOfAll();
     const w = Math.max(1, tree.maxX - tree.minX), h = Math.max(1, tree.maxY - tree.minY);
     const pad = 6;
-    scale = Math.min((W - pad * 2) / w, (H - pad * 2) / h);
-    offX = pad + (W - pad * 2 - w * scale) / 2 - tree.minX * scale;
-    offY = pad + (H - pad * 2 - h * scale) / 2 - tree.minY * scale;
+    const fitScale = Math.min((W - pad * 2) / w, (H - pad * 2) / h);
+    const hostEl = document.getElementById('mindmap-container') || panel;
+    const panelW = (hostEl && hostEl.clientWidth) || 1400;
+    const panelH = (hostEl && hostEl.clientHeight) || 800;
+    const px = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 };
+    const zs = px.s || 1;
+    const vwWorld = panelW / zs, vhWorld = panelH / zs;
+    const wantScale = Math.min(W / (1.5 * vwWorld), H / (1.5 * vhWorld));
+    scale = Math.min(fitScale, wantScale > 0 && isFinite(wantScale) ? wantScale : fitScale);
+    lastFit = { fitScale: +fitScale.toFixed(5), wantScale: +wantScale.toFixed(5), scale: +scale.toFixed(5),
+      contentW: Math.round(w), contentH: Math.round(h), vwWorld: Math.round(vwWorld), vhWorld: Math.round(vhWorld), zs: zs, W: W, H: H };
+    /* 以「当前视口中心」为锚：off 只在 fit 时算 ⇒ 平移会带着框动 */
+    const cxWorld = (-px.x / zs) + vwWorld / 2;
+    const cyWorld = (-px.y / zs) + vhWorld / 2;
+    offX = W / 2 - cxWorld * scale;
+    offY = H / 2 - cyWorld * scale;
   }
 
+  /** 内容范围：**全树优先**。pendingSubtrees 非空时先一次性挂载（每项目只做一次），再求并集。 */
+  function boundsOfAll() {
+    const st = (MM.state || {});
+    if (st.pendingSubtrees && Object.keys(st.pendingSubtrees).length && MM.lazyMaterialize) {
+      try { MM.lazyMaterialize(); } catch (e) { /* 挂不动就按现有节点算，不让小地图整个挂掉 */ }
+    }
+    const jm = jmOf();
+    const all = (jm && jm.mind && jm.mind.nodes) ? jm.mind.nodes : {};
+    const out = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, n: 0 };
+    Object.keys(all).forEach((id) => {
+      const v = all[id] && all[id]._data && all[id]._data.view;
+      if (!v || v.abs_x === undefined) return;
+      out.n += 1;
+      const x = v.abs_x, y = v.abs_y, ww = v.width || 1, hh = v.height || 1;
+      if (x < out.minX) out.minX = x; if (y < out.minY) out.minY = y;
+      if (x + ww > out.maxX) out.maxX = x + ww; if (y + hh > out.maxY) out.maxY = y + hh;
+    });
+    if (!out.n) { out.minX = out.minY = 0; out.maxX = 1; out.maxY = 1; }
+    return out;
+  }
   /** 纯绘制：给定矩形清单，等比缩放后画进 canvas */
   function paintList(list) {
     if (!ctx) return 0;

@@ -2685,6 +2685,11 @@ function injectThemeInto(wc, skin, theme) {
         ? 'document.body.setAttribute(' + JSON.stringify(attr) + ', "");'
         : 'document.body.removeAttribute("data-ds-dark-theme");';
       return wc.executeJavaScript('(function(){' + code
+        /* 【tmwdqyoy1】注入后**强制一次样式重算**：只 insertCSS 不 flush 时，
+         * 依赖派生链的元素（DSH 主按钮 background 走 --dsw-alias-button-info-fill 那条）
+         * 会停留在上一套颜色 —— 实测同一次会话连切三套，裸读永远"慢一套"。
+         * 读一次 offsetHeight 触发 layout/style flush，代价是微秒级，不改变任何视觉。 */
+        + 'void document.body.offsetHeight; void document.documentElement.offsetHeight;'
         + 'var v = getComputedStyle(document.body).getPropertyValue("--dsw-alias-bg-base").trim();'
         + 'return {got: v, attr: document.body.hasAttribute("data-ds-dark-theme")};})()');
     })

@@ -64,7 +64,13 @@ describe('分层表（TIERS）：现算覆盖 + 三处口径', () => {
     expect(smoke.tierOf(anyCore)).toBe('core');
     expect(smoke.tierOf(Number(anyCore))).toBe('core');
     expect(smoke.tierOf(anyDeep + '-whatever.js')).toBe('deep');
-    expect(smoke.tierOf('99-nope.js'), '没登记的域必须返回 null（调用方据此判红）').toBe(null);
+    /* 【卡 tmwdqthq9】原来硬写 '99-nope.js' 当「没登记的域」—— 域 99 现已正式登记进 TIERS
+     * ⇒ 探针失效。改成**现算**一个确实没登记的两位数（不在 core/deep 名单里）。
+     * 判据没放宽：仍然要求「没登记 ⇒ null」。 */
+    const registered = new Set([].concat(s.core.only, s.deep.only));
+    const ghost = ['90', '91', '92', '93', '94', '95', '00'].find((d) => !registered.has(d));
+    expect(ghost, '必须存在一个未登记的两位数用于判别力探针').toBeTruthy();
+    expect(smoke.tierOf(ghost + '-nope.js'), '没登记的域必须返回 null（调用方据此判红）').toBe(null);
   });
 
   it('名单是**字面量常量**：源码里只有它自己的定义，没有任何改写（否则它就是"可变的"）', () => {

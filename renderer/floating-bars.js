@@ -58,12 +58,32 @@
       /* 【tmwd0grsp】可用宽度只认 MM.pageWidth()。 */
       var avail = Math.max(240, (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 24);
       var w = Math.min(BASE_W, avail);
+      /* 【tmwdqls5h ③】不许与折叠按钮相交：宽度夹到「折叠按钮左缘 − 8」。
+       * 之前只夹了"不与侧栏重叠"，用户把选项栏拖到左上角后右缘会压住折叠按钮 21px。 */
+      var tg = document.getElementById('mm-floatbar-tb-toggle');
+      if (tg && tg.getClientRects().length) {
+        var tgL = Math.round(tg.getBoundingClientRect().left);
+        var tbL = Math.round(tb.getBoundingClientRect().left);
+        var room = tgL - 8 - tbL;
+        if (room > 0 && room < w) {
+          /* 夹窄会让内容换行（本工程历史上的"加一个按钮就两行"）。
+           * ⇒ 夹得下就用夹后的宽；夹不下就**整体左推**，不把宽度压到低于内容最小宽。 */
+          var minW = Math.max(320, Math.round(tb.scrollWidth));
+          if (room >= minW) {
+            w = room;
+          } else {
+            w = minW;
+            tb.style.left = Math.max(0, tgL - 8 - minW) + 'px';
+            tb.style.right = 'auto';
+          }
+        }
+      }
       if (tb.dataset.mmCollapsed === '1') { tb.style.setProperty('width', COLLAPSED_PX + 'px', 'important'); return w; }
       tb.style.setProperty('width', w + 'px', 'important');
       /* 【tmwd69inb】宽度已按 pageWidth-24 夹过（夹取这一处单独负责"不与侧栏重叠"），
        * padding 只留固定小留白 —— 再按侧栏宽让一次 = 双重让位，内容会被挤成多行。 */
       /* 【tmwdcxlij 追加】左侧 28px 留给拖动块（只加横向，不加高 —— 选项栏对行数敏感）。 */
-      tb.style.padding = '4px 8px 4px 28px';
+      tb.style.padding = '4px 8px 4px 40px';
       return w;
     }
     tb.style.flexWrap = 'wrap';
@@ -431,7 +451,9 @@
     h.className = 'mm-drag-handle';
     h.setAttribute('title', '拖动位置');
     h.setAttribute('aria-label', '拖动位置');
-    h.style.cssText = 'position:absolute;left:4px;top:4px;width:16px;height:16px;'
+    /* 【tmwdqls5h】可点区 16 → **32**：老板要的是"扩大拖动块可占范围"（上一位把 spacer 20→10，方向反了）。
+     * 图标仍是 12px，靠 flex 居中 ⇒ 视觉不变、手感变大。 */
+    h.style.cssText = 'position:absolute;left:0;top:0;width:32px;height:44px;'
       + 'display:flex;align-items:center;justify-content:center;cursor:grab;z-index:6;'
       /* 内联→CSS：原 `border-radius:3px;color:var(--ink-3,…);background:transparent`
        * 已由 `.mm-drag-handle` 给出（卡 tmwdfkitr）；这里只留几何与交互手感。 */
@@ -470,6 +492,8 @@
         el.style.left = x + 'px';
         el.style.top = y + 'px';
         el.style.right = 'auto';
+        /* 【tmwdqls5h】位置变了就按新位置重算宽度（夹取依赖 left，不重算会用拖动前的旧值）。 */
+        if (el.__applyWidth) { try { el.__applyWidth(); } catch (e) {} }
       };
       var up = function () {
         document.removeEventListener('mousemove', move);
@@ -499,11 +523,13 @@
       /* 朝向按 key 判定（不能量尺寸：drawbar 刚创建时还没布局，offsetWidth/Height 都是 0 ⇒ 会被判成横条）。 */
       var vertical = (key === 'drawbar');
       if (vertical) {
+        /* 【tmwdqls5h】手柄 32 + 间距 8 ⇒ 至少 40 的让位；**竖条留顶**（加左内边距会把 56 宽撑到 96，
+         * 与"别把面板撑大"冲突），横条留左。 */
         var pt = parseFloat(cs.paddingTop) || 0;
-        if (pt < 20) el.style.paddingTop = "22px";
+        if (pt < 40) el.style.paddingTop = "44px";
       } else {
         var pl = parseFloat(cs.paddingLeft) || 0;
-        if (pl < 28) el.style.paddingLeft = "28px";
+        if (pl < 40) el.style.paddingLeft = "40px";   /* 32 手柄 + 8 间距 + 4 边距 */
       }
     } catch (e) { /* 读不到就保持原样 */ }
     el.appendChild(h);
