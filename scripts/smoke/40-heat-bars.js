@@ -1176,7 +1176,9 @@ const assertions = [
               var el = document.getElementById('status-text');
               var st = window.MM.heatBarsState ? window.MM.heatBarsState() : null;
               return JSON.stringify({ ok: true, text: el ? el.textContent : '',
-                color: el ? String(el.style.color) : '', visit: st ? st.visit : null });
+                /* 【tmwdjioiq】读**计算值**：报错态从内联 style.color 改成语义类 .is-error，
+                 * inline 现在恒为空串 ⇒ 读 style.color 会假红。计算值口径与人眼看到的一致。 */
+                color: el ? String(getComputedStyle(el).color) : '', cls: el ? el.className : '', visit: st ? st.visit : null });
             })()`);
             if (errVisit.visit && errVisit.visit.ok === false) break;
             await execJson(ctx, `(function () {
@@ -1204,7 +1206,8 @@ const assertions = [
       const okBars = errBars.has === true && String(errBars.text).indexOf('热度读不出来') >= 0;
       const okVisit = !!blockedBy && !!(errVisit && errVisit.visit && errVisit.visit.ok === false)
         && String(errVisit.text).indexOf('没能记进访问热度') >= 0
-        && /245,\s*63,\s*63|f53f3f/i.test(String(errVisit.color));
+        /* 计算值口径：--danger-ink = rgb(196,36,42)。同时兼容旧的字面量 rgb(245,63,63)。 */
+        && /196,\s*36,\s*42|245,\s*63,\s*63|f53f3f/i.test(String(errVisit.color));
       /* 报文里三件事**都要在**：① 那一档的读数；② **造出来的是哪一档**（附先前各档为什么没成）；
        * ③ 还原结果。少了②，读的人无从知道"这条判据这次究竟验了什么"；少了③，
        * 一次没收拾干净的脚手架只会以"后面的域莫名红"的形式出现（找不到源头 ✗）。 */

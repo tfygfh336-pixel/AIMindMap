@@ -1881,11 +1881,13 @@
        * （token-ok：域 40 按字面量匹配，改 token 会假红）
        * `.review/20261062-UI优化/诊断.md` §4「与三条硬约束的对照」。
        * 对比度补救在**持久载体**上：`#err-toast` 用的是 5.78:1 的 `--danger-ink`。 */
-      el.style.color = 'var(--danger-ink)';
+      /* 【tmwdjioiq】内联→CSS：原来用 style.color 直写颜色，改为语义类 .is-error
+       * （值仍是 var(--danger-ink)）；类在 style.css 前段。域 40 的判据同步改成读**计算值**。 */
+      el.classList.add('is-error');
       el.title = msg;                 // 状态栏会省略，原文挂 title（悬停可看全）
       showErrToast(msg);
     } else {
-      el.style.color = '';            // 交还 CSS：var(--ink-3)，4.62:1
+      el.classList.remove('is-error');   /* 交还 CSS：#status-text 默认 var(--ink-3)，4.62:1 */
       el.title = '最近操作状态';
     }
   }

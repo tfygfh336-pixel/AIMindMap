@@ -73,6 +73,8 @@ body { display: flex; flex-direction: column; background: var(--ground); color: 
 /* ④ app-ask.js：分层编辑提示行（三元写内联） */
 .mm-embed-hint { color: var(--ink-3); }                          /* 内联→CSS：原三元里的 'var(--ink-3)' */
 .mm-embed-hint.is-err { color: var(--danger-ink); }              /* 内联→CSS：原三元里的 'var(--danger-ink)' */
+/* ⑥ app-core.js：状态栏报错态（原来用 style.color 直写，卡 tmwdjioiq） */
+.is-error { color: var(--danger-ink); }   /* 内联→CSS：原 style.color='var(--danger-ink)' ⇒ .is-error */
 /* ⑤ app.js：侧栏让位竖线 */
 .mm-sidebar-line { background: var(--border); }                  /* 内联→CSS：原 'var(--border)' */
 /* 拖动把手（选项栏/画布工具栏）= 3px 圆角；小地图把手 = 4px */

@@ -4,6 +4,7 @@
  * 只定义变量，不改任何既有规则。 */
 
 html[data-skin="modern"][data-theme="light"] {
+  --sunken: #f2f3f5;
   --bg: #fbfbfc;
   --surface: #ffffff;
   --line: #e3e5e8;
@@ -54,16 +55,10 @@ html[data-skin="modern"][data-theme="light"] {
   --node-assoc-line: #b25f00;
   --node-secondary-dash: #7b838f;
   --node-radius: 10px;
-  --minimap-bg: #f4f5f8;
-  --minimap-border: #cdd2da;
-  --minimap-node: #aeb5c0;
-  --minimap-root-node: #7b828c;
-  --minimap-viewport: #2459d8;
-  --minimap-viewport-fill: #2459d812;
-  --minimap-handle: #7b828c;
 }
 
 html[data-skin="modern"][data-theme="dark"] {
+  --sunken: #22262c;
   --bg: #101214;
   --surface: #191c1f;
   --line: #2a2e33;
@@ -114,27 +109,20 @@ html[data-skin="modern"][data-theme="dark"] {
   --node-assoc-line: #f0b062;
   --node-secondary-dash: #8f9aab;
   --node-radius: 10px;
-  --minimap-bg: #0b0d10;
-  --minimap-border: #2f353d;
-  --minimap-node: #59616e;
-  --minimap-root-node: #8f99a8;
-  --minimap-viewport: #5b9bff;
-  --minimap-viewport-fill: #5b9bff14;
-  --minimap-handle: #aab3c1;
 }
 
 /* 【tmwdhdeup】别名层：把皮肤的语义值接到既有 legacy 变量名上（**只引变量，不改色值**）。
  * 不这么做的话，style.css 里 100+ 处 var(--ground/--panel/--border/--ink…) 不会跟着皮肤变 ⇒
  * 详情浮层 / 右键菜单 / 状态浮层 / 各对话框 / 横幅 在三套皮肤下**算出来完全一样**（= 漏项）。 */
 html[data-skin="modern"][data-theme="light"] {
-  --hover: #f1f2f6;
-  --accent-a10: #6c4df61a;
+  --hover: #f2f3f5;
+  --accent-a10: #2459d81a;
 }
 
 /* 【tmwdhdeup】别名层：把皮肤的语义值接到既有 legacy 变量名上（**只引变量，不改色值**）。
  * 不这么做的话，style.css 里 100+ 处 var(--ground/--panel/--border/--ink…) 不会跟着皮肤变 ⇒
  * 详情浮层 / 右键菜单 / 状态浮层 / 各对话框 / 横幅 在三套皮肤下**算出来完全一样**（= 漏项）。 */
 html[data-skin="modern"][data-theme="dark"] {
-  --hover: #1e222a;
-  --accent-a10: #a48bff1a;
+  --hover: #212529;
+  --accent-a10: #5b9bff1a;
 }

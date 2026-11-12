@@ -3,6 +3,7 @@
  * 只定义变量，不改任何既有规则（第二期才逐面替换）。 */
 
 html[data-skin="paper"][data-theme="light"] {
+  --sunken: #f0e7d8;
   --bg: #f7f4ee;
   --surface: #fffdf8;
   --line: #ddd5c7;
@@ -42,6 +43,7 @@ html[data-skin="paper"][data-theme="light"] {
 }
 
 html[data-skin="paper"][data-theme="dark"] {
+  --sunken: #2b2419;
   --bg: #1b1917;
   --surface: #242019;
   --line: #3b352c;
