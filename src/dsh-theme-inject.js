@@ -40,48 +40,116 @@
   const THEMES = ['light', 'dark'];
 
   /**
-   * **8 个语义色 → DSH 变量**（唯一的映射表）。
-   * `from` = 我们 skins CSS 里的变量名；`to` = DSH 的 alias 变量名。
-   * `why` 非空 = **不是一一对应**，写清依据（对抗"看起来能对就对上"）。
+   * **映射表（唯一真源）** —— 每一行 = 一个 DSH 变量从哪个语义 token 来。
+   *
+   * 口径（四条，改之前先读）：
+   *   ① \`from\` 只能是我们 skins CSS 里**真存在**的令牌（\`--bg/--surface/--line/--line-control/--text/--sub/--accent/--accent-ink/--danger\`），
+   *      不新增颜色、不编值；
+   *   ② \`exact:true\` = 语义一一对应；\`false\` = **借最近的一档**（\`why\` 必填，写清借的是谁的什么）；
+   *   ③ \`group\` 只用于读数分组（底/文字/线/按钮与品牌/状态/圆角/字号）；
+   *   ④ 对不上的不硬凑 —— 列进下面的 \`GAPS\`（"无对应，保持 DSH 默认" + 为什么）。
    */
-  const MAP = [
-    { from: '--bg', to: '--dsw-alias-bg-base', why: '' },
-    { from: '--surface', to: '--dsw-alias-bg-layer-1', why: '' },
-    { from: '--text', to: '--dsw-alias-label-primary', why: '' },
-    { from: '--sub', to: '--dsw-alias-label-secondary', why: '' },
-    { from: '--accent', to: '--dsw-alias-brand-primary', why: '' },
-    { from: '--accent', to: '--dsw-alias-button-primary-fill', why: 'DSH 的 button-primary-fill 默认就指向 brand-primary，这里显式写一份让回读可判' },
-    { from: '--line', to: '--dsw-alias-border-l1', why: '' },
-    { from: '--line-control', to: '--dsw-alias-border-l2', why: '' },
-    { from: '--danger', to: '--dsw-alias-state-error-primary', why: 'DSH 用 state-error-* 表示危险色；我们只有单一 --danger ⇒ 只对 primary 一档' },
+  const TABLE = [
+    /* ── 底 / 面 ─────────────────────────────────────────────── */
+    { group: '底', to: '--dsw-alias-bg-base', from: '--bg', exact: true },
+    { group: '底', to: '--dsw-alias-bg-layer-1', from: '--surface', exact: true },
+    { group: '底', to: '--dsw-alias-bg-layer-2', from: '--surface', exact: false, why: 'DSH 的浮层底：我们无独立语义 ⇒ 用卡片底' },
+    { group: '底', to: '--dsw-alias-bg-layer-3', from: '--surface', exact: false, why: '三级底（凹槽/菜单）：同上' },
+    { group: '底', to: '--dsw-alias-bg-overlay', from: '--bg', exact: false, why: '浮层遮罩底：无独立语义 ⇒ 用页面底' },
+    { group: '底', to: '--dsw-alias-bg-skeleton', from: '--surface', exact: false, why: '骨架屏：无独立语义 ⇒ 用卡片底（比页面底更接近"占位块"）' },
+    { group: '底', to: '--dsw-alias-bg-multi-select', from: '--surface', exact: false, why: '多选高亮底：无独立语义 ⇒ 用卡片底（不借 --accent，避免大面积染强调色）' },
+    { group: '底', to: '--dsw-alias-bg-document-selection', from: '--accent', exact: false, why: '文档选区：借强调色（选区本就该是强调色的淡档；我们没有淡档令牌）' },
+
+    /* ── 文字 ────────────────────────────────────────────────── */
+    { group: '文字', to: '--dsw-alias-label-primary', from: '--text', exact: true },
+    { group: '文字', to: '--dsw-alias-label-secondary', from: '--sub', exact: true },
+    { group: '文字', to: '--dsw-alias-label-tertiary', from: '--sub', exact: false, why: '第三档：我们只有 text/sub 两档 ⇒ 复用 sub（不编第三个灰）' },
+    { group: '文字', to: '--dsw-alias-label-dimmed', from: '--sub', exact: false, why: '弱化文字：同上，复用 sub' },
+    { group: '文字', to: '--dsw-alias-label-caption', from: '--sub', exact: false, why: '说明文字：同上，复用 sub' },
+    { group: '文字', to: '--dsw-alias-label-primary-foreground', from: '--accent-ink', exact: true, why: '主按钮上的字：我们叫 --accent-ink，语义相同' },
+    { group: '文字', to: '--dsw-alias-label-primary-inverted', from: '--accent-ink', exact: false, why: '反色文字：借"强调底上的字"（深底浅字，方向一致）' },
+    { group: '文字', to: '--dsw-alias-brand-text', from: '--accent', exact: true },
+
+    /* ── 线 ──────────────────────────────────────────────────── */
+    { group: '线', to: '--dsw-alias-border-l1', from: '--line', exact: true },
+    { group: '线', to: '--dsw-alias-border-l2', from: '--line-control', exact: true },
+    { group: '线', to: '--dsw-alias-border-l3', from: '--line-control', exact: false, why: '第三档线：我们只有 line/line-control 两档 ⇒ 复用控件描边' },
+    { group: '线', to: '--dsw-alias-border-l4', from: '--line-control', exact: false, why: '第四档线：同上' },
+
+    /* ── 按钮与品牌 ──────────────────────────────────────────── */
+    { group: '按钮与品牌', to: '--dsw-alias-brand-primary', from: '--accent', exact: true },
+    { group: '按钮与品牌', to: '--dsw-alias-brand-primary-invert', from: '--accent-ink', exact: false, why: '品牌反色：借强调底上的字' },
+    { group: '按钮与品牌', to: '--dsw-alias-button-primary-fill', from: '--accent', exact: true },
+    { group: '按钮与品牌', to: '--dsw-alias-button-primary-hover', from: '--accent', exact: false, why: '主按钮 hover：我们没有独立 hover 色 ⇒ 用同色（按下态由 DSH 自己的透明叠加表现）' },
+    { group: '按钮与品牌', to: '--dsw-alias-button-primary-dimmed', from: '--accent', exact: false, why: '主按钮弱化：同上' },
+    { group: '按钮与品牌', to: '--dsw-alias-button-elevated-fill', from: '--surface', exact: false, why: '浮起按钮底：借卡片底' },
+    { group: '按钮与品牌', to: '--dsw-alias-button-floating-fill', from: '--surface', exact: false, why: '浮动按钮底：同上' },
+    { group: '按钮与品牌', to: '--dsw-alias-button-floating-hover', from: '--surface', exact: false, why: '浮动按钮 hover：同上（无独立 hover 色）' },
+    { group: '按钮与品牌', to: '--dsw-alias-button-contrast-fill', from: '--text', exact: false, why: '对比按钮底：借正文色（它是"和底色相反的实心块"）' },
+
+    /* ── 状态（只映射能对上的） ──────────────────────────────── */
+    { group: '状态', to: '--dsw-alias-state-error-primary', from: '--danger', exact: true, why: 'DSH 用 state-error-* 表示危险色；我们叫 --danger' },
+    { group: '状态', to: '--dsw-alias-state-error-secondary', from: '--danger', exact: false, why: '危险色第二档：我们只有单一 --danger ⇒ 复用' },
+
+    /* ── 圆角（数值由 tokens.css 的三档逐条对齐） ────────────── */
+    { group: '圆角', to: '--dsw-radius-xs', literal: '4px', why: '＝我们的 --r-chip（4px），数值相等 ⇒ 只声明归属，不改值' },
+    { group: '圆角', to: '--dsw-radius-sm', literal: '8px', why: '＝我们的 --r-card（8px）' },
+
+    /* ── 字号（DSH 的 6 档与我们的 6 档数值恰好一致 ⇒ 仍写一份，保证"皮肤改了就跟着变"） ── */
+    { group: '字号', to: '--dsw-font-xxs-12-font-size', literal: '12px', why: '＝我们的 --fs-meta' },
+    { group: '字号', to: '--dsw-font-xxs-strong-12-font-size', literal: '12px', why: '同上（strong 档）' },
+    { group: '字号', to: '--dsw-font-xs-13-font-size', literal: '13px', why: '＝我们的 --fs-control' },
+    { group: '字号', to: '--dsw-font-xs-strong-13-font-size', literal: '13px', why: '同上（strong 档）' },
+    { group: '字号', to: '--dsw-font-s-14-font-size', literal: '14px', why: '＝我们的 --fs-body' },
+    { group: '字号', to: '--dsw-font-s-strong-14-font-size', literal: '14px', why: '同上（strong 档）' },
+    { group: '字号', to: '--dsw-font-base-16-font-size', literal: '16px', why: '＝我们的 --fs-title' },
+    { group: '字号', to: '--dsw-font-base-strong-16-font-size', literal: '16px', why: '同上（strong 档）' },
+    { group: '字号', to: '--dsw-font-l-20-font-size', literal: '20px', why: '＝我们的 --fs-section' },
+    { group: '字号', to: '--dsw-font-xl-24-font-size', literal: '24px', why: '＝我们的 --fs-page' }
   ];
 
   /**
-   * **派生项**：DSH 有、我们没有独立语义色的变量。
-   * 用"最近的一个我们有的色"派生，并在这里写明理由；不给就是不给，不编。
+   * **缺口清单**：DSH 有、我们**没有对应语义**（或对应了会明显失真）⇒ 保持 DSH 默认。
+   * 每条都写"为什么不动"—— 这一栏是给下一个人看的，不是免责声明。
    */
-  const DERIVED = [
-    { to: '--dsw-alias-bg-layer-2', base: '--surface', why: 'DSH 的浮层底：我们无独立语义 ⇒ 用卡片底' },
-    { to: '--dsw-alias-bg-layer-3', base: '--surface', why: 'DSH 的三级底（凹槽/菜单）：同上，用卡片底' },
-    { to: '--dsw-alias-bg-overlay', base: '--bg', why: '遮罩底：我们无独立语义 ⇒ 用页面底（深色下差异最小）' },
-    { to: '--dsw-alias-label-tertiary', base: '--sub', why: '第三档文字：我们只有 text/sub 两档 ⇒ 复用 sub（不编第三个灰）' },
-    { to: '--dsw-alias-label-primary-foreground', base: '--accent-ink', why: '主按钮上的字：我们叫 --accent-ink，语义相同' },
+  const GAPS = [
+    { to: '--dsw-alias-bg-mask-1..3 / bg-mask-drop / bg-mask-photo', why: '半透明蒙层（rgba 黑/白叠色）。我们只有不透明的 --bg ⇒ 套上去会变成实心色块，把"蒙层"变"遮罩板"，明显失真 ⇒ 不动' },
+    { to: '--dsw-alias-bg-module-platform / bg-document-preview', why: '模块平台底板 / 文档预览底：我们无对应语义 ⇒ 不动' },
+    { to: '--dsw-alias-label-primary-bluish / label-shimmer / label-deep-diving(-shimmer)', why: '品牌蓝字、微光字、深潜字：属于 DSH 自己的品牌表达，我们没有对应 token ⇒ 不动' },
+    { to: '--dsw-alias-border-l2-darkmode-thin / border-inverted / border-inverted2', why: '暗色细线、反色线：无对应语义；反色线若套 --line-control 会在深底上变糊 ⇒ 不动' },
+    { to: '--dsw-alias-button-ghost-active-fill / -border / -hover', why: '幽灵按钮是"透明 + 叠加"形态，套不透明色会变成实心按钮（语义反了）⇒ 不动' },
+    { to: '--dsw-alias-button-info-fill / -hover / button-tool-bar-fill(-invisible)', why: '信息按钮与工具栏按钮：我们没有 info / toolbar 两个语义 ⇒ 不动' },
+    { to: '--dsw-alias-state-success-* / state-warn-*', why: '**我们 skins 里没有成功/警告色**（只有 --danger）⇒ 编一个就是造色，不动；要覆盖得先在 tokens 里新建 --success / --warn' },
+    { to: '--dsw-alias-state-business-* / state-idle-*', why: '业务态 / 空闲态：DSH 专有语义，我们无对应 ⇒ 不动' },
+    { to: '--dsw-alias-file-* / markdown-* / interactive-* / scrollbar-* / onboarding-*', why: '文件类型色、Markdown 语法色（与代码高亮绑定）、交互态、滚动条、引导卡片：都属 DSH 自己的表达层；我们无对应语义 ⇒ 一律不动' },
+    { to: '--dsw-radius-md(12) / lg(16) / xl(20) / panel(28)', why: '我们只有 4/6/8 三档 + 胶囊；DSH 的 12/16/20/28 没有对应值 ⇒ 不硬凑（凑了就是"看起来改了、其实是错的档"）' },
+    { to: '—（我们的 --r-control：6px）', why: 'DSH 圆角档位是 4/8/12/16/20/28，**没有 6px** ⇒ 6px 无处安放；硬套 xs(4) 或 sm(8) 都会让控件描边视觉变样 ⇒ 保持 DSH 默认' },
+    { to: '--dsw-font-*（字体族）', why: '字体族属品牌字体（Montserrat 等），我们没定义字体族 ⇒ 不动（只映射字号档）' },
+    { to: '--dsw-static-*', why: '**色板原值**：改它等于重画 DSH 的整条色阶，会波及我们没覆盖到的组件 ⇒ 只覆盖 alias 层' },
+    { to: '--dsw-gradient-* / --dsw-shadow-* / --dsw-elevation-*', why: 'DSH 品牌渐变、阴影与层级：我们 skins 里没有对应 token ⇒ 不动' }
   ];
 
-  /** 必需变量（单测逐条钉住：少一个就红） */
+  /** 必需变量（单测逐条钉住：少一个就红）—— 每个分组至少一条，防"某一组整组漏了" */
   const REQUIRED = [
+    /* 底 */ '--dsw-alias-bg-base', '--dsw-alias-bg-layer-1', '--dsw-alias-bg-layer-2', '--dsw-alias-bg-layer-3',
+    '--dsw-alias-bg-overlay', '--dsw-alias-bg-skeleton',
+    /* 文字 */ '--dsw-alias-label-primary', '--dsw-alias-label-secondary', '--dsw-alias-label-tertiary',
+    '--dsw-alias-label-dimmed', '--dsw-alias-label-caption', '--dsw-alias-label-primary-foreground',
+    /* 线 */ '--dsw-alias-border-l1', '--dsw-alias-border-l2', '--dsw-alias-border-l3', '--dsw-alias-border-l4',
+    /* 按钮与品牌 */ '--dsw-alias-brand-primary', '--dsw-alias-button-primary-fill',
+    '--dsw-alias-button-primary-hover', '--dsw-alias-button-elevated-fill', '--dsw-alias-button-floating-fill',
+    /* 状态 */ '--dsw-alias-state-error-primary',
+    /* 圆角 */ '--dsw-radius-xs', '--dsw-radius-sm',
+    /* 字号 */ '--dsw-font-s-14-font-size', '--dsw-font-xxs-12-font-size'
+  ];
+
+  /** 回读校验的 5 个代表变量（注入后各读一次计算值，任一不等 ⇒ 响亮报） */
+  const SAMPLES = [
     '--dsw-alias-bg-base',
-    '--dsw-alias-bg-layer-1',
-    '--dsw-alias-bg-layer-2',
-    '--dsw-alias-bg-overlay',
     '--dsw-alias-label-primary',
-    '--dsw-alias-label-secondary',
-    '--dsw-alias-label-tertiary',
     '--dsw-alias-border-l1',
-    '--dsw-alias-border-l2',
-    '--dsw-alias-brand-primary',
     '--dsw-alias-button-primary-fill',
-    '--dsw-alias-state-error-primary'
+    '--dsw-radius-sm'
   ];
 
   /**
@@ -130,15 +198,14 @@
     return t;
   }
 
-  /** 一套主题 → `{dshVar: cssValue}`（顺序：先 MAP 再 DERIVED，同一变量后者不覆盖前者） */
+  /** 一套主题 → `{dshVar: cssValue}`（TABLE 顺序；literal 行直接用字面量） */
   function varsOf(skin, theme) {
     const t = tokensOf(skin, theme);
     const out = {};
-    MAP.forEach(function (r) {
-      if (out[r.to] === undefined && t[r.from] !== undefined) out[r.to] = t[r.from];
-    });
-    DERIVED.forEach(function (r) {
-      if (out[r.to] === undefined && t[r.base] !== undefined) out[r.to] = t[r.base];
+    TABLE.forEach(function (r) {
+      if (out[r.to] !== undefined) return;
+      if (r.literal !== undefined) { out[r.to] = r.literal; return; }
+      if (t[r.from] !== undefined) out[r.to] = t[r.from];
     });
     return out;
   }
@@ -164,14 +231,18 @@
    * 与 `buildThemeCss` 同源（都走 `varsOf`）⇒ 不会出现"写的和判的不是一回事"。
    */
   function verifyCss(skin, theme) {
-    return { expect: varsOf(skin, theme), attr: buildBodyAttr(theme), theme: keyOf(skin, theme) };
+    const all = varsOf(skin, theme);
+    const samples = {};
+    SAMPLES.forEach(function (k) { if (all[k] !== undefined) samples[k] = all[k]; });
+    return { expect: all, samples: samples, attr: buildBodyAttr(theme), theme: keyOf(skin, theme) };
   }
 
   return {
     SKINS: SKINS,
     THEMES: THEMES,
-    MAP: MAP,
-    DERIVED: DERIVED,
+    TABLE: TABLE,
+    GAPS: GAPS,
+    SAMPLES: SAMPLES,
     REQUIRED: REQUIRED,
     SKIN_TOKENS: SKIN_TOKENS,
     parseSkinCss: parseSkinCss,

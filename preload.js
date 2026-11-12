@@ -267,6 +267,8 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   /* 【tmw90mtv8】把当前主题模式回写给主进程：让「视图」菜单三个 radio 的 checked 反映真值 */
   themeSync: (mode) => ipcRenderer.invoke('app:theme-sync', mode),
+  /* 【tmwde1ahz】把当前 skin 回写给主进程 ⇒「视图 ▸ 皮肤」的勾选态跟着变 */
+  skinSync: (skin) => ipcRenderer.invoke('app:skin-sync', skin),
   dsh: {
     status: () => ipcRenderer.invoke('dsh-sidebar:status'),
     // ⑩ 把一段对话预填进侧栏输入框（返回 {ok, reason} ✓ 失败不静默 ✗）

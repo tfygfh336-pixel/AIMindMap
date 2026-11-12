@@ -2517,6 +2517,16 @@ function buildMenu(win) {
         { id: 'menu-theme-dark', label: '深色', type: 'radio',
           click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:theme-mode', 'dark'); } catch (e) { } } }
       ]},
+      /* 【tmwd6j21d】皮肤三选一：与上面「浅色/深色/跟随系统」正交（那三项只决定明暗，这三项决定色板/形状语言）。
+       * 老板 2026-11-12 拍板：默认 纸上账本 · 浅色。 */
+      { label: '皮肤', submenu: [
+        { id: 'menu-skin-paper', label: '纸上账本', type: 'radio', checked: true,
+          click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:skin', 'paper'); } catch (e) { } } },
+        { id: 'menu-skin-blueprint', label: '蓝图网格', type: 'radio',
+          click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:skin', 'blueprint'); } catch (e) { } } },
+        { id: 'menu-skin-modern', label: '现代', type: 'radio',
+          click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:skin', 'modern'); } catch (e) { } } }
+      ]},
       { label: '画布', submenu: [
         { label: '显示小地图', type: 'checkbox', checked: true,
           click: (item) => {
@@ -4265,6 +4275,23 @@ function registerIpc() {
         if (it) it.checked = (k === mode);
       });
       return { ok: true, mode: mode };
+    } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
+  });
+
+  /* 【tmwde1ahz】皮肤三选一：把「视图 ▸ 皮肤」的 checked 与真实 skin 对齐。
+   * 与上面 app:theme-sync 同一套做法（radiogroup 只会有一个选中，逐项写 checked）。
+   * 为什么要它：菜单是**主进程构建**的，渲染层切皮肤（或启动读到偏好里的旧值）时
+   * 主进程并不知道 ⇒ 不写这条就会永远停在构建时的 `checked:true`（纸上账本）上。 */
+  ipcMain.handle('app:skin-sync', (e, skin) => {
+    try {
+      const menu = require('electron').Menu.getApplicationMenu();
+      if (!menu) return { ok: false };
+      const map = { paper: 'menu-skin-paper', blueprint: 'menu-skin-blueprint', modern: 'menu-skin-modern' };
+      Object.keys(map).forEach(function (k) {
+        const it = menu.getMenuItemById(map[k]);
+        if (it) it.checked = (k === skin);
+      });
+      return { ok: true, skin: skin };
     } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
   });
 

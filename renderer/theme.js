@@ -80,6 +80,8 @@
     } catch (e) { return DEFAULT_SKIN; }
   }
   function applySkin(skin) {
+    /* 【tmwde1ahz】切皮后把菜单勾选同步给主进程（菜单是主进程构建的，它不会自己知道） */
+    try { if (root.desktop && root.desktop.skinSync) root.desktop.skinSync(skin); } catch (e) { /* 忽略 */ }
     var k = SKINS.indexOf(skin) >= 0 ? skin : DEFAULT_SKIN;
     try {
       var de = root.document && root.document.documentElement;
@@ -184,10 +186,14 @@
     try {
       if (window.desktop && window.desktop.on) {
         window.desktop.on('app:theme-mode', function (m) { apply(m); });
+        /* 【tmwd6j21d】视图 ▸ 皮肤 三项：只调 applySkin()，与上面三档正交、不互相覆盖。 */
+        window.desktop.on('app:skin', function (k) { applySkin(k); if (MM.onSkinChange) { try { MM.onSkinChange(k); } catch (e) { } } });
       }
     } catch (e) { /* 没有通道就不订阅 */ }
     try {
       if (window.desktop && window.desktop.themeSync) window.desktop.themeSync(readPref());
+      /* 【tmwde1ahz】皮肤的勾选态也要对齐（菜单是主进程构建的，它不会自己知道渲染层切过皮） */
+      if (window.desktop && window.desktop.skinSync) window.desktop.skinSync(readSkin());
     } catch (e) { /* 同步失败不影响主题本身 */ }
     return r;
   }

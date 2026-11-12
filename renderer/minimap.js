@@ -48,6 +48,41 @@
       return Object.assign({}, PREF_DEFAULT, j);
     } catch (e) { return Object.assign({}, PREF_DEFAULT); }
   }
+  /* 【tmwd6j21d/tmwd04qzo】面板固有尺寸（与 style.css 的 #mm-minimap 一致）：
+   * applyPct 的首帧兜底与 startPanelDrag 的夹取都要用，所以提到模块级一处定义。 */
+  const PANEL_W = 208, PANEL_H = 154;
+
+  /* 【tmwdci9w8】能不能拖到 DSH 侧栏**上面**，看侧栏是什么：
+   *   · inFlow（默认）：侧栏是页面里的 <webview>（OOPIF）⇒ DOM 抬 z-index 就能盖住（实测见
+   *     .review/20261112-小地图覆盖侧栏/评估.md：红块 z-index 99999 截图盖住了侧栏、elementFromPoint 命中也对）
+   *   · overlay（显式回退）：侧栏是主进程的 WebContentsView ⇒ 原生层永远在上面，抬 z-index 没用
+   * ⇒ 只在 inFlow 下把小地图的水平夹取放开到**整窗**；overlay 模式仍夹在画布内（拖过去也是白拖）。
+   * **只有小地图**这样放开，其它浮动元素不动。 */
+  function inFlowOn() {
+    try {
+      if (window.MM && MM.dshInFlow && MM.dshInFlow.info) {
+        var i = MM.dshInFlow.info();
+        if (i && i.enabled) return true;
+        if (i && i.enabled === false) return false;   /* 明确关着 ⇒ 走 overlay 口径 */
+      }
+      return !!document.getElementById('dsh-in-flow-col');
+    } catch (e) { return false; }
+  }
+  /** 小地图的水平上限：inFlow 允许压到侧栏带上，overlay 只能停在画布内 */
+  function maxLeftFor(w) {
+    var iw = (root.innerWidth || 0);
+    if (inFlowOn()) return Math.max(8, iw - w - 8);
+    var pw = (MM.pageWidth ? MM.pageWidth() : iw);
+    return Math.max(8, pw - w - 8);
+  }
+  /** xPct 的分母也要跟着走：inFlow 按整窗，overlay 按画布 */
+  function spanX(w) {
+    var iw = (root.innerWidth || 0);
+    if (inFlowOn()) return Math.max(1, iw - w - 16);
+    var pw = (MM.pageWidth ? MM.pageWidth() : iw);
+    return Math.max(1, pw - w - 16);
+  }
+
   function prefSave(patch) {
     const next = Object.assign(prefAll(), patch || {});
     try { if (root.localStorage) root.localStorage.setItem(KEY, JSON.stringify(next)); } catch (e) { /* 无痕模式：本次生效即可 */ }
@@ -161,10 +196,23 @@
    *  深层节点等于隐形（comnet 这种深树，绝大部分节点是白的 ⇒ 观感"又没了"）。
    *  现在：三层及以上统一用一个**够看的灰**（与白底对比度 ≈ 3.4:1），只保留轻微深浅差；
    *  不用 blur / opacity / filter 之类手段。 */
-  var MM_LEVEL_COLORS = ['#4e5969', '#6f7887', '#7f8794'];  /* L2+ 取 #7f8794：对白底 3.62:1、对面板底 3.41:1（3:1 以上才叫看得清） */
+  /* 【tmwde0w9n】三档层级色**改读 token**（Canvas 不继承 CSS，但能 getComputedStyle 读变量）：
+   *  --ink-3 —— 最浅一档（单字号层级的节点）
+   *  --ink-2 —— 中间档
+   *  --node-sel-ring —— 最亮一档（= 强调色，与选中环同源）
+   * 读不到时保留原色做 fallback（与改前逐字节同观感）。 */
+  function mmToken(name, fallback) {
+    try {
+      var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      return v || fallback;
+    } catch (e) { return fallback; }
+  }
+  function levelColors() {
+    return [mmToken('--ink-3', '#4e5969'), mmToken('--ink-2', '#6f7887'), mmToken('--node-sel-ring', '#7f8794')];
+  }
   function fillColor(level) {
     var i = level <= 0 ? 0 : (level === 1 ? 1 : 2);
-    return MM_LEVEL_COLORS[i];
+    return levelColors()[i];
   }
   function legendTextColor() { try { const v = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(); return v || '#fff'; } catch (e) { return '#fff'; } }
 
@@ -262,10 +310,43 @@
     const wrap = d.createElement('div');
     wrap.className = 'mm-minimap';
     wrap.setAttribute('data-mm-minimap', '1');
+    /* 【tmwdci9w8】必须高于 inFlow 的 <webview> 层：取 800（webview 宿主与折叠按钮都在 640 一档）。 */
+    wrap.style.zIndex = '800';
     /* 【tmwc2o87i ②】容器**贴着内容**长：之前 .mm-minimap 被父容器拉满高度（实测 208×623），
      * 而画布只有 200×144 ⇒ 下面露出一大块白底，位置还与地图本体对不上。 */
     wrap.style.height = 'auto';
     wrap.style.alignSelf = 'flex-start';
+    /* 【tmwd99ixg 改向】面板拖动的**唯一实现**：标题条与右下角把手都调它（不许两套）。
+     * 老板口径：把手拖的是**小地图面板的位置**（不是拖动地图内容），画布 pan/zoom 一动都不动。
+     * 夹取用 MM.pageRect() 的可用宽（右侧是 DSH 侧栏，不能用 innerWidth）。 */
+    function startPanelDrag(e) {
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest('.mm-minimap-toggle')) return;
+      e.preventDefault();
+      const r0 = wrap.getBoundingClientRect();
+      const dx = e.clientX - r0.left, dy = e.clientY - r0.top;
+      const move = (ev) => {
+        const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
+        const w = wrap.offsetWidth || PANEL_W, h = wrap.offsetHeight || PANEL_H;
+        let x = ev.clientX - dx, y = ev.clientY - dy;
+        x = Math.max(8, Math.min(Math.round(x), maxLeftFor(w)));   /* 【tmwdci9w8】 */
+        y = Math.max(8, Math.min(Math.round(y), vh - h - 8));
+        wrap.style.left = x + 'px';
+        wrap.style.top = y + 'px';
+        wrap.style.right = 'auto'; wrap.style.bottom = 'auto';
+      };
+      const up = () => {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
+        const w = wrap.offsetWidth || PANEL_W, h = wrap.offsetHeight || PANEL_H;
+        const rr = wrap.getBoundingClientRect();
+        prefSave({ xPct: (rr.left - 8) / spanX(w),   /* 【tmwdci9w8】分母随模式（整窗/画布） */
+                   yPct: vh > h ? (rr.top - 8) / Math.max(1, (vh - h - 16)) : 0 });
+      };
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    }
     const head = d.createElement('div');
     head.className = 'mm-minimap-head';
     const title = d.createElement('span');
@@ -300,7 +381,6 @@
        * ⇒ pct*(vw-0) 退化成 pct*vw（实测 x=1414 > maxX 1208，整个跑出窗口外），之后没人重算。
        * 三道保险：① 尺寸取可靠值（读不到用面板固有宽）② 首帧后再算一次（只一次，不轮询）
        * ③ 夹取无条件生效。 */
-      const PANEL_W = 208, PANEL_H = 154;   /* 与 style.css 的 #mm-minimap 尺寸一致 */
       const applyPct = () => {
         const pr = prefAll();
         const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
@@ -308,40 +388,15 @@
         const h = wrap.offsetHeight || PANEL_H;
         const pct = (pr.xPct == null) ? 1 : pr.xPct;
         const py = (pr.yPct == null) ? 0.5 : pr.yPct;
-        const maxX = Math.max(8, pageW() - w - 8);
+        const maxX = maxLeftFor(w);   /* 【tmwdci9w8】inFlow 放开到整窗，overlay 仍夹在画布内 */
         const maxY = Math.max(8, vh - h - 8);
-        const x = Math.max(8, Math.min(Math.round(pct * (pageW() - w)), maxX));
+        const x = Math.max(8, Math.min(Math.round(pct * (maxX - 8) + 8), maxX));
         const y = Math.max(8, Math.min(Math.round(py * (vh - h)), maxY));
         wrap.style.left = x + 'px';
         wrap.style.top = y + 'px';
         wrap.style.right = 'auto'; wrap.style.bottom = 'auto';
       };
-      head.addEventListener('mousedown', function (e) {
-        if (e.button !== 0) return;
-        if (e.target && e.target.closest && e.target.closest('.mm-minimap-toggle')) return;
-        e.preventDefault();
-        const r0 = wrap.getBoundingClientRect();
-        const dx = e.clientX - r0.left, dy = e.clientY - r0.top;
-        const move = (ev) => {
-          const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
-          let x = ev.clientX - dx, y = ev.clientY - dy;
-          x = Math.max(0, Math.min(x, vw - wrap.offsetWidth));
-          y = Math.max(0, Math.min(y, vh - wrap.offsetHeight));
-          wrap.style.left = Math.round(x) + 'px';
-          wrap.style.top = Math.round(y) + 'px';
-          wrap.style.right = 'auto'; wrap.style.bottom = 'auto';
-        };
-        const up = () => {
-          document.removeEventListener('mousemove', move);
-          document.removeEventListener('mouseup', up);
-          const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
-          const rr = wrap.getBoundingClientRect();
-          prefSave({ xPct: vw > wrap.offsetWidth ? rr.left / (vw - wrap.offsetWidth) : 0,
-                     yPct: vh > wrap.offsetHeight ? rr.top / (vh - wrap.offsetHeight) : 0 });
-        };
-        document.addEventListener('mousemove', move);
-        document.addEventListener('mouseup', up);
-      });
+      head.addEventListener('mousedown', function (e) { startPanelDrag(e); });
       applyPct();
       root.addEventListener('resize', applyPct);
       /* 【tmwd04qzo ②】首帧重算：布局定下来后再对一次（只跑一次，不轮询）。 */
@@ -368,15 +423,14 @@
     const bx = d.createElement('div');
     bx.className = 'mm-minimap-view';
     stage.appendChild(cv); stage.appendChild(bx);
-    /* 【tmwd57g3w】右下角拖动把手：按住拖 = **拖动地图**（不是移动小地图面板）。
-     * 与既有平移同一套（MM.getPanState / MM.setViewTransform），不新写平移逻辑。
-     * 灵敏度 **1:1 屏幕像素**：把手右移 40px ⇒ pan.x +40（画布内容右移，视口左移）。
-     * 选 1:1 的理由：把手是"抓住画布"的隐喻，按 minimap scale 折算会让 40px 拖动只走约 5px 内容，手感发飘。 */
+    /* 【tmwd99ixg 改向】右下角把手 = **第二个抓取点**：拖它 = 移动整块小地图面板。
+     * 老板原话：「拖动小地图的位置」。实现**复用 startPanelDrag**（与标题条同一段），
+     * 不再改画布 pan/zoom —— 旧版"按住拖 = 拖动地图、1:1 屏幕像素改 pan"的注释与实现已删。 */
     const grip = d.createElement('div');
     grip.id = 'mm-minimap-grip';
-    grip.setAttribute('title', '拖动地图');
-    grip.setAttribute('aria-label', '拖动地图');
-    grip.style.cssText = 'position:absolute;right:2px;bottom:2px;width:18px;height:18px;'
+    grip.setAttribute('title', '拖动小地图');   /* 【tmwdcxlij】把手从右下角移到左上角 */
+    grip.setAttribute('aria-label', '拖动小地图');
+    grip.style.cssText = 'position:absolute;left:4px;top:4px;width:16px;height:16px;'
       + 'display:flex;align-items:center;justify-content:center;cursor:grab;'
       + 'border-radius:4px;color:var(--ink-3,#68707d);background:transparent;z-index:4;'
       + 'touch-action:none;user-select:none;';
@@ -384,30 +438,14 @@
       + 'style="pointer-events:none;display:block">'
       + '<path d="M2 3h8M2 6h8M2 9h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
     grip.addEventListener('mouseenter', function () { grip.style.background = 'var(--hover, rgba(20,30,50,.08))'; });
-    grip.addEventListener('mouseleave', function () { if (!grip.__dragging) grip.style.background = 'transparent'; });
+    grip.addEventListener('mouseleave', function () { grip.style.background = 'transparent'; });
     grip.addEventListener('mousedown', function (ev) {
-      if (ev.button !== 0) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      const start = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 };
-      const x0 = ev.clientX, y0 = ev.clientY;
-      grip.__dragging = true;
       grip.style.cursor = 'grabbing';
-      grip.style.background = 'var(--hover, rgba(20,30,50,.08))';
-      const move = (e2) => {
-        const dx = e2.clientX - x0, dy = e2.clientY - y0;
-        if (MM.setViewTransform) MM.setViewTransform({ s: start.s, x: start.x + dx, y: start.y + dy });
-      };
-      const up = () => {
-        document.removeEventListener('mousemove', move);
-        document.removeEventListener('mouseup', up);
-        grip.__dragging = false;
-        grip.style.cursor = 'grab';
-        grip.style.background = 'transparent';
-      };
-      document.addEventListener('mousemove', move);
-      document.addEventListener('mouseup', up);
+      const done = function () { grip.style.cursor = 'grab'; };
+      document.addEventListener('mouseup', done, { once: true });
+      startPanelDrag(ev);
     });
+    stage.appendChild(grip);
     stage.appendChild(grip);
 
     wrap.appendChild(head); wrap.appendChild(stage);

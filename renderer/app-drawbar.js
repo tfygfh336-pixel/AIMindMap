@@ -412,7 +412,7 @@
       search: rectOf(d && d.getElementById('search-box')),
       minimap: rectOf(d && d.querySelector('.mm-minimap')),
       detail: rectOf(d && d.querySelector('.float-detail')),
-      msgbar: rectOf(d && d.getElementById('msg-bar')),
+      /* 【tmwd7edo2】msgbar 已退役（下方消息栏下线）⇒ 不再参与遮挡比对 */
       canvas: rectOf(d && d.getElementById('jsmind_container'))
     };
     const overlaps = {};

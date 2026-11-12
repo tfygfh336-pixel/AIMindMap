@@ -59,7 +59,8 @@
       tb.style.setProperty('width', w + 'px', 'important');
       /* 【tmwd69inb】宽度已按 pageWidth-24 夹过（夹取这一处单独负责"不与侧栏重叠"），
        * padding 只留固定小留白 —— 再按侧栏宽让一次 = 双重让位，内容会被挤成多行。 */
-      tb.style.padding = '4px 8px';
+      /* 【tmwdcxlij 追加】左侧 28px 留给拖动块（只加横向，不加高 —— 选项栏对行数敏感）。 */
+      tb.style.padding = '4px 8px 4px 28px';
       return w;
     }
     tb.style.flexWrap = 'wrap';
@@ -180,7 +181,8 @@
     var spacer = document.createElement('div');
     spacer.id = 'mm-floatbar-db-spacer';
     spacer.title = '点击折叠 / 展开画布工具栏';
-    spacer.style.cssText = 'height:20px;flex:0 0 20px;width:calc(100% + 10px);margin:6px -5px 0;cursor:pointer;pointer-events:auto;';   /* 20px：实测 14px 时与最下方工具只剩 6px，加到 20px 后约 12px（落在 8–16 区间） */
+    /* 【tmwdcxlij ④】老板：折叠按钮离最下面的「添加子节点」太远 ⇒ 这段间隔**减半**（高度 20→10、上边距 6→3）。 */
+    spacer.style.cssText = 'height:10px;flex:0 0 10px;width:calc(100% + 10px);margin:3px -5px 0;cursor:pointer;pointer-events:auto;';   /* 20px：实测 14px 时与最下方工具只剩 6px，加到 20px 后约 12px（落在 8–16 区间） */
     db.appendChild(spacer);
     db.appendChild(btn);
     /* 【tmwbw8xn7】spacer 整条可点（点它 = 点折叠按钮）——上一版这行被误删过，这里补回 */
@@ -200,7 +202,9 @@
         [].forEach.call(db.querySelectorAll('.mm-draw-label'), function (x) { x.style.opacity = '0'; });
         db.style.height = COLLAPSED_PX + 'px';
         var dic = document.getElementById('mm-floatbar-db-icon'); if (dic) dic.style.display = 'block';
-        [].forEach.call(db.children, function (c) { if (c.id !== 'mm-floatbar-db-toggle' && c.id !== 'mm-floatbar-db-icon') c.style.visibility = 'hidden'; });
+        /* 【tmwdcxlij ⑤】折叠态也要保留**下边整条**可点：上一版把 spacer 一起藏了 ⇒ 折叠态只有 16×14 的小按钮能点，
+         * 与展开态（整条 20px 宽）判定范围不一致。这里把 spacer 列为例外（它本来就是透明的）。 */
+        [].forEach.call(db.children, function (c) { if (c.id !== 'mm-floatbar-db-toggle' && c.id !== 'mm-floatbar-db-icon' && c.id !== 'mm-floatbar-db-spacer') c.style.visibility = 'hidden'; });
         btn.textContent = '⏷';
         btn.title = '展开画布工具栏';
       } else {
@@ -307,6 +311,91 @@
     return true;
   }
 
+  /* 【tmwdcxlij】左上角拖动块 + **独立位置偏好**。
+   * 关键纪律：位置只进 localStorage（aimm.ui.floatPos.v1），**绝不碰项目数据** ——
+   * 不进项目 json、不置脏标记、不触发"未保存"确认。拖个悬浮条不该问你要不要保存。
+   * 跨项目、跨重启都保持（同一台机器同一份偏好）。
+   * 夹取：仍夹在可视区内（右侧按 MM.pageWidth()，与其它浮动件同一套口径），无轮询。 */
+  var POS_KEY = 'aimm.ui.floatPos.v1';
+  function readPos() {
+    try { return JSON.parse(localStorage.getItem(POS_KEY) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function writePos(key, xy) {
+    try {
+      var all = readPos();
+      all[key] = xy;
+      localStorage.setItem(POS_KEY, JSON.stringify(all));
+    } catch (e) { /* 无痕模式：本次生效 */ }
+  }
+  /** 给一个 fixed 面板装左上角拖动块（三横线，1.4px，currentColor） */
+  function attachDragHandle(el, key) {
+    if (!el || el.__mmDragHandle) return null;
+    el.__mmDragHandle = true;
+    var h = document.createElement('div');
+    h.className = 'mm-drag-handle';
+    h.setAttribute('title', '拖动位置');
+    h.setAttribute('aria-label', '拖动位置');
+    h.style.cssText = 'position:absolute;left:4px;top:4px;width:16px;height:16px;'
+      + 'display:flex;align-items:center;justify-content:center;cursor:grab;z-index:6;'
+      + 'border-radius:3px;color:var(--ink-3,#68707d);background:transparent;touch-action:none;user-select:none;';
+    h.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="pointer-events:none;display:block">'
+      + '<path d="M2 3.5h8M2 6h8M2 8.5h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
+    h.addEventListener('mouseenter', function () { h.style.background = 'var(--hover, rgba(20,30,50,.08))'; });
+    h.addEventListener('mouseleave', function () { if (!h.__drag) h.style.background = 'transparent'; });
+    h.addEventListener('mousedown', function (ev) {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var r0 = el.getBoundingClientRect();
+      var dx = ev.clientX - r0.left, dy = ev.clientY - r0.top;
+      h.__drag = true;
+      h.style.cursor = 'grabbing';
+      var move = function (e2) {
+        var vw = (MM.pageWidth ? MM.pageWidth() : window.innerWidth);
+        var w = el.offsetWidth, hh = el.offsetHeight;
+        /* 夹取：**至少留 80px 在可视区里**（面板可能比可用宽还宽 —— 侧栏开着时选项栏 920 > 画布 910，
+         * 用 `vw - w` 会得到负上限，整套把 left 压成 0、拖不动）。 */
+        var maxX = Math.max(0, vw - Math.min(w, Math.max(80, Math.round(vw * 0.25))));
+        var maxY = Math.max(0, window.innerHeight - Math.min(hh, 40));
+        var x = Math.max(0, Math.min(Math.round(e2.clientX - dx), maxX));
+        var y = Math.max(0, Math.min(Math.round(e2.clientY - dy), maxY));
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+        el.style.right = 'auto';
+      };
+      var up = function () {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        h.__drag = false;
+        h.style.cursor = 'grab';
+        h.style.background = 'transparent';
+        var r1 = el.getBoundingClientRect();
+        /* **只写 localStorage**：不通知项目层、不置脏、不触发保存确认。 */
+        writePos(key, { x: Math.round(r1.left), y: Math.round(r1.top) });
+      };
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
+    /* 【tmwdcxlij 追加】拖动块占一条**左侧留白**，避免压到面板里既有的按钮：
+     * 只加横向内边距（优先横向）—— 选项栏对"行数"敏感，加高会挤成两行。 */
+    el.setAttribute('data-mm-drag-handle-pad', '1');
+    try {
+      var cs = getComputedStyle(el);
+      var pl = parseFloat(cs.paddingLeft) || 0;
+      if (pl < 28) el.style.paddingLeft = "28px";
+    } catch (e) { /* 读不到就保持原样 */ }
+    el.appendChild(h);
+    /* 还原上一次的位置（若有） */
+    var saved = readPos()[key];
+    if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
+      el.style.left = saved.x + 'px';
+      el.style.top = saved.y + 'px';
+      el.style.right = 'auto';
+    }
+    return h;
+  }
+  MM.attachDragHandle = attachDragHandle;
+
   function boot() {
     /* 【tmwbw8xn7】每个 setup 单独 try/catch，且**先**挂 API：
      * 之前 setupDrawbar 抛一次就把后面的 MM_FLOATBAR 赋值整段跳过（实测页面里 MM_FLOATBAR=undefined）。 */
@@ -315,6 +404,9 @@
       try { return fn(); } catch (e) { window.__mmFloatBarErr.push(name + ": " + ((e && e.message) || e)); return null; }
     }
     var a = guard("toolbar", setupToolbar);
+    /* 【tmwdcxlij】选项栏 / 画布工具栏各自的左上角拖动块（小地图在自己的文件里有把手） */
+    guard('toolbar-handle', function () { attachDragHandle(document.getElementById('toolbar'), 'toolbar'); });
+    guard('drawbar-handle', function () { attachDragHandle(document.getElementById('draw-bar'), 'drawbar'); });
     var b = guard("drawbar", setupDrawbar);
     var toast = guard("toast", setupStatusToast);
     guard("topline", setupMenuTopLine);
@@ -325,7 +417,13 @@
     }
     window.MM_FLOATBAR = {
       toolbar: a, drawbar: b, toast: toast,
-      boot: function () { var b2 = guard("drawbar", setupDrawbar); if (b2) window.MM_FLOATBAR.drawbar = b2; return !!b2; },
+      boot: function () {
+        var b2 = guard('drawbar', setupDrawbar);
+        if (b2) window.MM_FLOATBAR.drawbar = b2;
+        /* 【tmwdcxlij】画布工具栏是后建的 ⇒ 拖动块要在它出现之后再装一次 */
+        guard('drawbar-handle', function () { attachDragHandle(document.getElementById('draw-bar'), 'drawbar'); });
+        return !!b2;
+      },
       state: function () {
         var tb = document.getElementById('toolbar');
         var db = document.getElementById('draw-bar');

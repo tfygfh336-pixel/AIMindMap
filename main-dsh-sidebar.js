@@ -2504,54 +2504,6 @@ function viewBounds() {
  *      （DSH 升级改了变量名时，这条是唯一能立刻发现的地方 —— 否则表现只是"没变色"）。
  * ⚠️ inFlow 模式下侧栏是页面里的 <webview>（另一个 webContents）⇒ 同一个函数在 guest 上也要跑。
  */
-/* 【tmwd7ak8e】把 DSH 页面自己顶栏上的 ➖/✕ 藏掉（老板："界面上看不到这两颗"）。
- * 为什么不能写死选择器：DSH 是别人的页面，类名/结构随版本变；写死就是"猜"。
- * 做法：运行期在顶栏容器里按 **字形**（— ⁻ ✕ ×）与 **aria/title**（最小化/关闭/minimize/close）认，
- * 认到的元素 outerHTML 原样记进 `state.lastChromeProbe.hidden`（留证，供将来改成静态 CSS），
- * 再 `display:none`；同时数一遍"顶栏可见控件"前后数量，防止连坐别的按钮。
- * ⚠️ 只藏**显示**，不删能力：关闭仍走「视图 ▸ 关闭内置 DSH」（closeSidebar），与这里无关。
- */
-const CHROME_HIDE_JS = [
-  "(function(){",
-    "var GLYPH_MIN=/^[\\u2014\\u2013\\-\\uFF0D\\u207B]+$/;",
-    "var GLYPH_CLOSE=/^[\\u2715\\u00D7xX\\u2573]+$/;",
-    "function txt(el){return (el.textContent||\"\").trim();}",
-    "function hint(el){return ((el.getAttribute&&(el.getAttribute(\"aria-label\")||el.getAttribute(\"title\")))||\"\").trim();}",
-    "function isMin(el){var t=txt(el),h=hint(el);return GLYPH_MIN.test(t)||/最小化|折叠|collapse|minimi[sz]e/i.test(h);}",
-    "function isClose(el){var t=txt(el),h=hint(el);return GLYPH_CLOSE.test(t)||/关闭|close|quit|dismiss/i.test(h);}",
-    "function looksLikeControl(el){var tag=el.tagName;return tag===\"BUTTON\"||el.getAttribute(\"role\")===\"button\"||(el.hasAttribute&&el.hasAttribute(\"aria-label\"));}",
-    "var roots=[document.querySelector(\"header\"),document.querySelector(\"[class*=header i]\"),document.querySelector(\"[class*=titlebar i]\"),document.body];",
-    "var root=null;for(var i=0;i<roots.length;i++){if(roots[i]&&roots[i].querySelectorAll&&roots[i].querySelectorAll(\"button,[role=button]\").length>=2){root=roots[i];break;}}",
-    "if(!root)return {ok:false,reason:\"没有找到顶栏容器\"};",
-    "var all=Array.prototype.slice.call(root.querySelectorAll(\"button,[role=button]\"));",
-    "var vis=all.filter(function(e){var st=getComputedStyle(e);return st.display!==\"none\"&&st.visibility!==\"hidden\"&&e.getBoundingClientRect().width>0;});",
-    "var before=vis.length,hidden=[];",
-    "vis.forEach(function(e){if(isMin(e)||isClose(e)){hidden.push({why:isMin(e)?\"minimize\":\"close\",outerHTML:(e.outerHTML||\"\").slice(0,300)});e.setAttribute(\"data-aimm-chrome-hidden\",\"1\");e.style.display=\"none\";}});",
-    "var after=all.filter(function(e){var st=getComputedStyle(e);return st.display!==\"none\"&&st.visibility!==\"hidden\"&&e.getBoundingClientRect().width>0;}).length;",
-    "return {ok:true,headerControlsBefore:before,headerControlsAfter:after,hidden:hidden};",
-  "})()"
-].join("");
-
-/** 在同一个 webContents 上把 DSH 自带的 ➖/✕ 藏掉；回执写 state.lastChromeProbe 并留日志 */
-function hideDshChrome(wc) {
-  if (!wc || (wc.isDestroyed && wc.isDestroyed())) return Promise.resolve({ ok: false, reason: "webContents 不可用" });
-  return Promise.resolve(wc.executeJavaScript(CHROME_HIDE_JS))
-    .then(function (r) {
-      state.lastChromeProbe = Object.assign({ at: new Date().toISOString() }, r || {});
-      if (r && r.ok) {
-        log("[dsh-chrome] 已隐藏 DSH 自带控制按钮 " + (r.hidden || []).length + " 颗；顶栏可见控件 "
-          + r.headerControlsBefore + " → " + r.headerControlsAfter + "（关闭能力仍在「视图 ▸ 关闭内置 DSH」）");
-        (r.hidden || []).forEach(function (h) { log("[dsh-chrome] 留证（" + h.why + "）：" + h.outerHTML); });
-      } else {
-        log("[dsh-chrome] 没藏成：" + ((r && r.reason) || "未知原因"));
-      }
-      return state.lastChromeProbe;
-    })
-    .catch(function (e) {
-      state.lastChromeProbe = { ok: false, reason: String((e && e.message) || e), at: new Date().toISOString() };
-      return state.lastChromeProbe;
-    });
-}
 function themeInjector() {
   try { return require('./src/dsh-theme-inject.js'); } catch (e) { return null; }
 }
@@ -2572,6 +2524,13 @@ function injectThemeInto(wc, skin, theme) {
   if (!inj) return Promise.resolve({ ok: false, reason: '注入模块不可用' });
   if (!wc || (wc.isDestroyed && wc.isDestroyed())) return Promise.resolve({ ok: false, reason: 'webContents 不可用' });
   var css = inj.buildThemeCss(skin, theme);
+  /* 【tmwd7ak8e · 不要去掉这个 !important（有真机实测）】
+   * DSH 自己用**更高优先级**的规则写同一批变量 ⇒ 我们裸的 `body{--dsw-alias-*:…}` 会被它压过。
+   * 实测（hash 3f77c30）：补 !important **之前**，回读 --dsw-alias-bg-base = **#fff**（= DSH 自己的默认底）；
+   * 补上**之后**回读 **#f7f4ee**（= 我们 paper 档的底，与 verifyCss 的期望逐字相等）。
+   * 也就是：谁把这行删掉，配色会**静默失效**（界面只是"没换皮"，日志里不会有错）。
+   * 只在注入这一步加工 —— `src/dsh-theme-inject.js` 的产出与单测口径一字不动。 */
+  css = String(css).replace(/:\s*([^;\n]+);/g, ": $1 !important;");
   var attr = inj.buildBodyAttr(theme);
   var expect = (inj.verifyCss(skin, theme) || {}).expect || {};
   var want = expect['--dsw-alias-bg-base'];
@@ -2599,7 +2558,6 @@ function injectThemeInto(wc, skin, theme) {
         log('[dsh-theme] 已注入 ' + skin + '/' + theme + '：--dsw-alias-bg-base=' + got);
       }
       /* 【tmwd7ak8e】同一批注入链里顺手藏掉 DSH 自带的 ➖/✕（不另开一条路） */
-      hideDshChrome(wc);
       return state.lastThemeInject;
     }).catch(function (e) {
       state.lastThemeInject = { skin: skin, theme: theme, ok: false, reason: String((e && e.message) || e), at: new Date().toISOString() };
@@ -3919,8 +3877,6 @@ module.exports = {
   isCollapsed, setCollapsed, toggleCollapsed, collapsedWidth, COLLAPSED_W,
   /* 【tmwd7ak8e】主题注入：渲染层推状态 + 立刻重注入（菜单/皮肤面板都走这一条） */
   setThemeState, applyThemeNow, getThemeState: () => ({ state: state.themeState, last: state.lastThemeInject }),
-  /* 【tmwd7ak8e】DSH 自带 ➖/✕ 的隐藏回执（读数用） */
-  hideDshChrome, getChromeProbe: () => state.lastChromeProbe,
   destroy, startService, stopService, restartService,
   // adoptOrStart 是对外生命周期入口（先接管后孵化）—— 导出供 headless 驻留测试
   // scripts/dsh-resident-host.js 使用：没有窗口时也要能驱动同一套服务生命周期。

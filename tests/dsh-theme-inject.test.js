@@ -20,7 +20,8 @@ const ROOT = path.resolve(__dirname, '..');
 /** 从 buildThemeCss 的文本里抠出 `--var: value;` 表（不另写解析器判据，就按产物读） */
 function varsFromCss(css) {
   const out = {};
-  const re = /(--dsw-alias-[a-z0-9-]+)\s*:\s*([^;]+);/g;
+  /* 不只 alias：圆角(--dsw-radius-*)与字号(--dsw-font-*-font-size)也要能读到 */
+  const re = /(--dsw-[a-z0-9-]+)\s*:\s*([^;]+);/g;
   let m;
   while ((m = re.exec(String(css)))) out[m[1]] = m[2].trim();
   return out;
@@ -41,7 +42,9 @@ describe('6 套主题 → 注入 CSS', () => {
       expect(missing, skin + '/' + theme + ' 缺必需变量：' + missing.join(' / ')).toEqual([]);
       /* 每条都得是**具体颜色**，不许把 undefined / 空值写进去 */
       Object.keys(vars).forEach((k) => {
-        expect(vars[k], skin + '/' + theme + ' 的 ' + k + ' 不该是空值').toMatch(/^#|^rgb|^hsl|^var\(/);
+        /* 颜色是 #hex/rgb/hsl/var()；圆角与字号是 4px/16px 这类**长度** ⇒ 两种都合法，只要不是空 */
+        expect(vars[k], skin + '/' + theme + ' 的 ' + k + ' 不该是空值且必须是具体值')
+          .toMatch(/^(#|rgb|hsl|var\()|^[0-9.]+(px|rem|em)$/);
       });
     });
   });
@@ -96,11 +99,30 @@ describe('窗口属性与映射口径', () => {
     expect(() => T.buildThemeCss('paper', 'sepia')).toThrow(/未知主题/);
   });
 
-  it('映射缺口如实标注：DERIVED 里每条都写了 why（不是假装能对上）', () => {
-    expect(T.DERIVED.length).toBeGreaterThan(0);
-    T.DERIVED.forEach((r) => {
-      expect(r.why, r.to + ' 必须写清"为什么用这个色派生"').toBeTruthy();
+  it('映射缺口如实标注：非一一对应的行必须写 why，GAPS 每条也要有 why', () => {
+    const inexact = T.TABLE.filter((r) => r.exact === false);
+    expect(inexact.length, '应当有一批借最近一档的映射').toBeGreaterThan(0);
+    inexact.forEach((r) => expect(r.why, r.to + ' 必须写清借的是谁的什么').toBeTruthy());
+    expect(T.GAPS.length, '缺口清单不能是空的（空=假装全覆盖）').toBeGreaterThan(0);
+    T.GAPS.forEach((r) => expect(r.why, '缺口 ' + r.to + ' 必须写清为什么不动').toBeTruthy());
+  });
+
+  it('五条回读样本齐、且值来自注入的同一份（bg-base/label-primary/border-l1/button-primary-fill/radius）', () => {
+    expect(T.SAMPLES.length).toBe(5);
+    /* combos 只在上一个 describe 里；这里自己算，别跨块借变量 */
+    const pairs = [];
+    T.SKINS.forEach((sk) => T.THEMES.forEach((th) => pairs.push([sk, th])));
+    pairs.forEach(([skin, theme]) => {
+      const v = T.verifyCss(skin, theme);
+      expect(Object.keys(v.samples).sort()).toEqual(T.SAMPLES.slice().sort());
+      const written = varsFromCss(T.buildThemeCss(skin, theme));
+      T.SAMPLES.forEach((k) => expect(v.samples[k]).toBe(written[k]));
     });
+  });
+
+  it('分组覆盖：底/文字/线/按钮与品牌/状态/圆角/字号 每组非空（防整组漏掉）', () => {
+    const groups = new Set(T.TABLE.map((r) => r.group));
+    ['底', '文字', '线', '按钮与品牌', '状态', '圆角', '字号'].forEach((g) => expect(groups.has(g), '缺分组：' + g).toBe(true));
   });
 
   it('零 IO：模块里不出现 require("fs") / require("path")（纯函数层的硬约束）', () => {

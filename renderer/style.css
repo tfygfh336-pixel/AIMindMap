@@ -897,8 +897,8 @@ jmnode.mm-tag-dim { opacity: 0.30; }
  * 形态：面板**顶部一条固定条**（`#mindmap-container` 的绝对定位子元素）——
  *   ① 不进 `fdViewEls()`：它不是图的一部分，不该跟着 translate+scale 走（否则缩放时会飘）；
  *   ② 容器角标 #mm-root-label 已删除（tmwbxplhz）⇒ 不再需要让位；
- *   ③ z-index 与 `#msg-bar` 同级（都是"面板上的常驻条"）—— 但**只有本条还在面板里**：
- *      `#msg-bar` 已移出 `#mindmap-container`（在 body 的 flex 列里、由版式让位，见下方它的注释），
+ * 【tmwd7edo2】原「下方消息栏」（#msg-bar）已退役 —— 这条注释保留只为说明"它不在了"。
+ * 【tmwd7edo2】原「下方消息栏」（#msg-bar）已退役 —— 这条注释保留只为说明"它不在了"。
  *      所以本条是面板内唯一一条常驻浮层；它压在面板**顶部**，与消息栏不再有任何位置耦合 ✓；
  *   ④ `max-height: 72%` + 内部滚动：展开"添加链接/新建关联笔记"时也不会把导图挤没。 */
 #mm-rel-edit {
@@ -1122,7 +1122,7 @@ jmnode.mm-tag-dim { opacity: 0.30; }
 /* ---------------- 剖面能力条 + 由能力矩阵生成的控件面（MS4 · docs/DIAGRAM-MODES.md §4.3） ----------------
  * 【20261106 A · 一块画布】这条上**没有切换剖面/模式的控件**了（下拉框与「切到全开剖面」按钮
  * 连同 `#profile-label` 的样式一并撤除；判据 `tests/profile-two.test.js` 扫 `renderer/`）。
- * 位置：`#main` 之后、`#msg-bar` 之前（body 的 flex 列里）—— 理由写在 `index.html` 那段注释里，
+ * 【tmwd7edo2】原「下方消息栏」（#msg-bar）已退役 —— 这条注释保留只为说明"它不在了"。
  * 三条硬约束是：不改 `#main` 顶边（域 42）、不遮画布（域 36/37/47）、**控件增减不改高度**
  * （高度固定 = `min-height: var(--hit-min)`；只改这一行的**内容**，不改布局）。
  * `[data-cap-off]` 的那一条是本条唯一的"隐藏机制"：被剖面判为 ✗ 的控件**摘掉 data-cap 并藏起来**
@@ -1146,27 +1146,10 @@ body.dsh-only #profile-bar { display: none !important; }
  * 为什么不用"空闲自动隐藏"：本条是**功能入口**（虚体字提示 + 输入行 + 发送），
  * 自动隐藏会引入"什么时候藏/藏了怎么唤回"的状态机与焦点抖动，且"藏起来的那一瞬"仍需证明不覆盖；
  * 让位是**结构性**保证 —— 不依赖任何运行期状态，默认档下拖拽/框选/平移语义一字不变 ✓ */
-#msg-bar {
-  flex: 0 0 auto;
-  padding: 4px 8px 4px; background: var(--panel); border-top: 1px solid var(--border);
-}
 /* 【tmw9488kb ①】消息栏也要给原生侧栏让位 —— 与 `#bind-bar` **同一条口径**。
- * 之前只有 `#toolbar` / `#main` / `#bind-bar` 让位，`#msg-bar` 没有 ⇒ 侧栏展开时
+ * 【tmwd7edo2】原「下方消息栏」（#msg-bar）已退役 —— 这条注释保留只为说明"它不在了"。
  * 「发送」按钮被 WebContentsView 盖住。收起时 `--dsh-sidebar-width` 归 0 ⇒ padding-right 回落 8px
  * ⇒ 按钮自然贴右缘（两态是同一个算式，不是两套规则）。 */
-body.dsh-sidebar-on #msg-bar { padding-right: calc(var(--dsh-sidebar-width, 0px) + 8px); }
-#msg-row { display: flex; gap: 4px; }
-#msg-input {
-  flex: 1 1 auto; min-width: 0; font-size: var(--fs-control); padding: 4px 8px;
-  border: 1px solid var(--control); border-radius: var(--r-control); outline: none; background: var(--surface);
-}
-#msg-input:focus { border-color: var(--accent); }
-#msg-send {
-  flex: 0 0 auto; font-size: var(--fs-control); padding: 4px 12px; border-radius: var(--r-control);
-  border: 1px solid var(--accent); background: var(--accent); color: var(--surface); cursor: pointer;
-  min-height: var(--hit-min);   /* 可点区台账：消息栏发送 */
-}
-#msg-send:hover { background: var(--accent-ink); }
 /* 命中层（**在节点之上**）—— 见 app-related.js 里 ensureHitLayer 的说明：
  * 视觉线在节点下面是为了不被节点压住，但那样真鼠标事件永远落不到线上 ⇒ 命中单独一层 ✓ */
 #mm-rel-hit-layer .mm-rel-hitpath {
@@ -1390,7 +1373,7 @@ body.dsh-only #bind-bar, body.dsh-only #bind-banner { display: none !important; 
  * 判据：域 16（报错 200ms 后仍在屏幕上）+ 域 11（右缘让位）+ 域 28（不盖消息栏）+ 域 56（草稿窗同一档）。 */
 #err-toast {
   /* ⚠️ **绝对定位、住在 `#main` 里面**（不是 body 级 fixed）。改过一版 fixed：
-   * body 级的 `bottom:12px` 会压在 `#msg-bar`（消息栏）上 —— 实测代价是域 28 那条
+ * 【tmwd7edo2】原「下方消息栏」（#msg-bar）已退役 —— 这条注释保留只为说明"它不在了"。
    * "输入框那块深色像素"读数被盖成 **0**（打字读回正确、`命中=true`，但**像素证据没了**）。
    * 住进 `#main` 之后：它在几何上**不可能**进工具栏或消息栏，只可能盖画布。
    * 判据：域 11（右缘让位）+ 域 28（不盖消息栏）+ 域 16/56（报错 200ms 后仍在）。 */
@@ -1565,7 +1548,7 @@ jmnode[data-node-id]:focus-visible {
 /* 【tmw78u9jy】节点热度徽标：挂在节点框**上沿之上**（top 为负）⇒ 不遮标题；
  * pointer-events:none ⇒ 不让它吃掉节点点击；两条数分开（人/AI 各一个 span）。 */
 .mm-heat-badge { position: absolute; right: 0; top: -20px; display: inline-flex; gap: 6px; padding: 1px 6px;
-  font-size: 11px; line-height: 16px; border-radius: 8px; white-space: nowrap;
+  font-size: 11px; line-height: 16px; border-radius: var(--r-chip); white-space: nowrap;
   background: color-mix(in srgb, var(--surface, #fff) 88%, transparent);
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   pointer-events: none; user-select: none; z-index: 3; }
@@ -1592,10 +1575,7 @@ jmnode[data-node-id]:focus-visible {
   font: inherit; cursor: pointer;
 }
 #menu-row .menu-label:hover { background:var(--hover); }
-#menu-row .menu-right { margin-left:auto; display:flex; gap:2px; }
-#menu-row .menu-side { width:22px; height:20px; border:0; border-radius:5px; background:transparent;
-  color:var(--ink-2); cursor:pointer; font-size:12px; line-height:1; }
-#menu-row .menu-side:hover { background:var(--hover); color:var(--accent); }
+/* 【tmwd9gqub】菜单行右侧的 ➖/❌ 已删，它们的三条样式（.menu-right / .menu-side / :hover）一并删除 —— 留着就是死规则。 */
 
 /* 【tmw9avlu9】平树「收起到树根」：只剩根节点。
  * 为什么用 CSS 而不是只改库的 layout.visible：那条**会被重绘/刷新吃掉** ——
@@ -1649,7 +1629,7 @@ body.mm-secondary-mode #mm-secondary-threshold,
 body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
 /* 两处入口：悬浮按钮栈（关联视图 / 二级关联） */
 #mm-view-fab { position: fixed; right: 14px; bottom: 96px; z-index: 70; display: flex; flex-direction: column; gap: 8px; }
-#mm-view-fab button { padding: 8px 12px; border-radius: 18px; border: 1px solid var(--accent-border);
+#mm-view-fab button { padding: 8px 12px; border-radius: var(--r-card); border: 1px solid var(--accent-border);
   background: var(--surface); color: var(--ink); cursor: pointer; font-size: var(--fs-control);
   box-shadow: 0 2px 10px var(--accent-a18); }
 #mm-view-fab button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -1841,3 +1821,37 @@ body.mm-alt-select jmnode {
   background: var(--accent); border-color: var(--accent); color: var(--surface);
 }
 #btn-dock-toggle svg { display: block; }
+
+/* ============================================================
+ * 控件默认色（卡 tmwde0w9n）—— **一处修、五个控件都变**
+ * ------------------------------------------------------------
+ * 病根：这几个控件没有自己的 `color` / `border-color` 声明（有的写了 `border:0`），
+ * 于是三套皮肤下都落到浏览器默认黑（扫描实测 bg rgba(0,0,0,0) / color rgb(0,0,0) / border rgb(0,0,0)）。
+ * 这里按"输入类 / 按钮类"分两组给默认值，全部走 token ⇒ 换皮肤即换色，不给每个控件各抄一份色值。
+ * 注意：#search-box 的外框在 `#search-wrap` 上（输入框自身是 border:0），所以它只补文字与 placeholder。
+ * ============================================================ */
+#search-box,
+#palette-input {
+  color: var(--ink);
+  background-color: transparent;   /* 底由各自容器给（#search-wrap / #palette） */
+}
+#search-box::placeholder,
+#palette-input::placeholder { color: var(--ink-2); }
+#search-box:focus,
+#palette-input:focus { border-color: var(--accent); }
+
+#drawbar button,
+#emptyguide button,
+#dlg .btn,
+.mm-rele .rele-close {
+  color: var(--ink);
+  border-color: var(--control);
+  background-color: var(--surface);
+}
+#drawbar button:hover,
+#emptyguide button:hover,
+#dlg .btn:hover,
+.mm-rele .rele-close:hover { background-color: var(--hover); border-color: var(--accent); }
+
+/* 展开器（jsMind 画的小三角）：文字/符号色三套曾完全相同 ⇒ 走 token */
+jmexpander { color: var(--ink-2); }

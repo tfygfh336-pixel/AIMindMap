@@ -1613,42 +1613,6 @@
     });
   }
 
-  /* ================= 下方消息栏（功能 5a 入口③） =================
-   * 用户原话：「在下方消息栏上方有一些虚体字，写『或者你可以直接向我描述要导入什么』，
-   * 如果用户向里输入，就认为用户在向内嵌 DSH 发送提示词，自动补充情境信息」✓
-   * ⇒ 这里只做"把文字送出去 + 把答案放回浮窗"；**情境由 CLI 侧补齐**（当前项目、可用 CLI、
-   *    没有选中节点这件事 —— 见 src/dsh-ask.js 的 buildContextBlock）✓ 单一真源。 */
-  function bindMsgBar() {
-    const input = document.getElementById('msg-input');
-    const btn = document.getElementById('msg-send');
-    if (!input || !btn) return false;
-    const fire = () => {
-      const q = input.value.trim();
-      if (!q) return;
-      input.value = '';
-      const box = showAskBox(null, { kind: 'ask' });   // 项目级（无节点）浮窗 ✓
-      if (box) send(box, q, 'ask');
-      /* 入口已禁用（见上）；这里不再弹红字 */
-    };
-    /* 【C 类改禁用】没有打开项目时，发送入口直接禁用并给原因（不再点了才弹红字）。 */
-    try {
-      var __hasProj = !!(MM.getState && MM.getState() && MM.getState().project && MM.getState().project.name);
-      if (!__hasProj) {
-        btn.disabled = true;
-        btn.title = '先打开一个项目';
-        input.disabled = true;
-        input.title = '先打开一个项目';
-      }
-    } catch (e) { /* 状态读不到就不动 */ }
-    btn.addEventListener('click', (e) => { e.preventDefault(); fire(); });
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); fire(); }
-      else e.stopPropagation();   // 别让导图快捷键吃掉输入
-    });
-    return true;
-  }
-  bindMsgBar();
-
   /** ⑨ 把所选节点（单节点也可）的上下文送进侧栏输入框。
    *  ⚠️ **不代替你发送** ✗：谁按发送谁负责 —— 那边按下去，这段才真正进入该会话的工作区历史 ✓。
    *  失败一律**说出来**（侧栏没开 / 服务没跑 / 找不到输入框 ✓ 由主进程给原因）✓ */

@@ -60,27 +60,10 @@
       row.appendChild(b);
     });
 
-    /* 【tmw9494xx】老板改回 A：➖/❌ 放回**主窗口菜单行右侧**。
-     * `#menu-row` 的宽度随侧栏收缩（见 applyRowWidth 读 MM.pageWidth），所以这两颗永远落在侧栏覆盖带
-     * 左边（`right = innerWidth - sidebarWidth - 8`）；侧栏收起时贴右缘（`right = innerWidth - 8`）。 */
-    const right = document.createElement('div');
-    right.className = 'menu-right';
-    [['➖', 'minimize', '折叠侧边栏（Ctrl+B 可再展开）'],
-     ['❌', 'close', '关闭 DSH 侧栏（连服务一起停，思维导图继续用）']].forEach(([glyph, act, title]) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'menu-side';
-      b.textContent = glyph;
-      b.title = title;
-      b.setAttribute('data-side-action', act);
-      b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const d = window.desktop && window.desktop.dsh;
-        if (d && typeof d[act] === 'function') d[act]();
-      });
-      right.appendChild(b);
-    });
-    row.appendChild(right);
+    /* 【tmwd9gqub】菜单行右侧的 ➖/❌ 已删（老板：这一对不值得占位，且在小地图区出现"不可渲染空白"时
+     * 它们还容易被误认为"窗口按钮不见了"）。折叠/关闭仍可从「视图 ▸ 折叠内置 DSH / 关闭内置 DSH」进，
+     * 快捷键 Ctrl+B 也仍可用 —— 能力不变，只是不再画这两颗。 */
+
 
     /* 【tmwbgxdph】把「AI MindMap」logo 搬进选项栏、放在「帮助」右边（老板口径 ②）。
      * 只搬 DOM 位置 + 加大字号压制；选项栏高度不变（量过：见 .review/20261111-UI微调）。 */

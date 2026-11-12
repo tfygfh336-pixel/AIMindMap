@@ -263,6 +263,7 @@
  * skins 的高特异度规则压住（`html[data-skin][data-theme]` = 0,2,1 > `:root` = 0,1,0），
  * 于是 `--ground` 仍取旧值；这里用同样的 (0,2,1) 声明一次，让两条轴真正接通。 */
 html[data-skin][data-theme="light"] {
+  --ink-3: var(--sub, #6b7280);
   --r-chip: var(--radius-s, 4px);
   --r-control: var(--radius-s, 6px);
   --r-card: var(--radius-m, 10px);
@@ -283,6 +284,7 @@ html[data-skin][data-theme="light"] {
   --node-border: var(--control, #d5d9e0);
 }
 html[data-skin][data-theme="dark"] {
+  --ink-3: var(--sub, #98a2ae);
   --r-chip: var(--radius-s, 4px);
   --r-control: var(--radius-s, 6px);
   --r-card: var(--radius-m, 10px);
