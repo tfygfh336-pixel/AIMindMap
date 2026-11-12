@@ -346,7 +346,11 @@ const SURFACES = [
        *   98 = 侧栏两档 canvasW + 5 个新类的三套皮肤计算值（`MM.pageWidth()` / getComputedStyle）
        *   99 = 报错态 .is-error（类生效、非内联）+ 空态卡片 4 入口与按节点数实时
        */
-      '81', '83', '98', '99'],   // 49 = R2 期 4（重挂父：三道闸 + 既有 move 语义；读数以界面 / 真鼠标 / 盘上 JSON
+      '81', '83', '98', '99',
+      /* 84 = 视图态「收起 → 重开仍收起」（原 72-view-state，与 72-heat-badges 撞号 ⇒ 改 84）；
+       * 96 = 双击恢复/折叠展开的验收探针（原 98-zz-final-dbl，与 98-token-spots 撞号 ⇒ 改 96）。
+       * 两条读数都在界面侧（可见数 / expanded / 渲染恢复耗时）⇒ 同样归 renderer。 */
+      '84', '96'],   // 49 = R2 期 4（重挂父：三道闸 + 既有 move 语义；读数以界面 / 真鼠标 / 盘上 JSON
       // 62 = 拖浮框（节点详情 / 关联笔记）到侧栏 + 画布鼠标状态复位：读数在**界面 DOM**
       //      （浮框 left/top、`#dsh-rubber-band` / `#dsh-selection-outline` 可见性、`body.mm-dragging`、
       //      计算光标）+ 真鼠标手势 ⇒ 归界面面，只登记这一次
