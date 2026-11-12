@@ -2783,9 +2783,28 @@
     if (jm && jm.view) jm.view.zoom_current = 1;
     neutralizeScroll();
     clearTreeOffsets();                 // 拖动树造成的树偏移一并复位（还原 = 回到初始）
-    centerOnRoot();                     // 再把根节点居中
+    /* 【tmwdm85ca】原来这里不看返回值：视口被拖到很远时**所有节点都被裁剪掉**、几何量到 0×0
+     * ⇒ centerOnNode 早退返回 false，而状态栏照样报"已还原" —— 老板实测到的"提示成功但 pan 没变"。
+     * 这里补一条兜底：拿 jsMind 自身的布局坐标（_data.view.abs_x/abs_y，不依赖 DOM）把根摆到面板中心；
+     * 连布局坐标都拿不到才报失败（不再无条件说"已还原"）。 */
+    let centered = centerOnRoot();
+    if (!centered) {
+      const jm2 = state.jm;
+      const rootNode = jm2 && jm2.mind && jm2.mind.nodes && jm2.mind.nodes.root;
+      const rv = rootNode && rootNode._data && rootNode._data.view;
+      const p2 = fdPanel();
+      const ax = rv && Number(rv.abs_x), ay = rv && Number(rv.abs_y);
+      if (p2 && isFinite(ax) && isFinite(ay)) {
+        const pr2 = p2.getBoundingClientRect();
+        fdView.x = pr2.width / 2 - ax;      /* 布局坐标已是"逻辑坐标 + 缩放前"，s=1 */
+        fdView.y = pr2.height / 2 - ay;
+        fdApplyView();
+        flushCull('resetView-fallback');
+        centered = true;
+      }
+    }
     syncFdBoxes();
-    setStatus('已还原视图：100% 缩放，根节点居中');
+    setStatus(centered ? '已还原视图：100% 缩放，根节点居中' : '还原视图没成功：找不到根节点的位置');
   }
 
   /** 全部展开。⚠️ 【MS3】图形档的画布是 SVG（节点可见性由 `expanded` 现算）⇒ 展开/收起之后要
