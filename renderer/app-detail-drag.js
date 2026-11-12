@@ -162,6 +162,31 @@
 
   /** 投喂一次（调用方负责 `fed` 闸）。节点详情走 `sendNodesToSidebar`、关联笔记走 `sendAssocToSidebar`
    *  —— 两条都已有唯一实现，这里只做**分发**，不重写文本。 */
+  /** 【tmwcxz9zj】外部起势：链接长按后调它。
+   *  复用**同一套**通道与虚影外观：`fdDropArmed` + `desktop.dsh.selDragStart(ids, {look})`
+   *  （look 由 `MM.fdDragLook` 产出，与浮框拖动同源）⇒ 主进程那条 ghost 完全不用改。
+   *  `feed()` 在真正落到侧栏时调用一次（由 `fdDropToSidebar` 统一收尾）。
+   *  返回 synthetic id（认领用）；没有桌面通道 ⇒ 返回 null（不假装能拖）。 */
+  function fdArmSynthetic(synthetic, look, feed, label) {
+    fdDropArmed = null;
+    if (!synthetic || !window.desktop || !desktop.dsh || !desktop.dsh.selDragStart) return null;
+    fdDropArmed = { box: null, l: 0, t: 0, synthetic: String(synthetic), fed: false, feed: feed, label: String(label || '') };
+    fdDropCounts.armed++;
+    try {
+      desktop.dsh.selDragStart([fdDropArmed.synthetic], {
+        kind: 'single', count: 1, label: fdDropArmed.label, toDsh: true, look: look || null
+      });
+    } catch (e) { fdDropArmed = null; return null; }
+    return fdDropArmed.synthetic;
+  }
+
+  /** 撤销（拖到非侧栏区域松手 / 中途放弃）⇒ 不发，也不留状态。 */
+  function fdDisarmSynthetic() {
+    const had = !!fdDropArmed;
+    fdDropArmed = null;
+    return had;
+  }
+
   function fdFeedBox(box) {
     if (!box) return null;
     if (box.kind === 'assoc' && box.assoc && MM.sendAssocToSidebar) return MM.sendAssocToSidebar(box.assoc);
@@ -173,18 +198,20 @@
   function fdDropToSidebar(armed, why) {
     if (!armed || armed.fed) return false;
     armed.fed = true;
-    const box = armed.box;
+    const box = armed.box || null;
+    /* 【tmwcxz9zj】链接长按拖动：没有浮框，投喂内容由 armed.feed 现算（不是节点 id） */
+    const isExternal = typeof armed.feed === 'function';
     /* 投喂 ≠ 移动：先把框摆回拖拽前（松手瞬间它停在光标下面，不回来的话就像"被吞了"） */
     if (box && box.el && box.el.style) {
       box.el.style.left = Math.round(armed.l) + 'px';
       box.el.style.top = Math.round(armed.t) + 'px';
     }
-    if (fdDrag && fdDrag.box === box) fdEndDrag();      // 用原位收尾：上锁 / 重锚 / 定位
+    if (box && fdDrag && fdDrag.box === box) fdEndDrag();      // 用原位收尾：上锁 / 重锚 / 定位
     fdDropArmed = null;
-    const p = fdFeedBox(box);
+    const p = isExternal ? armed.feed() : fdFeedBox(box);
     fdDropCounts.feeds++;
     if (why === 'sidebar') fdDropCounts.feedsBy.sidebar++; else fdDropCounts.feedsBy.page++;
-    setStatus('已把「' + ((box && (box.kind === 'assoc' ? '关联笔记' : (box.node && box.node.topic))) || '详情框')
+    setStatus('已把「' + ((isExternal ? (armed.label || '链接') : null) || (box && (box.kind === 'assoc' ? '关联笔记' : (box.node && box.node.topic))) || '详情框')
       + '」送进侧栏输入框 —— 到右边按发送 ✓');
     if (MM.resetCanvasMouseState) MM.resetCanvasMouseState();
     if (MM.syncFdSatellites) MM.syncFdSatellites();
@@ -320,6 +347,8 @@
   MM.applyFdResize = applyFdResize;
   MM.fdEndDrag = fdEndDrag;
   MM.fdEndResize = fdEndResize;
+  MM.fdArmSynthetic = fdArmSynthetic;             // 【tmwcxz9zj】链接长按：起势（同一套 ghost 通道）
+  MM.fdDisarmSynthetic = fdDisarmSynthetic;       // 撤销（松在非侧栏 ⇒ 不发）
   MM.fdDragLook = fdDragLook;                   // 【tmwc913b9】虚影外观（判据可直接驱动：不必真拖）
   MM.fdDragArm = fdDragArm;                       // 起势：给"拖浮框到侧栏"上报起点（app-detail.js 调）
   MM.fdDropToSidebar = fdDropToSidebar;           // 投喂 + 回原位 + 复位（判据可单独驱动）

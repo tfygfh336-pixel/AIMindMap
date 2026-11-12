@@ -433,6 +433,16 @@
     return false;
   }
 
+  /**
+   * 「没有打开出口」的**唯一说法**（卡 tmwcx52u8 之后的 A 类清理：不泄漏内部文件名）。
+   * 为什么还要说话而不是纯静默：这是**用户点了链接却没反应**的路径 ⇒ 必须给一句人话，
+   * 否则就是本工程反复治过的"静默失效"。理由（哪个模块没加载）进控制台，界面只说结论。
+   */
+  function noExitFor(href) {
+    try { console.warn('[打开出口] 打开模块没加载（单文件调试？）：' + String(href)); } catch (e) { /* 忽略 */ }
+    setStatus('这个链接打不开：打开功能没就绪（可重开应用再试）', true);
+  }
+
   /** 正文里一个 `<a>` 被真点一下（事件委托的落点） */
   function onLinkClick(a, ev, box, node) {
     const blocked = a.classList && a.classList.contains('fd-link-blocked');
@@ -453,7 +463,7 @@
        * 本机绝对路径走 `localPath`（它天然在项目外，只校验形状）；出口仍是 `app:open-file`。 */
       const kind = (c.kind === 'drivepath') ? 'localPath' : 'inline';
       if (MM.openByChain) MM.openByChain({ kind: kind, raw: href });
-      else setStatus('没有打开出口（app-media.js 未加载）：' + href, true);
+      else noExitFor(href);
       return;
     }
     if (c.ok && (c.kind === 'fragment')) return;    // 页内锚点：交给浏览器
@@ -466,7 +476,7 @@
     if (c.ok && c.kind === 'scheme' && c.scheme !== 'aimm') {
       ev.preventDefault();
       if (MM.openByChain) MM.openByChain({ kind: 'externalUrl', raw: href });
-      else setStatus('没有打开出口（app-media.js 未加载）：' + href, true);
+      else noExitFor(href);
       return;
     }
     /* 被 HTML 白名单挡在正文之外的地址（`javascript:` / `data:` / 协议相对 …）：
@@ -480,6 +490,31 @@
    * 绑正文坐标上的点击（**委托、只绑一次**）。绑在 `dc` 自己身上：
    * 详情框是复用容器，绑定标记随元素走，重绘不会累积监听器。
    */
+  /**
+   * 【tmwcxz3n6】文件链接的右键菜单：**打开 / 打开方式 / 用文件资源管理器打开**
+   *（老板原话；文案就用原文，不加括号解释）。
+   *
+   * 三条都走**同一条链**：`MM.openByChain({kind, raw, mode})` → `src/path-chain.js` 的
+   * `decide` + `openPlan` → 主进程 `execOpenPlan`。这里**不判路径**（唯一判据在 path-chain），
+   * 只做两件事：① 判断这条 `<a>` 是不是"文件链接"（相对路径 / 本机绝对路径）；② 把 mode 递进去。
+   * **只给文件链接**：`http(s)` 与 `aimm://` 不出这三项（它们没有"打开方式"这个概念）。
+   * 另：`openAs` / `reveal` 若主进程没按这一档做（回报 `via` 不符），**响亮报**，不许当成"打开了一次"。
+   */
+  function openLinkWithMode(kind, href, mode) {
+    if (!MM.openByChain) { noExitFor(href); return Promise.resolve(null); }
+    const expect = (mode === 'openAs') ? ['openAs']
+      : (mode === 'reveal') ? ['reveal', 'openPath'] : null;
+    return Promise.resolve(MM.openByChain({ kind: kind, raw: href, mode: mode })).then((r) => {
+      if (!r || r.ok === false) return r;
+      if (expect && expect.indexOf(r.via || '') < 0) {
+        const name = (mode === 'openAs') ? '打开方式' : '用文件资源管理器打开';
+        setStatus('「' + name + '」没生效：主进程没有按 mode=' + mode
+          + ' 执行（回报 via=' + (r.via || '（无）') + '）｜' + href, true);
+      }
+      return r;
+    });
+  }
+
   function wireLinks(box) {
     const dc = box && box.el ? box.el.querySelector('.fd-detail-content') : null;
     if (!dc || dc.dataset.mmLinkBound === '1') return false;
@@ -488,6 +523,33 @@
       const a = (ev.target && ev.target.closest) ? ev.target.closest('a') : null;
       if (!a || !dc.contains(a)) return;
       onLinkClick(a, ev, box, box.node);
+    });
+    /* 【tmwcxz3n6】右键文件链接 ⇒ 三项（URL / aimm:// 不出：直接 return，保持原样） */
+    dc.addEventListener('contextmenu', function (ev) {
+      const a = (ev.target && ev.target.closest) ? ev.target.closest('a') : null;
+      if (!a || !dc.contains(a)) return;
+      const href = a.getAttribute('href') || '';
+      const W = root.MMHtmlWhitelist;
+      if (!W || typeof W.classifyUrl !== 'function') return;
+      const c = W.classifyUrl(href, 'a');
+      if (!c.ok || (c.kind !== 'relative' && c.kind !== 'drivepath')) return;   // 只认文件链接
+      ev.preventDefault();
+      ev.stopPropagation();
+      const kind = (c.kind === 'drivepath') ? 'localPath' : 'inline';
+      const CM = root.MMContextMenu;
+      if (!CM || typeof CM.openMenu !== 'function') {
+        /* 【tmwcxz3n6】这里**不往界面上抛内部文件名**（老板 2026-11-12：A 类内部接口细节一律删）：
+         * 正常构建里 `contextmenu.js` 一定已加载 ⇒ 这条只在单文件调试/裁掉模块时才可能走到，
+         * 静默 + 控制台留痕即可，别让用户看到"contextmenu.js 没加载"这种话。 */
+        try { console.warn('[右键菜单] 菜单模块没加载（单文件调试？）'); } catch (e) { /* 忽略 */ }
+        return;
+      }
+      CM.openMenu(ev.clientX, ev.clientY, [
+        /* 「打开」= 左键默认那一档（`default`：工程内图片/md/pdf 预览，其余交系统） */
+        { label: '打开', title: '和左键默认一样', action: () => openLinkWithMode(kind, href, 'default') },
+        { label: '打开方式', title: '用 Windows 的「打开方式」挑程序', action: () => openLinkWithMode(kind, href, 'openAs') },
+        { label: '用文件资源管理器打开', title: '文件：选中它；目录：打开目录', action: () => openLinkWithMode(kind, href, 'reveal') }
+      ]);
     });
     return true;
   }

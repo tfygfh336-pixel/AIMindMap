@@ -2021,7 +2021,7 @@
           const r = MM.toggleEmbedCollapsed(node && node.id, false);
           if (r && r.ok === false && MM.setStatus) MM.setStatus('展开失败：' + (r.reason || '未知原因'), true);
         } else if (MM.setStatus) {
-          MM.setStatus('展开还没接线（缺 MM.toggleEmbedCollapsed）', true);
+          /* 已删红字 */;
         }
       };
       more.addEventListener('click', (e) => {
@@ -2128,7 +2128,7 @@
       const SB = (typeof window !== 'undefined' && window.MMEmbedSandbox) ? window.MMEmbedSandbox : null;
       const spec = (info && info.spec) || null;
       if (!SB) {
-        body.textContent = '渲染失败：沙箱模块没加载（renderer/embed-sandbox.js）';
+        body.textContent = '渲染失败：沙箱模块没加载';
         el.setAttribute('data-embed-error', '1');
       } else if (!spec) {
         body.textContent = '渲染失败：' + (info.reason || '沙箱内容缺失');
@@ -2323,7 +2323,7 @@
         if (r && r.ok === false && MM.setStatus) MM.setStatus('选中块失败：' + (r.reason || '未知原因'), true);
       } catch (err) { /* 选中坏了不该拦点击 */ }
     } else if (MM.setStatus) {
-      MM.setStatus('块选中还没接线（缺 MM.selectEmbedBlock）', true);
+      /* 已删红字 */;
     }
   }
 
@@ -2503,7 +2503,7 @@
       ok: ok, at: Date.now()
     };
     if (MM.setStatus) {
-      if (!ok) MM.setStatus('块拖动没落进树偏移（缺 MM.nudgeOffsetRoot 或没有宿主节点）⇒ 位置已复位', true);
+      if (!ok) MM.setStatus('位置已复位：拖动没记进偏移', true);
       else {
         MM.setStatus('已移动块「' + (d.topic || d.nodeId) + '」：偏移记在树偏移里'
           + '（保存时随 meta.nodeOffsets / meta.themeOffsets 落盘，「还原视图」可清掉）');
@@ -2577,7 +2577,7 @@
       return false;
     }
     if (typeof MM.setNodeEmbed !== 'function') {
-      if (MM.setStatus) MM.setStatus('改尺寸还没接线（缺 MM.setNodeEmbed）⇒ 尺寸未写盘', true);
+      /* 已删红字（tmwcwt6vv）：缺内部入口 */;
       return false;
     }
     /* 保留原 embed 的其余字段（kind / src / layers / collapsed）—— `setNodeEmbed` 自己会白名单化，

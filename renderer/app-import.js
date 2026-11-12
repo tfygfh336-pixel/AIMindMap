@@ -372,7 +372,7 @@
       if (pr.vault.tags.length) {
         const t = document.createElement('div');
         t.className = 'bind-plan-note';
-        t.textContent = '标签会落到那些笔记的节点上（与 --tags 同一套标签机制）：' + pr.vault.tags.join(' / ')
+        t.textContent = '标签会落到这些节点上：' + pr.vault.tags.join(' / ')
           + (pr.vault.aliases.length ? '；别名（能当链接目标）' + pr.vault.aliases.join(' / ') : '');
         box.appendChild(t);
       }
@@ -443,7 +443,7 @@
     if (!last) { if (MM.setStatus) MM.setStatus('这次导入的读数还没有（先导一次再看）', true); return false; }
     const cc = window.MMConcurrency;
     if (!cc || typeof cc.diffRows !== 'function' || !MM.renderConcPanel) {
-      console.warn('[导入播报] 渲染层没有加载 src/concurrency.js 或共用面板渲染器'); if (MM.setStatus) MM.setStatus('导入播报暂不可用', true);
+      console.warn('[导入播报] 渲染层没有加载 src/concurrency.js 或共用面板渲染器'); if (MM.setStatus) /* 已删红字 */;
       return false;
     }
     const name = last.project || impCurProject();

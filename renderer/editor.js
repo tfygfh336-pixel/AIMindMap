@@ -479,7 +479,7 @@
       if (!caps.moveNode) return refuse('moveNode');
       const mb = h.moveBackend;
       if (!mb || typeof mb.move !== 'function') {
-        setStatus('本窗口没有配移动的后端（host.moveBackend）', true);
+        /* 已删红字（A 类） */;
         return false;
       }
       let r;

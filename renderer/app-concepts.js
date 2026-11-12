@@ -163,7 +163,7 @@
     const p = panel();
     if (!p) return;
     const st = MM.getState && MM.getState();
-    if (!st || !st.project) { MM.setStatus && MM.setStatus('请先打开一个项目', true); return; }
+    if (!st || !st.project) { /* 前置条件：没打开项目（静默） */ return; }
     p.style.display = 'flex';
     if (!keepChecked) checked = new Set();          // **每次打开都清空**（勾选默认全空）
     loadIgnored();

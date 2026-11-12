@@ -122,7 +122,7 @@
     const api = window.MMContextMenu;
     if (!api || typeof api.getBindedNodeId !== 'function') {
       if (MM.setStatus) {
-        MM.setStatus('双击判别暂不可用，本次没能抑制单击副作用', true);
+        /* 已删红字 */;
       }
       return null;
     }
@@ -473,7 +473,7 @@
           e.preventDefault();
           e.stopPropagation();
           if (!window.MMContextMenu || typeof window.MMContextMenu.localPathItems !== 'function') {
-            console.warn('[右键菜单] renderer/contextmenu.js 的 localPathItems 没加载'); setStatus('右键菜单暂不可用', true);
+            console.warn('[右键菜单] renderer/contextmenu.js 的 localPathItems 没加载'); /* 已删红字（tmwcwt6vv） */;
             return;
           }
           // **同一份四项**：条目由 contextmenu.js 的 `localPathItems` 给（这里不列第二份）
@@ -1152,7 +1152,7 @@
   async function openLocalPath(p, opts) {
     if (!p) return;
     if (!window.MMPathChain || typeof window.MMPathChain.decide !== 'function') {
-      console.warn('[路径判据] src/path-chain.js 没加载'); setStatus('路径判断暂不可用', true);
+      console.warn('[路径判据] src/path-chain.js 没加载'); /* 已删红字（tmwcwt6vv） */;
       return;
     }
     const d = window.MMPathChain.decide({ kind: 'localPath', raw: p, project: state.project });
@@ -1161,7 +1161,7 @@
       return;
     }
     if (!window.MM.requestOpen) {
-      console.warn('[打开入口] renderer/app-media.js 的 requestOpen 没加载'); setStatus('打开入口暂不可用', true);
+      console.warn('[打开入口] renderer/app-media.js 的 requestOpen 没加载'); /* 已删红字（tmwcwt6vv） */;
       return;
     }
     const mode = (opts && opts.mode) || 'system';        // 左键默认 = 系统默认程序（不打扰）
@@ -1240,13 +1240,16 @@
       positionFdBox(box);
     }
     if (!window.MMApp || typeof window.MMApp.save !== 'function') {
-      setStatus('取消链接：改动只在内存里（没有保存入口 MMApp.save）', true);
+      /* 【tmwcxz3n6 · A 类清理】界面上不点内部接口名（原句里有 `MMApp.save`）：
+       * 内部细节进控制台，用户只看到"改动还没落盘"这一件与他有关的事。 */
+      try { console.warn('[保存] 保存入口没就绪（单文件调试？）'); } catch (e) { /* 忽略 */ }
+      setStatus('取消链接：改动只在内存里，按 Ctrl+S 保存', true);
       return false;
     }
     let saved = false;
     try { saved = await window.MMApp.save(); } catch (e) { saved = false; }
     if (saved) setStatus('已取消本机链接（localPath 已清掉并保存）：' + before);
-    else setStatus('取消链接：只改在内存里，**没有写进盘**（按 Ctrl+S 重试）：' + before, true);
+    else setStatus('取消链接只改了内存，按 Ctrl+S 保存：' + before, true);
     return saved;
   }
 

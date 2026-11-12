@@ -104,11 +104,11 @@
     const st = stateOf();
     const j = jm();
     const t = String(tag === undefined || tag === null ? '' : tag).trim();
-    if (!st || !st.project || !j) { MM.setStatus('请先打开一个项目', true); return null; }
+    if (!st || !st.project || !j) { /* 前置条件：没打开项目（静默） */; return null; }
     if (!t) { MM.setStatus('标签名是空的', true); return null; }
     if (!window.MMTree || typeof window.MMTree.nodesByTag !== 'function') {
       // 响亮：缺了它就等于"成员从哪来"说不清（不静默退化成空视图）
-      console.warn('[标签视图] src/tree-utils.js 没加载：检查 index.html 的 script 标签'); MM.setStatus('标签视图暂不可用', true);
+      console.warn('[标签视图] src/tree-utils.js 没加载：检查 index.html 的 script 标签'); /* 已删红字 */;
       return null;
     }
     // ⚠️ `MM.serializeTree()` 返回的是**整份工程对象**（`{meta, format, data}`），
@@ -116,7 +116,7 @@
     //    一个成员都找不到，视图静默变成"0 个节点"，而它看起来完全正常）。
     const proj = MM.serializeTree ? MM.serializeTree() : null;
     const root = proj && proj.data ? proj.data : null;
-    if (!root) { MM.setStatus('拿不到当前树（还没渲染）', true); return null; }
+    if (!root) { /* 已删红字 */; return null; }
 
     // ★ 成员**现场派生**（纪律 ①）：这里没有任何"读清单"的分支
     const members = window.MMTree.nodesByTag(root, t);

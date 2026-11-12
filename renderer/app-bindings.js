@@ -351,7 +351,7 @@
          * 多一个同名节点、等确认之后才回到一个"（那是本批修掉的旧语义）。 */
         const rv = document.createElement('div');
         rv.className = 'bind-pending-revived';
-        rv.textContent = '⚠️ 这个文件**又回来了**，但这一轮**接不回**原来的节点（这次转不了它，'
+        rv.textContent = '⚠️ 文件回来了，但接不回原节点'
           + '或者上面那个节点已经不在树里了）⇒ 这条提议仍然算数，等你决定。'
           + '（能接回的那种情况根本不会列在这里：文件一回来，引擎就把它接回原节点并撤回这条提议。）';
         it.appendChild(rv);
@@ -403,13 +403,13 @@
      *   提议在界面上凭空消失 ✗）。所以这一档**不早退**，照旧把这一跳交给 CLI —— 由引擎那一侧
      *   用同一份判据 fail closed 并给出原话（界面只转述，不自己下结论）。 */
     if (!rows.length && !unreadable) {
-      if (MM.setStatus) MM.setStatus('没有待确认的删除提议 ⇒ 一个节点都没删');
+      if (MM.setStatus) MM.setStatus('没有待确认的删除提议，一个节点都没删');
       renderPending();
       return { ok: false, error: '没有待确认的删除提议' };
     }
     const api = app();
     if (!api || !api.bindCmd) {
-      if (MM.setStatus) MM.setStatus('绑定通道没接上（preload 少了 desktop.app.bindCmd）', true);
+      if (MM.setStatus) /* 已删红字 */;
       return { ok: false, error: '没有通道' };
     }
     busy = 'confirmDeletions'; renderBar();
@@ -496,7 +496,7 @@
     const name = currentProject();
     const cc = window.MMConcurrency;
     if (!cc || typeof cc.diffRows !== 'function' || !MM.renderConcPanel) {
-      console.warn('[变更播报] 渲染层没有加载 src/concurrency.js 或共用面板渲染器'); if (MM.setStatus) MM.setStatus('变更播报暂不可用', true);
+      console.warn('[变更播报] 渲染层没有加载 src/concurrency.js 或共用面板渲染器'); if (MM.setStatus) /* 已删红字 */;
       return false;
     }
     const read = lastReadings || { keys: [], added: [], removed: [], modified: [], labels: [] };
@@ -511,7 +511,7 @@
     const synced = lastSyncHere();
     const noNodes = !added.length && !modified.length && !removed.length;
     if (!synced && noNodes) {
-      if (MM.setStatus) MM.setStatus('这次同步没有节点级变化可看（可能只是记录了同步时间）');
+      if (MM.setStatus) MM.setStatus('本次同步没有节点变化');
       return false;
     }
     const jump = (key) => {
@@ -728,11 +728,11 @@
   /** 入口：工具栏按钮 / 冒烟断言 / 命令面板都走它（**一条实现**） */
   async function bindWorkspace() {
     const name = currentProject();
-    if (!name) { if (MM.setStatus) MM.setStatus('先打开一个项目，再绑定工作区文件夹', true); return { ok: false, error: '没有当前项目' }; }
+    if (!name) { if (MM.setStatus) /* 前置条件：没打开项目（静默） */; return { ok: false, error: '没有当前项目' }; }
     if (busy) { if (MM.setStatus) MM.setStatus('上一个绑定动作还在跑（' + busy + '），这一步没执行', true); return { ok: false, error: '忙' }; }
     const api = app();
     if (!api || !api.bindPickDir) {
-      if (MM.setStatus) MM.setStatus('绑定通道没接上（preload 少了 desktop.app.bindPickDir）', true);
+      if (MM.setStatus) /* 已删红字 */;
       return { ok: false, error: '没有通道' };
     }
     let pick = null;
@@ -784,7 +784,7 @@
     if (busy) { if (MM.setStatus) MM.setStatus('上一个绑定动作还在跑（' + busy + '），这一步没执行', true); return { ok: false, error: '忙' }; }
     const api = app();
     if (!api || !api.bindCmd) {
-      if (MM.setStatus) MM.setStatus('绑定通道没接上（preload 少了 desktop.app.bindCmd）', true);
+      if (MM.setStatus) /* 已删红字 */;
       return { ok: false, error: '没有通道' };
     }
     busy = action; renderBar();

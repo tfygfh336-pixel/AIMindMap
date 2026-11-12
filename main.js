@@ -2526,6 +2526,8 @@ function buildMenu(win) {
         { label: '居中选中', enabled: false, toolTip: '双击节点即居中选中' }
       ]},
       { type: 'separator' },
+      /* 【tmwcvll6t】剖面注记删了之后，切剖面只剩菜单这一条路（原来唯一入口是被删的那个按钮）。 */
+      { id: 'map-menu-full-profile', label: '切换到全开剖面', click: () => send('menu:full-profile') },
       { label: '切换 DSH 侧边栏', accelerator: 'CmdOrCtrl+B', click: () => dshSidebar.toggle() },
       { label: '切换停靠面板（第 4 面板）', accelerator: 'CmdOrCtrl+Shift+D',
         click: () => dshSidebar.toggleDockPanel() },
@@ -5754,6 +5756,18 @@ function registerIpc() {
   };
   /* 折叠后的重展开圆钮（渲染层 fab）→ toggle（与菜单 Ctrl+B 同一入口） */
   ipcMain.on('dsh-sidebar:toggle', () => dshSidebar.toggle());
+  /* 【tmwcx52u8】选项栏那颗「停靠面板」按钮 → **复用既有** `toggleDockPanel()`（与菜单 Ctrl+Shift+D
+   * 同一条实现，不新写第二套开关）。开关后的状态由 `dsh-sidebar:layout` 事件带 `dockOpen` 回到渲染层，
+   * 按钮据此显示选中态。 */
+  ipcMain.on('dsh-sidebar:toggle-dock', () => {
+    try {
+      const r = dshSidebar.toggleDockPanel();
+      console.log('[dock] toggle-dock ⇒ ' + JSON.stringify(r && r.ok !== undefined ? { ok: r.ok } : r));
+    } catch (e) {
+      /* 失败必须留痕：这颗按钮"点了没反应"时，日志里要能看出是抛了还是没抛 */
+      console.error('[dock] toggle-dock 抛错：' + ((e && e.message) || e));
+    }
+  });
   /* 【2026-11-06 · A 档放行】侧栏两颗浮按钮（➖ 收起 / ❌ 收进后台）——**只加这两条通道**：
    *   `dsh-sidebar:minimize` ⇒ hide()（可再 toggle 展开）
    *   `dsh-sidebar:close`    ⇒ hideToBackground()（收进后台，不是销毁）

@@ -556,7 +556,7 @@
         + '点「取消」= 取消关闭，导图页留着');
       if (!saveFirst) { setStatus('已取消关闭导图页（改动还在）'); return false; }
       const saved = await save();
-      if (!saved) { setStatus('保存未完成 ⇒ 导图页没有关闭（避免丢改动）', true); return false; }
+      if (!saved) { setStatus('保存未完成，导图页没有关闭（避免丢改动）', true); return false; }
     }
     const r = await window.desktop.dsh.closeMapPage();
     if (!r || !r.ok) {
@@ -698,7 +698,7 @@
   /** 取编辑器实例（**唯一入口**）：没有就**响亮**说，不静默什么都不做。 */
   function editor() {
     const e = window.MMEditor;
-    if (!e) { setStatus('编辑器模块还没就绪（window.MMEditor 不存在）—— 请重开界面', true); return null; }
+    if (!e) { setStatus('编辑器没就绪，请重开界面', true); return null; }
     return e;
   }
 
@@ -1059,7 +1059,7 @@
     const cc = window.MMConcurrency;
     if (!cc || typeof cc.diffRows !== 'function') {
       // 响亮：渲染层没加载并发核心时**不许**退回"自己算一套差异"（那等于第二份实现）
-      console.warn('[差异预览] 渲染层没有加载 src/concurrency.js（index.html 的脚本清单）'); setStatus('差异预览暂不可用', true);
+      console.warn('[差异预览] 渲染层没有加载 src/concurrency.js（index.html 的脚本清单）'); /* 已删红字（tmwcwt6vv） */;
       return null;
     }
     const base = r.base;                                    // 界面读到的那一份（与保存闸门同一份基线）
@@ -1173,7 +1173,7 @@
     const d = diskDiff;
     if (!d) { setStatus('没有可预览的外部改动（可能已被同步或已切换项目）'); return false; }
     const cc = window.MMConcurrency;
-    if (!cc) { console.warn('[差异预览] 渲染层没有加载 src/concurrency.js'); setStatus('差异预览暂不可用', true); return false; }
+    if (!cc) { console.warn('[差异预览] 渲染层没有加载 src/concurrency.js'); /* 已删红字（tmwcwt6vv） */; return false; }
     const L = sideLabels();
     // 两侧顺序 = 面板左右：左"我的改动"、右"盘上现状"（**同一条 diffRows**，内容不重复写）
     const sides = [{ label: L.mine, data: d.mine }, { label: L.theirs, data: d.theirs }];
@@ -1250,13 +1250,13 @@
   async function noteExternalChange(pre) {
     const d = pre || await refreshDiskDiff();
     if (!d) {
-      setStatus('⚠ 收到外部变更通知，但这次**读不到盘上内容** —— 差异预览不可用；'
+      setStatus('⚠ 读不到盘上内容，差异预览不可用'
         + '保存仍走三方合并（撞同一对象才会拦）', true);
       return null;
     }
     if (!d.theirsKeys.length && !d.clashes.length) {
       // 盘上这一版与界面读到的基线**内容一致**（点文件/同内容重写/防抖噪声）⇒ 不制造假警报
-      setStatus('已收到外部变更通知，但盘上内容与界面读到的那一版一致 —— 无需处理');
+      setStatus('盘上内容没变，无需处理');
       return d;
     }
     showConcBanner('外部（AI/CLI）已改盘上内容（' + d.theirsKeys.length + ' 处'

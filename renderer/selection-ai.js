@@ -91,9 +91,9 @@
     if (!pick) { hide(); return; }
     const st = (MM.getState && MM.getState()) || {};
     const project = (st.project && st.project.name) || '';
-    if (!project) { if (MM.setStatus) MM.setStatus('没有打开的项目，问不了', true); return; }
+    if (!project) { if (MM.setStatus) /* 前置条件：没打开项目（静默） */; return; }
     if (typeof MM.showAskBox !== 'function') {
-      if (MM.setStatus) MM.setStatus('问答入口还没接线（缺 MM.showAskBox）', true);
+      if (MM.setStatus) /* 已删红字 */;
       return;
     }
     const id = pick.nodeId || '';

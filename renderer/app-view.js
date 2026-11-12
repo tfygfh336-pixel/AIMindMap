@@ -1704,7 +1704,7 @@
       // 规格：多选松在导图页 = **什么都不发生**。这里只说一句"为什么不生效"，不动任何数据/布局。
       setStatus('多选（' + s.count + ' 个）只能拖到右侧 DSH 侧栏：松在导图页不改任何位置', false);
     } else if (why === 'cancel-on-dsh') {
-      setStatus('单一节点 / 大虚线框不能拖给 DSH（已取消这次拖动，位置未改）', false);
+      setStatus('这项不能拖给 DSH，已取消拖动', false);
     }
     return why;
   }
@@ -2100,7 +2100,7 @@
         } else {
           const p = (window.MMApp && window.MMApp.reorderNodeChild)
             ? window.MMApp.reorderNodeChild(r.id, r.parent, r.index) : null;
-          if (!p) { setStatus('没有重排：缺少 reorderNodeChild 入口（没接上 CLI 的 move）', true); }
+          if (!p) { /* 已删红字（tmwcwt6vv） */; }
           else {
             Promise.resolve(p).then((res) => {
               if (res && res.ok) {
@@ -2127,7 +2127,7 @@
         } else {
           const p = (window.MMApp && window.MMApp.reparentNode)
             ? window.MMApp.reparentNode(rr.id, rr.parent) : null;
-          if (!p) { setStatus('没有重挂：缺少 reparentNode 入口（没接上 CLI 的 move 语义）', true); }
+          if (!p) { /* 已删红字（tmwcwt6vv） */; }
           else {
             Promise.resolve(p).then((res) => {
               if (res && res.ok) {
@@ -2727,13 +2727,13 @@
       return { ok: true, mode: want, related: null };
     }
     if (typeof MM.showRelated !== 'function') {
-      setStatus('复杂结构模式：拿不到 MM.showRelated（关系层没加载）⇒ 自由边画不出来', true);   // 不静默 ✗
+      /* 已删红字（tmwcwt6vv） */;   // 不静默 ✗
       return { ok: false, mode: want, related: null, reason: '缺 MM.showRelated' };
     }
     const jm = state.jm;
     const sel = (jm && MM.adapter && MM.adapter.available(jm)) ? MM.adapter.getSelected(jm) : null;
     if (!sel || !sel.id) {
-      setStatus('已切到复杂结构模式：选一个节点（或右键 → 🔗 关联节点），它的自由边就画在图上', true);
+      setStatus('已切复杂结构模式：选个节点看自由边', true);
       return { ok: true, mode: want, related: null, reason: '没有选中节点' };
     }
     const related = await MM.showRelated(sel.id);      // 它自己会报"画了几条线"（不重复报）

@@ -2272,6 +2272,9 @@ function getStatus() {
   return {
     status: state.status, visible: state.visible, error: state.lastError,
     width: state.width,
+    /* 【tmwcx52u8】第 4 个停靠面板开没开（只读字段）：选项栏那颗按钮点完要回读真值来同步
+     * 选中态 —— 不能只靠 `dsh-sidebar:layout` 事件（导图页"已关闭"等状态下那个事件送不到）。 */
+    dockOpen: !!state.dock.open,
     // **实际占宽**（view 的真实 bounds）。渲染层让位必须用这个而不是 width：
     // width 是"意图/偏好"，页面按它预留而侧栏按 bounds 绘制 —— 两者不一致时页面就多留一条，
     // 用户看到的是"侧栏隔壁的灰色背景"（实测 420 vs 308 ⇒ 112px 的缝，和用户截图一致）。
@@ -2394,7 +2397,10 @@ function notifyRenderer() {
     visible: !!state.visible,
     width: width,
     // 侧栏那条带自己的宽（渲染层的拖宽热区用它；用总量会把热区推到面板左缘 ✗）
-    sidebarWidth: sidebarBandWidth()
+    sidebarWidth: sidebarBandWidth(),
+    /* 【tmwcx52u8】第 4 个停靠面板开没开 —— 选项栏那颗按钮的**选中态**读它（只加一个字段，
+     * 几何/开关语义一个字都没动）。 */
+    dockOpen: !!state.dock.open
   });
 }
 

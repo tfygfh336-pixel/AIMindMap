@@ -1024,11 +1024,16 @@
       //   只对有回答、没出错的条目出现（"正在生成"时不该给按钮 = 不许把没生成完的东西写进数据 ✗）。
       //   两个动作都**只发意图**，真正的写盘在 `app:ask-apply` ⇒ CLI `ask-apply`（渲染层不直接改盘 ✓）。
       if (e.a && !e.pending && !e.err) {
+        /* 【C 类改禁用】没有明确节点目标（项目级/多节点提问）时，两个落盘按钮**直接禁用**
+         * 并把原因写在 title 里 —— 用户点不到，就不需要一串红字解释。 */
+        var __noNode = !(box && box.node && box.node.id);
+        var __dis = __noNode ? ' disabled' : '';
+        var __why = __noNode ? ' title="先选一个节点再问"' : '';
         html += '<div class="ask-acts" data-act-index="' + i + '">'
-          + '<button type="button" class="ask-act ask-act-detail" data-act="detail"'
+          + '<button type="button" class="ask-act ask-act-detail" data-act="detail"' + __dis
           + ' title="把这条回答追加到本节点详情末尾（带来源标记与时间；写盘走 CLI，写后回读）">'
           + '📥 写入本节点详情</button>'
-          + '<button type="button" class="ask-act ask-act-child" data-act="child"'
+          + '<button type="button" class="ask-act ask-act-child" data-act="child"' + __dis + __why
           + ' title="用这条回答在本节点下新建一个子节点（标题取首行，详情放全文）">'
           + '🌱 新建子节点</button>'
           // R6①：五星评价（星 = 抽象的满意/不满意评价 ✗ 不是"多少详细"的旋钮）。
@@ -1095,7 +1100,7 @@
         });
         lines.push('（接着上面这段继续 —— 这是从 AI MindMap 的对话窗口送过来的上下文。）');
         const api = (window.desktop && window.desktop.dsh && window.desktop.dsh.prefill);
-        if (!api) { MM.setStatus('这个版本没有侧栏通道', true); return; }
+        if (!api) { /* 已删红字 */; return; }
         sideBtn.disabled = true;
         Promise.resolve(api(lines.join('\n'))).then((r) => {
           sideBtn.disabled = false;
@@ -1183,12 +1188,12 @@
     const st0 = box.ask || (box.ask = { kind: 'ask', log: [] });
     const entry = (st0.log || [])[index];
     const api = window.desktop && window.desktop.app && window.desktop.app.askApply;
-    if (!api) { MM.setStatus('这个版本没有把问答落盘的通道（preload 没接上 app:askApply）', true); return null; }
+    if (!api) { /* 已删红字 */; return null; }
     const project = state().project && state().project.name;
-    if (!project) { MM.setStatus('没有打开的项目，写不进去', true); return null; }
+    if (!project) { /* 前置条件：没打开项目（静默，不报红） */; return null; }
     if (!box.node || !box.node.id) {
       // 项目级/多节点提问**不指定节点**：落盘必须说清"落到哪个节点" ⇒ 如实拒绝，不猜一个 ✗
-      MM.setStatus('这条问答不属于某一个节点（项目级或多节点提问）—— 先在导图上选一个节点再问，就能写入它', true);
+      /* 【C 类改禁用】没有节点目标时，落盘入口在 renderAskPage 里是禁用的（见下）；这里不再弹红字。 */
       box.ask.lastWrite = { ok: false, text: '没有落到任何节点：这条问答没有明确的节点目标' };
       renderAskPage(box);
       return null;
@@ -1623,8 +1628,18 @@
       input.value = '';
       const box = showAskBox(null, { kind: 'ask' });   // 项目级（无节点）浮窗 ✓
       if (box) send(box, q, 'ask');
-      else if (MM.setStatus) MM.setStatus('没有打开的项目，发不出去', true);
+      /* 入口已禁用（见上）；这里不再弹红字 */
     };
+    /* 【C 类改禁用】没有打开项目时，发送入口直接禁用并给原因（不再点了才弹红字）。 */
+    try {
+      var __hasProj = !!(MM.getState && MM.getState() && MM.getState().project && MM.getState().project.name);
+      if (!__hasProj) {
+        btn.disabled = true;
+        btn.title = '先打开一个项目';
+        input.disabled = true;
+        input.title = '先打开一个项目';
+      }
+    } catch (e) { /* 状态读不到就不动 */ }
     btn.addEventListener('click', (e) => { e.preventDefault(); fire(); });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); fire(); }
@@ -1655,7 +1670,7 @@
       : ('【来自 AI MindMap·' + project + '】' + nodes.map((n) => '\n' + n.topic).join('')
         + '\n\n（这些是我这边的上下文；接着我想问 —— 你按需回答即可。）');
     const api = (window.desktop && window.desktop.dsh && window.desktop.dsh.prefill);
-    if (!api) { MM.setStatus('这个版本没有侧栏通道', true); return Promise.resolve(null); }
+    if (!api) { /* 已删红字 */; return Promise.resolve(null); }
     MM.setStatus('正在送进侧栏…');
     return Promise.resolve(api(body)).then((r) => {
       if (r && r.ok) MM.setStatus('已把 ' + ids.length + ' 个节点送进侧栏输入框（' + (r.textLen || 0) + ' 字）—— 到右边按发送 ✓');
@@ -1679,7 +1694,7 @@
       ? window.MMSidebarContext.buildAssocSidebarText(project, assoc) : '';
     if (!body) { MM.setStatus('这条关联笔记没有可送的标题（先给它起个标题）', true); return Promise.resolve(null); }
     const api = (window.desktop && window.desktop.dsh && window.desktop.dsh.prefill);
-    if (!api) { MM.setStatus('这个版本没有侧栏通道', true); return Promise.resolve(null); }
+    if (!api) { /* 已删红字 */; return Promise.resolve(null); }
     MM.setStatus('正在把关联笔记送进侧栏…');
     return Promise.resolve(api(body)).then((r) => {
       if (r && r.ok) MM.setStatus('已把关联笔记送进侧栏输入框（' + (r.textLen || 0) + ' 字）—— 到右边按发送 ✓');

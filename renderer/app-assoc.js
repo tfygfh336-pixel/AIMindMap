@@ -191,7 +191,11 @@
           const raw = String(s.path || '');
           const isAbs = /^[a-zA-Z]:[\\/]/.test(raw) || /^\\\\/.test(raw);
           if (MM.openByChain) { MM.openByChain({ kind: isAbs ? 'localPath' : 'inline', raw: raw }); return; }
-          setStatus('没有打开出口（app-media.js 未加载）：' + raw, true);
+          /* 【tmwcxz3n6 · A 类清理】界面**不许出现内部文件名**（老板 2026-11-12 拍板）：
+           * 「打开模块没加载」+ 原始路径进控制台；用户只看到一句能懂的话。
+           * 这里不纯静默 —— 它是"点了来源行没反应"的路径，纯静默就是静默失效。 */
+          try { console.warn('[打开出口] 打开模块没加载（单文件调试？）：' + raw); } catch (e) { /* 忽略 */ }
+          setStatus('这个链接打不开：打开功能没就绪（可重开应用再试）', true);
         });
       });
     }
@@ -508,7 +512,12 @@
   async function saveAssocEditor() {
     if (!editing) return;
     const st = getState();
-    if (!st || !st.project) { setStatus('请先打开项目', true); return; }
+    if (!st || !st.project) {
+      /* 【C 类改禁用】没有项目时保存按钮直接灰掉并给原因。 */
+      var __sb = document.getElementById('assoc-ok');
+      if (__sb) { __sb.disabled = true; __sb.title = '先打开一个项目'; }
+      return;
+    }
     const title = document.getElementById('assoc-title').value.trim();
     const noteMd = document.getElementById('assoc-note').value;
     const id = editing.assoc.id;
@@ -562,7 +571,7 @@
    */
   function openCanvasAssoc(a, anchorNode) {
     const proj = (a && a.canvas && a.canvas.project) || '';
-    if (!proj) { setStatus('画布版关联笔记缺少 canvas.project（数据不合契约）', true); return false; }
+    if (!proj) { /* 已删红字（tmwcwt6vv）：内部契约问题不该给用户看 */ return false; }
     if (typeof MM.openCanvasProject === 'function') {
       let ok = false;
       try { ok = MM.openCanvasProject(proj) !== false; }

@@ -487,7 +487,7 @@
         p.then((r) => { if (r && !r.ok) app().setStatus('分侧没生效：' + r.reason, true); })
           .catch((e) => app().setStatus('分侧没生效：' + ((e && e.message) || e), true)); // 不静默 ✗
       } else if (!p) {
-        app().setStatus('分侧没生效：没有 setThemeSide 入口', true);
+        /* 已删红字（A 类） */;
       }
     };
     return [
@@ -521,7 +521,7 @@
   function localPathItems(lp, nodeId) {
     const app = () => window.MMApp;
     const run = (mode) => () => {
-      if (!app().openLocalPath) { app().setStatus('打开入口没接线：MMApp.openLocalPath', true); return; }
+      if (!app().openLocalPath) { /* 已删红字 */; return; }
       app().openLocalPath(lp, mode ? { mode: mode } : undefined);
     };
     return [
@@ -533,7 +533,7 @@
         title: '把这个节点的本机路径（localPath）清掉并保存',
         danger: true,
         action: () => {
-          if (!app().clearLocalPath) { app().setStatus('取消链接没接线：MMApp.clearLocalPath', true); return; }
+          if (!app().clearLocalPath) { /* 已删红字 */; return; }
           app().clearLocalPath(nodeId);
         }
       }
@@ -787,7 +787,7 @@
         disabledReason: '这个版本没有小窗通道；换完整版，或先用「文件 → 打开」在第二个窗口里看',
         action: () => {
           const host = smallWinHost();
-          if (!host) { app().setStatus('打不开小窗画布：这个版本没有小窗通道', true); return; }
+          if (!host) { /* 已删红字 */; return; }
           const proj = (app().getState().project || {}).name || '';
           try {
             Promise.resolve(host.openCanvas(proj)).then((r) => {
@@ -904,7 +904,7 @@
           if (r && r.ok === false) app().setStatus('切换结构模式没生效：' + (r.reason || '未知原因'), true);
         }).catch((e) => app().setStatus('切换结构模式没生效：' + ((e && e.message) || e), true));
       } else if (!p) {
-        app().setStatus('切换结构模式没生效：没有 setStructureMode 入口', true);
+        /* 已删红字（A 类） */;
       }
     };
     return cur === 'complex'
@@ -1018,16 +1018,18 @@
     const at = '第 ' + ((hit.layer || 0) + 1) + ' 层第 ' + ((hit.item || 0) + 1) + ' 条「' + (hit.label || '') + '」';
     openMenu(lastX, lastY, [{
       label: '以此条目为终点连线',
+      /* 【C 类改禁用】没有起点时**菜单项直接灰掉**并把原因挂在悬停里，不再弹红字。 */
+      disabled: !src,
+      disabledReason: src ? '' : '先选一个节点当起点',
       title: '条目：' + at + '（块 ' + (hit.nodeId || '') + '）\n'
         + '起点 = 当前选中的节点：' + (src || '（还没有选中任何节点）') + '\n'
         + '终点 = 这个块所属的节点（边的端点只到节点，条目本身不存进数据）',
       action: () => {
         if (!src) {
-          if (MM.setStatus) MM.setStatus('先在画布上选中一个节点当起点，再右键条目（条目只能当终点）', true);
           return { ok: false, reason: '没有起点' };
         }
         if (!MM.edgeConnectNodes) {
-          if (MM.setStatus) MM.setStatus('连线还没接线（缺 MM.edgeConnectNodes）', true);
+          if (MM.setStatus) /* 已删红字 */;
           return { ok: false, reason: '缺 edgeConnectNodes' };
         }
         /* 状态**只报一次**：`edgeConnectNodes` 内部已经用 `edgeStatus` 报了
@@ -1245,7 +1247,7 @@
       }
       // 缺 showDetail ⇒ 不许静默（与下面缺 toggleNodeExpanded 同一条纪律）
       if (window.MM && window.MM.setStatus) {
-        window.MM.setStatus('双击开详情还没接线（缺 MM.showDetail）', true);
+        /* 已删红字 */;
       }
       return;
     }
@@ -1255,7 +1257,7 @@
       e.preventDefault();
       fn(id);
     } else if (window.MM && window.MM.setStatus) {
-      window.MM.setStatus('双击展开/收起还没接线（缺 toggleNodeExpanded）', true);   // 不静默 ✗
+      /* 已删红字 */;   // 不静默 ✗
     }
   }
 
@@ -1289,7 +1291,7 @@
   /** 设类型（`kind:null` = 清除）。**只调产品出口**，并在返回值上如实播报。 */
   function setEdgeKind(id, kind, label) {
     const fn = window.MM && window.MM.edgeSetKind;
-    if (!fn) { if (window.MM && window.MM.setStatus) window.MM.setStatus('设边的含义还没接线（缺 MM.edgeSetKind）', true); return; }
+    if (!fn) { if (window.MM && window.MM.setStatus) /* 已删红字 */; return; }
     try { fn(id, kind, label); } catch (e) {
       if (window.MM && window.MM.setStatus) window.MM.setStatus('设边的含义出错：' + ((e && e.message) || e), true);
     }

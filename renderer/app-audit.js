@@ -92,7 +92,7 @@
     const p = panel();
     if (!p) return;
     const st = getState();
-    if (!st || !st.project) { setStatus('请先打开一个项目', true); return; }
+    if (!st || !st.project) { /* 前置条件：没打开项目（静默） */; return; }
     p.style.display = 'flex';
     p.querySelector('#audit-body').innerHTML = '<div class="audit-empty">正在分析…</div>';
     try {

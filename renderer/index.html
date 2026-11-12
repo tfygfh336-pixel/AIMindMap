@@ -74,6 +74,18 @@
     <button id="mm-secondary-toggle" title="二级关联：关闭">二级关联</button>
     <input id="mm-secondary-threshold" type="number" min="0" step="1" value="15" title="二级关联阈值" style="width:56px" />
     <button id="mm-secondary-ignored" title="查看已忽略的二级关联对（存在 .mm-runtime/secondary/）">已忽略</button>
+    <!-- 【tmwcx52u8】第 4 个停靠面板的**看得见**入口（原来只有菜单 + Ctrl+Shift+D）。
+         为什么放在选项栏这里：选项栏里**没有**「切换 DSH 侧栏」那一颗（它只在原生菜单 Ctrl+B），
+         所以按卡里的退路放在工具栏这一段的最右端 —— 与"右侧面板显隐"这一族相邻（二级关联那组之后）。
+         图标自绘 SVG（与相邻按钮同一套 1.4 线宽、16px 见方，不用 emoji）；开关走既有
+         `dshSidebar.toggleDockPanel()`（渲染层只经 preload 的 `dsh.toggleDock`，不新写第二套）。 -->
+    <button id="btn-dock-toggle" class="dock-toggle" type="button"
+            aria-pressed="false" title="停靠面板（Ctrl+Shift+D）">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+        <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <line x1="10.6" y1="2.7" x2="10.6" y2="13.3" stroke="currentColor" stroke-width="1.4"/>
+      </svg>
+    </button>
     <!-- 【R4】绑定工作区文件夹的**入口不在这里**（不在工具栏）：这一段工具栏在"侧栏开着"时可用宽度
          只剩 ~1000px，再加一个按钮就会把它挤成两行（实测 +33px 高）⇒ 所有"跨状态比绝对坐标"的判据
          随之漂移（域 37 的圆钮几何当场变红 ✗）。
@@ -409,11 +421,313 @@
          冒烟与测试用它驱动）。本文件里不许再出现下拉/切换按钮。 -->
     <!-- 剖面生成的控件挂载点（`renderer/app-core.js` 的 applyCapSurface 往这里 append/remove） -->
     <span id="cap-bar"></span>
-    <!-- 图附加层提示（§6.5 判据①：窄剖面打开带 graph 的项目要**看得见**地说清"本剖面不显示"）
-         —— 文字由 app-core.js 按盘上数据现算；没有 graph 时这一个元素是空的（零噪声） -->
-    <span id="profile-note">
-      <span id="profile-note-text"></span>
-    </span>
+    <!-- 【tmwcvll6t】「剖面注记」整块已删除（老板：这条信息不该存在，不是简化）。
+         剖面切换唯一的界面入口是「视图 ▸ 切换到全开剖面」。 -->
+  </div>
+
+  <!-- 【R4】变更播报（每次**自动**同步真改过树就亮；与并发可见性的「外部改动预览」同一套 banner 视觉）：
+       点「看这次加了哪些」⇒ 打开**同一个只读面板渲染器**（MM.renderConcPanel），逐条列出这次加进来的节点，
+       点一条跳到它。默认 display:none ⇒ 不占布局。 -->
+  <div id="bind-banner" class="mm-banner" style="display:none">
+    <span class="mm-banner-icon" aria-hidden="true">⇄</span>
+    <span id="bind-banner-text"></span>
+    <button id="bind-banner-open" type="button" class="mm-banner-btn" title="打开只读面板：这次同步加进来/改到的是哪些节点（点一条跳到它）">看这次加了哪些</button>
+    <button id="bind-banner-close" type="button" class="mm-banner-close" title="收起这条播报">✕</button>
+  </div>
+
+  <!-- 【R4 第⑥步】待确认的删除：**逐条点名 + 确认**（设计排期第⑥步的落点）。
+       零风险不变式在这一层的形状：这一层里**没有任何一个按钮直接改数据** ——
+         · 「确认删除」打的也是 CLI 那条**既有**出口（`bind-sync --confirm-deletions` ⇒ `plan.confirmedNodeIds`），
+           只删**下面逐条点名的那些**节点，绝不删盘上的文件；
+         · 「稍后再说」**什么都不做**（提议原样留着、盘上一个节点都不动）—— 用户永远有权"什么都不做"。
+       默认 display:none ⇒ 没有提议时这一层连布局都不占（与从前逐字节相同）。 -->
+  <div id="bind-pending" class="overlay" style="display:none">
+    <div class="dialog-box bind-card">
+      <h3>待确认的删除 —— 逐条看过了再决定</h3>
+      <p id="bind-pending-head" class="bind-line"></p>
+      <div id="bind-pending-list" class="bind-pending-list"></div>
+      <p id="bind-pending-hint" class="bind-hint">未确认之前，**盘上一个节点都不会少**（删除只提议、没人确认就没人删）。
+        按「确认删除」之后：只有**下面逐条点名的那些**节点被摘掉，别的节点一个字节都不动；
+        这一层**不删盘上任何文件**（文件是你自己删的，引擎只是把这个事实提出来等你定）。</p>
+      <div class="dialog-actions">
+        <button id="bind-pending-later" type="button">稍后再说（什么都不做）</button>
+        <button id="bind-pending-confirm" type="button" class="primary">确认删除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 【R4】绑定前预览（**这一层里没有一个字是界面估算的**）：数字来自 CLI 既有的 `--dry-run` 读法，
+       而它在一份**演练副本**上算 —— 打开这一层时用户的项目一个字节都没动，取消也什么都不会留。 -->
+  <div id="bind-preview" class="overlay" style="display:none">
+    <div class="dialog-box bind-card">
+      <h3>绑定工作区文件夹 —— 先看将要做什么</h3>
+      <p id="bind-preview-dir" class="bind-line"></p>
+      <div class="bind-opt">
+        <span class="bind-opt-title">导入形态</span>
+        <label class="chk"><input id="bind-mode-flat" type="radio" name="bind-mode" value="flat" checked> 只要文件（每个文件挂成一个节点，全挂在根下）</label>
+        <label class="chk"><input id="bind-mode-mirror" type="radio" name="bind-mode" value="mirror"> 整目录树（与文件夹结构同构，子目录成容器节点）</label>
+      </div>
+      <div class="bind-opt">
+        <span class="bind-opt-title">收录范围</span>
+        <label class="chk"><input id="bind-include-default" type="radio" name="bind-include" value="" checked> 引擎缺省清单（md / markdown / txt / docx / pdf）</label>
+        <label class="chk"><input id="bind-include-md" type="radio" name="bind-include" value="*.md"> 只要 md（`--include "*.md"`）</label>
+      </div>
+      <div id="bind-preview-plan" class="bind-plan"></div>
+      <p class="bind-hint">这份预览是用**既有 `--dry-run` 读法**在一份演练副本上算出来的：
+        你的项目此刻**一个字节都没动**；取消也不会留下任何东西（连绑定记录都还没有）。
+        ⚠️ 目录里的隐藏项 / node_modules / .git / .review / 符号链接一律不收（引擎缺省忽略清单）。</p>
+      <div class="dialog-actions">
+        <button id="bind-preview-cancel" type="button">取消</button>
+        <button id="bind-preview-ok" type="button" class="primary">确认绑定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 【W13】导入入口的变更播报（与绑定播报**同一套视觉（.mm-banner）与同一个面板渲染器**）：
+       点「看这次加了哪些」⇒ 打开只读面板（MM.renderConcPanel），逐条列出这次**新出现**的节点，
+       点一行跳到它。默认 display:none ⇒ 不占布局、不进命中测试、工具栏一个元素都不加。 -->
+  <div id="import-banner" class="mm-banner" style="display:none">
+    <span class="mm-banner-icon" aria-hidden="true">📥</span>
+    <span id="import-banner-text"></span>
+    <button id="import-banner-open" type="button" class="mm-banner-btn" title="打开只读面板：这次导入加进来/改到的是哪些节点（点一条跳到它）">看这次加了哪些</button>
+    <button id="import-banner-close" type="button" class="mm-banner-close" title="收起这条播报">✕</button>
+  </div>
+
+  <!-- 【W13】导入前预览（**这一层里没有一个字是界面估算的**）：三个数与逐条点名全部来自 CLI 既有的
+       `--dry-run` 读法，而它跑在**演练副本**上（拷一份项目 JSON + 资源目录到临时目录再跑）⇒
+       打开这一层时用户的项目一个字节都没动、取消也什么都不会留。
+       落点（导到哪个项目的哪个节点下 / 会新建一个项目）在选择器的标题里就说清了，这里再复述一遍。 -->
+  <div id="import-preview" class="overlay" style="display:none">
+    <div class="dialog-box bind-card">
+      <h3>导入到导图 —— 先看将要做什么</h3>
+      <p id="import-what" class="bind-line"></p>
+      <div id="import-preview-plan" class="bind-plan"></div>
+      <!-- 【W12】认出一个 Obsidian 库时的那一句（读数全部来自 CLI 的 --vault 报告；界面不自己算）。
+           默认 display:none ⇒ 不占布局、不进命中测试（没在导库时一个像素都不多）。 -->
+      <div id="import-vault-note" class="bind-hint" style="display:none"></div>
+      <p class="bind-hint">这份预览用的是**既有 `--dry-run` 读法**，而且跑在一份**演练副本**上：
+        你的项目此刻**一个字节都没动**；取消也不会留下任何东西。
+        「确认导入」才真的调既有命令（`import-md` 逐文件 / `import-dir` 整库）—— 判定与写盘全在 CLI 那一侧。</p>
+      <div class="dialog-actions">
+        <button id="import-preview-cancel" type="button">取消</button>
+        <button id="import-preview-ok" type="button" class="primary">确认导入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 「外部改动预览」入口（v0.20「让 AI 的编辑看得见」）：界面**有未保存编辑**时，外部
+       （侧栏 AI / CLI / 另一个会话）改了盘上的内容，不再被一句状态提示悄悄吞掉 ——
+       这里常驻一条**可点**的 banner，点开是**只读**的两侧差异面板（不写盘、不重载树：
+       人的编辑一个字都不动）。默认 display:none ⇒ 不占布局，首屏几何与从前一致 ✓ -->
+  <div id="conc-banner" style="display:none">
+    <span id="conc-banner-icon" aria-hidden="true">⇄</span>
+    <span id="conc-banner-text"></span>
+    <button id="conc-banner-open" type="button" title="打开只读差异预览（不写盘、不改内存）">看差异</button>
+    <button id="conc-banner-close" type="button" title="收起这条提示">✕</button>
+  </div>
+
+  <!-- 并发差异 / 冲突面板（v0.20）：**两种用途共用同一个面板与同一套行构造**（见 app-actions.js）
+       ① 有未保存编辑时点上面的 banner ⇒ 只读预览「我的改动 / 盘上现状」（含撞在同一对象上的那几处）；
+       ② 保存撞同一对象被闸门拦下 ⇒ 逐对象显示两边内容 + 「用盘上 / 保留我的」两个按钮。
+       ⚠️ 面板**只读**：它自己不写盘 —— 「用盘上」仍是走既有的 `save({onConflict:'theirs'})` 那条路。 -->
+  <div id="conc-panel" class="overlay" style="display:none">
+    <div class="conc-card">
+      <div class="conc-head">
+        <span class="conc-title" id="conc-title">并发差异</span>
+        <span class="conc-meta" id="conc-meta"></span>
+        <button id="conc-close" title="关闭（只关这一层：不写盘、不改内存）">✕</button>
+      </div>
+      <div id="conc-body"></div>
+      <div class="conc-actions" id="conc-actions"></div>
+    </div>
+  </div>
+
+  <!-- 概念目录 · 后半（app-concepts.js 渲染内容）：候选清单 + 逐条「建为节点 / 忽略」 -->
+  <div id="concepts-panel" class="overlay" style="display:none">
+    <div class="audit-card">
+      <div class="audit-head">
+        <span class="audit-title">概念目录</span>
+        <button id="concepts-close" title="关闭">✕</button>
+      </div>
+      <div id="concepts-body"></div>
+    </div>
+  </div>
+
+  <!-- 关系审计面板（app-audit.js 渲染内容） -->
+  <div id="audit-panel" class="overlay" style="display:none">
+    <div class="audit-card">
+      <div class="audit-head">
+        <span class="audit-title">关系审计</span>
+        <button id="audit-close" title="关闭">✕</button>
+      </div>
+      <div id="audit-body"></div>
+    </div>
+  </div>
+
+  <!-- 命令面板（app-palette.js 渲染内容） -->
+  <div id="palette" class="overlay palette-overlay" style="display:none">
+    <div class="palette-card">
+      <input id="palette-input" type="text" placeholder="输入以搜索节点或命令…（↑↓ 选择，Enter 执行，Esc 关闭）" autocomplete="off">
+      <div id="palette-list"></div>
+    </div>
+  </div>
+
+  <!-- 主体：导图全屏 + 节点上方浮动详情 -->
+  <div id="main">
+    <div id="mindmap-container">
+      <div id="jsmind_container"></div>
+      <!-- 自由画布·**边层**（`#mm-edge-layer`）：**声明在这里，活在那层带 translate+scale 的节点层里**。
+           画布的平移缩放只有一次变换（`app-view.js` 的 `fdApplyView`），作用对象由 `fdViewEls()` 定义 ——
+           其中就包含 jsMind 的 `<jmnodes>`。所以边层必须挂进 `jmnodes` 才"跟着平移缩放走"
+           （复用同一次坐标变换，不另算第二套）；`renderer/app-core.js` 的 `edgeDraw` 与
+           `renderer/edge-draw.js` 的 `edgeEnsureLayer()` 会把这个元素**搬**进去，并插成第一个子元素
+           ⇒ DOM 顺序在全部 jmnode 之前（线在节点之下，不靠 z-index 赌）。
+           `pointer-events: none` ⇒ 节点点击 / 拖动 / 右上角把手一个都不挡。
+           ⚠️ 别把它写进 `#jsmind_container`：`renderMind` 每次先 `innerHTML = ''`（app-core.js），会被清掉；
+           也别在这里写坐标 —— 点是 `edge-interact` 现量的（面板内像素），由 `edgeToLogical` 换算成画布逻辑坐标。 -->
+      <svg id="mm-edge-layer" aria-hidden="true" data-role="edge-layer"
+           style="position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:0"></svg>
+      <!-- 图渲染层（MS3）：**图形剖面**（把"边端点"那条能力判为支持的那几档）**不用 jsMind** ——
+           同一份树数据交给 `src/diagram/` 的 SVG 内核画（层带 / 容器 / 六种形状 / 正交绕线 /
+           逐点 overpass）。哪几档算"图形剖面"由 `src/diagram/profiles.js` 的能力矩阵**现算**
+           （`renderer/app-core.js` 的 `capDrawsGraph`），本文件里一个剖面名都不出现。
+           两套渲染器**不同时显示**：图在 ⇒ `#jsmind_container` 藏起来；图走 ⇒ 这一层整个被移除
+           （判据：切回树形剖面后 `svg` 数 === 0，不留残影）。内容**全部**由 `renderer/app-core.js`
+           生成：本文件里**一个剖面属性都不写**（域 58 的乙 就是数这个属性名在本文件里出现几次，
+           要求 0 —— 所以上面这几行连它的名字都不写，写了就等于自己撞自己的判据）。
+           位置：`#mindmap-container` 的**绝对定位子元素** ⇒ 不插在 `#main` 与工具栏之间（域 42 的
+           `|mainTop − toolbarBottom| <= 1`）、不进工具栏（域 37 的绝对坐标判据）。 -->
+      <div id="diagram-host" hidden></div>
+      <div id="empty-hint" style="display:none">（暂无项目 — 在工具栏选择或导入）</div>
+      <!-- 浮动详情框模板：可同时存在多个（未锁定的被复用、小锁/屏幕锁的保留），拖动即自动上小锁。
+           由 app.js 克隆后挂在 #mindmap-container 内；尺寸随导图缩放同步缩放。 -->
+      <template id="fd-tpl">
+        <div class="float-detail" style="display:none">
+          <div class="fd-head">
+            <span class="fd-title">节点详情</span>
+            <!-- 热度条（第三件·A · 2026-10-16 改版）：人 / AI **两颗很细的长横条**（底槽 + 按比例填充），
+                 位置=**标题框内**、**节点名字右边 / 大小锁左边**（用户原话："类似游戏里面血条的效果"）。
+                 数据**全部**来自主进程 `app:heat`（它转发 CLI `heat --json`）—— 本容器里没有一个数
+                 是渲染层算出来的。它只是**展示**：改它不触发保存、不写项目数据 ✓
+                 ⚠️ **条带上零文字**（用户追加要求："不需要打印文字信息在旁边了，信息靠鼠标悬停在热度条上"）：
+                 数值 / 口径 / 样本量只在那层**悬停才画出来**的自绘浮层 `.fd-heat-tip` 里
+                 （**不是**原生 `title` —— 原生弹窗无头截不到 ⇒ 证不出来 ✗），无障碍名字走 `aria-label` ✓。
+                 宽度吃满"名字与锁之间"的**剩余空档** ⇒ 名字的矩形与三颗按钮的矩形一个字节都不动 ✓ -->
+            <div class="fd-heat" data-heat="bars"></div>
+            <span class="fd-head-btns">
+              <button class="fd-lock-map" title="小锁：锁定到导图位置，拖动导图时本框跟着移动（再点一次解除）">📌</button>
+              <button class="fd-lock-screen" title="大锁：锁定到屏幕位置，本框的大小和位置都不再变化（再点一次解除）">🖥</button>
+              <button class="fd-close" title="关闭本详情框">✕</button>
+            </span>
+          </div>
+          <div class="fd-scroll">
+            <!-- ⚠️ 热度条**不在**这里了：它在上面 `.fd-head`（标题框）里，名字与大小锁之间（改版当天搬的）。
+                 正文区因此只剩标签 / 正文 / 图片 / 关联…… 顺序与从前一致（少的就是被搬走的那块）。 -->
+            <div class="fd-tags"></div>
+            <!-- 本机链接（有 localPath 才显示）：`localPath` 是**本机文件或目录**的绝对路径，
+                 左键用系统默认程序打开（目录由系统开文件管理器；没有默认关联时系统自己弹「打开方式」）；
+                 右键这块链接出**恰好四项**（打开 / 打开方式 / 在文件资源管理器中打开 / 取消链接） -->
+            <div class="fd-localpath"></div>
+            <div class="fd-detail-content"></div>
+            <div class="fd-images-content"></div>
+            <!-- 关联笔记入口（二级页面）；单独容器以免与「相关知识点」的异步渲染互相覆盖 -->
+            <div class="fd-assoc"></div>
+            <div class="fd-related"></div>
+            <div class="fd-files-content"></div>
+          </div>
+          <!-- 改大小把手：四边 + 四角（与 Windows 窗口一致） -->
+          <span class="fd-rs fd-rs-n" data-rs="n"></span>
+          <span class="fd-rs fd-rs-s" data-rs="s"></span>
+          <span class="fd-rs fd-rs-w" data-rs="w"></span>
+          <span class="fd-rs fd-rs-e" data-rs="e"></span>
+          <span class="fd-rs fd-rs-nw" data-rs="nw"></span>
+          <span class="fd-rs fd-rs-ne" data-rs="ne"></span>
+          <span class="fd-rs fd-rs-sw" data-rs="sw"></span>
+          <span class="fd-rs fd-rs-se" data-rs="se"></span>
+        </div>
+      </template>
+      <!-- 搜索结果面板（全文搜索） -->
+      <div id="search-results" style="display:none"></div>
+      <!-- 标签视图面板（app-tag-view.js，功能代号 TV / 台账 W9）：
+           与「关联视图」平行的一条轴 —— 高亮带该标签的节点、虚化其余、缩放到刚好框住。
+           成员**现场派生**（src/tree-utils.js 的 nodesByTag），面板里没有"存的清单"。
+           位置与搜索结果面板同一块（顶部条带），`fitToNodes` 会按它的高度让出顶部，
+           所以最上面那排成员不会被这条压住。默认 display:none ⇒ 不开视图时一个像素都不占。 -->
+      <div id="tag-view-panel" style="display:none" data-count="0">
+        <div class="tv-head">
+          <span class="tv-title" id="tag-view-title"></span>
+          <span class="tv-count" id="tag-view-count"></span>
+          <span class="tv-spacer"></span>
+          <!-- 【tmwc4ndku】U5：只高亮不缩放（默认关 = 保持现状；本机持久化，不写项目数据） -->
+          <label class="tv-nozoom" title="勾上后：点标签只做高亮/虚化，视口缩放与位置都不变">
+            <input type="checkbox" id="tag-view-nozoom" /> 只高亮不缩放
+          </label>
+          <button id="tag-view-search" type="button" title="用全文搜索看这个标签（改造前的老入口，留着不删）">🔍 用搜索看</button>
+          <button id="tag-view-close" type="button" title="关闭（Esc）">✕</button>
+        </div>
+        <div id="tag-view-body"></div>
+      </div>
+
+      <!-- ============================================================
+           持久错误条（`#err-toast`）—— 2026-10-27 UI 优化
+           ------------------------------------------------------------
+           守的那件事：**报错不许被下一句灰色提示盖掉**。
+           `MM.setStatus(text, true)` 原来是**唯一**的错误出口（`app-core.js` 的 setStatus 只有 5 行：
+           写 textContent + 改 color），所以错误只活到"下一次状态写入"为止 —— 实测只活 35ms 就被
+           `已加载：…` 之类的例行提示覆盖；而且 `#status-text` 固定 280px + ellipsis，长报文本来也只剩
+           前 ~23 个汉字。`app-screens.md` §11「Error … one sentence saying what failed」要求错误**留在
+           屏幕上**。
+           形态与纪律（四条，每条都对应一个实测代价）：
+             · **不在工具栏里**：加进工具栏会改它的宽度 ⇒ 可能多挤一行（+33px），而"工具栏行数 =
+                    f(窗口宽, 侧栏宽)"是域 37 的既存几何契约 ✗；
+             · **不覆盖 `#status-text`**：状态栏文案是既有判据的读取对象（域 40 直接读 `style.color`），
+                    所以这里是**并列的第二个载体**，不是替换；
+             · **住在 `#main` 里面（绝对定位）、不是 body 级的 fixed**：body 级的 `bottom:12px` 会压在
+                    `#msg-bar`（消息栏）上 —— 实测代价：域 28 的"输入框那块深色像素"读数被它盖成 0
+                    （打字读回正确、可命中=true，但**像素证据没了**）。住进 `#main` 之后它只可能盖画布，
+                    永远进不了消息栏与工具栏；
+             · `pointer-events:none`（只有 ✕ 打开）：浮在画布上，不许挡拖拽/框选/命中测试。
+           ⚠️ 必须排在**脚本之前**：`app-core.js` 在加载期就把 ✕ 接上（`#err-toast-close`）。
+           判据：域 16「报错 200ms 后仍在屏幕上」+ 域 11（右缘让位）+ 域 28（不盖消息栏）+ 域 56。
+           ============================================================ -->
+      <div id="err-toast" role="alert" aria-live="assertive" hidden>
+        <span id="err-toast-text"></span>
+        <button id="err-toast-close" type="button" title="收起这条报错（报错原文仍留在状态栏）">✕</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       剖面（profile）条 + **由剖面生成的控件面**（MS4 · docs/DIAGRAM-MODES.md §4.3）
+       ------------------------------------------------------------
+       一句话：这里**不写任何控件**。控件集合由 `src/diagram/profiles.js` 的
+       `controlsFor(profile, 清单)` 生成（清单 = `renderer/app-core.js` 的 `CAP_CONTROLS`），
+       本文件里**一个剖面属性都不写**（属性全部由 `renderer/app-core.js` 生成）—— 这条是
+       "不许手写 if (mode === …)"的可判形式：界面上那批剖面属性的集合逐条等于该剖面展开的集合
+       （双向，五个剖面各判一次）。
+       ⚠️ 判据（冒烟域 58 的乙）扫的是**这个文件里该属性名出现 0 次**，注释里的字也算 ——
+       所以这段注释刻意不写那个属性名（写出来就等于自己撞自己的判据）。
+
+       为什么这一条在**页脚**（`#main` 与 `#msg-bar` 之间），不在工具栏里：
+         · 工具栏的宽度预算已经到顶 —— 再加一个控件会被挤成两行（+33px），而
+           "工具栏行数 = f(窗口宽, 侧栏宽)"是域 37 的既存几何契约（见上面第 33–38 行与
+           `#err-toast` 那段"不在工具栏里"的理由）；
+         · `#main` 的顶边 == 工具栏底边 是域 42 的判据（`|mainTop - toolbarBottom| <= 1`）
+           ⇒ 任何新条**不能**插在这两者之间；
+         · 这条是 body 的 flex 项 ⇒ 只从 `#main` 的高度里拿 32px，**不遮画布**
+           （画布命中测试的判据在域 36/37/47），也不改 `mainTop`；
+         · 高度固定（`min-height: var(--hit-min)`）⇒ **切剖面不改布局** ——
+           否则"切前/切后比绝对坐标"的判据会漂。
+       ⚠️ 显示名：中文名待用户拍板（`docs/FEATURES.md` §2 第 3/6 条：新名字要用户点头）
+       ⇒ 下拉选项由 `PROFILES` **现生成**，文字就是剖面标识符本身，本文件里不写死任何一个。
+       ============================================================ -->
+  <div id="profile-bar">
+    <!-- 【2026-11-06 用户决定】"切换剖面（模式）"这个界面已**撤除**：从此只有"一块画布"，
+         不再有"切到另一个模式"这条路。能力矩阵（`src/diagram/profiles.js`）仍在，它决定
+         "某块该开什么能力"，只是**界面上没有切换入口**（内部 API `MM.setCapProfile` 保留，
+         冒烟与测试用它驱动）。本文件里不许再出现下拉/切换按钮。 -->
+    <!-- 剖面生成的控件挂载点（`renderer/app-core.js` 的 applyCapSurface 往这里 append/remove） -->
+    <!-- 【tmwcvll6t】「剖面注记」整块已删除（老板：这条信息不该存在）。剖面切换走「视图 ▸ 切换到全开剖面」。 -->
   </div>
 
   <!-- 下方消息栏（功能 5a 入口③）：上面的虚体字是给使用者的**提示**，输入即视为向内嵌 AI 发提示词，
@@ -648,6 +962,8 @@
   <script src="viewport-cull.js"></script>
   <script src="app-detail.js"></script>
   <script src="app-detail-drag.js"></script>
+  <!-- 【tmwcxz9zj】链接长按可拖：文件 / 网址 / aimm 站内链接 ⇒ 拖进侧栏送对话（虚影走既有 ghost 通道） -->
+  <script src="link-drag.js"></script>
   <!-- 正文消毒（R7）：白名单表在 `../src/html-whitelist.js`，本文件只做"解析成 DOM 再遍历删"。
        正文的**唯一渲染点**仍是 `app-detail-content.js` 的那一行 —— 消毒是它的前置步骤，不是第二个渲染器。 -->
   <script src="sanitize.js"></script>
@@ -695,6 +1011,7 @@
   <script src="contextmenu.js"></script>  <!-- 【tmwbhcc9f】侧栏四边框：只画上/右/下（左边与画布 border-right 共用一条线） -->
   <script src="shortcuts-page.js"></script>  <!-- 【tmwc31odl】帮助 → 快捷键速查（数据从主进程菜单模板导出，页面不手抄） -->
   <script src="selection-ai.js"></script>  <!-- 【tmwc90xvz】全局划词 AI 工具条（解释 / 问一下，复用 MM.showAskBox） -->
+  <script src="dock-toggle.js"></script>  <!-- 【tmwcx52u8】选项栏「停靠面板」按钮接线（独立挂，不依赖 bindDshSidebar） -->
   <div id="dsh-frame"></div>
   <!-- 【tmwbiwxod】画布上方那一段的左边线（画布从 y=67 起，这一段没有画布边框可共用） -->
   <div id="dsh-frame-left"></div>

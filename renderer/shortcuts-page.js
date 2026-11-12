@@ -82,7 +82,7 @@
     const d = window.desktop;
     const api = d && d.menu && d.menu.accelerators;
     if (!api) {
-      if (MM.setStatus) MM.setStatus('这个版本没有快捷键数据通道（api 未接）', true);
+      /* 已删红字（tmwcwt6vv） */;
       return Promise.resolve({ ok: false, reason: 'no-api' });
     }
     return Promise.resolve(api()).then((data) => {

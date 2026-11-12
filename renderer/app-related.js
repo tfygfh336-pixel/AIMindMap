@@ -147,7 +147,7 @@
     } else if (!warnedNoKernel) {
       warnedNoKernel = true;
       if (MM.setStatus) {
-        MM.setStatus('关系层端点仍按「节点中心到中心」画（图内核 relationsOf 没加载 —— '
+        MM.setStatus('关系层按中心到中心画'
           + '检查 index.html 的 src/diagram/*.js）', true);
       }
     }
@@ -269,7 +269,7 @@
     const st = MM.getState && MM.getState();
     const project = st && st.project ? st.project.name : null;
     const jm = st && st.jm;
-    if (!project || !jm || !nodeId) { MM.setStatus('拿不到当前项目/节点', true); return null; }
+    if (!project || !jm || !nodeId) { /* 已删红字 */; return null; }
     if (!window.desktop || !window.desktop.app || !window.desktop.app.assoc) return null;
     const [assocRes, relatedRes] = await Promise.all([
       window.desktop.app.assoc(project, nodeId).catch(() => ({ items: [] })),

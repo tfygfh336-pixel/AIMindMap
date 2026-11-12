@@ -272,6 +272,8 @@ contextBridge.exposeInMainWorld('desktop', {
     // ⑩ 把一段对话预填进侧栏输入框（返回 {ok, reason} ✓ 失败不静默 ✗）
     prefill: (text) => ipcRenderer.invoke('dsh-sidebar:prefill', text),
     toggle: () => ipcRenderer.send('dsh-sidebar:toggle'),
+    /* 【tmwcx52u8】第 4 个停靠面板的可见入口（选项栏那颗按钮）——与菜单 Ctrl+Shift+D 同一条开关实现 */
+    toggleDock: () => ipcRenderer.send('dsh-sidebar:toggle-dock'),
     /* 【2026-11-06】只暴露这两个（显式通道名，不做任意转发） */
     minimize: () => ipcRenderer.invoke('dsh-sidebar:minimize'),
     close: () => ipcRenderer.invoke('dsh-sidebar:close'),

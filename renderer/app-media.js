@@ -120,9 +120,17 @@
       kind: input.kind, raw: input.raw, project: state.project, force: input.force
     });
     if (!d.ok) { setStatus('打不开：' + d.reason + '｜' + String(input.raw), true); return Promise.resolve(false); }
-    if (!window.MM.requestOpen) { console.warn('[打开入口] renderer/app-media.js 的 requestOpen 没加载'); setStatus('打开入口暂不可用', true); return Promise.resolve(false); }
+    if (!window.MM.requestOpen) { console.warn('[打开入口] renderer/app-media.js 的 requestOpen 没加载'); /* 已删红字（tmwcwt6vv） */; return Promise.resolve(false); }
     // 行号：调用方给了就带（详情正文里的 `file:line` 引用走这条），没给就只打开文件。
-    return MM.requestOpen(d.abs, { line: input.line, col: input.col, kind: d.kind }).then((r) => r && r.ok !== false);
+    /* 【tmwcxz3n6】`opts.mode` 原样递到出口（`default` / `system` / `openAs` / `reveal`，取值表在
+     * `src/path-chain.js` 的 OPEN_MODES —— 本文件不列候选、不判档，只搬运）。
+     * 右键菜单的「打开方式 / 用文件资源管理器打开」就是靠这一档分叉的；不给 mode 时行为与从前逐字相同。 */
+    const opts = { line: input.line, col: input.col, kind: d.kind };
+    if (input.mode) opts.mode = input.mode;
+    /* 回**主进程的原始回执**（不压成 boolean）：右键「打开方式 / 用文件资源管理器打开」要按
+     * 回执里的 `via` 判"主进程到底有没有按这一档做"（与 app-detail-content 的选择器同一口径），
+     * 压成 boolean 就判不了了。 */
+    return MM.requestOpen(d.abs, opts).then((r) => (r || { ok: false }));
   }
 
   /* PDF 缩放：Chromium viewer 的 `#zoom=` **只在设置 src 那一刻生效** ——

@@ -399,7 +399,7 @@
   function doPush() {
     const d = api();
     if (!d || !d.update) {
-      setStatus('改动的提交通道没接上（desktop.draft.update 缺失）：本页现在只能看', true);
+      /* 已删红字（tmwcwt6vv） */;
       return Promise.resolve(false);
     }
     const tree = draftTree();
@@ -553,7 +553,7 @@
 
   function openPick() {
     const d = api();
-    if (!d || !d.candidates) { setStatus('并入不可用：桌面接口没接上', true); return; }
+    if (!d || !d.candidates) { /* 已删红字（tmwcwt6vv） */; return; }
     setStatus('正在取落点候选…');
     Promise.resolve(d.candidates()).then((r) => {
       if (!r || r.ok === false) {
@@ -578,7 +578,7 @@
         if (sel.value !== String(r.current.id)) sel.value = 'root';
       }
       $('pick').classList.add('on');
-      setStatus('选一个落点：并入会在主图里**新建**一棵子树（一次原子写），不会改动已有的节点。');
+      setStatus('选一个落点：并入会新建子树，不改已有节点');
     }, (e) => setStatus('取不到落点候选：' + ((e && e.message) || e), true));
   }
 
@@ -703,7 +703,7 @@
     withSelection('移到…', (id) => {
       const plain = draftTreeWithIds();
       const here = plain ? locate(plain, String(id), null) : null;
-      if (!here) { setStatus('拿不到这棵树，移动不可用', true); return; }
+      if (!here) { /* 已删红字（tmwcwt6vv） */; return; }
       const banned = {};
       (function mark(n) { if (!n) return; banned[String(n.id)] = 1; (n.children || []).forEach(mark); })(here.node);
       const sel = $('move-parent');
@@ -718,9 +718,9 @@
         if (!banned[String(n.id)]) add(String(n.id), new Array(depth + 1).join('　') + (n.topic || n.id));
         (n.children || []).forEach((c) => walk(c, depth + 1));
       })(plain, 0);
-      if (!sel.options.length) { setStatus('这棵树里没有别的落点可移（只能往自己的子树里移，不允许）', true); return; }
+      if (!sel.options.length) { setStatus('没有别的落点可移', true); return; }
       $('move').classList.add('on');
-      setStatus('选一个新上级：移动只改**父子关系**，不改任何节点内容。');
+      setStatus('选一个新上级：只改父子关系');
     });
   }
 
@@ -739,7 +739,7 @@
     createEditor();                 // ★ 编辑器件（与主窗**同一份实现**）
     const d = api();
     if (!d || !d.get) {
-      setStatus('桌面接口没接上（window.desktop.draft 缺失）：本页只能由应用打开', true);
+      /* 已删红字（tmwcwt6vv） */;
       return;
     }
     Promise.resolve(d.get()).then(render, (e) => setStatus('拿不到草稿：' + ((e && e.message) || e), true));

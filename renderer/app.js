@@ -217,6 +217,10 @@
     lb.addEventListener('click', (e) => { if (e.target === lb) closeLightbox(); });
 
     // 主进程菜单事件
+    /* 【tmwcvll6t】视图 ▸ 切换到全开剖面（删了注记按钮之后唯一入口） */
+    window.desktop.on('menu:full-profile', () => {
+      try { if (MM.applyCapSurface) MM.applyCapSurface('full'); } catch (e) { /* 切不过去不影响当前视图 */ }
+    });
     window.desktop.on('menu:save', () => save());
     window.desktop.on('menu:undo', undo);
     window.desktop.on('menu:redo', redo);

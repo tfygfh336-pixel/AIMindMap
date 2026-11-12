@@ -75,7 +75,7 @@
     { id: 'related-view', label: '关联节点视图（高亮关联）', hint: '命令', run: () => {
       const st = MM.getState ? MM.getState() : null;
       const sel = (MM.getSelection && MM.getSelection()[0]) || (st && st.selectedNode && st.selectedNode.id);
-      if (!sel) { if (MM.setStatus) MM.setStatus('请先选中一个节点，再执行「关联节点视图」', true); return; }
+      if (!sel) { if (MM.setStatus) /* 前置条件：没选中节点（静默） */; return; }
       if (MM.showRelated) MM.showRelated(sel);
     } },
     /* 【R4】绑定工作区文件夹：与原生菜单「文件 → 绑定工作区文件夹…」**同一个实现**
@@ -294,7 +294,7 @@
     const i = inputEl();
     if (!p || !i) return;
     const st = getState();
-    if (!st || !st.project) { setStatus('请先打开一个项目', true); return; }
+    if (!st || !st.project) { /* 前置条件：没打开项目（静默） */; return; }
     // 每次打开都重新拉取节点清单：缓存在"输入时复用"是有价值的（避免每敲一个字就
     // spawn 一次 CLI），但**跨打开复用会过期** —— 新增/删除节点后立刻按 Ctrl+P
     // 就会搜不到新节点（或搜到已删除的）。打开那一刻刷新是正确性与开销的平衡点。
@@ -375,10 +375,10 @@
   async function openTimeline(days) {
     const st = MM.getState ? MM.getState() : null;
     const project = (st && st.project && st.project.name) || '';
-    if (!project) { if (MM.setStatus) MM.setStatus('先打开一个项目，再看它最近改过的节点', true); return { ok: false, error: '没有当前项目' }; }
+    if (!project) { if (MM.setStatus) /* 前置条件：没打开项目（静默） */; return { ok: false, error: '没有当前项目' }; }
     const api = window.desktop && window.desktop.app;
     if (!api || typeof api.timeline !== 'function') {
-      if (MM.setStatus) MM.setStatus('这个版本没有时间线通道（preload 少了 desktop.app.timeline）', true);
+      if (MM.setStatus) /* 已删红字 */;
       return { ok: false, error: '没有时间线通道' };
     }
     let rep = null;

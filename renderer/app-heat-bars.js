@@ -299,7 +299,7 @@
     if (!projectName || !api || !api.visit) {
       lastVisit = { ok: false, reason: 'no-api', node: node.id };
       console.error('[heat] 没能记这次访问：界面拿不到 app.visit（项目未打开或主进程版本不匹配）');
-      if (MM.setStatus) MM.setStatus('⚠ 这次“打开详情框”没能记进访问热度（主进程没提供记录通道）', true);
+      if (MM.setStatus) MM.setStatus('⚠ 访问热度没记上', true);
       return;
     }
     api.visit(projectName, node.id, HUMAN_CHANNEL).then((r) => {

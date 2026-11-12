@@ -1664,7 +1664,6 @@
     /* 载入之后重算"本项目带图附加层"那句（`graph` 只在这一刻刚被捕获）。
      * 剖面本身**不在这里改**：它是会话级的选择，切项目不重置（否则"两剖面交替打开同一个项目"
      * 这条判据根本没法验 —— 每次打开都被重置回缺省档）。 */
-    refreshProfileNote();
     /* 【MS3】画布渲染器跟着数据走：打开项目 / 撤销 / 重做都从这一处过 ⇒ 图形档要重画一次
      * （树形档这一跳是 no-op：`refreshDiagram` 先按能力判，判不是图就只清一层空壳）。
      * ⚠️ 它**只读** `serializeTree()`：派生结果不落盘，所以"重画"不会让 `isDirty()` 变 true。 */
@@ -1761,6 +1760,10 @@
       document.body.appendChild(fab);
     }
     fab.style.display = 'none'; // 初始隐藏（layout 事件到达后按可见性同步）
+    /* 【tmwcx52u8】选项栏那颗「停靠面板」按钮的接线**不在这里**：它走独立文件
+     * `renderer/dock-toggle.js`（自包含接线）。理由：本函数是**条件接线**（`desktop.on` 在才绑、
+     * 小窗档不绑），实测过"页面上 `MM.bindDshSidebar` 不存在 ⇒ 监听器从没挂上"这一档；
+     * 那颗按钮只负责"发一条既有通道 + 回读真值"，跟侧栏布局订阅没有关系，独立挂最稳。 */
     // 收到布局信息 → 应用（订阅与"主动问"共用同一段逻辑，避免两条路各写一份）
     let lastSidebarLayout = '';
     const applyLayout = (info) => {
@@ -1776,7 +1779,9 @@
       const sidebarWidth = (visible && info && info.sidebarWidth) || 0;
       const key = visible + ':' + width + ':' + sidebarWidth;
       // 诊断留痕：最后一次**收到**的布局信息（给断言/排查用：能区分"事件没送到"与"送到的是旧值"）
-      window.__dshLayoutLast = { visible: visible, width: width, sidebarWidth: sidebarWidth, key: key, at: Date.now() };
+      window.__dshLayoutLast = { visible: visible, width: width, sidebarWidth: sidebarWidth, key: key,
+        /* 【tmwcx52u8】把停靠面板开关也留痕：读数/断言要能区分"面板真开了"与"事件没送到" */
+        dockOpen: !!(info && info.dockOpen), at: Date.now() };
       // ── 下面三件都是**纯 DOM 同步，每次必做**（幂等、代价极低）──
       // 教训：上一版把它们放进"状态没变就 return"的守卫里 ⇒ 一旦某条路径没触发状态变化，
       // 就让位变量/FAB 落空，用户看到"灰色背景"和"重开圆钮不见了"。守卫只该守住**扰动视图**的那件事。
@@ -1794,6 +1799,8 @@
        * 通道 `dsh-sidebar:minimize` / `:close` 保留（DSH 自己的按钮还在用）。 */
       const fab2 = document.getElementById('dsh-restore-fab');
       if (fab2) fab2.style.display = visible ? 'none' : 'flex';
+      /* 【tmwcx52u8】「停靠面板」按钮的选中态同步**也搬去** `renderer/dock-toggle.js` 了
+       * （它自己订阅同一个 `dsh-sidebar:layout`）—— 这里不再重复写第二份，避免两处各判一次。 */
       // ── 只有"扰动视图"这件事需要守卫 ──
       // resize 是告诉渲染层"导图区宽度变了"：若每次都派发，启动时那次主动询问会白白扰动一次视图
       // （浮动详情重定位、树偏移/居中重算 —— 实测把"拖动树后 Esc 保留偏移"的断言搞红）。
@@ -2004,7 +2011,7 @@
       title: '把顶层主题排成一圈花瓣',
       run: function () {
         const jm = state.jm;
-        if (!jm || typeof MM.radialLayout !== 'function') { console.warn('[径向布局] renderer/radial-layout.js 没加载'); setStatus('径向布局暂不可用', true); return; }
+        if (!jm || typeof MM.radialLayout !== 'function') { console.warn('[径向布局] renderer/radial-layout.js 没加载'); /* 已删红字（tmwcwt6vv） */; return; }
         const root = MM.adapter.getRoot(jm);
         const groups = (root && root.children) ? root.children : [];
         const view = function (n) { const v = n && n._data && n._data.view; return v ? { x: v.abs_x, y: v.abs_y, w: v.width, h: v.height } : null; };
@@ -2131,7 +2138,7 @@
   function applyCapSurface(profile) {
     const P = profilesModule();
     if (!P) {
-      setStatus('剖面模块没加载（src/diagram/profiles.js 缺了）⇒ 控件面生成不了', true);
+      /* 已删红字（tmwcwt6vv） */;
       return { ok: false, profile: null, shown: 0, optional: 0, reason: '没有 MMDiagramProfiles 模块' };
     }
     if (P.PROFILES.indexOf(profile) < 0) {
@@ -2176,7 +2183,6 @@
     /* 换渲染器（MS3）：**唯一**的切换点 —— 上面那一次 `controlsFor` 决定"有哪些控件"，
      * 这里决定"画布用哪套渲染器"。判决**按能力**算（`capDrawsGraph`），不按剖面名。 */
     syncCanvasRenderer(profile);
-    refreshProfileNote();            // 剖面变了 ⇒ 提示文案跟着变（画图档/树档两套措辞）
     const sel = document.getElementById('profile-select');
     if (sel && sel.value !== profile) sel.value = profile;
     /* 【20261070】剖面落地的**最后一拍**：把这个剖面报给主进程。
@@ -2210,12 +2216,11 @@
       all.push(rec);
       if (rec.on) on.push(rec.cap);
     });
-    const noteEl = document.getElementById('profile-note-text');
     return {
       profile: capProfile(),
       controls: all,
       enabledCaps: on,
-      note: noteEl ? noteEl.textContent : '',
+      note: '',   /* 【tmwcvll6t】注记已删，读数保留字段以不破冒烟口径 */
       graph: capGraph ? {
         layers: countOf(capGraph.layers), containers: countOf(capGraph.containers),
         edges: countOf(capGraph.edges), annotations: countOf(capGraph.annotations)
@@ -2240,63 +2245,8 @@
    *  ⚠️ 旧措辞里的那句「图形渲染尚未接界面」**已经删掉**：MS3 之后它是假的（三个图剖面真的在画）。
    *  说假话比不说更坏 —— 这条注释就是防下一个人把它写回去。
    */
-  function refreshProfileNote() {
-    const textEl = document.getElementById('profile-note-text');
-    const btn = document.getElementById('profile-switch-full');
-    if (!textEl) return;
-    const drawing = capDrawsGraph(capProfile());
-    /* ---- 画图档：这一档真的在画图（说清画了什么 + 点名仍缺的导出） ---- */
-    if (drawing) {
-      const f = diagramState.facts;
-      const shapeText = f && f.shapes
-        ? Object.keys(f.shapes).sort().map(function (k) { return k + '×' + f.shapes[k]; }).join(' ')
-        : '';
-      const body = f
-        ? ('同一份树数据的图：' + f.nodes + ' 个节点 · ' + f.edges + ' 条边 · ' + f.layers + ' 条层带 · '
-          + f.containers + ' 个容器（形状 ' + shapeText + '；交叉 ' + f.crossing + ' 处、overpass '
-          + f.overpasses + ' 处）')
-        : ('这一档要用图渲染器，但这次没画成 —— ' + (diagramState.reason || '原因未知') + '；已退回树视图');
-      textEl.textContent = body + '。导出：SVG 可用；PNG 导出仍是缺口（仓里没有光栅器）'
-        + '；PDF 导出仍是缺口（§10.3）';
-      textEl.title = textEl.textContent;
-      if (btn) { btn.style.display = 'none'; btn.hidden = true; }
-      return;
-    }
-    /* ---- 树形档：只在盘上真带图附加层时说话 ---- */
-    const g = capGraph;
-    const nLayers = g ? countOf(g.layers) : 0;
-    const nContainers = g ? countOf(g.containers) : 0;
-    const nEdges = g ? countOf(g.edges) : 0;
-    const nAnn = g ? countOf(g.annotations) : 0;
-    const total = nLayers + nContainers + nEdges + nAnn;
-    if (!total) {                                  // 没有图附加层 ⇒ 这一格是空的（零噪声）
-      textEl.textContent = '';
-      textEl.removeAttribute('title');
-      if (btn) { btn.style.display = 'none'; btn.hidden = true; }
-      return;
-    }
-    const full = fullProfile();
-    const isFull = capProfile() === full;
-    const counts = nLayers + ' 条层带 · ' + nContainers + ' 个容器 · ' + nEdges + ' 条边'
-      + (nAnn ? ' · ' + nAnn + ' 条注释' : '');
-    /* 【tmw9jqxzk】降级线要说实话：路由门禁放不下时我们仍会**逐条降级成直线**把边画出来
-     * （见 `renderer/edge-interact.js` 的 `fallbackRoutes`）。这时再写"本剖面不显示它们"
-     * 就与画布上那几条线**自相矛盾**了 ⇒ 有降级线时改写这一句。 */
-    const routes = (MM.edgeRoutes || []);
-    const deg = routes.filter(function (r) { return !!(r && r.degraded); }).length;
-    const drewLine = deg
-      ? ('—— 其中 ' + deg + '/' + routes.length + ' 条已按直线降级画出（路由放不下），要按图形口径布线 ⇒ 切到全开剖面')
-      : (routes.length
-        ? ('—— 本剖面已按树节点几何画出 ' + routes.length + ' 条边（图形口径的布线/层带请看全开剖面）')
-        : '—— 本剖面不显示它们');
-    textEl.textContent = '本项目带图附加层：' + counts + ' ' + drewLine
-      + '（数据原样保留，保存不会抹掉；要用图渲染器看 ⇒ 切到全开剖面）';
-    textEl.title = textEl.textContent;
-    if (btn) {
-      btn.style.display = isFull ? 'none' : '';
-      btn.hidden = isFull;
-    }
-  }
+  /* 【tmwcvll6t】refreshProfileNote() 整段删除：剖面的"有图但没画"提示不再出现在界面上。
+   * 注意：**只删给人看的那一块** —— `capGraph` 的捕获/写回保护一行未动（保存要靠它）。 */
 
   /* ================= 图渲染层（MS3）：剖面决定"画布用哪套渲染器"，数据只有一份 =================
    *
@@ -2347,7 +2297,7 @@
    *  为什么缺省不是"全开剖面"（MS4 当初的取值）：全开剖面开的是**图渲染器**，而升级前每个人
    *  打开项目看到的是**树**。把缺省留成全开剖面 ⇒ 升级后所有项目一打开就变成一张自动布局的图
    *  —— 那不是"把内核接进画布"，那是"换掉默认视图"（另需逐项重新验收，不是本批的事）。
-   *  ⇒ **缺省取树**：升级前后默认体验一致；图由人主动切过去，而 `#profile-note` 那条提示里
+   *  ⇒ **缺省取树**：升级前后默认体验一致；图由人主动切过去，而（**已删除**：卡 tmwcvll6t 把那条注记整块去掉了）原先那条提示里
    *  本来就带着「切到全开剖面」的入口（§6.5 判据①）。 */
   function defaultCapProfile() {
     const P = profilesModule();
@@ -2924,7 +2874,6 @@
     showTreeCanvas();
     diagramState.reason = code + '：' + msg.slice(0, 160);
     setStatus('这一档剖面画不出这张图（' + diagramState.reason + '）—— 已退回树视图', true);
-    refreshProfileNote();
     return { ok: false, active: false, reason: diagramState.reason };
   }
 
@@ -2934,11 +2883,9 @@
     if (!capDrawsGraph(profile)) {
       clearDiagramLayer();
       showTreeCanvas();
-      refreshProfileNote();
       return { ok: true, active: false, reason: '当前剖面用树渲染器' };
     }
     const r = renderDiagramLayer(profile);
-    refreshProfileNote();
     return r;
   }
 
@@ -3113,7 +3060,6 @@
    *  判脏不必另外动手：`serializeTree()` 现在会把"有边的 `graph`"带进快照 ⇒ `isDirty()` 自己就变 true。 */
   function edgeCommit(nextGraph) {
     edgeGraph = edgeCloneGraph(nextGraph) || { edges: [] };
-    refreshProfileNote();
   }
 
   /** 【F-034】**菜单路径**的"连一条边"（右键块内条目用它）。
@@ -3216,10 +3162,7 @@
     if (!layer) return edgeRoutes;                       // 画不上：记账已完成，交互不受影响
     edgeStampRoutes(layer);
     edgePaintInto(layer);
-    /* 【tmw9jqxzk】画完边要**重新刷一次剖面提示**：refreshProfileNote 在打开项目时先跑，
-     * 那时 routes 还是空的 ⇒ 会写成"本剖面不显示它们"，而画布上其实已经画了降级直线。
-     * 这里补一次，保证"画了什么"与"写了什么"一致（只改文案，不碰数据）。 */
-    try { refreshProfileNote(); } catch (e) { /* 文案刷不上不影响画 */ }
+    /* 【tmwcvll6t】原来这里画完边要再刷一次剖面提示（已删）—— 注记整块不在了。 */
     return edgeRoutes;
   }
 
@@ -3422,7 +3365,7 @@
     if (!MM.installEdgeInteract) {                 // 模块没加载 ⇒ 只喊一次，不影响其它功能
       if (!edgeWarned) {
         edgeWarned = true;
-        console.warn('[拖拽连线] edge-interact.js 没加载（检查 index.html 的 script 顺序）'); setStatus('拖拽连线暂不可用', true);
+        console.warn('[拖拽连线] edge-interact.js 没加载（检查 index.html 的 script 顺序）'); /* 已删红字（tmwcwt6vv） */;
       }
       return { ok: false, reason: 'edge-interact 未加载' };
     }
