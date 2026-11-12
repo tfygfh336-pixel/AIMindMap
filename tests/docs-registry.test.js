@@ -369,6 +369,20 @@ describe('docs-registry-check：代码入档 / 归档横幅 / 工作目录状态
   });
 
   it('cli/commands 与 scripts 顶层同样纳入；tests/ 与 scripts/smoke 豁免', () => {
+
+    const [root, clean] = fakeProject(Object.assign({}, base, {
+      'cli/commands/newcmd.js': '// 未入档',
+      'scripts/newtool.js': '// 未入档',
+      'tests/whatever.test.js': '// 豁免',
+      'scripts/smoke/99-x.js': '// 豁免'
+    }));
+    try {
+      const { problems } = checkRegistry(root, fakeRegistry());
+      const rels = problems.filter((p) => p.kind === 'module-cover').map((p) => p.rel).sort();
+      expect(rels).toEqual(['cli/commands/newcmd.js', 'scripts/newtool.js']);
+    } finally { clean(); }
+  });
+
   /* 反向判据（2026-11-07 · C1）：**新增渲染层模块必须同批登记**，否则红。
    * 为什么单独立一条而不是靠上面那条 `src/` 的：`renderer/` 是 2026-10-20 才补进扫描根的，
    * 当年"往 renderer/ 放个新文件什么都不登记、8 条廉价门禁全绿"就是真实缺口（G-16 第 ⑥ 处）；
@@ -399,19 +413,6 @@ describe('docs-registry-check：代码入档 / 归档横幅 / 工作目录状态
         + '| `zz-embed-new.js` | 新渲染层模块（同批登记） |\n', 'utf8');
       problems = checkRegistry(root, fakeRegistry()).problems;
       expect(problems.filter((p) => p.kind === 'module-cover')).toEqual([]);
-    } finally { clean(); }
-  });
-
-    const [root, clean] = fakeProject(Object.assign({}, base, {
-      'cli/commands/newcmd.js': '// 未入档',
-      'scripts/newtool.js': '// 未入档',
-      'tests/whatever.test.js': '// 豁免',
-      'scripts/smoke/99-x.js': '// 豁免'
-    }));
-    try {
-      const { problems } = checkRegistry(root, fakeRegistry());
-      const rels = problems.filter((p) => p.kind === 'module-cover').map((p) => p.rel).sort();
-      expect(rels).toEqual(['cli/commands/newcmd.js', 'scripts/newtool.js']);
     } finally { clean(); }
   });
 
