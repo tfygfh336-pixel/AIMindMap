@@ -274,6 +274,13 @@ contextBridge.exposeInMainWorld('desktop', {
     toggle: () => ipcRenderer.send('dsh-sidebar:toggle'),
     /* 【tmwcx52u8】第 4 个停靠面板的可见入口（选项栏那颗按钮）——与菜单 Ctrl+Shift+D 同一条开关实现 */
     toggleDock: () => ipcRenderer.send('dsh-sidebar:toggle-dock'),
+    /* 【tmwd3cwr3 · A 二期】侧栏进 flex 布局流：问开关/url + 代发到 guest（webview 对象只在渲染层） */
+    inFlow: () => ipcRenderer.invoke('dsh-sidebar:in-flow'),
+    /* 【tmwd57aqx】inFlow 下 DOM 手柄拖完写偏好：与旧路径同一个宽度来源 */
+    setWidth: (w) => ipcRenderer.invoke('dsh-sidebar:set-width', w),
+    /* 【tmwd5gw3n】折叠（不等于关闭）：与菜单共用主进程那条实现 */
+    toggleCollapse: () => ipcRenderer.invoke('dsh-sidebar:toggle-collapse'),
+    guestSend: (channel, payload) => ipcRenderer.invoke('dsh-sidebar:guest-send', channel, payload),
     /* 【2026-11-06】只暴露这两个（显式通道名，不做任意转发） */
     minimize: () => ipcRenderer.invoke('dsh-sidebar:minimize'),
     close: () => ipcRenderer.invoke('dsh-sidebar:close'),

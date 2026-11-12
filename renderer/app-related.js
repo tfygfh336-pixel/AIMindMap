@@ -221,7 +221,7 @@
     const p = panel();
     const r = p ? p.getBoundingClientRect() : { left: 0, top: 0 };
     const w = box.el.offsetWidth || 360, h = box.el.offsetHeight || 240;
-    const maxX = Math.max(8, window.innerWidth - w - 8);
+    const maxX = Math.max(8, (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - w - 8);   /* 【tmwd4q4ar】浮层不许进侧栏带 */
     const maxY = Math.max(8, window.innerHeight - h - 8);
     box.el.style.left = Math.min(Math.max(8, (ev ? ev.clientX : r.left) - 40), maxX) + 'px';
     box.el.style.top = Math.min(Math.max(8, (ev ? ev.clientY : r.top) - 24), maxY) + 'px';

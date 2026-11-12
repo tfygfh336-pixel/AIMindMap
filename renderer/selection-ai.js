@@ -73,7 +73,7 @@
     b.style.visibility = 'hidden';
     const bw = b.offsetWidth || 120;
     const bh = b.offsetHeight || 28;
-    const left = Math.max(8, Math.min((window.innerWidth || 1200) - bw - 8, pick.rect.left + pick.rect.width / 2 - bw / 2));
+    const left = Math.max(8, Math.min(((MM.pageWidth ? MM.pageWidth() : window.innerWidth) || 1200) - bw - 8, pick.rect.left + pick.rect.width / 2 - bw / 2));
     const top = Math.max(8, pick.rect.top - bh - GAP);
     b.style.left = Math.round(left) + 'px';
     b.style.top = Math.round(top) + 'px';

@@ -303,7 +303,7 @@
       const PANEL_W = 208, PANEL_H = 154;   /* 与 style.css 的 #mm-minimap 尺寸一致 */
       const applyPct = () => {
         const pr = prefAll();
-        const vw = root.innerWidth || 0, vh = root.innerHeight || 0;
+        const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
         const w = wrap.offsetWidth || PANEL_W;
         const h = wrap.offsetHeight || PANEL_H;
         const pct = (pr.xPct == null) ? 1 : pr.xPct;
@@ -323,7 +323,7 @@
         const r0 = wrap.getBoundingClientRect();
         const dx = e.clientX - r0.left, dy = e.clientY - r0.top;
         const move = (ev) => {
-          const vw = root.innerWidth || 0, vh = root.innerHeight || 0;
+          const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
           let x = ev.clientX - dx, y = ev.clientY - dy;
           x = Math.max(0, Math.min(x, vw - wrap.offsetWidth));
           y = Math.max(0, Math.min(y, vh - wrap.offsetHeight));
@@ -334,7 +334,7 @@
         const up = () => {
           document.removeEventListener('mousemove', move);
           document.removeEventListener('mouseup', up);
-          const vw = root.innerWidth || 0, vh = root.innerHeight || 0;
+          const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
           const rr = wrap.getBoundingClientRect();
           prefSave({ xPct: vw > wrap.offsetWidth ? rr.left / (vw - wrap.offsetWidth) : 0,
                      yPct: vh > wrap.offsetHeight ? rr.top / (vh - wrap.offsetHeight) : 0 });
@@ -368,6 +368,48 @@
     const bx = d.createElement('div');
     bx.className = 'mm-minimap-view';
     stage.appendChild(cv); stage.appendChild(bx);
+    /* 【tmwd57g3w】右下角拖动把手：按住拖 = **拖动地图**（不是移动小地图面板）。
+     * 与既有平移同一套（MM.getPanState / MM.setViewTransform），不新写平移逻辑。
+     * 灵敏度 **1:1 屏幕像素**：把手右移 40px ⇒ pan.x +40（画布内容右移，视口左移）。
+     * 选 1:1 的理由：把手是"抓住画布"的隐喻，按 minimap scale 折算会让 40px 拖动只走约 5px 内容，手感发飘。 */
+    const grip = d.createElement('div');
+    grip.id = 'mm-minimap-grip';
+    grip.setAttribute('title', '拖动地图');
+    grip.setAttribute('aria-label', '拖动地图');
+    grip.style.cssText = 'position:absolute;right:2px;bottom:2px;width:18px;height:18px;'
+      + 'display:flex;align-items:center;justify-content:center;cursor:grab;'
+      + 'border-radius:4px;color:var(--ink-3,#68707d);background:transparent;z-index:4;'
+      + 'touch-action:none;user-select:none;';
+    grip.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" '
+      + 'style="pointer-events:none;display:block">'
+      + '<path d="M2 3h8M2 6h8M2 9h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
+    grip.addEventListener('mouseenter', function () { grip.style.background = 'var(--hover, rgba(20,30,50,.08))'; });
+    grip.addEventListener('mouseleave', function () { if (!grip.__dragging) grip.style.background = 'transparent'; });
+    grip.addEventListener('mousedown', function (ev) {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const start = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 };
+      const x0 = ev.clientX, y0 = ev.clientY;
+      grip.__dragging = true;
+      grip.style.cursor = 'grabbing';
+      grip.style.background = 'var(--hover, rgba(20,30,50,.08))';
+      const move = (e2) => {
+        const dx = e2.clientX - x0, dy = e2.clientY - y0;
+        if (MM.setViewTransform) MM.setViewTransform({ s: start.s, x: start.x + dx, y: start.y + dy });
+      };
+      const up = () => {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        grip.__dragging = false;
+        grip.style.cursor = 'grab';
+        grip.style.background = 'transparent';
+      };
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
+    stage.appendChild(grip);
+
     wrap.appendChild(head); wrap.appendChild(stage);
     d.body.appendChild(wrap);
     panel = wrap; canvas = cv; ctx = cv.getContext('2d'); boxEl = bx;

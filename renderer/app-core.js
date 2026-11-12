@@ -1747,19 +1747,8 @@
    * token/URL 永不进渲染层（toggle 走应用菜单 Ctrl+B）。 */
   function bindDshSidebar() {
     if (!window.desktop || !window.desktop.on) return;
-    // 折叠后的重展开圆钮（主界面右缘中部）：主进程 layout(false) 时显示
-    let fab = document.getElementById('dsh-restore-fab');
-    if (!fab) {
-      fab = document.createElement('button');
-      fab.id = 'dsh-restore-fab';
-      fab.title = '展开 DSH 侧边栏（Ctrl+B）';
-      fab.textContent = '🤖';
-      fab.addEventListener('click', () => {
-        if (window.desktop.dsh && window.desktop.dsh.toggle) window.desktop.dsh.toggle();
-      });
-      document.body.appendChild(fab);
-    }
-    fab.style.display = 'none'; // 初始隐藏（layout 事件到达后按可见性同步）
+    /* 【tmwd5gw3n】🤖「重展开」圆钮已删（老板原话：把机器人图标按钮删了）。
+     * 现在的重展开/折叠入口是**侧栏左上角那个折叠按钮**（renderer/dsh-in-flow.js）+ 「视图 → 折叠内置 DSH」。 */
     /* 【tmwcx52u8】选项栏那颗「停靠面板」按钮的接线**不在这里**：它走独立文件
      * `renderer/dock-toggle.js`（自包含接线）。理由：本函数是**条件接线**（`desktop.on` 在才绑、
      * 小窗档不绑），实测过"页面上 `MM.bindDshSidebar` 不存在 ⇒ 监听器从没挂上"这一档；
@@ -1796,9 +1785,8 @@
       // 折叠圆钮（🤖 重开入口）：侧栏可见时藏、折叠时显示
       /* 【tmw8qhzxv】➖/❌ 浮按钮**已删除**：DSH 自己顶部就有 ➖/✕（老板实拍 x≈860–880），
        * 我们这对重复、落在画布区、点了没反应 ⇒ 不修，直接删。
-       * 通道 `dsh-sidebar:minimize` / `:close` 保留（DSH 自己的按钮还在用）。 */
-      const fab2 = document.getElementById('dsh-restore-fab');
-      if (fab2) fab2.style.display = visible ? 'none' : 'flex';
+       * 对应的两条 IPC 通道保留（DSH 自己的按钮还在用）。 */
+      /* 【tmwd5gw3n】🤖 圆钮已删：可见性不再有第二个入口要同步。 */
       /* 【tmwcx52u8】「停靠面板」按钮的选中态同步**也搬去** `renderer/dock-toggle.js` 了
        * （它自己订阅同一个 `dsh-sidebar:layout`）—— 这里不再重复写第二份，避免两处各判一次。 */
       // ── 只有"扰动视图"这件事需要守卫 ──
@@ -3424,6 +3412,19 @@
   function pageRect() {
     var iw = window.innerWidth || 0;
     var ih = window.innerHeight || 0;
+    /* 【tmwd4u32i】**从真实布局推**（画布右缘），不再"innerWidth − 变量"：
+     * overlay 路径画布有 margin-right、inFlow 路径由 flex 变窄 —— 两条路径下
+     * "画布右缘"都等于可用右缘；而减法式子在这两条路径下会分别算宽/算窄。 */
+    var canvas = null;
+    try { canvas = document.getElementById('mindmap-container'); } catch (e) { canvas = null; }
+    if (canvas) {
+      var r = canvas.getBoundingClientRect();
+      if (r && r.right > 0) {
+        var right = Math.round(r.right);
+        return { left: 0, top: 0, width: right, height: ih, sidebarWidth: Math.max(0, iw - right) };
+      }
+    }
+    /* 兜底：画布还没挂上（**仅首帧**）⇒ 退回旧式子，不是主路径。 */
     var sw = pageSidebarW();
     return { left: 0, top: 0, width: Math.max(0, iw - sw), height: ih, sidebarWidth: sw };
   }

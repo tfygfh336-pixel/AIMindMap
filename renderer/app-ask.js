@@ -921,7 +921,7 @@
     if (newlyShown) {
       box.__placed = true;
       // 摆在一个"舒服"的默认位置（右侧偏上，避开工具条与详情框）
-      const pw = window.innerWidth, ph = window.innerHeight;
+      const pw = (MM.pageWidth ? MM.pageWidth() : window.innerWidth), ph = window.innerHeight;   /* 【tmwd4q4ar】浮层按可用宽 */
       const bw = box.el.offsetWidth || 380, bh = box.el.offsetHeight || 320;
       box.el.style.left = Math.max(12, Math.round(pw * 0.52) - Math.round(bw / 2)) + 'px';
       box.el.style.top = Math.max(12, Math.round(ph * 0.18)) + 'px';

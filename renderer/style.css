@@ -232,6 +232,8 @@ body.dsh-sidebar-on { --dsh-sidebar-width: 420px; }
 body:not(.dsh-sidebar-on) { --dsh-sidebar-width: 0px; }
 body.dsh-sidebar-on #toolbar { padding-right: calc(var(--dsh-sidebar-width) + 8px); }
 body.dsh-sidebar-on #main { margin-right: var(--dsh-sidebar-width); }
+/* 【tmwd57aqx】inFlow 模式：侧栏在页面 flex 列里 ⇒ 旧 let 位的 margin-right 必须归零（否则与 flex 叠加：画布被挤窄、看起来仍"遮挡"） */
+body.dsh-in-flow #main { margin-right: 0 !important; }
 
 /* ---------------- 笔记链接的**约定色**（本工程第 1 个颜色变量 —— 登记在这一行） ----------------
  * 约定（契约见 `docs/DATA-FORMAT.md` §2.4 的「正文与链接的两条约定」）：
@@ -251,14 +253,7 @@ body.dsh-sidebar-on #main { margin-right: var(--dsh-sidebar-width); }
  * 所以按 `app-screens.md` §12 的触控口径给 44；密集排布的工具栏/对话框用 `--hit-min` 32。
  * 投影去掉？**留** —— 它是浮在画布之上的 FAB，`SKILL.md` house rules 明确允许
  * "Shadows only on what truly floats: a menu, a dialog"。 */
-#dsh-restore-fab {
-  position: fixed; right: 10px; top: 50%; transform: translateY(-50%);
-  width: var(--hit-gesture); height: var(--hit-gesture); border-radius: 50%;
-  border: 1px solid var(--accent-border); background: var(--surface); cursor: pointer;
-  font-size: var(--fs-section); z-index: 60; display: none; align-items: center; justify-content: center;
-  box-shadow: 0 2px 10px var(--accent-a18);
-}
-#dsh-restore-fab:hover { border-color: var(--accent); background: var(--hover); }
+/* 【tmwd5gw3n】🤖「重展开」圆钮的样式已随按钮一起删除（折叠入口改成侧栏左上角的按钮）。 */
 
 /* 框选实时预览：拖动过程中"当前会命中"的节点加蓝色虚线包裹（松手由选区框接管）。
  * 注意：**不改背景色** —— 主题节点是蓝底白字，覆写背景会让白字落在浅底上不可见；
@@ -1422,7 +1417,7 @@ body.dsh-only #bind-bar, body.dsh-only #bind-banner { display: none !important; 
  * `app-screens.md` §2.8「App screens have no motion floor. Motion is feedback」——本工程本来
  * 只有两处过渡（展开钮、详情框淡入）。系统开了"减少动画"时它们也该停，否则是**强迫**的反馈。 */
 @media (prefers-reduced-motion: reduce) {
-  jmexpander, .float-detail, #dsh-restore-fab, .tag-chip, .fd-localpath-link {
+  jmexpander, .float-detail, .tag-chip, .fd-localpath-link {
     transition: none !important;
   }
 }
@@ -1810,6 +1805,8 @@ body.dsh-sidebar-on #dsh-frame-left { display: block; }
   font-size: var(--fs-meta); padding: 3px 8px; border-radius: var(--r-control); white-space: nowrap;
 }
 .mm-sel-ai button:hover { background: var(--accent-bg); }
+
+
 .mm-sel-ai::after {
   content: ''; position: absolute; left: 50%; bottom: -4px; width: 8px; height: 8px;
   background: var(--bg); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);

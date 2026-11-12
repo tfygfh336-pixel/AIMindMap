@@ -50,6 +50,9 @@
       <div class="eg-tip">这个画布还是空的</div>
       <div class="eg-row">
         <button type="button" data-eg="import">导入 Markdown</button>
+        <!-- 【tmwd5pne5】第四个入口：**绑定文件夹**。它做的是"绑定工作区"（主进程选目录 + fs.watch 持续同步），
+             不是一次性导入 —— 所以文案叫"绑定"不叫"导入"。复用 MM.bindWorkspace，不新写实现。 -->
+        <button type="button" data-eg="folder">绑定文件夹</button>
         <button type="button" data-eg="new">新建节点</button>
         <button type="button" data-eg="demo">看示例</button>
       </div>`;
@@ -60,6 +63,11 @@
       if (!b) return;
       const act = b.getAttribute('data-eg');
       if (act === 'import') { try { MM.importMarkdown && MM.importMarkdown(); } catch (err) { } return; }
+      if (act === 'folder') {
+        /* 复用既有绑定入口（= 工具菜单那条，同一个 MM.bindWorkspace）；取消不算错误，不报红字。 */
+        try { MM.bindWorkspace && MM.bindWorkspace(); } catch (err) { /* 用户取消/失败都不弹红字 */ }
+        return;
+      }
       if (act === 'new') { try { window.MMApp && MMApp.addNode('root'); } catch (err) { } refresh(); return; }
       if (act === 'demo') { try { window.MMApp && MMApp.openProject(DEMO); } catch (err) { } setTimeout(refresh, 800); return; }
     });

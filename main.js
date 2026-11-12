@@ -2446,6 +2446,9 @@ function buildMenu(win) {
         } },
       { type: 'separator' },
       { label: '导入', submenu: [
+        /* 【tmwd5a2p3】用 AI 描述导入：**只给建议**，执行永远由人点按钮（见 renderer/import-ai.js） */
+        { id: 'map-menu-import-ai', label: '用 AI 描述要导入什么…', click: () => send('menu:import-ai') },
+        { type: 'separator' },
         { id: 'map-menu-import-md', label: '导入 Markdown…', accelerator: 'CmdOrCtrl+I',
           click: () => send('menu:import-md') },
         { id: 'map-menu-import-files', label: '导入 Markdown 文件…（可多选，导到当前节点下）',
@@ -2529,6 +2532,26 @@ function buildMenu(win) {
       /* 【tmwcvll6t】剖面注记删了之后，切剖面只剩菜单这一条路（原来唯一入口是被删的那个按钮）。 */
       { id: 'map-menu-full-profile', label: '切换到全开剖面', click: () => send('menu:full-profile') },
       { label: '切换 DSH 侧边栏', accelerator: 'CmdOrCtrl+B', click: () => dshSidebar.toggle() },
+      /* 【tmwd4q97h】侧栏布局开关：默认就是 **进 flex 布局流**（根治路径）；
+       * 取消勾选 = **回退**到旧 WebContentsView（那条路只在偏好显式 false 时走，代码完整保留）。
+       * 点它只改偏好，**重启生效**（webview 的 src 带 token，启动时取一次）。 */
+      { id: 'map-menu-sidebar-in-flow', label: '侧栏放进页面布局（取消勾选=回退旧样式）', type: 'checkbox',
+        checked: !!(dshSidebar.isSidebarInFlow && dshSidebar.isSidebarInFlow()),
+        click: (mi) => {
+          const r = dshSidebar.setSidebarInFlow(!!(mi && mi.checked));
+          if (win && !win.isDestroyed()) {
+            win.webContents.send('app:toast', r.enabled
+              ? '已开启「侧栏放进页面布局（实验）」：重启应用后生效'
+              : '已关闭「侧栏放进页面布局（实验）」：重启应用后回到原来的侧栏');
+          }
+        } },
+      /* 【tmwd5gw3n】两个真实入口（老板原话：关闭入口放进「视图」；折叠做成侧栏左上角的按钮）：
+       *   折叠 = 侧栏收成只留一个按钮（view 不销毁、服务不停）；关闭 = 销毁 view + 停服务，主窗口继续跑。
+       *   措辞 ≤8 字，与「停止 DSH 服务」各自独立（三个动作互不调用）。 */
+      { id: 'map-menu-collapse-dsh', label: '折叠内置 DSH',
+        click: () => { const r = dshSidebar.toggleCollapsed(); send('app:toast', r && r.collapsed ? '内置 DSH 已折叠（按钮在侧栏左上角）' : '内置 DSH 已展开'); } },
+      { id: 'map-menu-close-dsh', label: '关闭内置 DSH',
+        click: () => { dshSidebar.closeSidebar(); send('app:toast', '已关闭内置 DSH（服务已停，主窗口继续）；要再开：视图 → 切换 DSH 侧边栏'); } },
       { label: '切换停靠面板（第 4 面板）', accelerator: 'CmdOrCtrl+Shift+D',
         click: () => dshSidebar.toggleDockPanel() },
       /* 【tmwc90lbq】导图页开关从「文件」搬到「视图」（老板：只留菜单入口，且放进这一组）。 */
@@ -3383,6 +3406,20 @@ function ghostState(win) {
 }
 
 
+/* 【tmwd3cwr3 · A 二期】侧栏进 flex 布局流时，主进程那条 view 收成 0×0；
+ * 但页面上那一列是**真的**（宽度 = 偏好里的侧栏宽）。所以给拖放判据一个"有效矩形"：
+ * 默认档（未开启）原样返回 viewBounds，行为逐字不变。 */
+function effectiveSidebarBounds(wb, vb) {
+  try {
+    const inFlow = !!(dshSidebar.isSidebarInFlow && dshSidebar.isSidebarInFlow());
+    if (!inFlow) return vb;
+    if (vb && vb.width > 0) return vb;
+    if (!wb) return vb;
+    const w = Math.round(Number((dshSidebar.getStatus() || {}).width) || 0);
+    if (!w) return vb;
+    return { x: wb.width - w, y: 0, width: w, height: wb.height };
+  } catch (e) { return vb; }
+}
 function registerIpc() {
   ipcMain.handle('project:list', () => listProjects());
 
@@ -5209,6 +5246,27 @@ function registerIpc() {
    * 全部删掉；➖/❌ 回到主窗口 `#menu-row` 右侧（见 renderer/app-menubar.js），
    * `#menu-row` 宽度随 `--dsh-sidebar-width` 收缩（见 renderer/style.css）。 */
   ipcMain.handle('dsh-sidebar:status', () => dshSidebar.getStatus());
+  /* 【tmwd5gw3n】页面左上角那个折叠按钮走它（与「视图 → 折叠内置 DSH」共用 toggleCollapsed，不许两套） */
+  ipcMain.handle('dsh-sidebar:toggle-collapse', () => { try { return dshSidebar.toggleCollapsed(); } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; } });
+  /* 【tmwd57aqx】inFlow 下页面里的 DOM 手柄拖完，把宽度写回同一份偏好（state.width + savePrefs） */
+  ipcMain.handle('dsh-sidebar:set-width', (_e, w) => {
+    try { dshSidebar.setWidth(Number(w)); if (dshSidebar.persistWidth) dshSidebar.persistWidth(); return { ok: true, width: (dshSidebar.getStatus() || {}).width }; }
+    catch (err) { return { ok: false, reason: String((err && err.message) || err) }; }
+  });
+  /* 【tmwd3cwr3 · A 二期】渲染层挂 <webview> 前问一句：开没开、url（带 token）、宽度。**只在 enabled 时**回 url。 */
+  ipcMain.handle('dsh-sidebar:in-flow', () => {
+    try { return dshSidebar.sidebarInFlowUrl(); } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+  });
+  /* 渲染层 → 主进程 → webview 的 guest：`webview.send` 的等价物（webview 对象只在渲染层，主进程代发）。 */
+  ipcMain.handle('dsh-sidebar:guest-send', (e, channel, payload) => {
+    try {
+      const list = require('electron').webContents.getAllWebContents()
+        .filter((wc) => !wc.isDestroyed() && /127\\.0\\.0\\.1:\\d+/.test(String(wc.getURL() || '')));
+      if (!list.length) return { ok: false, reason: 'no-guest' };
+      list.forEach((wc) => { try { wc.send(String(channel), payload); } catch (err) { /* 单个失败不阻断 */ } });
+      return { ok: true, count: list.length };
+    } catch (err) { return { ok: false, reason: String((err && err.message) || err) }; }
+  });
   ipcMain.handle('dsh-sidebar:prefill', (_e, text) => prefillAfterEnsureOpen(text));
   /* 拖宽分隔条：渲染层在交界处 mousedown 时触发（坐标 hit-test 在渲染层做，
    * 主进程用 screen.getCursorScreenPoint 轮询接管拖拽 —— Electron 惯例） */
@@ -5689,7 +5747,8 @@ function registerIpc() {
       if (atPoint && cb && typeof atPoint.x === 'number' && typeof atPoint.y === 'number') {
         pt = { x: cb.x + atPoint.x, y: cb.y + atPoint.y };
       } else if (!pt) { const p = screen.getCursorScreenPoint(); pt = { x: p.x, y: p.y }; }
-      const vb = dshSidebar.viewBounds();
+      /* 【tmwd3cwr3】inFlow 时那条 view 是 0×0，但页面上那一列真的存在 ⇒ 用有效矩形判命中 */
+      const vb = effectiveSidebarBounds(wb, dshSidebar.viewBounds());
       viewRect = vb ? { x: vb.x, y: vb.y, width: vb.width, height: vb.height } : null;
       if (wb) ptWin = { x: pt.x - wb.x, y: pt.y - wb.y };   // 与 viewRect 同框 ⇒ 断言可独立复算 ✓
       hit = !!(wb && dropTarget.isPointInSidebar(pt, wb, vb));

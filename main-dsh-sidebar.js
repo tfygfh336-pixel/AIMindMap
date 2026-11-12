@@ -112,6 +112,12 @@ const state = {
   proc: null,           // dsh web 子进程（本窗口孵化时才有）
   procLock: null,       // 运行锁（dsh-runtime.lock）
   url: null,            // 带 token 的地址（只在主进程内存）
+  /* 【tmwd4q97h】侧栏是否进 **flex 布局流**（渲染层 <webview> 当 flex 项）。
+   * **默认 true** = 根治路径（画布自己变窄、不遮挡、小地图蓝框天然正确）；
+   * 只有偏好里**显式** `sidebarInFlow:false` 才回退旧 WebContentsView（回退开关仍在「视图」菜单）。 */
+  inFlow: true,
+  /* 【tmwd5gw3n】折叠（不等于关闭）：侧栏收成只留一个按钮，view 不销毁、服务不停。状态写偏好。 */
+  collapsed: false,
   visible: true,        // 侧栏是否显示（**默认打开**，loadPrefs 再覆盖）
   width: SIDEBAR_WIDTH, // 侧栏宽度（可拖拽调节，持久化）
   status: 'idle',       // idle|starting|running|stopping|error
@@ -1612,7 +1618,19 @@ function relayout() {
   // 三个矩形都来自同一份几何（顺序即"面板 → 控制栏 → 侧栏内容"，它们互不重叠）
   if (state.rail) state.rail.setBounds(g.rail || GEOM_ZERO);
   /* 【tmwbhcc9f】用 viewBounds（三边内缩 1px 给边框让位）；没有该字段就退回 view */
-  if (state.view) state.view.setBounds(g.viewBounds || g.view || GEOM_ZERO);
+  /* 【tmwd3cwr3】A 二期：开关为真 ⇒ 页面里那个 flex 列承载侧栏，主进程这条 view 收成 0×0（不遮挡）。 */
+  /* 【tmwd4q97h】**回退用**：这条分支只在 sidebarInFlow=false（显式回退）时走 —— 那时侧栏是原生 view，按几何摆放；
+   * 默认档（true）走上面那行 GEOM_ZERO：view 收成 0×0，侧栏由页面里的 flex 列承载。 */
+  /* 【tmwd5gw3n】折叠态：view 收成按钮宽（不销毁、服务不停）；inFlow 下仍收 0（列由页面承载）。 */
+  if (state.view) {
+    if (state.collapsed && !state.inFlow) {
+      const wb2 = state.win ? state.win.getContentBounds() : null;
+      if (wb2) state.view.setBounds({ x: wb2.width - COLLAPSED_W, y: 0, width: COLLAPSED_W, height: wb2.height });
+      else state.view.setBounds(GEOM_ZERO);
+    } else {
+      state.view.setBounds(state.inFlow ? GEOM_ZERO : (g.viewBounds || g.view || GEOM_ZERO));
+    }
+  }
   if (state.panelView) state.panelView.setBounds(g.panel || GEOM_ZERO);
   // ③ 窄宽适配：宽度变了重算一次（**不清状态、不打断进行中的重试** —— 原先每次 relayout
   //    都 reset，一旦有 resize 风暴就会被无限重置，表现为"永远没注入" ✗ 实测踩过）。
@@ -2163,7 +2181,42 @@ function closeSidebar(opts) {
  *  ⚠️ 次序很重要：**先认几何**（唯一计算处，它才是"我们现在要求画成什么样"），
  *     bounds 求和只是启动早期（还没 relayout 过）的兼容回退 —— 反过来会让"侧栏已收起、
  *     面板开着"这一档报出侧栏的旧 bounds（面板就白让了位）。 */
+/* ============ 【tmwd3cwr3 · A 二期】侧栏进 flex 布局流 ============
+ * 页面侧把 <webview> 当 **flex 项**（`flex:0 0 Npx`）放进 `#main`；这里只做三件事：
+ *   · 偏好读写（默认 false）；· `occupiedWidth()` 归零（不许任何让位/外边距）；
+ *   · 把主进程那条 view 收成 0×0（否则它会盖住页面）。
+ * ⚠️ 渲染层**不许**用 position:fixed、不许用 margin/right 腾位、不许自己算画布宽度。
+ */
+function isSidebarInFlow() { return !!state.inFlow; }
+function setSidebarInFlow(on) { state.inFlow = !!on; savePrefs(); return { ok: true, enabled: !!state.inFlow, requiresRestart: true }; }
+/** 渲染层挂 webview 要的数据：enabled / 带 token 的 url / 宽度（**只在 enabled 时**给 url） */
+function sidebarInFlowUrl() {
+  if (!state.inFlow) return { ok: true, enabled: false };
+  return { ok: true, enabled: true, url: state.url || null, width: sidebarBandWidth() };
+}
+/* ============ 【tmwd5gw3n】折叠（不等于关闭） ============
+ * 折叠：侧栏收成只留一个按钮，view 保持存活、服务不停，再点还原；状态写偏好。
+ * 关闭：closeSidebar()（view 销毁 + 停服务，主窗口不退出）；停止服务：stopService()（只停服务）。
+ * 三个动作互不调用：本段只动几何与偏好，绝不碰 closeSidebar/stopService。
+ */
+const COLLAPSED_W = 44;   // 折叠态只留按钮宽（按钮 32 + 左右留白）
+function isCollapsed() { return !!state.collapsed; }
+/** 折叠态下这条带实际占的宽（0 表示没折叠） */
+function collapsedWidth() { return state.collapsed ? COLLAPSED_W : 0; }
+function setCollapsed(on) {
+  const next = !!on;
+  if (next === !!state.collapsed) return { ok: true, collapsed: next, changed: false, width: state.width };
+  state.collapsed = next;
+  relayout();          // 只改几何：不销毁 view、不停服务
+  savePrefs();
+  broadcastStatus();
+  log("[dsh-sidebar] " + (next ? "已折叠（view 保留、服务不停；按钮在侧栏左上角）" : "已展开（回到折叠前的宽度）"));
+  return { ok: true, collapsed: next, changed: true, width: state.width };
+}
+function toggleCollapsed() { return setCollapsed(!state.collapsed); }
 function occupiedWidth() {
+  /* 【tmwd3cwr3】A 二期：侧栏是页面里的 flex 项 ⇒ 页面**不再让位**（可用宽=整窗）。默认 false 时一个字节都不变。 */
+  if (state.inFlow) return collapsedWidth();   // 【tmwd5gw3n】折叠态即使 inFlow 也要让出按钮宽（按钮在页面里占一列）
   if (state.geometry) return state.geometry.occupiedWidth;
   let w = 0;
   try { if (state.rail) w += state.rail.getBounds().width; } catch (e) { /* ignore */ }
@@ -2272,6 +2325,8 @@ function getStatus() {
   return {
     status: state.status, visible: state.visible, error: state.lastError,
     width: state.width,
+    collapsed: !!state.collapsed,          // 【tmwd5gw3n】折叠不等于关闭
+    hasView: !!(state.view && !(state.view.isDestroyed && state.view.isDestroyed())),
     /* 【tmwcx52u8】第 4 个停靠面板开没开（只读字段）：选项栏那颗按钮点完要回读真值来同步
      * 选中态 —— 不能只靠 `dsh-sidebar:layout` 事件（导图页"已关闭"等状态下那个事件送不到）。 */
     dockOpen: !!state.dock.open,
@@ -2463,7 +2518,8 @@ function scheduleNarrowAdaptation(reset) {
 
 /** @returns {true} 已注入；否则返回"还要不要重试"（字符串原因写进 state.narrowSkip） */
 async function applyNarrowAdaptation() {
-  if (!state.view || !state.view.webContents) { state.narrowSkip = 'no-view'; return false; }
+  const textWc = composerTargetWc();
+  if (!textWc) { state.narrowSkip = 'no-view'; return false; }
   if (!state.url) { state.narrowSkip = 'no-url（服务还没就绪）'; return false; }
   const wc = state.view.webContents;
   let cur = '';
@@ -2562,6 +2618,9 @@ function loadPrefs() {
     if (typeof p.width === 'number') state.width = clampWidth(p.width);
     // 导图页最后打开的项目（关页时记下、重开时回到同一个；没记过就是 null ⇒ 按默认第一个 ✓）
     if (typeof p.lastProject === 'string' && p.lastProject) state.lastProject = p.lastProject;
+    /* 【tmwd4q97h】默认 true；只有**显式 false** 才回退旧路径（缺省/脏值一律按 true 走） */
+    if (p.sidebarInFlow === false) state.inFlow = false;
+    if (p.collapsed === true) state.collapsed = true;   // 【tmwd5gw3n】折叠态跨启动保持
     // 可见性**不跨启动记忆**（用户语义：每次启动默认打开；折叠只是当次会话状态）
     state.visible = true;
   } catch (e) {
@@ -2576,7 +2635,9 @@ function savePrefs() {
     //    用户要的是"关掉之后内存里不留"，不是"关掉之后永远不要"）。
     fs.writeFileSync(prefsFile(), JSON.stringify({
       width: state.width,
-      lastProject: state.lastProject || null
+      lastProject: state.lastProject || null,
+      sidebarInFlow: !!state.inFlow,
+      collapsed: !!state.collapsed
     }, null, 2) + '\n', 'utf8');
   } catch (e) { /* 非致命 */ }
 }
@@ -2979,9 +3040,10 @@ function tryChipInsert(body, seq) {
   if (!Number.isFinite(s) || s <= 0) return Promise.resolve(miss('no-seq'));
   const payload = chipPayloadFor(body, s);
   if (!payload) return Promise.resolve(miss('not-chip-shaped'));
-  if (!state.view || !state.view.webContents) return Promise.resolve(miss('no-view', { items: payload.items.length }));
-  if (state.view.isDestroyed && state.view.isDestroyed()) return Promise.resolve(miss('view-destroyed', { items: payload.items.length }));
-  if (state.view.webContents.isDestroyed && state.view.webContents.isDestroyed()) {
+  const chipWc = composerTargetWc();
+  if (!chipWc) return Promise.resolve(miss('no-view', { items: payload.items.length }));
+
+  if (chipWc.isDestroyed && chipWc.isDestroyed()) {
     return Promise.resolve(miss('view-destroyed', { items: payload.items.length }));
   }
   const payloadJson = JSON.stringify(payload);
@@ -2995,7 +3057,7 @@ function tryChipInsert(body, seq) {
     if (!settled) resolve({ ok: false, reason: 'chip-timeout' });
   }, 4000));
   const run = Promise.resolve()
-    .then(() => state.view.webContents.executeJavaScript(code, true))
+    .then(() => chipWc.executeJavaScript(code, true))
     .then((raw) => {
       settled = true;
       try { return JSON.parse(String(raw)); }
@@ -3057,7 +3119,7 @@ function probeChipApplied(seq) {
     if (!settled) resolve({ applied: false, occurrences: 0, reason: 'probe-timeout' });
   }, 1200));
   const run = Promise.resolve()
-    .then(() => state.view.webContents.executeJavaScript(code, true))
+    .then(() => chipWc.executeJavaScript(code, true))
     .then((raw) => {
       settled = true;
       let r = null;
@@ -3526,7 +3588,8 @@ function prefillComposerTextPath(body, chip, seqOrOpts) {
       appliedTotal: feedLedgerTotal(), landed: 0
     }, chipInfo, { chipReason: null }));
   }
-  if (!state.view || !state.view.webContents) {
+  const textWc = composerTargetWc();
+  if (!textWc) {
     return Promise.resolve(Object.assign({ ok: false, reason: '侧栏视图不可用（重开侧栏再试）', seq: s }, chipInfo));
   }
   // 超时保护：内核页面加载中时 executeJavaScript 可能永不返回 ✗（本模块踩过同一个坑 ✓）
@@ -3534,7 +3597,7 @@ function prefillComposerTextPath(body, chip, seqOrOpts) {
   const timeout = new Promise((r) => setTimeout(() => {
     if (!finished) r({ ok: false, reason: '执行超时（6s）—— 页面可能没加载完' });
   }, 6000));
-  const run = state.view.webContents.executeJavaScript('(' + COMPOSER_PREFILL_JS + ')('
+  const run = textWc.executeJavaScript('(' + COMPOSER_PREFILL_JS + ')('
     + JSON.stringify(body) + ')', true).then((raw) => {
     finished = true;
     try { return JSON.parse(raw); } catch (e) { return { ok: false, reason: '返回无法解析：' + String(raw).slice(0, 80) }; }
@@ -3586,18 +3649,35 @@ function prefillComposerTextPath(body, chip, seqOrOpts) {
  *                    chipRoute:(string|null), occurrences:number, seq:number,
  *                    already:boolean, appliedTotal:number}>}
  */
+/* 【tmwd3cwr3 · A 二期】投喂目标解析：
+ *   默认档 ⇒ 主进程那条 view 的 webContents（与从前逐字一致）；
+ *   inFlow（侧栏在页面 flex 列里）⇒ 用户看得到的是 <webview> 的 guest；那条 view 还在但收成 0×0，
+ *   把文本插到它会「插进看不见的页面」⇒ 所以改成打到 guest 上。
+ * 认 guest 的判据：127.0.0.1 的页面里**不是** state.view 自己、且没被另一个识别成隐藏页 —
+ *   这里只取「第一个不是 state.view 的 127.0.0.1 页面」，拿不到就回退到 state.view。
+ */
+function composerTargetWc() {
+  const own = (state.view && !state.view.isDestroyed && !state.view.isDestroyed()) ? state.view.webContents : null;
+  if (!state.inFlow) return own;
+  try {
+    const all = require('electron').webContents.getAllWebContents()
+      .filter((w) => w && !w.isDestroyed() && /127\.0\.0\.1:\d+/.test(String(w.getURL() || '')));
+    const guest = all.filter((w) => w !== own)[0];
+    return guest || own;
+  } catch (e) { return own; }
+}
 function prefillComposer(text, opts) {
   const body = String(text == null ? '' : text);
   const seq = feedSeqFor(opts);
   if (!body.trim()) return Promise.resolve({ ok: false, reason: '没有要送过去的内容', seq: seq });
-  if (!state.view) return Promise.resolve({ ok: false, reason: '侧栏还没创建（先打开侧边栏）', seq: seq });
+  const targetWc0 = composerTargetWc();
+  if (!targetWc0) return Promise.resolve({ ok: false, reason: '侧栏还没创建（先打开侧边栏）', seq: seq });
   // ⚠️ 已销毁的 view **必须在这里挡住** ✗ —— 本机事故：冒烟链内 G5 三次红、9 条断言同时
   //    `THREW: Object has been destroyed`、视觉断言 0/0（窗口中途死掉）。机制：对已销毁的
   //    webContents 调 executeJavaScript 会**同步抛**，而 `.then/.catch` 接不到同步异常 ⇒
   //    异常冒到主进程调用点（控制通道那句 `prefillComposer(...).then(…)`）⇒ 未捕获异常 ✓。
   //    这里先判销毁并返回**结构化失败** ⇒ 无论它是不是那次的真凶，函数边界都不再放异常出去 ✓
-  if ((state.view.isDestroyed && state.view.isDestroyed()) || !state.view.webContents
-      || (state.view.webContents.isDestroyed && state.view.webContents.isDestroyed())) {
+  if (targetWc0.isDestroyed && targetWc0.isDestroyed()) {
     const why = '侧栏视图已销毁或不可用（重开侧栏再试）';
     state.lastPrefill = { ok: false, reason: why, at: Date.now(), len: body.length, seq: seq,
       chipMode: 'text', chipReason: 'view-destroyed', chipRoute: null, occurrences: 0, appliedTotal: feedLedgerTotal() };
@@ -3681,6 +3761,10 @@ module.exports = {
   // 被采样的目录必须与 AI 真正干活的目录是同一个，所以这一处路径只在这里推导一次。
   projectRoot,
   viewBounds,
+  /* 【tmwd57aqx】把当前宽度写进偏好（inFlow 下 DOM 手柄拖完要落盘） */
+  persistWidth: () => { try { savePrefs(); return state.width; } catch (e) { return state.width; } },
+  /* 【tmwd5gw3n】折叠（不等于关闭）：菜单与页面按钮共用这一条实现 */
+  isCollapsed, setCollapsed, toggleCollapsed, collapsedWidth, COLLAPSED_W,
   destroy, startService, stopService, restartService,
   // adoptOrStart 是对外生命周期入口（先接管后孵化）—— 导出供 headless 驻留测试
   // scripts/dsh-resident-host.js 使用：没有窗口时也要能驱动同一套服务生命周期。
@@ -3690,6 +3774,8 @@ module.exports = {
   // 里那句 `/* 拖动虚影…` 的指向注释）。这里只导出一条**单向事件通知**：
   //   onHide(fn) —— 侧栏被收起/被销毁时通知外部（main.js 借它把虚影收掉）
   onHide,
+  /* 【tmwd3cwr3】A 二期：侧栏进 flex 布局流（读/写偏好；set 需重启生效） */
+  isSidebarInFlow, setSidebarInFlow, sidebarInFlowUrl,
   setDshOnly, isDshOnly, hideWindowToBackground, hideToBackground, captureView, restoreWindow,
   // 只关一侧的两种能力（对外/给 AI 用；人类用界面上的两个 ✕）
   closeSidebar, buttonBounds, buttonProbe, clickButton, occupiedWidth,

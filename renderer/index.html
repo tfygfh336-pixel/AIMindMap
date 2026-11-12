@@ -30,6 +30,27 @@
 #btn-undo-redo .ur-half:hover:not([disabled]) { background: var(--accent-weak, rgba(64,120,255,.12)); }
 #btn-undo-redo .ur-half[disabled] { color: var(--ink-4, #b7bcc4); cursor: default; background: transparent; }
 </style>
+<style>
+/* 【tmwd5a2p3】导入 AI 悬浮条：外观**继承 .mm-sel-ai**（圆角/边框/阴影/字号），这里只补宽度与纵向布局。
+ * 为什么不写进 renderer/style.css：那张表在 1791 行有一处注释提前闭合（一个星号换行接上了注释开头），
+ * 之后（含 .mm-sel-ai 的 position:fixed）的规则全被浏览器丢掉 —— 实测 document.styleSheets 里
+ * style.css 的最后一条规则是 #dsh-frame，1817 行起的 .mm-import-ai 一条都不在。那处不是本卡范围，
+ * 先不动别人的段落；本卡用独立 style 块保证生效。 */
+.mm-import-ai { position: fixed; z-index: 60; width: 560px; max-width: calc(100vw - 48px); padding: 8px; flex-direction: column; align-items: stretch; gap: 6px;
+  /* 定位交给 CSS：left:50% + translateX(-50%) 居中，bottom 抬开消息栏（96px）。JS 只负责显示/隐藏，
+     不在首帧用 offsetWidth 算 left（那时 CSS 可能还没生效 ⇒ 实测会摆到 x=0） */
+  left: 50% !important; right: auto !important; bottom: 96px !important; top: auto !important; transform: translateX(-50%); }
+.mm-import-ai .mm-ia-row { display: flex; gap: 6px; align-items: center; }
+.mm-import-ai .mm-ia-input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--bg); color: var(--ink); font-size: var(--fs-meta); padding: 5px 8px; outline: none; }
+.mm-import-ai .mm-ia-input:focus { border-color: var(--accent); }
+.mm-import-ai .mm-ia-body { border-top: 1px dashed var(--line); padding-top: 6px; }
+.mm-import-ai .mm-ia-ans { font-size: var(--fs-meta); line-height: 1.6; color: var(--ink); max-height: 180px; overflow: auto; }
+.mm-import-ai .mm-ia-busy { opacity: .75; }
+.mm-import-ai .mm-ia-hint { font-size: var(--fs-meta); opacity: .85; padding: 4px 0; }
+.mm-import-ai .mm-ia-actions { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 6px; }
+.mm-import-ai .mm-ia-actions button { border: 1px solid var(--accent); color: var(--accent); background: transparent; border-radius: var(--r-control); padding: 4px 10px; font-size: var(--fs-meta); cursor: pointer; }
+.mm-import-ai .mm-ia-actions button:hover { background: var(--accent-bg); }
+</style>
 </head>
 <body>
   <!-- 【tmwbqqng5】小窗模式判定（唯一一处）：必须在其它脚本之前 -->
@@ -740,7 +761,7 @@
   <div id="msg-bar">
     <div id="msg-row">
       <input id="msg-input" type="text" autocomplete="off"
-             placeholder="描述要导入什么，或问内置 AI 一句…（Enter 发送）">
+             placeholder="问内置 AI 一句…（Enter 发送）">
       <button id="msg-send" type="button" title="发送给内置 AI">发送</button>
     </div>
   </div>
@@ -964,6 +985,8 @@
   <script src="app-detail-drag.js"></script>
   <!-- 【tmwcxz9zj】链接长按可拖：文件 / 网址 / aimm 站内链接 ⇒ 拖进侧栏送对话（虚影走既有 ghost 通道） -->
   <script src="link-drag.js"></script>
+  <!-- 【tmwd5a2p3】文件▸导入▸「用 AI 描述要导入什么…」的悬浮对话（复用 .mm-sel-ai 那一族外观） -->
+  <script src="import-ai.js"></script>
   <!-- 正文消毒（R7）：白名单表在 `../src/html-whitelist.js`，本文件只做"解析成 DOM 再遍历删"。
        正文的**唯一渲染点**仍是 `app-detail-content.js` 的那一行 —— 消毒是它的前置步骤，不是第二个渲染器。 -->
   <script src="sanitize.js"></script>
@@ -1012,6 +1035,7 @@
   <script src="shortcuts-page.js"></script>  <!-- 【tmwc31odl】帮助 → 快捷键速查（数据从主进程菜单模板导出，页面不手抄） -->
   <script src="selection-ai.js"></script>  <!-- 【tmwc90xvz】全局划词 AI 工具条（解释 / 问一下，复用 MM.showAskBox） -->
   <script src="dock-toggle.js"></script>  <!-- 【tmwcx52u8】选项栏「停靠面板」按钮接线（独立挂，不依赖 bindDshSidebar） -->
+  <script src="dsh-in-flow.js"></script>  <!-- 【tmwd3cwr3】A 二期：侧栏进 flex 布局流（默认关） -->
   <div id="dsh-frame"></div>
   <!-- 【tmwbiwxod】画布上方那一段的左边线（画布从 y=67 起，这一段没有画布边框可共用） -->
   <div id="dsh-frame-left"></div>

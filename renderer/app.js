@@ -229,6 +229,8 @@
     window.desktop.on('menu:delete-node', () => deleteNode());
     window.desktop.on('menu:expand-all', expandAll);
     window.desktop.on('menu:collapse-all', collapseAll);
+    /* 【tmwd5a2p3】文件▸导入▸用 AI 描述要导入什么… ⇒ 悬浮对话（只建议，不执行） */
+    window.desktop.on('menu:import-ai', () => { if (MM.openImportAI) MM.openImportAI(); });
     window.desktop.on('menu:import-md', importMarkdown);
     window.desktop.on('menu:export-md', exportMarkdown);
     window.desktop.on('menu:palette', () => openPalette());

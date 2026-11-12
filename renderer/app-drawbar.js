@@ -330,7 +330,7 @@
       t.style.display = 'block';
       const tw = t.offsetWidth, th = t.offsetHeight;
       let x = b.right + 8;
-      if (x + tw > window.innerWidth - 4) x = b.left - tw - 8;   /* 贴边翻到左侧 */
+      if (x + tw > (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 4) x = b.left - tw - 8;   /* 【tmwd4q4ar】贴边判定按可用宽 */
       let y = b.top + (b.height - th) / 2;
       if (y < 4) y = 4;
       t.style.left = Math.round(x) + 'px';

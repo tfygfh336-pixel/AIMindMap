@@ -165,7 +165,7 @@
     else missing.push({ kind: 'link', reason: '当前项目没有绑定本机路径的节点（那四项只在有 localPath 时出现）' });
     /* 块内条目（只读上下文）：借第一块命中位置 */
     try {
-      const hit = MM.embedHitTest ? MM.embedHitTest(window.innerWidth / 2, window.innerHeight / 2) : null;
+      const hit = MM.embedHitTest ? MM.embedHitTest((MM.pageWidth ? MM.pageWidth() : window.innerWidth) / 2, window.innerHeight / 2) : null;
       if (hit && hit.nodeId) capture('embed', '块内条目右键', () => embedItemMenu(hit));
       else missing.push({ kind: 'embed', reason: '屏幕中央没有块内条目（这套菜单要点在块里的条目上）' });
     } catch (e) { missing.push({ kind: 'embed', reason: '块内条目命中跑不了：' + ((e && e.message) || e) }); }
@@ -262,7 +262,7 @@
      * 判据（`scripts/smoke/46-节点级拖动.js` 丙）：面板下部的节点右键后，
      * **每一条菜单项**（含最后一条）的中心都被 `elementFromPoint` 命中，且真鼠标点最后一条真的生效。 */
     const pad = 4;
-    const vw = window.innerWidth;
+    const vw = (MM.pageWidth ? MM.pageWidth() : window.innerWidth);   /* 【tmwd4q4ar】菜单夹取按可用宽，不按整窗 */
     const vh = window.innerHeight;
     menu.style.maxHeight = '';          // 复位上一次可能为了塞进矮窗口设过的上限（否则量到的是被压过的高度）
     menu.style.overflowY = '';
@@ -335,7 +335,7 @@
   /** 摆子菜单：右侧放不下翻左、下溢上移（读的是**真实尺寸**，所以先显示再量） */
   function placeSubmenu(sub, parentEl) {
     const pad = 4;
-    const vw = window.innerWidth, vh = window.innerHeight;
+    const vw = (MM.pageWidth ? MM.pageWidth() : window.innerWidth), vh = window.innerHeight;
     const pr = parentEl.getBoundingClientRect();
     sub.style.maxHeight = '';
     sub.style.overflowY = '';

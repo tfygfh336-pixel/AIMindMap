@@ -83,7 +83,7 @@
     tip.style.cssText = 'position:fixed;z-index:99;max-width:420px;background:#fffdf5;color:#3a2f10;'
       + 'border:1px solid #e0b74a;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.5;'
       + 'box-shadow:0 6px 24px rgba(0,0,0,.18);';
-    tip.style.left = Math.min(x + 12, window.innerWidth - 440) + 'px';
+    tip.style.left = Math.min(x + 12, (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 440) + 'px';   /* 【tmwd4q4ar】可用宽读 MM.pageWidth（侧栏让位） */
     tip.style.top = Math.min(y + 12, window.innerHeight - 180) + 'px';
     tip.querySelector('.st-ignore').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -130,7 +130,7 @@
       line.style.pointerEvents = 'stroke';
       line.style.cursor = 'pointer';
       line.addEventListener('mouseenter', (e) => showTip(p, e.clientX, e.clientY));
-      line.addEventListener('mousemove', (e) => { if (state.tip) { state.tip.style.left = Math.min(e.clientX + 12, window.innerWidth - 440) + 'px'; state.tip.style.top = Math.min(e.clientY + 12, window.innerHeight - 180) + 'px'; } });
+      line.addEventListener('mousemove', (e) => { if (state.tip) { state.tip.style.left = Math.min(e.clientX + 12, (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 440) + 'px'; state.tip.style.top = Math.min(e.clientY + 12, window.innerHeight - 180) + 'px'; } });
       line.addEventListener('mouseleave', hideTip);
       line.addEventListener('click', (e) => {
         e.stopPropagation();

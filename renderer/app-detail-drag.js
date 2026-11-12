@@ -56,7 +56,7 @@
     const container = document.getElementById('mindmap-container');
     if (container) {
       const cr = container.getBoundingClientRect();
-      const minL = -cr.left, maxL = window.innerWidth - cr.left - w * S;
+      const minL = -cr.left, maxL = (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - cr.left - w * S;   /* 【tmwd4q4ar】拖拽右界按可用宽 */
       const minT = -cr.top, maxT = window.innerHeight - cr.top - h * S;
       l = Math.max(minL, Math.min(l, Math.max(minL, maxL)));
       t = Math.max(minT, Math.min(t, Math.max(minT, maxT)));
@@ -297,7 +297,7 @@
       if (!fdDrag) return;
       fdDrag.x = e.clientX; fdDrag.y = e.clientY;    // 松手回执要"最后这一点"（终点判定的输入）
       if (e.clientX < 0 || e.clientY < 0
-        || e.clientX > window.innerWidth || e.clientY > window.innerHeight) {
+        || e.clientX > (MM.pageWidth ? MM.pageWidth() : window.innerWidth) || e.clientY > window.innerHeight) {
         fdEndDragSmart(e);       // 拖出软件界面 ⇒ 收尾；若正是"拖到侧栏"则走投喂（见 fdDropToSidebar）
         return;
       }

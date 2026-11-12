@@ -1,0 +1,300 @@
+/* renderer/dsh-in-flow.js — A 二期：侧栏**真进 flex 布局流**（卡 tmwd3cwr3）
+ * ============================================================
+ * 与一期的根本区别（上一轮为此被打回）：
+ *   ❌ 一期把侧栏做成"贴边浮层"（固定定位 + 右偏移 + 死宽）⇒ **不占位** ⇒ 画布不变窄 ⇒ 退化成 overlay；
+ *   ✅ 二期把 <webview> 作为 **flex 项**插进 #main（它本来就是 display:flex 的横向容器），
+ *      画布 #mindmap-container { flex:1 } **自己**变窄 —— 这里**一行都不算画布宽度**。
+ *
+ * 硬性纪律（有 grep 判据守着）：
+ *   · 不许用固定定位 / 绝对定位把侧栏"贴"在画布上；
+ *   · 侧栏宽度只用 flex-basis（**不许**用外边距 / 右偏移 / 内边距去"腾"位置）；
+ *   · 不许手算画布宽度（画布宽只由 flex 分配决定）；
+ *   · 关掉 ⇒ display:none（flex 项消失，画布自然占满）。
+ *
+ * 开关（默认 false，走现有 WebContentsView）由偏好 sidebarInFlow 决定；通信/分区照一期：
+ * partition="persist:dsh-sidebar"、executeJavaScript、webview.send（经主进程代发）、ipc-message。
+ */
+(function () {
+  'use strict';
+  const MM = window.MM || (window.MM = {});
+  const ID = 'dsh-in-flow';
+  let el = null;
+  let info = { enabled: false, url: null, width: 0 };
+  let visible = true;
+
+  /** 侧栏要占的那一列宽（只写 flex-basis；不碰画布） */
+  function applyBasis(px) {
+    if (!el) return 0;
+    const n = Math.max(0, Math.round(Number(px) || 0));
+    if (col) col.style.flex = '0 0 ' + n + 'px';   // ← 只改列（画布跟着变）
+    /* 【tmwd57aqx】浮动件（小地图 / 悬浮栏）是按 --dsh-sidebar-width 挪位置的；
+     * inFlow 下这个变量原本是 0（旧路径用 actualWidth 算，flex 下没有 actualWidth），
+     * 于是小地图停在窗口右缘、压到侧栏上（老板说的「还在遮挡」）。
+     * 这里把**列宽**写进同一个变量，那些按变量让位的浮动件就自动挪到画布右侧；
+     * #main 的 margin 让位已被 CSS 覆盖成 0（见 style.css 的 body.dsh-in-flow 那条）。 */
+    try { document.body.style.setProperty('--dsh-sidebar-width', n + 'px'); } catch (e) { /* 忽略 */ }
+    clampFloating();
+    el.style.flex = '1 1 auto';
+    el.style.minWidth = '0';
+    el.setAttribute('data-basis', String(n));
+    return n;
+  }
+
+  /** 侧栏开/关：display:none ⇒ flex 项消失 ⇒ 画布自动占满（不写任何画布宽度） */
+  /** 【tmwd57aqx】小地图这类浮动件带有**拖动后记住的 inline inset**（用户拖到过哪儿就一直在那儿），
+   *  光靠 CSS 变量挪不动它 ⇒ 侧栏占列时把它**夹回画布范围内**（只夹位置，不改它的逻辑/交互）。
+   *  这就是老板说的「还在遮挡」的真凶：小地图压在了侧栏列上。 */
+  /** 折叠/展开的**唯一**落地：折叠 = 列收成 44px + webview 隐掉（保住进程与页面状态）、按钮留下；
+   *  展开 = 回到折叠前的宽度。**不销毁 view、不停服务**（那是「关闭内置 DSH」的事，两者互不调用）。 */
+  function applyCollapsed(on) {
+    collapsed = !!on;
+    if (!col) return collapsed;
+    const w = collapsed ? COLLAPSED_W : (Number(col.getAttribute("data-expanded-w")) || info.width || 420);
+    if (!collapsed) col.setAttribute("data-expanded-w", String(w));
+    col.style.flex = "0 0 " + w + "px";
+    if (el) el.style.display = collapsed ? "none" : "flex";
+    if (foldBtn) {
+      foldBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      foldBtn.title = collapsed ? "展开内置 DSH" : "折叠内置 DSH";
+      foldBtn.innerHTML = collapsed ? ICON_EXPAND : ICON_COLLAPSE;
+    }
+    try { document.body.style.setProperty("--dsh-sidebar-width", w + "px"); } catch (e) { /* 忽略 */ }
+    clampFloating();
+    return collapsed;
+  }
+  /* 双箭头（chevrons）——与悬浮栏那套 1.4 线宽同语言；折叠朝右、展开朝左 */
+  const ICON_COLLAPSE = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="pointer-events:none;display:block">'
+    + '<path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+    + '<path d="M10.5 4l3 4-3 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".45"/></svg>';
+  const ICON_EXPAND = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="pointer-events:none;display:block">'
+    + '<path d="M10 4L6 8l4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+    + '<path d="M5.5 4l-3 4 3 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".45"/></svg>';
+  /** 点击：走主进程 toggleCollapse（与「视图 → 折叠内置 DSH」**同一条实现**），回执决定几何 */
+  function onFoldClick(ev) {
+    ev.preventDefault(); ev.stopPropagation();
+    const d = window.desktop;
+    if (!(d && d.dsh && typeof d.dsh.toggleCollapse === "function")) return;
+    Promise.resolve(d.dsh.toggleCollapse()).then((r) => {
+      applyCollapsed(!!(r && r.collapsed));
+      if (r && typeof r.width === "number" && r.width > 0) info.width = r.width;
+    }).catch(() => { /* 单次失败不改变界面状态 */ });
+  }
+  function clampFloating() {
+    try {
+      const box = document.getElementById('mindmap-container');
+      if (!box) return;
+      const limit = box.getBoundingClientRect().right - 8;
+      const list = document.querySelectorAll('.mm-minimap');
+      list.forEach((el2) => {
+        const r = el2.getBoundingClientRect();
+        if (r.width && r.right > limit) {
+          el2.style.left = Math.max(0, Math.round(limit - r.width)) + 'px';
+          el2.style.right = 'auto';
+        }
+      });
+    } catch (e) { /* 夹不住就算了，不打断主流程 */ }
+  }
+  function applyVisible(on) {
+    visible = !!on;
+    if (col) col.style.display = visible ? 'flex' : 'none';   // 关侧栏 = 整列消失（画布自动占满）
+    if (el) el.style.display = visible ? 'flex' : 'none';
+    return visible;
+  }
+
+  /** 拖宽手柄：一根 6px 的窄条，绝对定位在**列**的左缘（不占布局、不遮画布内容）。
+   *  与旧逻辑同口径：新宽度 = 窗口右缘 − 指针 x（向左拖=变宽）⇒ 天然跟随鼠标方向。
+   *  之所以要有它：旧的热区是主进程那条原生控制栏 view，inFlow 下 view 收成 0×0 ⇒ 拖宽跟着没了。 */
+  let col = null;
+  let foldBtn = null;
+  /* 【tmwd5gw3n】折叠宽度与按钮尺寸：比悬浮选项栏那颗（34×32）**稍大一档** ⇒ 40×36，
+   * 折叠态列宽 = 44（按钮 40 + 左右各 2 留白），与主进程 COLLAPSED_W 同一个数。 */
+  const COLLAPSED_W = 44;
+  const BTN_W = 40, BTN_H = 36;
+  let collapsed = false;
+  let grip = null;
+  let drag = null;
+
+  function clampW(px) {
+    const min = 320, max = Math.max(360, Math.min(900, window.innerWidth - 360));
+    return Math.max(min, Math.min(max, Math.round(px)));
+  }
+
+  function onGripMove(e) {
+    if (!drag) return;
+    /* 与旧逻辑同一口径：窗口右缘 − 指针 x（列贴窗口右缘 ⇒ 等于这一列的宽） */
+    const w = clampW(window.innerWidth - Math.round(e.clientX));
+    applyBasis(w);
+    drag.last = w;
+    e.preventDefault();
+  }
+
+  function onGripUp() {
+    if (!drag) return;
+    const w = drag.last || Number(el && el.getAttribute('data-basis')) || 420;
+    drag = null;
+    window.removeEventListener('mousemove', onGripMove, true);
+    window.removeEventListener('mouseup', onGripUp, true);
+    document.body.style.cursor = '';
+    /* 持久化：与旧路径**同一个偏好键**（sidebarWidth 走 dsh-sidebar:set-width ⇒ state.width + savePrefs） */
+    const d = window.desktop;
+    if (d && d.dsh && typeof d.dsh.setWidth === 'function') {
+      try { d.dsh.setWidth(w); } catch (err) { /* 单个通道失败不影响手感 */ }
+    }
+  }
+
+  function onGripDown(e) {
+    if (!col) return;
+    drag = { last: Number(el && el.getAttribute('data-basis')) || 420 };
+    document.body.style.cursor = 'col-resize';
+    window.addEventListener('mousemove', onGripMove, true);
+    window.addEventListener('mouseup', onGripUp, true);
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  function ensureEl() {
+    if (el && el.parentNode) return el;
+    /* ⚠️ 挂载点必须是**已经在 flex 行里的容器**：#main 的 CSS 是 display:flex，
+     * 画布 #mindmap-container 是它的 flex:1 子项 ⇒ 把 webview 追加成同一个父的兄弟即可。 */
+    const host = document.getElementById('main');
+    if (!host) return null;
+    el = document.createElement('webview');
+    el.id = ID;
+    el.setAttribute('partition', 'persist:dsh-sidebar');   // 与现有 view 同分区 ⇒ 登录态不丢
+    el.setAttribute('allowpopups', '');
+    el.src = info.url || 'about:blank';
+    /* 只写"外观"，不写定位：没有定位属性、没有外边距/右偏移/内边距腾位 */
+    el.style.cssText = [
+      'display:flex',                 // webview 内部默认（官方要求别覆盖）
+      'height:auto', 'align-self:stretch', 'min-width:0',
+      'border:0', 'border-left:1px solid var(--border, #e5e4ee)',
+      'border-radius:0', 'overflow:hidden',
+      'background:var(--surface, #fff)'
+    ].join(';');
+    applyBasis(info.width || 420);
+    applyVisible(visible);
+    /* 列容器：**真正的 flex 项**（宽度只在它身上改），webview 填满它，手柄绝对定位在它左缘 */
+    col = document.createElement('div');
+    col.id = 'dsh-in-flow-col';
+    col.style.cssText = 'flex:0 0 ' + (info.width || 420) + 'px;min-width:0;display:flex;position:relative;align-self:stretch';
+    el.style.flex = '1 1 auto';
+    el.style.width = '100%';
+    grip = document.createElement('div');
+    grip.id = 'dsh-in-flow-grip';
+    grip.title = '拖动改变侧栏宽度（双击恢复默认）';
+    grip.style.cssText = 'position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:5;background:transparent';
+    grip.addEventListener('mousedown', onGripDown);
+    grip.addEventListener('dblclick', () => { applyBasis(420); const d = window.desktop; if (d && d.dsh && d.dsh.setWidth) { try { d.dsh.setWidth(420); } catch (e) {} } });
+    col.appendChild(el);
+    col.appendChild(grip);
+    /* 【tmwd5gw3n】折叠按钮：**侧栏左上角**（覆盖在页面左上，紧贴列左缘内侧 2px）
+     *  —— 替代被删掉的 ➖/❌ 与 🤖；点一下收成只剩它自己（宽 44），再点还原。 */
+    foldBtn = document.createElement("button");
+    foldBtn.id = "dsh-collapse-btn";
+    foldBtn.title = "折叠内置 DSH";
+    foldBtn.setAttribute("aria-expanded", "true");
+    foldBtn.innerHTML = ICON_COLLAPSE;
+    foldBtn.style.cssText = [
+      "position:absolute", "left:2px", "top:6px", "width:" + BTN_W + "px", "height:" + BTN_H + "px",
+      "display:flex", "align-items:center", "justify-content:center",
+      "padding:0", "border:1px solid var(--border,#e5e4ee)", "border-radius:8px",
+      "background:var(--surface,#fff)", "color:var(--ink-2,#4e5969)", "cursor:pointer",
+      "z-index:6", "box-shadow:0 1px 4px rgba(20,30,50,.10)"
+    ].join(";");
+    foldBtn.addEventListener("click", onFoldClick);
+    foldBtn.addEventListener("mouseenter", () => { foldBtn.style.background = "var(--hover, rgba(20,30,50,.06))"; });
+    foldBtn.addEventListener("mouseleave", () => { foldBtn.style.background = "var(--surface,#fff)"; });
+    col.appendChild(foldBtn);
+    host.appendChild(col);           // ← 列作为 #main 的 flex 子项（在画布之后 = 右侧）
+    document.body.classList.add('dsh-in-flow');
+    setTimeout(clampFloating, 60);
+    /* 折叠态跨启动保持：问一次 status，按 collapsed 落地（几何由主进程偏好决定） */
+    try {
+      const d2 = window.desktop;
+      if (d2 && d2.dsh && typeof d2.dsh.status === "function") {
+        Promise.resolve(d2.dsh.status()).then((st) => {
+          if (st && st.collapsed) applyCollapsed(true);
+        }).catch(() => { /* 拿不到就按未折叠 */ });
+      }
+    } catch (e) { /* 忽略 */ }   // 供 CSS 覆盖：inFlow 下不许再叠加旧 margin 让位
+    return el;
+  }
+
+  function onGuestMessage(e) {
+    try {
+      if (MM.dshGuestBridge && typeof MM.dshGuestBridge.onMessage === 'function') {
+        MM.dshGuestBridge.onMessage(e.channel, e.args);
+      }
+    } catch (err) { /* 单个处理器失败不影响别的 */ }
+  }
+
+  /** 服务地址是**异步**出现的（主进程要先拉起 dsh web 才拿到带 token 的 url）⇒ 首帧常常还没有。
+   *  所以：拿到 enabled 但没 url 时**等**（最多 30 秒、每 1.5 秒问一次），拿到就挂上。
+   *  这里同样不写任何画布宽度 —— 只等 url。 */
+  let waitTimer = null;
+  function waitForUrl() {
+    if (waitTimer) return;
+    let tries = 0;
+    waitTimer = setInterval(() => {
+      tries++;
+      const d = window.desktop;
+      if (!(d && d.dsh && typeof d.dsh.inFlow === 'function')) return;
+      Promise.resolve(d.dsh.inFlow()).then((r) => {
+        if (r && r.enabled && r.url) {
+          clearInterval(waitTimer); waitTimer = null;
+          info = { enabled: true, url: r.url, width: (r && r.width) || info.width };
+          ensureEl();
+          if (el && el.parentNode) el.addEventListener('ipc-message', onGuestMessage);
+        } else if (tries >= 20) { clearInterval(waitTimer); waitTimer = null; }
+      }).catch(() => { if (tries >= 20) { clearInterval(waitTimer); waitTimer = null; } });
+    }, 1500);
+  }
+  function mount() {
+    const d = window.desktop;
+    if (!(d && d.dsh && typeof d.dsh.inFlow === 'function')) return Promise.resolve({ ok: false, reason: 'no-api' });
+    return Promise.resolve(d.dsh.inFlow()).then((r) => {
+      info = { enabled: !!(r && r.enabled), url: (r && r.url) || null, width: (r && r.width) || 0 };
+      if (!info.enabled) return { ok: true, enabled: false };      // 默认档：DOM 一个都不建
+      if (!info.url) { waitForUrl(); return { ok: false, reason: 'waiting-url' }; }   // 服务地址还没出：等它
+      ensureEl();
+      if (el) el.addEventListener('ipc-message', onGuestMessage);
+      /* 侧栏开合/宽度变化：dsh-sidebar:layout 里的 visible 与 width 直接喂给 flex-basis */
+      try {
+        if (window.desktop && typeof window.desktop.on === 'function') {
+          window.desktop.on('dsh-sidebar:layout', (v) => {
+            if (!el) return;
+            if (v && typeof v.visible === 'boolean') applyVisible(v.visible);
+            /* 【tmwd57aqx】inFlow 下 actualWidth/sidebarWidth 是**让位后的 0**（flex 列不算让位），
+             * 直接拿来写 flex-basis 会把侧栏一次次压成 0（实测踩到：宽度一改就塌）。
+             * 所以取**意图宽** v.width（偏好里的那条）。 */
+            const want = (v && typeof v.width === 'number' && v.width > 0) ? v.width
+              : ((v && typeof v.sidebarWidth === 'number') ? v.sidebarWidth : 0);
+            if (want > 0) applyBasis(want);
+          });
+        }
+      } catch (e) { /* 通道没接也不影响挂载 */ }
+      return { ok: true, enabled: true, url: info.url.replace(/token=[^&]+/, 'token=***'), width: info.width };
+    }).catch((e) => ({ ok: false, reason: String((e && e.message) || e) }));
+  }
+
+  MM.dshInFlow = {
+    mount: mount,
+    el: () => el,
+    info: () => ({ enabled: info.enabled, width: info.width, hasUrl: !!info.url,
+      mounted: !!(el && el.parentNode), basis: el ? el.getAttribute('data-basis') : null, visible: visible }),
+    /** 只改 flex-basis（画布跟着变，这里不碰画布） */
+    setWidth: (px) => applyBasis(px),
+    /** 关/开侧栏（display:none ⇄ flex；不写画布宽度） */
+    setVisible: (on) => applyVisible(on),
+    evalJS: (code) => (el && typeof el.executeJavaScript === 'function')
+      ? el.executeJavaScript(String(code)) : Promise.resolve(false),
+    send: (channel, payload) => {
+      const d = window.desktop;
+      if (d && d.dsh && typeof d.dsh.guestSend === 'function') return d.dsh.guestSend(channel, payload);
+      if (el && typeof el.send === 'function') return Promise.resolve(el.send(String(channel), payload));
+      return Promise.resolve({ ok: false, reason: 'no-channel' });
+    }
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { mount(); });
+  else mount();
+})();
