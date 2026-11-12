@@ -26,11 +26,15 @@
  * ============================================================ */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('fs'), require('path'), require('./data-store.js'));
+    /* 【卡 tmwd77v6n】同 `src/markdown.js`：`SG` 以前**从没被 require 过** ⇒ `copyTree` 走到
+     * `SG.copyGuarded(s, d)` 必抛 `ReferenceError: SG is not defined`（项目打包复制那条路径）。
+     * Node 分支注入真模块，浏览器分支传 null（这条路径本来只有 Node 走得到）。
+     * ⚠️ 不做"SG 为空就用 fs.copyFileSync"的第二套实现 —— 复制前体检只有 `sync-guard` 一处。 */
+    module.exports = factory(require('fs'), require('path'), require('./data-store.js'), require('./sync-guard.js'));
   } else {
-    root.MMDshPackage = factory(null, null, null);
+    root.MMDshPackage = factory(null, null, null, null);
   }
-})(typeof self !== 'undefined' ? self : this, function (fs, path, dataStore) {
+})(typeof self !== 'undefined' ? self : this, function (fs, path, dataStore, SG) {
   'use strict';
 
   const ACTIVE = 'active.json';

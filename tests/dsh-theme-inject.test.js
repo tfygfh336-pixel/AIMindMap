@@ -1,0 +1,112 @@
+/**
+ * 卡 tmwd72cqz：`src/dsh-theme-inject.js` 的判据。
+ *
+ * 四条（对应卡片 ③）：
+ *   ① 6 套组合各产出非空 CSS，且含 REQUIRED 里的每一个必需变量（少一个就红）
+ *   ② light 与 dark 的 `--dsw-alias-bg-base` 值不同（证明两档真的是两套色）
+ *   ③ **防手抄漂移**：用模块自己的 `parseSkinCss()` 重新解析 `renderer/skins/*.css`，
+ *      与内联表逐值比对 ⇒ 任何一边改了没同步，这里立刻红
+ *   ④ `verifyCss().expect` 与 `buildThemeCss()` 产出的值自洽（写的和判的是同一份）
+ */
+import { describe, it, expect } from 'vitest';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const T = require('../src/dsh-theme-inject.js');
+const ROOT = path.resolve(__dirname, '..');
+
+/** 从 buildThemeCss 的文本里抠出 `--var: value;` 表（不另写解析器判据，就按产物读） */
+function varsFromCss(css) {
+  const out = {};
+  const re = /(--dsw-alias-[a-z0-9-]+)\s*:\s*([^;]+);/g;
+  let m;
+  while ((m = re.exec(String(css)))) out[m[1]] = m[2].trim();
+  return out;
+}
+
+describe('6 套主题 → 注入 CSS', () => {
+  const combos = [];
+  T.SKINS.forEach((s) => T.THEMES.forEach((th) => combos.push([s, th])));
+
+  it('① 6 套组合齐、CSS 非空、且每个必需变量都在', () => {
+    expect(combos.length).toBe(6);
+    combos.forEach(([skin, theme]) => {
+      const css = T.buildThemeCss(skin, theme);
+      expect(css, skin + '/' + theme + ' 应当产出 CSS').toBeTruthy();
+      expect(css.length, skin + '/' + theme + ' 的 CSS 不该是空壳').toBeGreaterThan(80);
+      const vars = varsFromCss(css);
+      const missing = T.REQUIRED.filter((k) => !(k in vars));
+      expect(missing, skin + '/' + theme + ' 缺必需变量：' + missing.join(' / ')).toEqual([]);
+      /* 每条都得是**具体颜色**，不许把 undefined / 空值写进去 */
+      Object.keys(vars).forEach((k) => {
+        expect(vars[k], skin + '/' + theme + ' 的 ' + k + ' 不该是空值').toMatch(/^#|^rgb|^hsl|^var\(/);
+      });
+    });
+  });
+
+  it('② light 与 dark 的 bg-base 必须不同（两档是两套色，不是同一份）', () => {
+    T.SKINS.forEach((skin) => {
+      const l = varsFromCss(T.buildThemeCss(skin, 'light'))['--dsw-alias-bg-base'];
+      const d = varsFromCss(T.buildThemeCss(skin, 'dark'))['--dsw-alias-bg-base'];
+      expect(l, skin + ' light 应有 bg-base').toBeTruthy();
+      expect(d, skin + ' dark 应有 bg-base').toBeTruthy();
+      expect(l, skin + ' 的 light/dark bg-base 不该相同').not.toBe(d);
+    });
+  });
+
+  it('③ 内联色表与 renderer/skins/*.css 原文逐值一致（防手抄漂移）', () => {
+    const parsed = {};
+    T.SKINS.forEach((s) => {
+      const file = path.join(ROOT, 'renderer', 'skins', s + '.css');
+      expect(fs.existsSync(file), '缺皮肤文件：' + file).toBe(true);
+      Object.assign(parsed, T.parseSkinCss(fs.readFileSync(file, 'utf8')));
+    });
+    expect(Object.keys(parsed).sort()).toEqual(['blueprint/dark', 'blueprint/light', 'modern/dark', 'modern/light', 'paper/dark', 'paper/light']);
+    Object.keys(T.SKIN_TOKENS).forEach((key) => {
+      const inline = T.SKIN_TOKENS[key];
+      const fromCss = parsed[key] || {};
+      Object.keys(inline).forEach((k) => {
+        expect(inline[k], key + ' 的 ' + k + ' 与 CSS 原文不一致（有人在一边改了色值）').toBe(fromCss[k]);
+      });
+    });
+  });
+
+  it('④ verifyCss 的期望值与 buildThemeCss 产出一致（自洽，不会"写的和判的两回事"）', () => {
+    combos.forEach(([skin, theme]) => {
+      const written = varsFromCss(T.buildThemeCss(skin, theme));
+      const expectMap = T.verifyCss(skin, theme).expect;
+      Object.keys(expectMap).forEach((k) => {
+        expect(written[k], skin + '/' + theme + ' 的 ' + k + ' 写入值与校验期望不一致').toBe(expectMap[k]);
+      });
+      expect(Object.keys(written).length, skin + '/' + theme + ' 写入条数应等于期望条数').toBe(Object.keys(expectMap).length);
+    });
+  });
+});
+
+describe('窗口属性与映射口径', () => {
+  it('dark ⇒ 返回 data-ds-dark-theme；light ⇒ null（调用方据此加/去属性）', () => {
+    expect(T.buildBodyAttr('dark')).toBe('data-ds-dark-theme');
+    expect(T.buildBodyAttr('light')).toBe(null);
+  });
+
+  it('未知主题 ⇒ 响亮报错（不许静默产出一段空 CSS）', () => {
+    expect(() => T.buildThemeCss('neon', 'light')).toThrow(/未知主题/);
+    expect(() => T.buildThemeCss('paper', 'sepia')).toThrow(/未知主题/);
+  });
+
+  it('映射缺口如实标注：DERIVED 里每条都写了 why（不是假装能对上）', () => {
+    expect(T.DERIVED.length).toBeGreaterThan(0);
+    T.DERIVED.forEach((r) => {
+      expect(r.why, r.to + ' 必须写清"为什么用这个色派生"').toBeTruthy();
+    });
+  });
+
+  it('零 IO：模块里不出现 require("fs") / require("path")（纯函数层的硬约束）', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'src', 'dsh-theme-inject.js'), 'utf8');
+    expect(/require\(['"]fs['"]\)/.test(src)).toBe(false);
+    expect(/require\(['"]path['"]\)/.test(src)).toBe(false);
+    expect(/readFileSync/.test(src)).toBe(false);
+  });
+});

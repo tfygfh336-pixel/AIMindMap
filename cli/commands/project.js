@@ -3340,7 +3340,10 @@ module.exports = {
       fs.readdirSync(src, { withFileTypes: true }).forEach((e) => {
         const s = path.join(src, e.name), d = path.join(dst, e.name);
         if (e.isDirectory()) copyTree(s, d);
-        else SG.copyGuarded(s, d);
+        /* 【卡 tmwd77v6n】复制的是**用户资源**（assets/attachments）⇒ 显式关掉 sync-guard 的
+         * 200 B 下限：那条下限防的是"第一方代码/文档被写成 4 字节"，用户 13 B 的小图完全合法。
+         * minBytes:0 之后仍保留：读不了、内容恰是编码名 两条判据。 */
+        else SG.copyGuarded(s, d, { minBytes: 0 });
       });
     };
     copyTree(path.join(ctx.PROJECTS_DIR, ctx.projectName, 'assets'), path.join(outDir, 'assets'));
@@ -3397,7 +3400,8 @@ module.exports = {
       if (!fs.existsSync(src)) { missing.push(rel); return; }
       const dst = path.join(outDir, rel);
       fs.mkdirSync(path.dirname(dst), { recursive: true });
-      SG.copyGuarded(src, dst);
+      /* 【卡 tmwd77v6n】同 export-md：用户资源关掉 200 B 下限（理由同上）。 */
+      SG.copyGuarded(src, dst, { minBytes: 0 });
       copied++;
     });
 

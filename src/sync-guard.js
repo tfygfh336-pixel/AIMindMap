@@ -23,20 +23,30 @@ const ENCODINGS = new Set(['utf8', 'utf-8', 'ascii', 'latin1', 'binary', 'base64
 const MIN_BYTES = 200;
 
 /** @returns {{ok:boolean, reason?:string, bytes?:number}} */
-function checkFile(file) {
+/**
+ * @param {string} file
+ * @param {{minBytes?:number}} [opts]
+ *   `minBytes`：体积下限。默认 `MIN_BYTES`（第一方代码/文档同步用，<200 B 必拒）。
+ *   **用户资产要显式传 0**（见 `src/markdown.js` 把图片/附件复制进项目那条路径）：
+ *     理由——本模块的下限与"内容恰是编码名"两条判据，防的是 `writeFileSync(p,'utf8')`
+ *     把一份**代码/文档**写成 4 字节；而**用户图片** 13 B（1×1 PNG 或测试夹具）是完全合法的，
+ *     拿 200 B 去卡它 = 把正常素材判成坏文件。传 0 之后仍保留：不可读、内容恰是编码名 两条判据。
+ */
+function checkFile(file, opts) {
+  const minBytes = (opts && typeof opts.minBytes === 'number' && opts.minBytes >= 0) ? opts.minBytes : MIN_BYTES;
   let st;
   try { st = fs.statSync(file); }
   catch (e) { return { ok: false, reason: '读不了：' + ((e && e.message) || e) }; }
   /* 大文件不整读：node.exe 这类几十 MB 的二进制读进内存只为看一眼"是不是 4 字节"，代价不成比例。
    * 口径不变：< 200 B 必拒；≥200 B 的文件只读**头 200 字节**判"是否恰是编码名"。 */
-  if (st.size < MIN_BYTES) {
+  if (st.size < minBytes) {
     let buf;
     try { buf = fs.readFileSync(file); } catch (e) { return { ok: false, reason: '读不了：' + ((e && e.message) || e) }; }
     const t = buf.toString('utf8').trim().toLowerCase();
     if (ENCODINGS.has(t)) {
       return { ok: false, bytes: buf.length, reason: '内容恰是编码名「' + t + '」—— 这正是 writeFileSync(p, "utf8") 事故的指纹' };
     }
-    return { ok: false, bytes: buf.length, reason: '体积 ' + buf.length + ' B < ' + MIN_BYTES + ' B（疑似被写成了占位内容）' };
+    return { ok: false, bytes: buf.length, reason: '体积 ' + buf.length + ' B < ' + minBytes + ' B（疑似被写成了占位内容）' };
   }
   const head = Buffer.alloc(Math.min(200, st.size));
   const fd = fs.openSync(file, 'r');
@@ -74,13 +84,19 @@ function checkTree(dir) {
 
 /** 复制一个文件：**先体检源文件**，不合格就抛（调用方拿非零退出，不打印一句继续跑）。 */
 function copyGuarded(src, dst, opts) {
-  const r = checkFile(src);
+  /* `opts` 有两个消费者，必须分开喂：
+   *   · 体检（checkFile）吃 `{minBytes}`；
+   *   · 复制（fs.copyFileSync）吃 `{mode}`。
+   * ⚠️ 踩过：直接把 `{minBytes:0}` 转给 copyFileSync ⇒ `mode must be int32 or null/undefined`
+   *    （Node 把整个对象当 mode 解析）。所以带 minBytes 的 opts **不进** fs。 */
+  const r = checkFile(src, opts);
   if (!r.ok) {
     const e = new Error('拒绝同步：源 ' + src + ' 不合格 —— ' + r.reason);
     e.code = 'SYNC_GUARD_REFUSED';
     throw e;
   }
-  return fs.copyFileSync(src, dst, opts);
+  const fsOpts = (opts && typeof opts.minBytes === 'number') ? undefined : opts;
+  return fs.copyFileSync(src, dst, fsOpts);
 }
 
 /** 递归复制一棵树：先 checkTree（任一文件不合格就抛），再 cpSync。 */

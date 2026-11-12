@@ -26,11 +26,16 @@
  * ============================================================ */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./convert.js'), require('fs'), require('path'));
+    /* 【卡 tmwd77v6n】`SG` 以前**从没被 require 过** ⇒ 走到"把图片/附件复制进项目"那条分支必抛
+     * `ReferenceError: SG is not defined`（2026-11-09 起，存量真 bug；全量单测 53 条红里大半是它）。
+     * 处置与 fs/path 同一套：**Node 分支注入真模块，浏览器分支传 null**。
+     * ⚠️ 浏览器分支本来就走不到拷贝那段（下面有 `if (!fs) throw …` 的守卫）⇒ 只有一处实现，
+     *    不做"SG 为空就退回普通 copyFileSync"的第二套（那正是本工程最忌的两处表达）。 */
+    module.exports = factory(require('./convert.js'), require('fs'), require('path'), require('./sync-guard.js'));
   } else {
-    root.MMMarkdown = factory(root.MMConvert, null, null);
+    root.MMMarkdown = factory(root.MMConvert, null, null, null);
   }
-})(typeof self !== 'undefined' ? self : this, function (convert, fs, path) {
+})(typeof self !== 'undefined' ? self : this, function (convert, fs, path, SG) {
   'use strict';
 
   const H_RE = /^(#{1,6})\s+(.*)$/;
@@ -437,7 +442,12 @@
          * （同一毫秒的两条引用会撞名，从前第二次复制会**静默覆盖**掉第一次那份）。 */
         const dest = uniqueResourcePath(dirFn(), ext);
         fs.mkdirSync(path.dirname(dest), { recursive: true });   // 兜底：目录必须真在（见函数头）
-        SG.copyGuarded(r.srcPath, dest);
+        /* 【卡 tmwd77v6n】用户资产走 `sync-guard`，但要**显式关掉 200 B 下限**（minBytes:0）。
+         * 理由：那条下限防的是"第一方代码/文档被 writeFileSync 写成 4 字节"，而**用户图片/附件**
+         * 13 B（1×1 PNG、测试夹具、极小图标）是完全合法的素材 —— 拿 200 B 去卡它就是把正常素材判坏。
+         * 关掉下限后仍保留 sync-guard 的两条真判据：读不了、内容恰是编码名。
+         * 仍然**只有一处复制实现**（本文件不另写 fs.copyFileSync 兜底）。 */
+        SG.copyGuarded(r.srcPath, dest, { minBytes: 0 });
         r.dest = RESOURCE_DIR[r.kind] + '/' + path.basename(dest);
         r.file = r.dest;
         r.entry.file = r.dest;

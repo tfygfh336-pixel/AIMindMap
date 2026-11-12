@@ -49,7 +49,10 @@ function copyAsset(ctx, srcPath) {
   let dest;
   try { dest = markdown.uniqueResourcePath(assetDir, ext); }
   catch (err) { ctx.error(uniqueNameError(ctx, '图片', srcPath, err)); }
-  SG.copyGuarded(srcPath, dest);
+    /* 【卡 tmwd77v6n】用户素材要**显式关掉 sync-guard 的 200 B 下限**：那条下限防的是
+   * "第一方代码/文档被 writeFileSync 写成 4 字节"，而用户图片/附件 13 B（1×1 PNG、极小图标）
+   * 是完全合法的素材。minBytes:0 之后仍保留：读不了、内容恰是编码名 两条真判据。 */
+  SG.copyGuarded(srcPath, dest, { minBytes: 0 });
   return 'assets/' + path.basename(dest);
 }
 
@@ -60,7 +63,10 @@ function copyAttachment(ctx, srcPath) {
   let dest;
   try { dest = markdown.uniqueResourcePath(ctx.store.attachmentDir(ctx.projectName), ext); }
   catch (err) { ctx.error(uniqueNameError(ctx, '附件', srcPath, err)); }
-  SG.copyGuarded(srcPath, dest);
+    /* 【卡 tmwd77v6n】用户素材要**显式关掉 sync-guard 的 200 B 下限**：那条下限防的是
+   * "第一方代码/文档被 writeFileSync 写成 4 字节"，而用户图片/附件 13 B（1×1 PNG、极小图标）
+   * 是完全合法的素材。minBytes:0 之后仍保留：读不了、内容恰是编码名 两条真判据。 */
+  SG.copyGuarded(srcPath, dest, { minBytes: 0 });
   return 'attachments/' + path.basename(dest);
 }
 
