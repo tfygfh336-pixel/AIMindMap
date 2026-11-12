@@ -57,12 +57,28 @@
       var w = Math.min(BASE_W, avail);
       if (tb.dataset.mmCollapsed === '1') { tb.style.setProperty('width', COLLAPSED_PX + 'px', 'important'); return w; }
       tb.style.setProperty('width', w + 'px', 'important');
+      /* 【tmwd69inb】宽度已按 pageWidth-24 夹过（夹取这一处单独负责"不与侧栏重叠"），
+       * padding 只留固定小留白 —— 再按侧栏宽让一次 = 双重让位，内容会被挤成多行。 */
+      tb.style.padding = '4px 8px';
       return w;
     }
     tb.style.flexWrap = 'wrap';
 
     applyWidth();
     window.addEventListener('resize', applyWidth);
+    /* 【tmwd69inb】inFlow 改列宽只写 --dsh-sidebar-width（不派发窗口 resize）⇒ 这里盯变量本身：
+     * MutationObserver 不是轮询，只在 body 的 style 属性真变时跑一次；值没变直接返回。 */
+    try {
+      var lastVar = null;
+      var mo = new MutationObserver(function () {
+        var v = getComputedStyle(document.body).getPropertyValue("--dsh-sidebar-width");
+        if (v === lastVar) return;
+        lastVar = v;
+        applyWidth();
+      });
+      lastVar = getComputedStyle(document.body).getPropertyValue("--dsh-sidebar-width");
+      mo.observe(document.body, { attributes: true, attributeFilter: ["style"] });
+    } catch (e) { /* 无 MutationObserver：保持原行为 */ }
     document.addEventListener('dsh-sidebar:layout', applyWidth);
     tb.__applyWidth = applyWidth;
     /* 【tmwbw8xn7 追加】与 DSH 侧栏**互斥**：原生视图永远在页面之上 ⇒ 只能让位。

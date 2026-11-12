@@ -280,6 +280,8 @@ contextBridge.exposeInMainWorld('desktop', {
     setWidth: (w) => ipcRenderer.invoke('dsh-sidebar:set-width', w),
     /* 【tmwd5gw3n】折叠（不等于关闭）：与菜单共用主进程那条实现 */
     toggleCollapse: () => ipcRenderer.invoke('dsh-sidebar:toggle-collapse'),
+    /* 【tmwd7ak8e】把 AI MindMap 当前 skin/theme 推给主进程 ⇒ 它立刻重注入内置 DSH（不等页面重载） */
+    themeChanged: (skin, theme) => ipcRenderer.send('dsh-sidebar:theme-changed', { skin: skin, theme: theme }),
     guestSend: (channel, payload) => ipcRenderer.invoke('dsh-sidebar:guest-send', channel, payload),
     /* 【2026-11-06】只暴露这两个（显式通道名，不做任意转发） */
     minimize: () => ipcRenderer.invoke('dsh-sidebar:minimize'),

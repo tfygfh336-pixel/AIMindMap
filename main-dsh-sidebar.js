@@ -118,6 +118,10 @@ const state = {
   inFlow: true,
   /* 【tmwd5gw3n】折叠（不等于关闭）：侧栏收成只留一个按钮，view 不销毁、服务不停。状态写偏好。 */
   collapsed: false,
+  /* 【tmwd7ak8e】AI MindMap 当前的 skin/theme（渲染层推过来；did-finish-load 重放时用它）。
+   * 缺省 paper/light —— 与渲染层默认一致，绝不在没有值的时候瞎猜一套配色。 */
+  themeState: { skin: "paper", theme: "light" },
+  lastThemeInject: null,   // 最近一次注入的回执（回读值/期望值/是否一致）
   visible: true,        // 侧栏是否显示（**默认打开**，loadPrefs 再覆盖）
   width: SIDEBAR_WIDTH, // 侧栏宽度（可拖拽调节，持久化）
   status: 'idle',       // idle|starting|running|stopping|error
@@ -1081,6 +1085,8 @@ function ensureView() {
   // DSH 页面每次加载完成后重新注入窄宽适配（insertCSS 不跨导航保留）
   view.webContents.on('did-finish-load', () => {
     if (state.visible) scheduleNarrowAdaptation();
+    /* 【tmwd7ak8e】主题也必须**每次加载后重放**（insertCSS 不跨导航保留） */
+    setTimeout(() => { applyThemeNow(); }, 0);
   });
   state.view = view;
   state.viewEpoch++;   // 每次**新建**都计数：重开侧栏后 `viewEpoch` 必须增 1（断言"是新视图"而不是"旧的又挂回来"）
@@ -2490,6 +2496,148 @@ function viewBounds() {
  * （允许收缩、防横向溢出），并把可视宽度写成 CSS 变量供 DSH/插件读取；
  * 全部挂在窄宽类下 ⇒ 宽屏时零影响 ✓；注入失败只记状态、不影响主流程 ✓。
  * 同时**量出是否真的溢出**并记在 status 里 —— 下一步改布局要靠这些数字，不能拍脑袋。 */
+/* ============ 【tmwd7ak8e】把 AI MindMap 主题注入内置 DSH 页面 ============
+ * 三件事，缺一条就会退化成「改了主题但侧栏不变色」：
+ *   ① **每次 did-finish-load 重放**：`insertCSS` 不跨导航保留（既有窄宽注入同理）；
+ *   ② **主题变更即时重注入**：渲染层切 skin / light-dark ⇒ IPC ⇒ 这里重跑，不等页面重载；
+ *   ③ **注入后回读校验**：读 `--dsw-alias-bg-base` 与期望值比对，对不上**响亮报**
+ *      （DSH 升级改了变量名时，这条是唯一能立刻发现的地方 —— 否则表现只是"没变色"）。
+ * ⚠️ inFlow 模式下侧栏是页面里的 <webview>（另一个 webContents）⇒ 同一个函数在 guest 上也要跑。
+ */
+/* 【tmwd7ak8e】把 DSH 页面自己顶栏上的 ➖/✕ 藏掉（老板："界面上看不到这两颗"）。
+ * 为什么不能写死选择器：DSH 是别人的页面，类名/结构随版本变；写死就是"猜"。
+ * 做法：运行期在顶栏容器里按 **字形**（— ⁻ ✕ ×）与 **aria/title**（最小化/关闭/minimize/close）认，
+ * 认到的元素 outerHTML 原样记进 `state.lastChromeProbe.hidden`（留证，供将来改成静态 CSS），
+ * 再 `display:none`；同时数一遍"顶栏可见控件"前后数量，防止连坐别的按钮。
+ * ⚠️ 只藏**显示**，不删能力：关闭仍走「视图 ▸ 关闭内置 DSH」（closeSidebar），与这里无关。
+ */
+const CHROME_HIDE_JS = [
+  "(function(){",
+    "var GLYPH_MIN=/^[\\u2014\\u2013\\-\\uFF0D\\u207B]+$/;",
+    "var GLYPH_CLOSE=/^[\\u2715\\u00D7xX\\u2573]+$/;",
+    "function txt(el){return (el.textContent||\"\").trim();}",
+    "function hint(el){return ((el.getAttribute&&(el.getAttribute(\"aria-label\")||el.getAttribute(\"title\")))||\"\").trim();}",
+    "function isMin(el){var t=txt(el),h=hint(el);return GLYPH_MIN.test(t)||/最小化|折叠|collapse|minimi[sz]e/i.test(h);}",
+    "function isClose(el){var t=txt(el),h=hint(el);return GLYPH_CLOSE.test(t)||/关闭|close|quit|dismiss/i.test(h);}",
+    "function looksLikeControl(el){var tag=el.tagName;return tag===\"BUTTON\"||el.getAttribute(\"role\")===\"button\"||(el.hasAttribute&&el.hasAttribute(\"aria-label\"));}",
+    "var roots=[document.querySelector(\"header\"),document.querySelector(\"[class*=header i]\"),document.querySelector(\"[class*=titlebar i]\"),document.body];",
+    "var root=null;for(var i=0;i<roots.length;i++){if(roots[i]&&roots[i].querySelectorAll&&roots[i].querySelectorAll(\"button,[role=button]\").length>=2){root=roots[i];break;}}",
+    "if(!root)return {ok:false,reason:\"没有找到顶栏容器\"};",
+    "var all=Array.prototype.slice.call(root.querySelectorAll(\"button,[role=button]\"));",
+    "var vis=all.filter(function(e){var st=getComputedStyle(e);return st.display!==\"none\"&&st.visibility!==\"hidden\"&&e.getBoundingClientRect().width>0;});",
+    "var before=vis.length,hidden=[];",
+    "vis.forEach(function(e){if(isMin(e)||isClose(e)){hidden.push({why:isMin(e)?\"minimize\":\"close\",outerHTML:(e.outerHTML||\"\").slice(0,300)});e.setAttribute(\"data-aimm-chrome-hidden\",\"1\");e.style.display=\"none\";}});",
+    "var after=all.filter(function(e){var st=getComputedStyle(e);return st.display!==\"none\"&&st.visibility!==\"hidden\"&&e.getBoundingClientRect().width>0;}).length;",
+    "return {ok:true,headerControlsBefore:before,headerControlsAfter:after,hidden:hidden};",
+  "})()"
+].join("");
+
+/** 在同一个 webContents 上把 DSH 自带的 ➖/✕ 藏掉；回执写 state.lastChromeProbe 并留日志 */
+function hideDshChrome(wc) {
+  if (!wc || (wc.isDestroyed && wc.isDestroyed())) return Promise.resolve({ ok: false, reason: "webContents 不可用" });
+  return Promise.resolve(wc.executeJavaScript(CHROME_HIDE_JS))
+    .then(function (r) {
+      state.lastChromeProbe = Object.assign({ at: new Date().toISOString() }, r || {});
+      if (r && r.ok) {
+        log("[dsh-chrome] 已隐藏 DSH 自带控制按钮 " + (r.hidden || []).length + " 颗；顶栏可见控件 "
+          + r.headerControlsBefore + " → " + r.headerControlsAfter + "（关闭能力仍在「视图 ▸ 关闭内置 DSH」）");
+        (r.hidden || []).forEach(function (h) { log("[dsh-chrome] 留证（" + h.why + "）：" + h.outerHTML); });
+      } else {
+        log("[dsh-chrome] 没藏成：" + ((r && r.reason) || "未知原因"));
+      }
+      return state.lastChromeProbe;
+    })
+    .catch(function (e) {
+      state.lastChromeProbe = { ok: false, reason: String((e && e.message) || e), at: new Date().toISOString() };
+      return state.lastChromeProbe;
+    });
+}
+function themeInjector() {
+  try { return require('./src/dsh-theme-inject.js'); } catch (e) { return null; }
+}
+/** 回读值与期望值的比对口径：#rrggbb → rgb(r, g, b)，再逐字符归一（浏览器返回的一定是 rgb 形式） */
+function normalizeColor(v) {
+  var t = String(v == null ? '' : v).trim().toLowerCase();
+  var m = /^#([0-9a-f]{6})$/.exec(t);
+  if (m) {
+    var n = parseInt(m[1], 16);
+    return 'rgb(' + ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255) + ')';
+  }
+  return t.replace(/\s+/g, ' ');
+}
+
+/** 把当前主题注入到**一个** webContents；返回回执（含回读与是否一致） */
+function injectThemeInto(wc, skin, theme) {
+  var inj = themeInjector();
+  if (!inj) return Promise.resolve({ ok: false, reason: '注入模块不可用' });
+  if (!wc || (wc.isDestroyed && wc.isDestroyed())) return Promise.resolve({ ok: false, reason: 'webContents 不可用' });
+  var css = inj.buildThemeCss(skin, theme);
+  var attr = inj.buildBodyAttr(theme);
+  var expect = (inj.verifyCss(skin, theme) || {}).expect || {};
+  var want = expect['--dsw-alias-bg-base'];
+  return Promise.resolve(wc.insertCSS(css))
+    .then(function () {
+      /* 属性：dark 加、light 去掉（与渲染层 <html data-theme> 同口径） */
+      var code = attr
+        ? 'document.body.setAttribute(' + JSON.stringify(attr) + ', "");'
+        : 'document.body.removeAttribute("data-ds-dark-theme");';
+      return wc.executeJavaScript('(function(){' + code
+        + 'var v = getComputedStyle(document.body).getPropertyValue("--dsw-alias-bg-base").trim();'
+        + 'return {got: v, attr: document.body.hasAttribute("data-ds-dark-theme")};})()');
+    })
+    .then(function (r) {
+      var got = r && r.got;
+      var ok = !!want && normalizeColor(got) === normalizeColor(want);
+      state.lastThemeInject = { skin: skin, theme: theme, expect: want, got: got, ok: ok, attr: !!(r && r.attr), at: new Date().toISOString() };
+      if (!ok) {
+        /* 响亮报：这是"变量名对不上"最可能的形态（DSH 升级改了 alias 名） */
+        var msg = '[dsh-theme] 内置 DSH 主题变量名对不上（可能被 DSH 升级改了）：'
+          + '期望 --dsw-alias-bg-base=' + String(want) + '，回读 ' + String(got || '空') + '（skin=' + skin + ' theme=' + theme + '）';
+        log(msg);
+        try { if (state.win && !state.win.isDestroyed()) state.win.webContents.send('app:toast', '内置 DSH 配色没生效：主题变量名可能被 DSH 升级改了（详见日志）'); } catch (e) { /* 忽略 */ }
+      } else {
+        log('[dsh-theme] 已注入 ' + skin + '/' + theme + '：--dsw-alias-bg-base=' + got);
+      }
+      /* 【tmwd7ak8e】同一批注入链里顺手藏掉 DSH 自带的 ➖/✕（不另开一条路） */
+      hideDshChrome(wc);
+      return state.lastThemeInject;
+    }).catch(function (e) {
+      state.lastThemeInject = { skin: skin, theme: theme, ok: false, reason: String((e && e.message) || e), at: new Date().toISOString() };
+      log('[dsh-theme] 注入失败：' + state.lastThemeInject.reason);
+      return state.lastThemeInject;
+    });
+}
+
+/** 当前该用哪套：渲染层推过来的那份（缺省 paper/light） */
+function currentTheme() {
+  var t = state.themeState || {};
+  return { skin: t.skin || 'paper', theme: t.theme === 'dark' ? 'dark' : 'light' };
+}
+
+/** **唯一入口**：把主题注入到所有该注入的 webContents（view + inFlow 的 guest） */
+function applyThemeNow(skin, theme) {
+  var cur = currentTheme();
+  var s2 = skin || cur.skin;
+  var t2 = theme || cur.theme;
+  var targets = [];
+  try { if (state.view && !state.view.isDestroyed()) targets.push(state.view.webContents); } catch (e) { /* 忽略 */ }
+  try {
+    require('electron').webContents.getAllWebContents()
+      .filter(function (w) { return w && !w.isDestroyed() && /127\.0\.0\.1:\d+/.test(String(w.getURL() || '')); })
+      .forEach(function (w) { if (targets.indexOf(w) < 0) targets.push(w); });
+  } catch (e) { /* 忽略 */ }
+  if (!targets.length) return Promise.resolve({ ok: false, reason: '没有可注入的页面' });
+  return Promise.all(targets.map(function (wc) { return injectThemeInto(wc, s2, t2); }))
+    .then(function (rs) { return { ok: rs.every(function (r) { return r && r.ok; }), results: rs }; });
+}
+
+/** 渲染层推来当前主题（切 skin / light-dark 时推一次；启动时也推一次） */
+function setThemeState(patch) {
+  var p = patch || {};
+  if (typeof p.skin === 'string') state.themeState.skin = p.skin;
+  if (p.theme === 'dark' || p.theme === 'light') state.themeState.theme = p.theme;
+  return applyThemeNow();
+}
 const NARROW_CSS = [
   "/* 应用侧窄宽适配（③）：允许收缩 + 防横向溢出；宽屏不生效 */",
   "html.dsh-narrow body{overflow-x:hidden}",
@@ -3769,6 +3917,10 @@ module.exports = {
   persistWidth: () => { try { savePrefs(); return state.width; } catch (e) { return state.width; } },
   /* 【tmwd5gw3n】折叠（不等于关闭）：菜单与页面按钮共用这一条实现 */
   isCollapsed, setCollapsed, toggleCollapsed, collapsedWidth, COLLAPSED_W,
+  /* 【tmwd7ak8e】主题注入：渲染层推状态 + 立刻重注入（菜单/皮肤面板都走这一条） */
+  setThemeState, applyThemeNow, getThemeState: () => ({ state: state.themeState, last: state.lastThemeInject }),
+  /* 【tmwd7ak8e】DSH 自带 ➖/✕ 的隐藏回执（读数用） */
+  hideDshChrome, getChromeProbe: () => state.lastChromeProbe,
   destroy, startService, stopService, restartService,
   // adoptOrStart 是对外生命周期入口（先接管后孵化）—— 导出供 headless 驻留测试
   // scripts/dsh-resident-host.js 使用：没有窗口时也要能驱动同一套服务生命周期。

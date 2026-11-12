@@ -5247,6 +5247,10 @@ function registerIpc() {
    * `#menu-row` 宽度随 `--dsh-sidebar-width` 收缩（见 renderer/style.css）。 */
   ipcMain.handle('dsh-sidebar:status', () => dshSidebar.getStatus());
   /* 【tmwd5gw3n】页面左上角那个折叠按钮走它（与「视图 → 折叠内置 DSH」共用 toggleCollapsed，不许两套） */
+  /* 【tmwd7ak8e】渲染层切 skin / light-dark ⇒ 立刻把主题重注入内置 DSH（inFlow 的 guest 也在内） */
+  ipcMain.on('dsh-sidebar:theme-changed', (_e, p) => {
+    try { dshSidebar.setThemeState(p || {}); } catch (err) { console.log('[dsh-theme] 推送处理失败：' + ((err && err.message) || err)); }
+  });
   ipcMain.handle('dsh-sidebar:toggle-collapse', () => { try { return dshSidebar.toggleCollapsed(); } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; } });
   /* 【tmwd57aqx】inFlow 下页面里的 DOM 手柄拖完，把宽度写回同一份偏好（state.width + savePrefs） */
   ipcMain.handle('dsh-sidebar:set-width', (_e, w) => {

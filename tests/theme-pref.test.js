@@ -31,7 +31,9 @@ function boot(opts) {
 describe('主题偏好：三档 / 持久化 / 不写项目', () => {
   it('apply 写 localStorage 与 <html data-theme>；auto 按系统解析', () => {
     const { MM, store, de } = boot({ dark: true });
-    expect(MM.theme.read()).toBe('auto');                 // 默认跟随系统
+    /* 2026-11-12 老板拍板：默认 纸上账本·浅色（skin=paper, theme=light）——
+     * 原来这里是 'auto'（跟随系统）；默认值变了是**产品决定**，断言跟着变。 */
+    expect(MM.theme.read()).toBe('light');
     MM.theme.apply('auto');
     expect(store['aimm.theme']).toBe('auto');
     expect(de.attrs['data-theme']).toBe('dark');          // 系统深 ⇒ 生效深
@@ -45,7 +47,7 @@ describe('主题偏好：三档 / 持久化 / 不写项目', () => {
   it('非法值回落 auto；键名固定且不在项目数据里', () => {
     const { MM, store, de } = boot({ dark: false });
     MM.theme.apply('purple');
-    expect(store['aimm.theme']).toBe('auto');
+    expect(store['aimm.theme']).toBe('light');   /* 非法值回落 = 默认值（现在默认 light） */
     expect(de.attrs['data-theme']).toBe('light');
     expect(MM.theme.KEY).toBe('aimm.theme');
     // 项目 JSON 的字段里不该出现这个键（偏好是本机的，不是项目的一部分）
@@ -53,11 +55,27 @@ describe('主题偏好：三档 / 持久化 / 不写项目', () => {
     expect(schema).not.toContain('aimm.theme');
   });
 
+  /* 【tmwd6j21d】皮肤轴也要有默认值断言：以后有人把默认皮肤改崩了，这里要先红。 */
+  it('皮肤轴默认 paper，且与主题轴正交（切 skin 不改 theme）', () => {
+    const { MM, de } = boot({ dark: false });
+    expect(MM.SKINS).toEqual(['paper', 'blueprint', 'modern']);
+    expect(MM.skin()).toBe('paper');
+    MM.theme.apply('light');
+    expect(de.attrs['data-skin']).toBe('paper');
+    const k = MM.applySkin('blueprint');
+    expect(k).toBe('blueprint');
+    expect(de.attrs['data-skin']).toBe('blueprint');
+    expect(de.attrs['data-theme']).toBe('light');   // 正交：切 skin 不动 theme
+    MM.applySkin('nope');                            // 非法值回落默认
+    expect(de.attrs['data-skin']).toBe('paper');
+  });
+
   it('init 幂等：重复调不重复挂菜单/不改模式', () => {
     const { MM } = boot({ dark: false });
     const a = MM.theme.init();
     const b = MM.theme.init();
-    expect(a.mode).toBe('auto');
-    expect(b.mode).toBe('auto');
+    /* 默认值 2026-11-12 起是 light（老板拍板：纸上账本·浅色），不是旧的 auto。 */
+    expect(a.mode).toBe('light');
+    expect(b.mode).toBe('light');
   });
 });

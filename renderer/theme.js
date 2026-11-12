@@ -31,7 +31,7 @@
     try {
       const v = store() && store().getItem(KEY);
       return MODES.indexOf(v) >= 0 ? v : DEFAULT_THEME;
-    } catch (e) { return 'auto'; }
+    } catch (e) { return DEFAULT_THEME; }   /* 【tmwd6j21d】与默认值同一处，别分叉 */
   }
   function writePref(mode) {
     try { if (store()) store().setItem(KEY, mode); } catch (e) { /* 无痕/禁用存储：本轮生效，下次回到 auto */ }
@@ -44,6 +44,17 @@
     if (mode === 'light' || mode === 'dark') return mode;
     return osDark() ? 'dark' : 'light';
   }
+  /** 【tmwd7ak8e】把当前 skin/theme 推给主进程 ⇒ 它立刻重注入内置 DSH（不等侧栏页面重载）。
+   *  只推两个字符串，不带任何项目/对话内容；通道不在（旧 preload）就静默跳过。 */
+  function pushToDsh() {
+    try {
+      const d = root.desktop;
+      if (d && d.dsh && typeof d.dsh.themeChanged === "function") {
+        d.dsh.themeChanged(readSkin(), resolve(readPref()));
+      }
+    } catch (e) { /* 推送失败不影响界面主题 */ }
+  }
+  MM.pushThemeToDsh = pushToDsh;
   function apply(mode) {
     const m = MODES.indexOf(mode) >= 0 ? mode : DEFAULT_THEME;
     const resolved = resolve(m);
@@ -57,6 +68,7 @@
     } catch (e) { /* 没有 DOM（单测桩）时只返回读数 */ }
     writePref(m);
     refreshMenu();
+    pushToDsh();   /* 【tmwd7ak8e】切明暗 ⇒ 内置 DSH 立即跟随 */
     return { mode: m, theme: resolved };
   }
 
@@ -74,6 +86,7 @@
       if (de) de.setAttribute('data-skin', k);
     } catch (e) { /* 无 DOM 的桩 */ }
     try { if (store()) store().setItem(KEY_SKIN, k); } catch (e) { /* 无痕模式：本轮生效 */ }
+    pushToDsh();   /* 【tmwd7ak8e】切皮肤 ⇒ 内置 DSH 立即跟随 */
     return k;
   }
   MM.applySkin = applySkin;
