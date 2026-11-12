@@ -255,10 +255,17 @@
           if (c.classList && c.classList.contains('mm-drag-handle')) return;
           c.style.visibility = 'hidden';
         });
+        /* 【tmwdqls5h ④】折叠条只有 44–50 高，装不下 32×44 手柄 + 8 间距 + 14 按钮
+         * ⇒ 折叠态把可点区缩到 **24×24**（仍比原来 16 大 50%），靠"手柄左上 / 按钮右下"拉开对角间距；
+         * 不改折叠条高度，也不动折叠/展开动画。 */
+        var gh = db.querySelector('.mm-drag-handle');
+        if (gh) { gh.style.width = '24px'; gh.style.height = '24px'; }
         btn.textContent = '⏷';
         btn.title = '展开画布工具栏';
       } else {
         delete db.dataset.mmCollapsed;
+        var gh2 = db.querySelector('.mm-drag-handle');
+        if (gh2) { gh2.style.width = ''; gh2.style.height = ''; }
         [].forEach.call(db.querySelectorAll('.mm-draw-btn'), function (x) { x.style.width = ''; });
         [].forEach.call(db.querySelectorAll('.mm-draw-label'), function (x) { x.style.opacity = ''; });
         db.style.height = '';

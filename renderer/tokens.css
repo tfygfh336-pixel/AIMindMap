@@ -234,6 +234,10 @@
   /* 文字 */
   --ink: var(--text, #1f2329);
   --ink-2: var(--sub, #4e5969);
+  /* 【tmwdtjaic】弱文字色与行间分隔线接皮肤别名：皮肤没提供时回落到原值（兜底必须带，
+   * 否则 skins 缺项时会读到空值 ⇒ 文字/分隔线整体消失）。*/
+  --ink-3: var(--sub, #68707d);
+  --rule: var(--line, #f0f2f5);
   --danger-ink: var(--danger, #c0392b);
   /* 字号五档 → 既有六档里的五个语义档 */
   --fs-meta: var(--font-xs, 12px);
@@ -257,6 +261,9 @@
   --control: var(--line-control, #3a424a);
   --ink: var(--text, #e6e9ee);
   --ink-2: var(--sub, #a8b0ba);
+  /* 【tmwdtjaic】暗色档同上（兜底取暗色现值，别抄亮色的） */
+  --ink-3: var(--sub, #98a1ab);
+  --rule: var(--line, #2a3037);
   --danger-ink: var(--danger, #ef6b6b);
 }
 
