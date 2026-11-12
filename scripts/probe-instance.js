@@ -45,6 +45,15 @@ const WAIT_MS = Number(flagVal('--timeout', 60000));         // 等 file: target
 const EVAL_TIMEOUT = Number(flagVal('--eval-timeout', 20000)); // Runtime.enable / switchProject 上限
 const RETRIES = Number(flagVal('--retries', 1));
 const KEEP = has('--keep');
+/* 【卡 tmwe46hak】两种 profile：
+ *  · 默认：复用持久 profile （**已有项目列表 ⇒ MM.switchProject 可用**）
+ *  · --fresh：全新 userData（**起始页**：MM 上没有 switchProject）⇒ 走 DOM 点击路径切项目
+ * 判据：（能力探测，不猜）。 */
+const FRESH = has('--fresh');
+/* --force-dom：**强制走起始页/DOM 路径**（即使能力探测说"可用"也走 DOM）——
+ * 用来单独验证"起始页点击路径"本身是否可用，不依赖当次构建给不给 switchProject。 */
+const FORCE_DOM = has('--force-dom');
+const PERSIST = flagVal('--persist-dir', path.join(path.dirname(ROOT), 'aimm-persist-ud'));
 const JSON_OUT = has('--json');
 const TS = Date.now();
 
@@ -54,10 +63,12 @@ const TS = Date.now();
 /* 顺序有讲究：2026-11-13 实测 ** 对 electron 不可写**
  *   (，node 自己写得进、应用写不进 ⇒ ACL 差异)，
  *   所以把**已知可写**的  那档放第一， 只作备选（仍按卡里要求保留）。 */
-const CANDIDATES = [
+const CANDIDATES = FRESH ? [
   flagVal('--user-data-dir', null),
   path.join(path.dirname(ROOT), 'aimm-probe-ud-' + TS),
   path.join('D:/tmp', 'probe-ud-' + TS),
+].filter(Boolean) : [
+  flagVal('--user-data-dir', null) || PERSIST,
 ].filter(Boolean);
 
 const log = (...a) => { if (!JSON_OUT) console.log(...a); };
@@ -202,6 +213,15 @@ async function evalIn(c, expr) {
   }
   log((mmReady ? '✔' : '✗') + ' MM 就绪（' + (Date.now() - t0) + 'ms）');
 
+  /* 【卡 tmwe46hak】**能力探测**：全新 userData 起的是"起始页"，`MM.switchProject` **不存在**。
+   * 不猜、不静默：先问一次，有就走 API 路径，没有就走 **DOM 点击路径**（项目下拉 `#project-select`）。 */
+  let mode = 'unknown';
+  let hasSwitch = false;
+  try { hasSwitch = (await withTimeout(evalIn(c, `typeof (window.MM && MM.switchProject)`), EVAL_TIMEOUT, 'capability-probe 超时')) === 'function'; } catch (e) { hasSwitch = false; }
+  if (FORCE_DOM && hasSwitch) { log('ℹ --force-dom ⇒ 即使 switchProject 可用也走 DOM 路径'); hasSwitch = false; }
+  mode = hasSwitch ? 'api' : 'start-page';
+  log((hasSwitch ? '✔ 能力探测：MM.switchProject 可用 ⇒ API 路径' : '⚠ 能力探测：MM 无 switchProject ⇒ **起始页模式**（走 DOM 点击路径）'));
+
   /* 可选：切项目（带超时 + 重试） */
   let switchInfo = null;
   if (PROJECT) {
@@ -209,22 +229,40 @@ async function evalIn(c, expr) {
     for (let a = 0; a <= RETRIES && !okSwitch; a++) {
       const t2 = Date.now();
       try {
-        const res = await withTimeout(evalIn(c, `(async () => { try { const r = await MM.switchProject(${JSON.stringify(PROJECT)}); return JSON.stringify({ ok: true, r: r && (r.ok !== undefined ? r.ok : true), nodes: document.querySelectorAll('jmnode').length }); } catch (e) { return JSON.stringify({ ok: false, err: String(e && e.message || e) }); } })()`), EVAL_TIMEOUT, 'switchProject 超时（renderer 阻塞）');
-        switchInfo = { project: PROJECT, try: a + 1, ms: Date.now() - t2, raw: res };
-        okSwitch = true;
+        const expr = hasSwitch
+          ? `(async () => { try { const r = await MM.switchProject(${JSON.stringify(PROJECT)}); return JSON.stringify({ ok: true, path: 'api', r: r && (r.ok !== undefined ? r.ok : true), nodes: document.querySelectorAll('jmnode').length }); } catch (e) { return JSON.stringify({ ok: false, path: 'api', err: String(e && e.message || e) }); } })()`
+          /* 起始页路径：用项目下拉真选一次（`change` 事件走产品自己的入口）。
+           * 找不到这个项目时**明确失败**并列出下拉里有哪些，绝不静默返回 nodes:0。 */
+          : `(async () => {
+               const sel = document.getElementById('project-select');
+               if (!sel) return JSON.stringify({ ok: false, path: 'start-page', err: '起始页模式：#project-select 不存在' });
+               const opts = Array.from(sel.options).map(o => ({ v: o.value, t: String(o.textContent || '').trim() }));
+               const hit = opts.find(o => o.v === ${JSON.stringify(PROJECT)} || o.t.indexOf(${JSON.stringify(PROJECT)}) === 0);
+               if (!hit) return JSON.stringify({ ok: false, path: 'start-page', err: '下拉里没有这个项目', options: opts.map(o => o.v).slice(0, 20) });
+               const before = document.querySelectorAll('jmnode').length;
+               sel.value = hit.v; sel.dispatchEvent(new Event('change', { bubbles: true }));
+               const dl = Date.now() + 20000;
+               let nodes = before;
+               while (Date.now() < dl) { await new Promise(r => setTimeout(r, 300)); nodes = document.querySelectorAll('jmnode').length; if (nodes > 0) break; }
+               return JSON.stringify({ ok: nodes > 0, path: 'start-page', value: hit.v, nodes: nodes, before: before });
+             })()`;
+        const res = await withTimeout(evalIn(c, expr), EVAL_TIMEOUT, (hasSwitch ? 'switchProject' : 'DOM 选项目') + ' 超时（renderer 阻塞）');
+        switchInfo = { project: PROJECT, mode: mode, try: a + 1, ms: Date.now() - t2, raw: res };
+        okSwitch = /"ok":true/.test(String(res));
+        if (!okSwitch) { log('  ✗ 切项目失败：' + String(res).slice(0, 160)); await sleep(1200); }
       } catch (e) {
-        switchInfo = { project: PROJECT, try: a + 1, ms: Date.now() - t2, error: String(e.message || e) };
+        switchInfo = { project: PROJECT, mode: mode, try: a + 1, ms: Date.now() - t2, error: String(e.message || e) };
         await sleep(1500);
       }
     }
     if (!okSwitch) {
-      console.log('RESULT ' + JSON.stringify({ ok: false, stage: 'switch-project', port: PORT, bootMs: bootMs, enableMs: enableMs, switch: switchInfo, attempts: attempts.slice(-6) }, null, 2));
+      console.log('RESULT ' + JSON.stringify({ ok: false, stage: 'open-project', mode: mode, port: PORT, bootMs: bootMs, enableMs: enableMs, project: PROJECT, switch: switchInfo, attempts: attempts.slice(-6) }, null, 2));
       try { c.close(); } catch (e) { /* ignore */ }
       try { if (child) child.kill(); } catch (e) { /* ignore */ }
       if (!KEEP && ud) { try { fs.rmSync(ud, { recursive: true, force: true }); } catch (e) { /* ignore */ } }
       process.exit(2);
     }
-    log('✔ switchProject(' + PROJECT + ') ok（' + switchInfo.ms + 'ms，' + switchInfo.raw + '）');
+    log('✔ 打开项目(' + PROJECT + ') ok — 路径=' + mode + '（' + switchInfo.ms + 'ms）：' + switchInfo.raw);
   }
 
   /* 成功：读一条几何读数证明"这实例真能用" */
@@ -233,7 +271,7 @@ async function evalIn(c, expr) {
     probe = await withTimeout(evalIn(c, `JSON.stringify({ url: location.href, nodes: document.querySelectorAll('jmnode').length, w: innerWidth, h: innerHeight })`), EVAL_TIMEOUT, '读数超时');
   } catch (e) { probe = 'read-timeout: ' + String(e.message || e); }
 
-  const out = { ok: true, port: PORT, bootMs: bootMs, enableMs: enableMs, switch: switchInfo, probe: probe, userData: ud, totalMs: Date.now() - t0 };
+  const out = { ok: true, mode: mode, fresh: FRESH, port: PORT, bootMs: bootMs, enableMs: enableMs, switch: switchInfo, probe: probe, userData: ud, totalMs: Date.now() - t0 };
   console.log('PROBE_INSTANCE ' + JSON.stringify(out, null, 2));
 
   try { c.close(); } catch (e) { /* ignore */ }
