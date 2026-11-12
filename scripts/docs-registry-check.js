@@ -96,7 +96,10 @@ const ROOT_FILES = [
    * 留着会被误接」）。事实核对：全库 `preload-sidebar` 0 处引用；两个 preload 挂点
    * （main.js:1244 / 1346）挂的都是 `preload.js`，侧栏 view 没有专用 preload。
    * 名字**从白名单里删掉**而不是注记：白名单是"允许出现"，留着等于给一个特权 preload 重开判据口子。 */
-  'electron-builder.yml', 'main.js', 'main-dsh-sidebar.js', 'preload.js',
+  'electron-builder.yml', 'main.js', 'main-dsh-sidebar.js', 'preload.js', 'main-mini-tool.js', 'preload-mini.js',
+  /* 悬浮工具栏（全局 mini tool）的两个根文件：`main.js` 里 require 主进程那份、
+   * `main-mini-tool.js` 里给窗口指定 `preload-mini.js` ⇒ 它们本来就该在根，白名单漏了。
+   */
   'package.json', 'package-lock.json',
   // 测试发现范围（存在理由：`.review/` 会被 vitest 默认收集，放个备份进去就让 npm test 变红）
   'vitest.config.mjs',

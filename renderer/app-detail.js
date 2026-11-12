@@ -384,17 +384,22 @@
     const h = el.offsetHeight * S;
     const nodeEl = fdNodeEl(container, box.node.id);
     /* 【tmwdmpf3j】没有节点元素（无选中上下文 / 节点还没画出来）⇒ 走回退，**不许 return**。
-     * 以前这里 return 会把 left/top 留空 ⇒ 浮层停在文档流末尾（实测 y=900 = 视口高）。 */
-    if (!nodeEl) {
+     * 以前这里 return 会把 left/top 留空 ⇒ 浮层停在文档流末尾（实测 y=900 = 视口高）。
+     * ⚠️ 还有一种更隐蔽的情形：`fdNodeEl` 会返回**被收起（display:none）**的 jmnode ——
+     *    它的 `getBoundingClientRect()` 是**全 0**，照它算出来的 left/top 是 `-w/2` 与 `8`
+     *    （实测 x=-224 / y=8：浮层左半截在视口外）。所以"有元素"不够，**还必须有非零几何**。 */
+    const nRect0 = nodeEl ? nodeEl.getBoundingClientRect() : null;
+    const hasGeom = !!(nRect0 && (nRect0.width > 0 || nRect0.height > 0));
+    if (!nodeEl || !hasGeom) {
       const fb = fdFallbackViewportPos(box, w, h);
       if (!fb) return;
       const cRect0 = container.getBoundingClientRect();
       el.style.left = Math.round(fb.left - cRect0.left) + 'px';
       el.style.top = Math.round(fb.top - cRect0.top) + 'px';
-      box.__fdPosSrc = fb.src;   /* 读数用：哪一档回退（不改渲染） */
+      box.__fdPosSrc = fb.src + (nodeEl ? '(零几何)' : '(无元素)');   /* 读数用：哪一档回退 */
       return;
     }
-    const nRect = nodeEl.getBoundingClientRect();
+    const nRect = nRect0;
     const cRect = container.getBoundingClientRect();
     // 固定出现在「节点框的下面 +8px」：
     //   · 不做上下翻转 —— 否则节点上下移动时会「上下区间跳」；

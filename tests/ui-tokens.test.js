@@ -366,7 +366,8 @@ export const HIT_LEDGER = [
   { sel: /^\.fd-item-copy/, floor: 28, why: '条目复制钮（行内微动作）' },
   { sel: /^\.rele-link \.rele-del/, floor: 24, why: '关联 chip 上的删除（行内微动作）' },
   { sel: /^#err-toast-close/, floor: 28, why: '错误条 ✕' },
-  { sel: /^#dsh-restore-fab/, floor: 44, why: '重展开圆钮（孤立手势，§12 触控 44）' },
+  /* 【tmwdhdeup/tmwdigppa】重展开圆钮那条台账条目已移除：该元素在 JS 里已删、CSS 孤儿规则也清了，
+   * 幽灵元素不该继续占台账（给它补 min-width/min-height 是给不存在的东西立规格）。 */
   { sel: /^\.rel-show-btn\.rel-show-btn-round/, floor: 44, why: '关联圆钮（孤立手势）' },
 ];
 

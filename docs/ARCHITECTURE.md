@@ -100,6 +100,22 @@
 | `app-drawbar.js` | **画布左侧「绘画工具栏」（卡 tmwbggaq1）**：`position:fixed` 竖排工具条，六个工具 —— 选择 / 内嵌块（弹层直接取 `MM.embedMenu.items()`，15 项）/ 形状（`MM.setNodeShape`）/ 连线（两次取节点后 `MM.edgeConnectNodes`）/ 文本（`MM.editNode`）/ 便签（`MM.addNode`）。**只换入口不换实现**（四个动作全调既有函数，不新造第二套）；当前工具高亮走 `[data-active="true"]` + `.is-active` 三通道（底色 + 左侧竖条 + 加粗），Esc 先关弹层再退回「选择」；读数出口 `MM.drawBar.metrics()`（rect / 工具数 / 内嵌块项数 / 遮挡项 / 压住的节点数） |
 | `vendor/jsmind.js` | 第三方导图引擎（npm **jsmind@0.9.1** es6 版，本地化避免 CDN）。**升级前必须先读 `renderer/vendor/JSMIND-INTERNALS.md`** —— 那张表列着我们**主动接管**的内部符号（14 类 / 75 个代码行）与三条实测事实，是升级时**要人工回归的清单**（本节只说明"它是谁"，不复述那张表） |
 | `style.css` | 界面样式（含审计面板与命令面板） |
+| `app-secondary.js` | **二级关联视图**：未被人工确认的关联候选以二级页面呈现（与主画布分开，不改主树） |
+| `detail-editor.js` | 节点**详情富文本编辑页**：编辑态、粘贴折叠、块插入的落点都在这里 |
+| `dock-toggle.js` | **DSH 停靠面板开关**（从 `app-core.js` 的 `bindDshSidebar()` 拆出来：单独一份、只做开合与让位） |
+| `dsh-in-flow.js` | **DSH 对话内联（阉割版）**：把对话流嵌进画布页内的布局与让位逻辑 |
+| `empty-guide.js` | **空项目引导**：没有节点时的上手提示（U6），有内容即隐藏 |
+| `floating-bars.js` | **悬浮工具条**统一装配（划词 AI / 画布工具条共用一套定位与折叠规则） |
+| `icons-mount.js` | 把 `MM.icon(...)` 产出的 SVG **挂进静态 `index.html` 的占位**（静态文件里写不进函数调用） |
+| `icons.js` | **图标库**：`MM.icon(name)` 返回 SVG 字符串，颜色走 `currentColor`（单一来源，页面不写死图标） |
+| `import-ai.js` | **AI 导入**：把 AI 产出的文本/Markdown 解析成节点树并落进画布（含提示与错误态） |
+| `link-drag.js` | **跨项目链接的拖拽**：从节点拖到目标项目/节点建 links（含落点判定与取消） |
+| `mini-dropzone.js` | **小窗内右侧蓝色虚线投放区**：拖进去松手 = 送进对话（同窗口 DnD，非跨窗口拖拽；不走原生 startDrag） |
+| `mini-mode.js` | **小窗模式判定**：`window.MM_MINI` 一处定义「我在小窗还是主窗」，主窗路径不加载小窗分支 |
+| `mm-visual-block.js` | **`mm-visual` 内联块的渲染方**：把围栏里的图表/图形描述画成块（含加载失败态，失败不吞） |
+| `selection-ai.js` | **划词 AI 工具条**：选中文字后浮出的操作入口（老板点名要的全局悬浮划词 AI） |
+| `shortcuts-page.js` | **快捷键速查页**：数据只来自 `desktop.menu.accelerators()`，页面里不许硬编码任何组合键 |
+| `win-controls.js` | **窗口控制按钮**（最小化/最大化/关闭）：`#menu-row` 由 `app-menubar.js` 建，按钮单独一份 |
 
 **为什么 app.js 与 editor.js 分离**：冒烟断言直接调用 `MMApp` 的 API（如
 `MMApp.addNode / save / undo`），editor.js 的 DOM 交互不进入测试路径——
@@ -185,6 +201,7 @@ CLI `assoc-add`；二级页面本身仍只能从节点详情的「相关知识�
 | `commands/health.js` | **体检**（`health`）：**真值出口** —— 条目化/总数、type 分布、`items↔detail` 不一致逐节点点名、悬挂引用、`qa` 残留、迁移五档含跳过点名；与 `recheck` 共用 `scanProject()`（判定只有一处实现） |
 | `commands/import-grade.js` | **`import-grade`（产品代号 `IG` · 台账 `W15`）** —— **导入分档的读数出口**：每份带 `origin` 的导入，判它的产物**是不是源文的确定性函数**（`clean` / `rewritten` / `grown` / `src-gone` / `unreadable` / `unknown-tool`），并给**可复算**的 precision / recall。**判定全部在 `src/import-grade.js`**，本文件只做"定扫描面 → 读盘 → 调它 → 排输出"，一行判据都不重写。**零写盘** ⇒ 不进 `WRITE_COMMANDS` / `DRY_RUN_COMMANDS`（`cli/core.js` 零改动）；**零时钟零随机 + 显式排序** ⇒ `--json` 两跑逐字节相同。三条设计约束写在这里：① **对齐单位是"源文件"不是单条 `origin`** —— 一个 1 级标题一条 `origin`，拿单条 origin 的子树去比整份源文，多标题文件必然被判 `rewritten`（所以先按 `(项目, src)` 归并）；② **默认排除探针项目并把排除个数打印出来**（别人的 `scripts/cli-integration.js` 会在 `projects/` 下瞬时造 `it-probe-*` / `imp-probe-*`，不排除则读数两跑会变 —— `W3`/`W7` 都撞过），`--only` / `--project` 锁扫描面、`--json` 带 `scope` 记录"这份读数覆盖了谁"；③ **`grown` 档不出分** —— 导入后又长了节点时"本次导入的产物"没有边界，给分就是发明读数。**它是读数不是门禁**：退出码恒 0 |
 | `src/item-src.js` | **"出处"这一维的主体实现处**：`src` 的解析（`file:line`、`file:line::引文`、URL、命令）/ "过期"判定（文件在不在 + 引文逐字搜 + `mtime > verified.at`）/ **两处薄转发**（归一化与子串匹配的**唯一实现都在 `src/item-index.js`**：`srcList` / `srcMatches`）；按绝对路径 memo（同一文件一次运行只读一次） |
+| `visual.js` | `visual` 命令：从画布内容源直接生成 `mm-visual` 内联块（只读渲染，不写画布） |
 
 **错误约定**：所有失败经 `ctx.error()` 抛错，`main.js` 的 `invoke()` 捕获后输出
 `error: <message>` 并设**退出码 1**。MCP 与主进程同时检查退出码与前缀——两重判据、可解析。
@@ -307,6 +324,8 @@ UMD 包装让同一份代码在 Node（CLI/测试）与浏览器（renderer scri
 | `highlight-model.js` | **「高亮谁 / 虚化谁」的纯逻辑**（UMD，零 DOM、零 I/O）：`normalizeIds`（逗号/空白/数组 → 保序去重）+ `partition(allIds, targets)` → `{hit,dim,unknown}`。抽它的原因（F-018）：同一件事原先在 `app-related.js` 与 `app-tag-view.js` 各判一次 ⇒ 现在判定只在这里、写 DOM 只在 `renderer/highlight.js` | `normalizeIds` · `partition` |
 | `vector-index.js` | **词法向量索引**（UMD 纯逻辑，零 I/O、零依赖）：中文 char-bigram + 英文词的倒排表 + BM25；**只出"候选的名次"**，融合/权重/explain 全在 `src/palette-rank.js`，候选怎么接回结果在 `src/item-index.js`。⚠️ **不是模型**：按字面相近、不按意思（真语义是 `T-041` 的条件项）；`--explain` 必须报 `engine: lexical` | `tokenize` · `buildIndex` · `search` · `rankIds`；参数 `K1`/`B`/`TITLE_BOOST` |
 | `item-index.js` | **条目级索引 / 检索 / 取回**（UMD 纯逻辑，无 I/O）——这一类事实的**唯一实现处**：命中形状、snippet 与预算的**全套常量**（snippet 上界 / `--limit` / `--max-bytes` / token 估算口径；契约 §3.4 明写"本文不抄数值"⇒ 命令层、文档、测试里都**不许**再写一份数字）、条目视图（§3.1）、`get` 的条目摘要数组（§3.3）、`qa` 的派生化（§7）。三条纪律：① **不落盘**（只读查询不生成索引文件，只在内存建一次、`opts.indexes` 传给批量查询复用，照 `src/relations.js` 先例）；② 纯函数（不改树、不读盘、不读时钟 —— `--since` 只比较给定的时间串）；③ 本模块**不认识"项目名"**，顶层 `{project}` 由命令层附加（照 `src/query.js` 的 `computeStats` 先例）| `buildIndexes(root)` / `findItem`；检索与取回 `searchItems` / `getItemView` / `readItemsView`；视图 `itemView` / `itemSummary` / `qaFromItems`；选项解析 `parseFlag` / `parseSince` / `parseType` / `normalizeItemIds`；常量 `SNIPPET_MAX` / `DEFAULT_LIMIT` / `LIMIT_MAX` / `DEFAULT_MAX_BYTES` / `MAX_BYTES_MAX` / `BYTES_PER_TOKEN` / `MATCH_IN` / `TYPES` / `RESUME_ADVICE`；**扩召回的两条候选来源**（`W4b` 的 `graphHopsFrom` = 跳数表、`W3-do` 的 `expandCandidatesOf` = 片段落，**后者不收头名**）与 `recallReport` / `explainPayload`（逐路读数） |
+| `dsh-theme-inject.js` | 把 6 套主题（3 skin × 2 theme）翻成注入内置 DSH 的 CSS（主进程侧，只读生成） |
+| `mini-merge.js` | 小窗（持久画布项目）并入主画布的规则：节点/边/assoc 怎么合、冲突怎么留（纯逻辑，零 I/O） |
 **加载顺序**（与 `renderer/index.html` 里实际的 `<script src>` 顺序一致 = 依赖顺序）：
 `vendor/jsmind.js` → `history` → `tree-utils` → `schema` → `convert` → `config` →
 `palette-rank` → `related-model` → `sidebar-context` → `mindmap-adapter` → `app-core` →
@@ -503,6 +522,8 @@ UMD 包装让同一份代码在 Node（CLI/测试）与浏览器（renderer scri
 | `vitest-timeout-check.js` | **S5** 单测超时口径单源（`tests/` 里不许再各写一份 per-test 超时）。**判据不是 grep** —— 它是**真 tokenizer**（注释 / 字符串 / 模板 / 正则 / 括号配平），只认三种形态：`it`/`test` 的**第三位置参数**、`{ timeout }` 选项、`vi.setConfig({ testTimeout })`。**三档**：判红（上述三种）· 只报告（子进程 `spawnSync` / `execFileSync` 的 `timeout:` —— 那是「**子进程最多活多久**」，与「vitest 等多久」是两个维度、没有换算关系，**宽泛匹配会 6 处假红**）· 在册 `PER_TEST_DEBT`（**上限 2，只减不增**，逐条带 `why` + `close`）。另判**配置自身单源**：`vitest.config.mjs` 里 `testTimeout` / `hookTimeout` **各恰好 1 次**，且 `package.json` 不许再写。`--selftest` 有 18 条内存夹具（含「子进程必须绿」「注释/字符串/正则不误判」）。**成本 0.88–1.90 s**（4 次读数），挂 **G3 紧前**（对比 `G3` 49–60 s ⇒ 花不到 1 秒就能在那一分钟之前先红）。**能力边界**：只判 `tests/` 与配置；判不了 `vitest.config.mjs` 之外的 runner（本工程只有一个）。来源：台账 `r29`（台账写的「vitest 默认 5 s」**已过期** —— 配置是 30000，而**真贴线的只有 1 个 spawn**） |
 | `card-score.js` | **建卡质量闸**（读数工具，**不是门禁**，纯只读）：给每张未完成卡的 acceptance 打 **0–3 分**（a 可执行命令/DOM 断言 · b 预期值/阈值 · c 产物路径要求 各 1 分），**< 2 分 = 不许开工**；输出分数分布 +「最缺哪一条」统计 + 逐卡缺项。判据正则只管"有没有形状"，**不判内容对不对**（那归 V 库） | `node scripts/card-score.js`（`--json` · `--all` 含已完成 · `--id <卡号>` 只看一张）；退出码总 0（只读报告，不做闸门本体） |
 | `verify-all.js` | **可脚本化判据一次跑完**（读数工具，**不是门禁**，可进 CI）：把《验收判据库》里能机械判的那部分收成一条命令（安全负例 V-027…V-030 · 环境口径 V-033 · 文档点名脚本存在性 V-002），逐条 **PASS / FAIL / WARN** 并给汇总；**FAIL ⇒ 退出码 1**，WARN 只报数（团队账本/产品未做不替人判红）。**能力边界**：观感 9 条与 V-004/006/012/035/037/038 判不了（要真帧/注入/金样本） | `node scripts/verify-all.js`（`--json` · `--only V-027` · `--inject V-027` 自检强制判红）；现状 **7 PASS / 3 WARN / 0 FAIL** |
+| `ai-view.js` | **AI 视角读数**：把当前画布按「AI 能看到什么」导出（节点/边/可见范围），供 AI 核对手上有多少信息 |
+| `check-mm-visual-vendor.js` | **vendor 一致性校验闸**：`vendor/` 里的第三方产物与来源是否逐字节相符（发布前必跑） |
 | `daily-brief.js` | **一屏晨报**（读数工具，**不是门禁**，纯只读）：把 patrol 八类 · card-score 低分卡 · verify-all 的 P/W/F · 在跑/待办/空闲/报错数压成**四段**（① 要人 ② 要改 ③ 挂了 ④ 数），每条带**卡号 + 人名 + 数字**；无异常写「无」**不许省段**。WARN 逐条定性（转 PASS 条件 / 谁改） | `node scripts/daily-brief.js`（`--json` · `--out <path>`，默认落 `.mm-runtime/daily-brief-last.txt`）；≈25 行 |
 | `fixture-shot.js` | **夹具页批量测量**（读数工具，**不是门禁**）：给夹具页列表，一次渲染并把 V-018…V-026 九条观感判据**逐条量成数字**（文字溢出/重叠/对比度/首帧可见/动画越界/抖动/命中区/文字撑出/控件对比度），输出 `V编号 \| 夹具 \| 测量值 \| 预期值 \| 判定` 表；`--selftest` 要求 good 全 PASS、bad 全 FAIL | `node scripts/fixture-shot.js`（`--page a.html --page b.html` · `--json` · `--selftest`）；实测 18 行（9 条 × 2 页）**全部符合预期** |
 | `smoke-assertions.js` | **G5** 冒烟断言清单入口：自动发现并按文件名顺序拼接 `scripts/smoke/NN-*.js`（入口只做 require + 拼接；另导出 `files` / `groups` 供单跑选子集，`.length` 仍是**全量**真值）。另导出**共用工具** `closeDialogs(ctx)`（→ `{n, names}`）：收干净产品自己打开的模态/浮层（渲染层唯一实现在 `renderer/app-actions.js` 的 `closeAllDialogs`）—— 任何动了 `addNode`/`addTopic` 的域都要在 **域末**调它（纪律与原因见文件头「收尾纪律」；不这么做的实测代价是模态跨域存活、后面域整片假红 ✗）。⚠️ 它挂在 `require` 各分域**之前**（分域在加载期就取它）。另导出**三态计数** `tally(results)`（**纯函数、零副作用** ⇒ 可单测，见 `tests/smoke-tally.test.js`）：判定档 = { 通过, 失败, **未验证** }，`ok:true` 且带 `unverified` 的那种**不进"通过/总数"、也不阻断**（环境坏了、真值采不到时用；fail-safe 见该函数注释 —— 域 39 的剪贴板判据是第一处用它的）。 |

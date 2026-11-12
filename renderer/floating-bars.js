@@ -302,6 +302,12 @@
       + 'display:none;opacity:0;transition:opacity 400ms ease;pointer-events:none;';
     document.body.appendChild(t);
     var timer = null, fadeTimer = null;
+    /* 【tmwdn47v7】记住上一条文案与错误态：**同一条重复下发不重启计时**。
+     * 病根：MM.setStatus 是全局唯一出口，画布拖动 / 侧栏同步 / 小地图重排这类高频事件
+     * 每帧都会把同一句话再报一次；旧实现每次 clearTimeout + setTimeout ⇒ 只要事件间隔 < 3s，
+     * 计时器永远到不了 2600ms ⇒ 实测 0s / 1.5s / 3.5s 全是 opacity 1。
+     * 口径：**文案变了才重新计时**（连续两条不同消息仍是"替换 + 重新计时"，不排队）。 */
+    var lastText = null, lastErr = null;
     function place() {
       var tb = document.getElementById('toolbar');
       if (!tb) return;
@@ -315,8 +321,16 @@
       /* 内联→CSS：原用三元给浮层写内联文字色 ⇒ 类 `.mm-fb-toast` + `.is-err`（卡 tmwdfkitr）。 */
       t.classList.toggle('is-err', !!isErr);
       t.style.display = 'block';
+      /* 【tmwdn47v7】同一条重复下发 ⇒ 只把透明度提回 1，**不动计时器**；文案变了才重来 */
+      var same = (lastText === t.textContent) && (lastErr === !!isErr) && (t.style.display === 'block') && !!fadeTimer;
+      if (same) {
+        t.style.opacity = '1';
+        try { window.__mmStatusToastDedup = (window.__mmStatusToastDedup || 0) + 1; } catch (e) { }
+        return;
+      }
       if (timer) clearTimeout(timer);
       if (fadeTimer) clearTimeout(fadeTimer);
+      lastText = t.textContent; lastErr = !!isErr;
       /* 【tmwbw8xn7】**同步**把 opacity 提到 1：
        * 之前用 requestAnimationFrame 提升 —— 窗口不在前台时 rAF 会被浏览器节流/暂停，
        * 于是 1s 后读到 opacity=0、`lastShow` 还是 null（实测）。渐隐在**末尾**那段 CSS transition 里做就够了。 */
@@ -328,6 +342,9 @@
         t.style.opacity = '0';
         timer = setTimeout(function () {
           t.style.display = 'none';
+          /* 【tmwdn47v7】隐藏后把"计时中"的状态清空：否则下一条**同样文案**会走进"同文案早退"分支
+           * （display 已被设回 block、却没人在计时）⇒ 浮层亮着永不淡出。 */
+          fadeTimer = null; timer = null; lastText = null; lastErr = null;
           try { window.__mmStatusToastLastHide = Date.now(); } catch (e) {}
         }, 400);
       }, 2600);

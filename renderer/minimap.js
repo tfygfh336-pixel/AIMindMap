@@ -171,6 +171,12 @@
     boxEl.style.top = by2 + "px";
     boxEl.style.width = bw2 + "px";
     boxEl.style.height = bh2 + "px";
+    /* 【tmwdigppa A 方案】"视口 ≥ 整张图"时框必然贴满整块 canvas（上限一夹就没了信息量）。
+     * 这时**不改几何**，只换一种表达：给框打 data 标记 + 一句 title，样式改成虚线与更淡的填充，
+     * 让用户读成"当前全部可见"，而不是"框卡住不动"。 */
+    const full = (bw2 >= cw - 0.5) && (bh2 >= ch - 0.5);
+    boxEl.setAttribute('data-mm-view-full', full ? '1' : '0');
+    boxEl.title = full ? '当前全部可见（缩放或平移后会出现视口框）' : '';
   }
 
   function draw() {

@@ -107,7 +107,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 #palette-input { color: var(--ink); }
 #search-box::placeholder,
 #palette-input::placeholder { color: var(--ink-2); }
-#search-box:focus,
+/* 【tmwdgnl7c】这里原来还有半条 `#search-box:focus { border-color: var(--accent) }` ——
+ * `#search-box` 本身是 `border: 0`（见下面 #search-box 规则）⇒ **选中/聚焦时永远画不出边框**，
+ * 那半条是死规则。焦点可见性本来就由 `#search-wrap` 承担：它 `border: 1px solid var(--control)`
+ * 且有 `:focus-within { border-color: var(--accent) }` ⇒ 删掉死规则，**不要**给 input 加边框
+ * （会与外层容器形成双边框，也破坏 tmwbgxdph 立的「容器是唯一的圆角边框」）。
+ * 保留 `#palette-input:focus`：它有 `border-bottom: 1px solid var(--rule)`，改色是看得见的。 */
 #palette-input:focus { border-color: var(--accent); }
 
 .mm-draw-bar button,
@@ -869,8 +874,11 @@ jmnode.mm-container-root { visibility: hidden !important; }
   box-shadow: 0 12px 40px var(--ink-a22); overflow: hidden;
 }
 #palette-input {
-  width: 100%; border: none; border-bottom: 1px solid var(--rule); outline: none;
+  width: 100%; border: none; border-bottom: 1px solid var(--border); outline: none;
   padding: 12px 16px; font-size: var(--fs-title); font-family: inherit;
+  /* 【tmwdgnl7c】原来没写 color / background ⇒ 吃 UA 默认（不跟皮肤，暗色皮肤下可能是黑字）。
+   * 底用 transparent：继承面板的 `--surface`（皮肤变量），不要在输入框上再刷一层同色底。 */
+  color: var(--ink); background: transparent;
 }
 #palette-list { max-height: 52vh; overflow-y: auto; }
 .palette-item {
@@ -878,7 +886,15 @@ jmnode.mm-container-root { visibility: hidden !important; }
   padding: 8px 16px; cursor: pointer; font-size: var(--fs-body);
   min-height: var(--hit-min);   /* 可点区台账：命令面板项 */
 }
-.palette-item.on { background: var(--hover); }
+/* 【tmwdgnl7c】选中项必须与 hover 可区分：此前两行都是 `var(--hover)`（零差异 ⇒
+ * "当前选中项"在列表里根本看不出来）。底 = `--accent` 与 `--surface` 的混合 —— **两者都是皮肤变量**
+ * ⇒ 三套天然不同；再叠 2px 左侧强调条 `--accent`（真跟皮肤的那个）。
+ * ⚠️ 不可以用 `--accent-border`：它在 `tokens.css` 里是**固定值**（亮 #d6e4ff / 暗 #2d4a75），
+ *    三套皮肤下完全相同 —— 用它等于把"跟皮肤"做成假绿。 */
+.palette-item.on {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
 .palette-item:hover { background: var(--hover); }
 .palette-label { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-hint { color: var(--ink-3); font-size: var(--fs-meta); flex: 0 0 auto; }
@@ -1639,6 +1655,13 @@ jmnode[data-node-id]:focus-visible {
 .mm-minimap-stage { position: relative; padding: 4px; }
 .mm-minimap-canvas { display: block; width: 200px; height: 144px; background: var(--sunken); border-radius: var(--r-chip); }
 .mm-minimap-canvas { fill: var(--ink-3); }
+/* 【tmwdigppa A】视口 ≥ 整张图时：框仍是整块，但换成**虚线 + 更淡的填充**，读成"当前全部可见"，
+ * 不再像"框卡住了"。几何与夹取口径一个字没改。 */
+.mm-minimap-view[data-mm-view-full="1"] {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
 .mm-minimap-view {
   position: absolute; border: 1px solid var(--accent); background: var(--accent-a10);
   pointer-events: none; border-radius: var(--r-chip); transition: left 120ms linear, top 120ms linear, width 120ms linear, height 120ms linear;
