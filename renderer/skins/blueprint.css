@@ -12,6 +12,11 @@ html[data-skin="blueprint"][data-theme="light"] {
   --accent: #0b62c4;
   --danger: #b3261e;
   --accent-ink: #ffffff;
+  /* 【tmwdh4bm0】关联笔记分类色（与 --accent 不同语义） */
+  --assoc-accent: #7c5cff;
+  --assoc-accent-ink: #4b34c9;
+  /* 【tmwdh4bm0】定位高亮黄 */
+  --hi-locate: #f2b705;
   --hover: #e4ebf3;
   --focus-ring: #0f6fd6;
   --font-xs: 12px;
@@ -42,6 +47,11 @@ html[data-skin="blueprint"][data-theme="dark"] {
   --accent: #4da3ff;
   --danger: #ff7b72;
   --accent-ink: #0f141a;
+  /* 【tmwdh4bm0】关联笔记分类色（与 --accent 不同语义） */
+  --assoc-accent: #7c5cff;
+  --assoc-accent-ink: #4b34c9;
+  /* 【tmwdh4bm0】定位高亮黄 */
+  --hi-locate: #f2b705;
   --hover: #1d252f;
   --focus-ring: #4da3ff;
   --font-xs: 12px;

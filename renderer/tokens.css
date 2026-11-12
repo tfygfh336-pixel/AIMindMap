@@ -49,6 +49,14 @@
   --accent-ink: #0d4fd8;     /* 6.04:1 on --accent-bg —— **淡底上的字必须用它**（原来 4.39） */
   --accent-bg: #eef3ff;      /* 淡底 / chip 底 */
   --accent-border: #d6e4ff;  /* chip / 可点块描边 */
+  /* 【tmwdh4bm0】关联笔记 / 画布版笔记的**分类色**：与 --accent（蓝，主操作）**不是同一个语义**，
+   * 换成 --accent 会把「这类」和「可点/选中」混成一个色，也会丢掉分类色本身 ⇒ 单独一支。
+   * 对比度：#7c5cff on 白 = 4.68:1（达 4.5），深一档 #4b34c9 用于淡底上的字。 */
+  --assoc-accent: #7c5cff;
+  --assoc-accent-ink: #4b34c9;
+  /* 【tmwdh4bm0】定位高亮（AI 把某个节点指给你看时的那圈黄虚线）：三套皮肤都用暖黄，
+   * 因为它要与「节点底色/选中蓝」都拉开；只调明度适配各皮肤底色。 */
+  --hi-locate: #f2b705;
 
   /* —— 语义色（成对：字 / 底 / 边）—— */
   --danger-ink: #c4242a;     /* 5.78:1 on 白；5.11:1 on --danger-bg */
@@ -133,6 +141,9 @@
   --accent: #4d8dff;
   --accent-bg: #1b2a45;
   --accent-border: #2d4a75;
+  --assoc-accent: #a98bff;   /* 深底上提亮一档（#7c5cff 在深底 <4.5） */
+  --assoc-accent-ink: #c4b0ff;
+  --hi-locate: #ffcc33;      /* 深底上亮一档 */
   --accent-ink: #8ab4ff;
   --danger-ink: #ff7b72;
   --danger-bg: #3a1f20;

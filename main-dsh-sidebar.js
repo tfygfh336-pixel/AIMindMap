@@ -226,6 +226,17 @@ function log(msg) { console.log('[dsh-sidebar] ' + msg); }
 
 /* ---------------- 路径 ---------------- */
 
+/* ============ 【tmwdgvky6】测试/冒烟实例的 dsh-home 怎么带（照这个做，别再踩空白） ============
+ * 事实：dshHome() = `<--user-data-dir>/dsh-home`。用了自定义 userData 的实例（脚本探针、
+ *       smoke-*、.mm-runtime/ud-*）**天然没有 dsh-home** ⇒ 侧栏以前就是一片空白（无任何解释）。
+ * 三种正确做法（任选其一）：
+ *   ① 复制：cp -r "%APPDATA%/AI MindMap/dsh-home" <自定义 userData>/dsh-home（数据互不干扰，最稳）
+ *   ② 软链：mklink /D "<自定义 userData>\dsh-home" "%APPDATA%\AI MindMap\dsh-home"
+ *            （同一份数据，会被多实例同时写 —— 只在只读排查时用）
+ *   ③ 不指定 userData ⇒ 用默认目录，侧栏直接可用
+ * 现在即使忘了带：启动时会在侧栏显示「正在初始化内置 DSH 数据目录 + 路径」，失败则显示原因 +
+ *   数据目录路径 + 服务日志路径（<userData>/dsh-service.log），不再留白。
+ * ============================================================================== */
 function userDataPath() { return app.getPath('userData'); }
 function dshHome() { return path.join(userDataPath(), 'dsh-home'); }
 /** 服务启动/运行日志（stdio 落这个文件而不是 pipe —— 见 startService 的说明） */
@@ -317,7 +328,21 @@ function startService() {
     broadcastStatus();
     return;
   }
+  /* 【tmwdgvky6】先体检再自举：dsh-home 是**跟着 --user-data-dir 走**的（`dshHome()`），
+   * 所以测试/冒烟实例（自定义 userData）里天然没有它 ⇒ 以前就是"空白，没有任何解释"。
+   * 这里：目录不存在 ⇒ 自举（全新安装本来就该有），但**先把"在初始化哪个目录"显示出来**；
+   * 目录存在但缺关键子目录 ⇒ 同样说明（可能是被人拷了一半，或拷错了地方）。
+   * ⚠️ 只读判断，**不删不改已有内容**。 */
+  const homeExisted = fs.existsSync(dshHome());
+  const homeComplete = homeExisted
+    && fs.existsSync(path.join(dshHome(), "config"))
+    && fs.existsSync(path.join(dshHome(), "profiles"));
   fs.mkdirSync(dshHome(), { recursive: true });
+  if (!homeComplete) {
+    const why = homeExisted ? "数据目录存在但不完整（缺 config/profiles）" : "数据目录不存在";
+    log("[dsh-home] " + why + "：" + dshHome() + " ⇒ 自举中（首次启动会在这里初始化）");
+    if (state.visible && state.view) showStatusPage(initHomePageHtml(dshHome(), !homeExisted));
+  }
   ensureSidebarSkill(); // 侧栏 AI 的操作能力注入（幂等）
 
   // 运行锁（与维护互斥）。陈旧锁（持有进程已死）自动接管。
@@ -687,6 +712,23 @@ function stopService() {
  * 现在启动中显示占位页，失败显示错误页 + 可点击重试（data: 页面经
  * console 消息回传重试意图 —— view 无 preload，这是唯一安全的反馈通道）。 */
 
+/** 【tmwdgvky6】首次/异地 userData：数据目录还不存在时要**说出来**（否则就是"空白 + 无解释"）。
+ * 为什么不是"拒绝启动"：全新安装的用户本来就该自举一份，拦下来反而把正常路径打成错误。
+ * 所以：**说清楚在自举哪个目录**，然后照常启动；真起不来再走 errorPageHtml（那里带日志路径）。
+ */
+function initHomePageHtml(home, created) {
+  const esc = (v) => String(v).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(
+    '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+    + 'body{font-family:"Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;'
+    + 'height:100vh;margin:0;background:#f5f6f8;color:#4e5969;flex-direction:column;gap:10px;padding:28px;text-align:center}'
+    + '.spin{width:26px;height:26px;border:3px solid #d6e4ff;border-top-color:#1664ff;border-radius:50%;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}'
+    + 'code{font-size:11px;color:#86909c;word-break:break-all}'
+    + '</style></head><body><div class="spin"></div><div>第一次在这个位置启动：正在初始化内置 DSH 数据目录…</div>'
+    + '<code>' + esc(home) + '</code>'
+    + '<div style="font-size:11px;color:#86909c">\'测试实例请把已有的 dsh-home 复制到该目录（见 main-dsh-sidebar.js 顶部注释）\'</div>'
+    + '</body></html>');
+}
 const PAGE_STARTING = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
   + 'body{font-family:"Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;'
@@ -695,6 +737,9 @@ const PAGE_STARTING = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   + 'animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}'
   + '</style></head><body><div class="spin"></div><div>DSH 侧边栏启动中…（首次约需几十秒）</div></body></html>');
 
+/* 【tmwdgvky6】失败页必须**自解释**：谁说"侧栏打不开"、去哪看日志、数据目录在哪。
+ * 以前只写一句原因 ⇒ 用户/我们看到的就是"空白，不知道为什么"。
+ */
 function errorPageHtml(msg) {
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(
     '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
@@ -704,6 +749,10 @@ function errorPageHtml(msg) {
     + 'button:hover{border-color:#1664ff;color:#1664ff}'
     + '</style></head><body><div><b>DSH 侧边栏异常</b></div><div style="font-size:12px">'
     + String(msg).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))
+    + '</div><div style="font-size:11px;line-height:1.7;color:#86909c;word-break:break-all">'
+    + '数据目录：' + String(dshHome()).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '<br>'
+    + '服务日志：' + String(serviceLogFile()).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '<br>'
+    + '（日志末几行能看出是运行包缺失、端口不通，还是数据目录没准备好）'
     + '</div><button onclick="console.log(\'[dsh-retry]\')">重试启动</button></body></html>');
 }
 

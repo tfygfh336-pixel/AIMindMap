@@ -37,7 +37,7 @@ body { display: flex; flex-direction: column; background: var(--ground); color: 
   border: 0;
   background: transparent;
   color: var(--ink-3);
-  font-size: var(--fs-meta);   /* 内联→CSS：原 font-size:10px ⇒ var(--fs-meta)=12px（六档里最小档；10px 无对应 token，见报告） */
+  font-size: var(--fs-meta);   /* 内联→CSS：原内联写死 10px 字号 ⇒ var(--fs-meta)（六档最小档；原值无对应 token，见报告） */
 }
 /* 状态浮层 #mm-status-toast：圆角 8px 与面板壳不同，单独一条 */
 .mm-fb-toast {
@@ -45,7 +45,7 @@ body { display: flex; flex-direction: column; background: var(--ground); color: 
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: 0 6px 20px var(--ink-a12);
-  font-size: var(--fs-meta);   /* 内联→CSS：原 font-size:12px ⇒ var(--fs-meta) */
+  font-size: var(--fs-meta);   /* 内联→CSS：原内联写死 12px 字号 ⇒ var(--fs-meta) */
   color: var(--ink-2);
 }
 /* 出错时：次级文字色 → --danger-ink（原来在 JS 里三元写内联） */
@@ -344,7 +344,7 @@ jmnode.mm-rubber-hit {
  * 覆写背景会让白字落在浅底上看不清）；**独立类名**，不与框选预览（mm-rubber-hit）混用。
  * 何时消失：下次定位替换 / 6s 超时 / 用户按鼠标或敲键盘（由 app-core.js 的 aiLocateOn 管）。 */
 jmnode.mm-ai-locate {
-  outline: 2px dashed #f2b705;
+  outline: 2px dashed var(--hi-locate);
   outline-offset: 3px;
   box-shadow: 0 0 0 4px rgba(242, 183, 5, 0.30);
 }
@@ -872,13 +872,13 @@ jmnode.mm-container-root { visibility: hidden !important; }
  * 画布版 = 紫色系（左边 3px 实色条 + 淡紫底 + 紫边），取的都是**已有变量**，不新增主题色。 */
 .assoc-entry.is-canvas {
   background: color-mix(in srgb, var(--accent-border) 14%, var(--hover));
-  border-left: 3px solid #7c5cff;
-  border-color: #7c5cff;
+  border-left: 3px solid var(--assoc-accent);
+  border-color: var(--assoc-accent);
 }
-.assoc-entry.is-canvas:hover { background: color-mix(in srgb, #7c5cff 18%, var(--hover)); }
-.assoc-entry.is-canvas .ae-title { color: #4b34c9; }
+.assoc-entry.is-canvas:hover { background: color-mix(in srgb, var(--assoc-accent) 18%, var(--hover)); }
+.assoc-entry.is-canvas .ae-title { color: var(--assoc-accent-ink); }
 /* 来源清单（画布版笔记页里）：与"关联的节点"同一套行样式，只把标题染成同一支紫 */
-.assoc-canvas-title { color: #4b34c9; }
+.assoc-canvas-title { color: var(--assoc-accent-ink); }
 .assoc-source .bl-dir { flex: 0 0 auto; }
 .assoc-source[data-type="file"] .bl-caption { color: var(--muted); }
 /* 「展示关联节点」按钮（功能 2）：与入口行同区、恒常出现（没有关联笔记也可能有链接关系） */
