@@ -1240,7 +1240,6 @@ jmnode.mm-tag-dim { opacity: 0.30; }
  *  里的控件与工具栏同档（密集行 ⇒ ≥ --hit-min 32）；重展开圆钮是孤立手势 ⇒ ≥ --hit-gesture 44。
  * 这两条只声明下限、不改布局：控件本来就比下限高时 min-height 不会生效。 */
 #profile-bar select, #profile-bar button { min-height: var(--hit-min); min-width: var(--hit-min); }
-#dsh-restore-fab { min-width: var(--hit-gesture); min-height: var(--hit-gesture); }
 #profile-bar:has(> #cap-bar:empty) {
   display: none !important;
 }

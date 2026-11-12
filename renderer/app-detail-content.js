@@ -342,7 +342,10 @@
   /** 渲染某个框的内容（标题/标签/详情/图片/引用关系/附件） */
   function renderFdBox(box, node) {
     const detail = node.detail || (node.data && node.data.detail) || '';
-    fdQ(box, '.fd-title').textContent = '节点详情：' + node.topic;
+    /* 【tmwdmpf3j】标题**不许出现 undefined**：取不到 topic 就退回 id，再退回「未命名节点」。
+     * 真机 bug：无选中上下文时打开详情，标题显示「节点详情：undefined」。 */
+    const fdTopicText = (node && (node.topic || (node.data && node.data.topic))) || node.id || '未命名节点';
+    fdQ(box, '.fd-title').textContent = '节点详情：' + fdTopicText;
     const dc = fdQ(box, '.fd-detail-content');
     /* ⚠️⚠️ **`detail` 的契约是「HTML 优先」——这一行就是它的唯一落点**（`R7-0` 起钉死）：
      *   · 契约：`detail` 是**HTML 片段**（不是 Markdown）——`docs/DATA-FORMAT.md` §2.4；

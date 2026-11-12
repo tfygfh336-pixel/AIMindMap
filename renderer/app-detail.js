@@ -316,6 +316,53 @@
   MM.fdIsSatelliteTarget = fdIsSatelliteTarget;
 
   /** 定位单个框：screen=纹丝不动（大小也冻结）；map=锚点−滚动；follow=挂在节点框下面 */
+  /** 【tmwdmpf3j】没有节点元素时的**定位回退**（真机 bug：先 closeAllFloatDetail() 再 showDetail(id)，
+   *  浮层 rect 的 y 落到 900 = 视口高度 ⇒ 整块在视口下方看不见）。
+   *  原先这里直接 `return` —— 于是 left/top 一个字节都没设，浮层就停在文档流末尾。三档回退：
+   *    ① 根节点 rect；② 最近一次选中的节点 rect；③ 视口中心。
+   *  回退路径**必须夹进可视区**（x/y 四边都夹）—— 这条与"正常路径不夹"不冲突：
+   *  正常路径靠"节点移出视野详情跟着移出"表达从属关系，而回退路径根本没有从属对象，
+   *  再让它落到视口外就只剩下"点了没反应"这一种用户体验。
+   *  @returns {{left:number, top:number, src:string}|null} 视口坐标（不是容器坐标） */
+  function fdFallbackViewportPos(box, w, h) {
+    const jm = state.jm;
+    const rectOf = (nodeId) => {
+      if (!nodeId) return null;
+      const container = document.getElementById('mindmap-container');
+      const el = fdNodeEl(container, nodeId);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return (r && (r.width || r.height)) ? r : null;
+    };
+    let src = '';
+    let nRect = null;
+    try {
+      const root = (jm && MM.adapter && MM.adapter.getRoot) ? MM.adapter.getRoot(jm) : null;
+      if (root && root.id) { nRect = rectOf(root.id); if (nRect) src = 'root:' + root.id; }
+    } catch (e) { /* 拿不到根就往下走 */ }
+    if (!nRect) {
+      const last = (state.selectedNode && state.selectedNode.id)
+        || (window.MMApp && MMApp.getSelection ? (((MMApp.getSelection() || {}).ids || [])[0]) : null);
+      if (last) { nRect = rectOf(last); if (nRect) src = 'last:' + last; }
+    }
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let left, top;
+    if (nRect) {
+      left = nRect.left + (nRect.width - w) / 2;
+      top = nRect.bottom + 8;
+    } else {
+      left = (vw - w) / 2;
+      top = (vh - h) / 2;
+      src = src || 'viewport-center';
+    }
+    const pad = 8;
+    const maxL = Math.max(pad, vw - w - pad);
+    const maxT = Math.max(pad, vh - h - pad);
+    left = Math.min(Math.max(left, pad), maxL);
+    top = Math.min(Math.max(top, pad), maxT);
+    return { left: Math.round(left), top: Math.round(top), src: src };
+  }
+
   function positionFdBoxInner(box) {
     const el = box.el;
     if (!el || el.style.display === 'none') return;
@@ -334,8 +381,19 @@
     if (!box.node) return;
     const S = fdZoom();
     const w = el.offsetWidth * S;
+    const h = el.offsetHeight * S;
     const nodeEl = fdNodeEl(container, box.node.id);
-    if (!nodeEl) return;
+    /* 【tmwdmpf3j】没有节点元素（无选中上下文 / 节点还没画出来）⇒ 走回退，**不许 return**。
+     * 以前这里 return 会把 left/top 留空 ⇒ 浮层停在文档流末尾（实测 y=900 = 视口高）。 */
+    if (!nodeEl) {
+      const fb = fdFallbackViewportPos(box, w, h);
+      if (!fb) return;
+      const cRect0 = container.getBoundingClientRect();
+      el.style.left = Math.round(fb.left - cRect0.left) + 'px';
+      el.style.top = Math.round(fb.top - cRect0.top) + 'px';
+      box.__fdPosSrc = fb.src;   /* 读数用：哪一档回退（不改渲染） */
+      return;
+    }
     const nRect = nodeEl.getBoundingClientRect();
     const cRect = container.getBoundingClientRect();
     // 固定出现在「节点框的下面 +8px」：
@@ -346,6 +404,7 @@
     const top = (nRect.bottom - cRect.top) + 8;
     el.style.left = Math.round(left) + 'px';
     el.style.top = Math.round(top) + 'px';
+    box.__fdPosSrc = 'node:' + box.node.id;
   }
 
   /** 对外的 positionFdBox：**几何一变就同步卫星**（触发时机之一，见文件头）。
