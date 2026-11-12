@@ -59,6 +59,11 @@
     { group: '底', to: '--dsw-alias-bg-skeleton', from: '--surface', exact: false, why: '骨架屏：无独立语义 ⇒ 用卡片底（比页面底更接近"占位块"）' },
     { group: '底', to: '--dsw-alias-bg-multi-select', from: '--surface', exact: false, why: '多选高亮底：无独立语义 ⇒ 用卡片底（不借 --accent，避免大面积染强调色）' },
     { group: '底', to: '--dsw-alias-bg-document-selection', from: '--accent', exact: false, why: '文档选区：借强调色（选区本就该是强调色的淡档；我们没有淡档令牌）' },
+    /* 【卡 tmwdkecqa · 真机反推】DSH 的**输入卡片**类 `.uV2eYG_card` 读的是
+     * `background: var(--dsw-specific-input-major)`（light = neutral-bluish-00 = #ffffff，
+     * dark = -850）⇒ 与 `--dsw-alias-bg-layer-1` **无关**，所以输入框底三套都白。 */
+    { group: '底', to: '--dsw-specific-input-major', from: '--surface', exact: true },
+    { group: '底', to: '--dsw-specific-login-input', from: '--surface', exact: false, why: '登录框底：同一个"输入底"语义，DSH 另起了一个名' },
 
     /* ── 文字 ────────────────────────────────────────────────── */
     { group: '文字', to: '--dsw-alias-label-primary', from: '--text', exact: true },
@@ -86,6 +91,12 @@
     { group: '按钮与品牌', to: '--dsw-alias-button-floating-fill', from: '--surface', exact: false, why: '浮动按钮底：同上' },
     { group: '按钮与品牌', to: '--dsw-alias-button-floating-hover', from: '--surface', exact: false, why: '浮动按钮 hover：同上（无独立 hover 色）' },
     { group: '按钮与品牌', to: '--dsw-alias-button-contrast-fill', from: '--text', exact: false, why: '对比按钮底：借正文色（它是"和底色相反的实心块"）' },
+    /* 【卡 tmwdkecqa · 真机反推】DSH 的**发送按钮**类 `.uV2eYG_primary` 读的是
+     * `background: var(--dsw-alias-button-info-fill)`（hover 读 `-info-hover`），
+     * 而 `-info-fill` 的定义指向 `--dsw-static-deepseek-500` = #4176e6 ⇒ 我们原来只覆盖
+     * `button-primary-fill`，那个类**根本不读它**（这就是「三套都是 #4176e6」的原因）。 */
+    { group: '按钮与品牌', to: '--dsw-alias-button-info-fill', from: '--accent', exact: false, why: '发送按钮读的是 info 档（不是 primary 档）⇒ 借强调色' },
+    { group: '按钮与品牌', to: '--dsw-alias-button-info-hover', from: '--accent', exact: false, why: '同上（hover 档）；我们没有独立 hover 色' },
 
     /* ── 状态（只映射能对上的） ──────────────────────────────── */
     { group: '状态', to: '--dsw-alias-state-error-primary', from: '--danger', exact: true, why: 'DSH 用 state-error-* 表示危险色；我们叫 --danger' },
@@ -132,12 +143,14 @@
   /** 必需变量（单测逐条钉住：少一个就红）—— 每个分组至少一条，防"某一组整组漏了" */
   const REQUIRED = [
     /* 底 */ '--dsw-alias-bg-base', '--dsw-alias-bg-layer-1', '--dsw-alias-bg-layer-2', '--dsw-alias-bg-layer-3',
+    '--dsw-specific-input-major', '--dsw-specific-login-input',   /* 输入框/登录框底（tmwdkecqa） */
     '--dsw-alias-bg-overlay', '--dsw-alias-bg-skeleton',
     /* 文字 */ '--dsw-alias-label-primary', '--dsw-alias-label-secondary', '--dsw-alias-label-tertiary',
     '--dsw-alias-label-dimmed', '--dsw-alias-label-caption', '--dsw-alias-label-primary-foreground',
     /* 线 */ '--dsw-alias-border-l1', '--dsw-alias-border-l2', '--dsw-alias-border-l3', '--dsw-alias-border-l4',
     /* 按钮与品牌 */ '--dsw-alias-brand-primary', '--dsw-alias-button-primary-fill',
     '--dsw-alias-button-primary-hover', '--dsw-alias-button-elevated-fill', '--dsw-alias-button-floating-fill',
+    '--dsw-alias-button-info-fill', '--dsw-alias-button-info-hover',   /* 发送按钮读的是 info 档（tmwdkecqa） */
     /* 状态 */ '--dsw-alias-state-error-primary',
     /* 圆角 */ '--dsw-radius-xs', '--dsw-radius-sm',
     /* 字号 */ '--dsw-font-s-14-font-size', '--dsw-font-xxs-12-font-size'

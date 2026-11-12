@@ -99,6 +99,40 @@ describe('窗口属性与映射口径', () => {
     expect(() => T.buildThemeCss('paper', 'sepia')).toThrow(/未知主题/);
   });
 
+  it('【tmwdkecqa】发送按钮 / 输入框底：两个变量 6 套都有值，且随皮肤变（不是恒白/恒蓝）', () => {
+    /* 真机反推出来的两个真变量名（改名前它们是恒定的 #4176e6 / #ffffff）：
+     *   · 发送按钮 `.uV2eYG_primary` 读 `--dsw-alias-button-info-fill`（不是 button-primary-fill）
+     *   · 输入卡片 `.uV2eYG_card`      读 `--dsw-specific-input-major`（不是 bg-layer-1） */
+    const KEYS = ['--dsw-alias-button-info-fill', '--dsw-specific-input-major'];
+    const pairs = [];
+    T.SKINS.forEach((sk) => T.THEMES.forEach((th) => pairs.push([sk, th])));
+    pairs.forEach(([skin, theme]) => {
+      const v = T.verifyCss(skin, theme).expect;
+      KEYS.forEach((k) => {
+        expect(v[k], skin + '/' + theme + ' 的 ' + k + ' 必须有值').toBeTruthy();
+        expect(String(v[k]), skin + '/' + theme + ' 的 ' + k + ' 不许还是 DSH 旧值（#4176e6 / #ffffff）')
+          .not.toBe('#4176e6');
+      });
+      /* light/dark 必须是两套色 */
+      const l = T.verifyCss(skin, 'light').expect;
+      const d = T.verifyCss(skin, 'dark').expect;
+      KEYS.forEach((k) => expect(l[k], skin + ' 的 ' + k + ' 在 light/dark 应不同').not.toBe(d[k]));
+    });
+    /* 随皮肤变：同一主题下三套不许**全都相同**
+     * ⚠️ 不硬要"三套两两不同"——`--surface` 是唯一来源，blueprint 与 modern 的浅色 `--surface`
+     *    本来就都是 #ffffff（皮肤定义如此），输入框底跟着相同是**正确的**，不是没生效。 */
+    T.THEMES.forEach((theme) => {
+      KEYS.forEach((k) => {
+        const vals = T.SKINS.map((sk) => T.verifyCss(sk, theme).expect[k]);
+        expect(new Set(vals).size, theme + ' 下 ' + k + ' 三套全相同 ⇒ 映射没生效（' + vals.join('/') + '）')
+          .toBeGreaterThan(1);
+      });
+      /* 发送按钮那条必须三套全不同（强调色三套确实不同） */
+      const btn = T.SKINS.map((sk) => T.verifyCss(sk, theme).expect['--dsw-alias-button-info-fill']);
+      expect(new Set(btn).size, theme + ' 下发送按钮三套应各不同').toBe(3);
+    });
+  });
+
   it('映射缺口如实标注：非一一对应的行必须写 why，GAPS 每条也要有 why', () => {
     const inexact = T.TABLE.filter((r) => r.exact === false);
     expect(inexact.length, '应当有一批借最近一档的映射').toBeGreaterThan(0);
