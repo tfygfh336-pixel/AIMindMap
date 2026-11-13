@@ -1175,7 +1175,7 @@
         const one = (sel.ids.length === 1) ? MM.adapter.getNode(jm0, sel.ids[0]) : null;
         if (one && one.children && one.children.length) {
           items.push({
-            label: '重置子节点位置',
+            label: '重置子节点位置（不可撤销）',
             action: () => {
               const jm = app().getState && app().getState().jm;
               const root = MM.adapter.getNode(jm, one.id);
@@ -1186,7 +1186,7 @@
               for (const k in off) if (ids.indexOf(k) < 0) next[k] = off[k];
               if (app().setTreeOffsets) app().setTreeOffsets((app().getTreeOffsets && app().getTreeOffsets()) || {}, next);
               if (app().refreshAfterOffsetChange) app().refreshAfterOffsetChange();
-              if (app().setStatus) app().setStatus('已重置 ' + ids.length + ' 个子节点位置（Ctrl+Z 可退回）');
+              if (app().setStatus) app().setStatus('已重置 ' + ids.length + ' 个子节点位置（该操作不可撤销）');
             }
           });
           items.push('---');

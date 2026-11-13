@@ -302,12 +302,31 @@ function buildEnv(runtimeRoot) {
   return env;
 }
 
+/* 【tmwepl3it】迁移闸门：首启时 dsh-home 正在被拷进来时**不许**先孵一个 DSH 服务
+ * （否则 DSH 会先在目标目录初始化一份空的，迁移就会因为"目标已存在"而跳过 ⇒ 插件丢失）。
+ * 只等、不改任何语义；没有闸门时行为与以前逐字相同。 */
+let migrationGate = null;
+function setMigrationGate(p) { migrationGate = (p && typeof p.then === 'function') ? p : null; }
+/** 拿到"可以开始"的信号后调 fn（没有闸门就立刻调） */
+function whenMigrationSettled(fn) {
+  if (!migrationGate) { fn(); return; }
+  const g = migrationGate;
+  g.then(function () { fn(); }).catch(function () { fn(); });
+}
 function startService() {
   // 冒烟模式：**唯一孵化点**要拦住 —— 只在 adoptOrStart() 里拦是不够的 ✗：
   // show() 发现"没在跑"时也会直接调这里，于是冒烟仍然会孵出一个真服务（实测 status=running ✗），
   // 既拖慢 G5（40–60s、随负载抖到 172.7s ✗），又可能接管用户正在用的那个服务 ✗。
   if (state.noSpawn) {
     state.status = 'idle';
+    return;
+  }
+  /* 【tmwepl3it】迁移没结束就先挂起：状态保持 idle，等它 resolve 再真的走一遍（一次性） */
+  if (migrationGate && !state.__waitedMigration) {
+    state.__waitedMigration = true;
+    state.status = 'starting';
+    log('[dsh-home] 正在等待旧 home 迁移完成，服务暂不启动');
+    whenMigrationSettled(function () { try { startService(); } catch (e) { log('[dsh-home] 迁移后启动失败：' + ((e && e.message) || e)); } });
     return;
   }
   if (state.status === 'starting' || state.status === 'running') return;
@@ -4043,6 +4062,8 @@ module.exports = {
   persistWidth: () => { try { savePrefs(); return state.width; } catch (e) { return state.width; } },
   /* 【tmwd5gw3n】折叠（不等于关闭）：菜单与页面按钮共用这一条实现 */
   isCollapsed, setCollapsed, toggleCollapsed, collapsedWidth, COLLAPSED_W,
+  /* 【tmwepl3it】首启迁移闸门（时序） */
+  setMigrationGate,
   /* 【tmwd7ak8e】主题注入：渲染层推状态 + 立刻重注入（菜单/皮肤面板都走这一条） */
   setThemeState, applyThemeNow, getThemeState: () => ({ state: state.themeState, last: state.lastThemeInject }),
   destroy, startService, stopService, restartService,

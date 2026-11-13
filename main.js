@@ -7256,6 +7256,26 @@ let controlPoller = null;
 /** 【tmw4pc14x】首次启动：把旧的 %APPDATA%\AI MindMap\dsh-home 拷进当前 userData（**源只读**）
  *  触发条件（三条全满足才动）：① userData 被重定向到别处；② 当前 dsh-home 还没初始化
  *  ③ 旧 home 存在。AI_MINDMAP_IMPORT_HOME=0 可关掉（脚本/CI 里不想被拷数据时用）。 */
+/* 【tmwepl3it】首启白屏的根因就是**这里被同步调用**：
+ *   `migrateDshHome` 要拷 11469 文件 / 613MB，而它以前跑在 `app.whenReady()` 的**第一行**、
+ *   在 `createWindow()` 之前 ⇒ 主线程被占满几十秒 ⇒ 窗口迟迟不创建（探针看到的"target 有了、
+ *   bodyLen=0 / scripts=0"就是**页面还没开始加载**，不是加载失败）。
+ * 修法（只改时序，不改迁移语义）：
+ *   ① 迁移**不在 whenReady 顶部同步跑**，改成窗口建好、loadURL 已发起之后再跑（`setImmediate`）；
+ *   ② 暴露一个 `legacyHomeMigration` promise，侧栏服务启动前**等它**（否则 DSH 可能先初始化一份
+ *      空 dsh-home，迁移就会因为"目标已存在"而跳过 —— 那才是真的把插件丢了）；
+ *   ③ 迁移本身的触发条件、只读源、不覆盖目标，一个字没改。 */
+let legacyHomeMigration = null;   // Promise：迁移结束（成功/失败/不需要）都会 resolve
+function startLegacyHomeMigration() {
+  if (legacyHomeMigration) return legacyHomeMigration;
+  legacyHomeMigration = new Promise(function (resolve) {
+    setImmediate(function () {
+      try { migrateLegacyHomeIfAny(); } catch (e) { /* 内部已 try/catch，这里兜底 */ }
+      resolve();
+    });
+  });
+  return legacyHomeMigration;
+}
 function migrateLegacyHomeIfAny() {
   try {
     if (process.env.AI_MINDMAP_IMPORT_HOME === '0') return;
@@ -7272,7 +7292,7 @@ function migrateLegacyHomeIfAny() {
 }
 
 app.whenReady().then(() => {
-  migrateLegacyHomeIfAny();
+  /* 【tmwepl3it】不再在这里同步迁移（见 startLegacyHomeMigration 的注释）：先让窗口活起来 */
   try {
     if (!gotSingleLock) return;   // 已有实例：本次进程只负责把它调回前台（见上面的单实例说明）
     registerIpc();
@@ -7291,8 +7311,14 @@ app.whenReady().then(() => {
       // 整窗截图：窗口**离屏**但不退出侧栏 —— 要的就是把原生侧栏 view 一起拍进来
       const win = createWindow({ width: 1680, height: 1050, show: false });
       console.log('[main] export-window window created');
+      /* 【tmwepl3it】迁移改到 did-finish-load 之后 */
       dshSidebar.init(win);        // ⚠️ 必须 init，否则 state.win 为 null ⇒ 侧栏 view 永远建不出来
-      win.webContents.once('did-finish-load', () => runExportWindow(win, exportWindowArgs));
+      win.webContents.once('did-finish-load', () => {
+        /* 【tmwepl3it】导出/截图的时序：先让页面就绪，再等迁移，最后拍 */
+        let p = null;
+        try { p = startLegacyHomeMigration(); if (dshSidebar && typeof dshSidebar.setMigrationGate === 'function') dshSidebar.setMigrationGate(p); } catch (e) { /* 忽略 */ }
+        Promise.resolve(p).then(() => runExportWindow(win, exportWindowArgs));
+      });
       return;
     }
     // `--headless-control`：离屏（与 smoke / export-image 同一条 headless 口径：show:false
@@ -7302,6 +7328,7 @@ app.whenReady().then(() => {
       ? { show: false, width: SMOKE_VIEW.width, height: SMOKE_VIEW.height }
       : (headlessControl ? { show: false, width: 1680, height: 1050 } : undefined));
     console.log('[main] window created');
+    /* 【tmwepl3it】迁移改到 did-finish-load 之后（见下面那个 handler）：窗口先活，再拷数据 */
     DRAFT.mainWin = win;        // 草稿窗要问主窗口"当前项目 / 落点候选"（它不是主窗的 child，见 DRAFT 注释）
     buildMenu(win);
     console.log('[main] menu ok');
@@ -7318,6 +7345,11 @@ app.whenReady().then(() => {
     }
     win.webContents.once('did-finish-load', () => {
       console.log('[main] did-finish-load, isSmoke=' + isSmoke);
+      /* 【tmwepl3it】页面已就绪 ⇒ 现在才拷旧 home（首启白屏就是被这次同步拷贝堵出来的）。
+       * 侧栏服务启动前会等这个 promise（setMigrationGate），不会抢先初始化空 dsh-home。 */
+      if (!isSmoke) {
+        try { const p = startLegacyHomeMigration(); if (dshSidebar && typeof dshSidebar.setMigrationGate === 'function') dshSidebar.setMigrationGate(p); } catch (e) { /* 忽略 */ }
+      }
       if (isSmoke) setTimeout(() => runSmoke(win), 500);
     });
     // 关窗语义（用户定的分工，最终版）：**窗口 ✕ = 关整个应用**（连同侧栏）。
