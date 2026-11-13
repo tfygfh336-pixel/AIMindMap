@@ -1662,6 +1662,15 @@ jmnode[data-node-id]:focus-visible {
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
+/* 【tmwfepznp】大项目里框只有 11×7px（宽占比 5%）：**几何不能改**（它就是真实视野，放大就撒谎），
+ * 但可以把它画得"看得见"—— 给它加一圈 2px 的外环（不占布局、不改 rect）。
+ * 注意：拖动本来就不靠这个框（canvas 上任意点都能拖，见 minimap.js 的 pointerdown→jumpAt），
+ * 所以这不是"抓不住"的问题，是"看不见"的问题。 */
+.mm-minimap-view[data-mm-view-tiny="1"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
 .mm-minimap-view {
   position: absolute; border: 1px solid var(--accent); background: var(--accent-a10);
   pointer-events: none; border-radius: var(--r-chip); transition: left 120ms linear, top 120ms linear, width 120ms linear, height 120ms linear;

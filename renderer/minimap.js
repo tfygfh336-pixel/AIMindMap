@@ -301,6 +301,10 @@
      * 让用户读成"当前全部可见"，而不是"框卡住不动"。 */
     const full = (bw2 >= cw - 0.5) && (bh2 >= ch - 0.5);
     boxEl.setAttribute('data-mm-view-full', full ? '1' : '0');
+    /* 【tmwfepznp】框太小（大项目里 11×7px）时**不改几何**（改了就不是真实视野了），
+     * 只加两个东西：① 一个可见的描边（否则看不清在哪）；② 一个**最小 24×24 的抓取区**
+     * （CSS `::after` 撑出来，事件冒泡回本元素，拖动逻辑不用改）。 */
+    boxEl.setAttribute('data-mm-view-tiny', (bw2 < 12 || bh2 < 12) ? '1' : '0');
     boxEl.title = full ? '当前全部可见（缩放或平移后会出现视口框）' : '';
   }
 
@@ -419,42 +423,14 @@
     lastTextCount = textCount;
   }
 
+  /* 【tmwfepznp】**框只有一个画手**：原来 `paintViewport()`（draw/refresh 路径）与 `paintViewAt()`
+   * （push 路径）各算一套，实测同一状态下能给出 133×81 与 200×144 两个不同结果 ⇒ 观感上"框对不上/失效"。
+   * 这里把它收敛成 paintViewAt 的别名，口径只留一处。 */
   function paintViewport() {
-    if (!ctx) return;
     const px = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 };
-    /* 【tmwbiwxod】视口框尺寸要用**主画布面板的实际像素**换算成世界坐标。
-     * 原来写的是 W / px.s（W/H 是缩略图自己的尺寸 208×150）⇒ 框只有真实视口的约 1/7，
-     * 看起来就是"缩略图上的视口框太小、跟画布对不上"。 */
-    const panel = document.getElementById('mindmap-container');
-    const panelW = (panel && panel.clientWidth) || 1400;
-    const panelH = (panel && panel.clientHeight) || 800;
-    const vw = panelW / px.s, vh = panelH / px.s;   // 视口在世界坐标里的尺寸
-    const x = (-px.x / px.s) * scale + offX;
-    const y = (-px.y / px.s) * scale + offY;
-    // 视口框先擦后画：直接整体重画（O(1)，只画框）
-    if (lastPan && lastPan !== '') {
-      // 重画节点（成本 O(n)）会拖慢 5k；用"快照层"避免：在 canvas 上用第二个离屏？这里改为整幅重绘仅当树变，
-      // 视口框画在**上层 DOM** 上 —— 见 boxEl。
-    }
-    lastPan = px.s + ':' + Math.round(px.x) + ':' + Math.round(px.y);
-    /* 【tmwc2o87i ①】框先算成画布像素，再**与画布求交**：
-     * 视图比整张缩略图还大时（拖远了/缩小了），框会超出 200×144 ⇒ 原来直接被 stage 裁掉一半，
-     * 读出来就是"蓝框与实际可视区不一致"。求交之后框永远落在画布内，且四边与真实可视区对应。 */
-    let bx = x, by = y, bw = Math.max(4, vw * scale), bh = Math.max(4, vh * scale);
-    /* 【tmwc2o87i ①】视图**盖满整张图**时（放大到很小 / 窗口比整棵树还大）框就是整块画布 ——
-     * 这时任何"求交"都会给出一个比画布小的数（实测 155×114），看着就是"框和可视区不一致"。 */
-    if (bw >= W - 0.5 || bh >= H - 0.5) { bx = 0; by = 0; bw = W; bh = H; }
-    else {
-      const ix1 = Math.max(0, bx), iy1 = Math.max(0, by);
-      const ix2 = Math.min(W, bx + bw), iy2 = Math.min(H, by + bh);
-      if (ix2 > ix1 && iy2 > iy1) { bx = ix1; by = iy1; bw = ix2 - ix1; bh = iy2 - iy1; }
-      else { bx = 0; by = 0; bw = W; bh = H; }
-    }
-    boxEl.style.left = bx + 'px';
-    boxEl.style.top = by + 'px';
-    boxEl.style.width = bw + 'px';
-    boxEl.style.height = bh + 'px';
+    paintViewAt(px);
   }
+
 
   /** 点/拖缩略图 ⇒ 把该世界坐标移到画布中心（唯一视图入口） */
   function jumpAt(clientX, clientY) {
