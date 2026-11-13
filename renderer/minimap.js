@@ -673,7 +673,8 @@
   function push(rects, view) {
     if (!ctx) return { painted: false, count: 0, why: "no-ctx" };
     const list = Array.isArray(rects) ? rects : [];
-    lastRects = list.slice();
+    /* 【tmweld6m1】保留 id：读数时要能"按节点查它在缩略图上的绘制坐标"（stats 的样本原来不带 id）。 */
+    lastRects = list.map(function (r) { return r && r.id ? r : { id: r && r.id, x: r.x, y: r.y, w: r.w, h: r.h, label: r.label, depth: r.depth, ct: r.ct }; });
     paintList(list);
     try { paintViewAt(view || { s: 1, x: 0, y: 0 }); }
     catch (e) { window.__mmViewErr = String((e && e.stack) || e); }

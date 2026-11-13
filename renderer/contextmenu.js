@@ -446,6 +446,34 @@
    *  （拖动结果会保存 ⇒ 必须给一条清回去的路，否则用户拖远了只能靠改数据文件；
    *   既有先例：框选菜单里那条"把这棵树移回自动布局"）。
    *  只有它**自己**有偏移时才显示 —— 祖先（如顶层主题）的偏移归祖先那条入口管 ✓ */
+  /** 【tmwemsang】「重置子节点位置」——只清**这个节点的子树**里每个节点的偏移（父级/其它树不动）。
+   *  与「移回自动布局」互补：那条清自己，这条清下一代及其后。无子节点时返回 null（菜单里不出现）。 */
+  function resetChildrenItem(nodeId) {
+    const app = () => window.MMApp;
+    const jm = app().getState().jm;
+    const n = jm && MM.adapter.getNode(jm, nodeId);
+    if (!n || !n.children || !n.children.length) return null;
+    return {
+      label: '重置子节点位置（不可撤销）',
+      action: () => {
+        const ids = [];
+        (function walk(x) { (x.children || []).forEach(function (c) { ids.push(c.id); walk(c); }); })(n);
+        /* 两个桶都要清：root 的**直接**子节点偏移存在 themeMap，更深的在 nodeMap（同一个 id 只会进其中一个，
+         * 所以对两个桶都做一次过滤是安全且必要的 —— 只清一个桶会出现"点了没反应"）。 */
+        const tf = (id) => ids.indexOf(id) < 0;
+        const th = (app().getTreeOffsets && app().getTreeOffsets()) || {};
+        const thNext = {};
+        for (const k in th) if (tf(k)) thNext[k] = th[k];
+        const off = (app().getNodeOffsets && app().getNodeOffsets()) || {};
+        const next = {};
+        for (const k in off) if (tf(k)) next[k] = off[k];
+        if (app().setTreeOffsets) app().setTreeOffsets(thNext, next);
+        if (app().refreshAfterOffsetChange) app().refreshAfterOffsetChange();
+        if (app().setStatus) app().setStatus('已重置 ' + ids.length + ' 个子节点位置（该操作不可撤销）');
+      }
+    };
+  }
+
   function clearOffsetItem(nodeId) {
     const app = () => window.MMApp;
     const jm = app().getState().jm;
@@ -873,6 +901,8 @@
     if (clearOff || sideItems.length) {
       items.push('---');
       if (clearOff) items.push(clearOff);
+      const resetKids = resetChildrenItem(nodeId);
+      if (resetKids) items.push(resetKids);
       sideItems.forEach((it) => items.push(it));
     }
     /* 节点形状那一组（三项）—— 【tmwbggaq1】**已搬到画布左侧「绘画工具栏」**（`renderer/app-drawbar.js`

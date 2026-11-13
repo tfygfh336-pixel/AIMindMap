@@ -3132,7 +3132,7 @@
            *   而 `ownOffsetOf` 只回自己那一项 ⇒ 拖**带子树的根**时，子节点在画布上跟着走了、
            *   在小地图里却原地不动（"拖动后小地图不更新"的另一半）。两处用同一份真值，别再各算一套。 */
           const off = treeOffsetFor(ns[k].id) || { x: 0, y: 0 };
-          rects.push({ x: v.abs_x + (off.x || 0), y: v.abs_y + (off.y || 0), w: v.width || 1, h: v.height || 1,
+          rects.push({ id: ns[k].id, x: v.abs_x + (off.x || 0), y: v.abs_y + (off.y || 0), w: v.width || 1, h: v.height || 1,
             label: String(ns[k].topic || ''), depth: depth });
         }
       }
@@ -3185,8 +3185,16 @@
   function queueMinimapSync() {
     if (queueMinimapSync.q) return;
     queueMinimapSync.q = true;
-    const run = () => { queueMinimapSync.q = false; try { mmMinimapSync(); } catch (e) { /* 忽略 */ } };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else setTimeout(run, 16);
+    const run = () => {
+      if (!queueMinimapSync.q) return;      // 另一条路已经跑掉了
+      queueMinimapSync.q = false;
+      try { mmMinimapSync(); } catch (e) { /* 忽略 */ }
+    };
+    /* 【tmweld6m1】只挂 rAF 有个坑：窗口不可见/被遮挡时 rAF 会被暂停 ⇒ 排队那次永不执行
+     * ⇒ 表现是"位置变了、缩略图没跟上"（实测 setTreeOffsets 后 700ms，push 里的 x 还是旧值）。
+     * 加一个定时器兜底，哪个先到算哪个（run 内有幂等判断，不会跑两次）。 */
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+    setTimeout(run, 120);
   }
   MM.minimapSync = mmMinimapSync;
   MM.queueMinimapSync = queueMinimapSync;
