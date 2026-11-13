@@ -18,14 +18,14 @@
   /* 三键 IPC 挂在 desktop.dsh 上（与 skinSync 同一处）；兼容 app 命名空间以防将来搬动 */
   const api = (D && (typeof D.winState === "function" ? D : (D.dsh || D.app))) || {};
 
-  const ICON_MIN = '<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true" style="pointer-events:none;display:block">'
+  const ICON_MIN = '<svg width="18" height="18" viewBox="0 0 12 12" aria-hidden="true" style="pointer-events:none;display:block">'
     + '<path d="M2.5 6h7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
-  const ICON_MAX = '<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true" style="pointer-events:none;display:block">'
+  const ICON_MAX = '<svg width="18" height="18" viewBox="0 0 12 12" aria-hidden="true" style="pointer-events:none;display:block">'
     + '<rect x="2.5" y="2.5" width="7" height="7" rx="1" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>';
-  const ICON_RESTORE = '<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true" style="pointer-events:none;display:block">'
+  const ICON_RESTORE = '<svg width="18" height="18" viewBox="0 0 12 12" aria-hidden="true" style="pointer-events:none;display:block">'
     + '<rect x="2.5" y="4" width="5.5" height="5.5" rx="1" stroke="currentColor" stroke-width="1.4" fill="none"/>'
     + '<path d="M5 2.5h4.5V7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
-  const ICON_CLOSE = '<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true" style="pointer-events:none;display:block">'
+  const ICON_CLOSE = '<svg width="18" height="18" viewBox="0 0 12 12" aria-hidden="true" style="pointer-events:none;display:block">'
     + '<path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
 
   function mkBtn(id, title, icon) {
@@ -46,7 +46,7 @@
     const box = document.createElement('div');
     box.id = 'win-btns';
     box.setAttribute('data-role', 'win-controls');
-    box.style.cssText = 'position:fixed;top:0;right:8px;height:24px;display:flex;align-items:center;gap:4px;z-index:900;-webkit-app-region:no-drag';
+    box.style.cssText = 'position:fixed;top:0;right:8px;height:24px;display:flex;align-items:center;gap:2px;z-index:900;-webkit-app-region:no-drag';
 
     const bMin = mkBtn('win-btn-min', '最小化', ICON_MIN);
     const bMax = mkBtn('win-btn-max', '最大化', ICON_MAX);

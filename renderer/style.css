@@ -1719,8 +1719,10 @@ body.mm-frame-custom #menu-row { -webkit-app-region: drag; }
 /* 【tmwdeo32p · 第二轮】frameless 自绘标题栏的三键（22×22，跟皮肤走） */
 #menu-row #win-btns { -webkit-app-region: no-drag; }
 .win-btn {
-  /* 【tmwdeo32p】单键可点区 30×24（高度仍贴满 24 的行高，不减行高） */
-  width: 30px; height: 24px; padding: 0; margin: 0;
+  /* 【tmwfelz7o】老板 13 日就提了"三键太小"，一直没做。放大口径：
+   *  **只放宽、不放高** —— 高度仍 24（= #menu-row 的高度，不碰那一栏），宽度 30→42（+40%），
+   *  图标 14→18（+29%），可点面积 720 → 1008 px²（+40%）。 */
+  width: 42px; height: 24px; padding: 0; margin: 0;
   display: flex; align-items: center; justify-content: center;
   border: 0; border-radius: var(--r-chip); background: transparent;
   color: var(--ink-2); cursor: default;
