@@ -31,6 +31,8 @@
   let treeSig = '';
   let lastPaintedCount = -1;
   let lastPushedCount = -1;
+  /* 【tmwe6gjea ③】fit() 的读数（原来只赋值、没声明 ⇒ strict 下取不到，getter 会 ReferenceError）。 */
+  let lastFit = null;
   let lastTextCount = 0;   /* 【tmwbu1rru ③】上一次画了几个文字（读数用） */
   let lastRects = [];      /* 【tmwbu1rru ①】上一次推送的矩形（判据据此算缩略坐标） */   /* 【tmwbiwxod】上次真正画进去的节点数（首帧空白自愈用） */
   let lastPan = '';
@@ -127,8 +129,10 @@
     const wRaw = Math.max(1, tree.maxX - tree.minX), hRaw = Math.max(1, tree.maxY - tree.minY);
     const pad = 6;
     const hostEl = document.getElementById('mindmap-container') || panel;
-    const panelW = (hostEl && hostEl.clientWidth) || 1400;
-    const panelH = (hostEl && hostEl.clientHeight) || 800;
+    /* 【tmwe6gjea】面板尺寸必须先兜底再算夹取：clientWidth 为 0 时 sMin = Infinity、sMax = 0，
+     * 夹取会退化成 "不夹"（实测此时 stats().scale 变成 1、蓝框又铺满）。 */
+    const panelW = Math.max(1, (hostEl && hostEl.clientWidth) || 0) || 1400;
+    const panelH = Math.max(1, (hostEl && hostEl.clientHeight) || 0) || 800;
     const px = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 };
     const zs = px.s || 1;
     const vwWorld = panelW / zs, vhWorld = panelH / zs;

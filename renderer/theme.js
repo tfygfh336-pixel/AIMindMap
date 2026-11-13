@@ -204,6 +204,21 @@
     return r;
   }
 
+  /* 【tmwedhrlr】**冷启动兜底**：老板要求「默认 = 纸上账本 · 浅色」必须能用读数证明。
+   * 病根：这两个属性只在 `init()`（DOMContentLoaded 里）由 `apply()` 写上；冷启动的探针若在
+   * 那之前读 `documentElement.dataset`，拿到的是 null —— 「默认 paper/light」无法自证，
+   * 且任何「读 data-skin 再决定行为」的代码会拿到 null（连线色 / jsMind 线色重读都受影响）。
+   * 这里在**脚本加载时**就把默认值落到 <html> 上：只写属性、**不写偏好**（不改变「用户没选过」
+   * 的语义）；`init()` 之后仍按保存值覆盖（apply / applySkin 都照旧）。 */
+  (function coldDefaultAttrs() {
+    try {
+      var de = root.document && root.document.documentElement;
+      if (!de) return;
+      if (!de.getAttribute("data-skin")) de.setAttribute("data-skin", readSkin());
+      if (!de.getAttribute("data-theme")) de.setAttribute("data-theme", resolve(readPref()));
+      if (!de.getAttribute("data-theme-mode")) de.setAttribute("data-theme-mode", readPref());
+    } catch (e) { /* 没有 DOM / 存储被禁：交给 init() */ }
+  })();
   MM.theme = {
     MODES: MODES,
     KEY: KEY,

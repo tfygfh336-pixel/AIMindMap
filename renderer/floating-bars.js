@@ -83,7 +83,7 @@
       /* 【tmwd69inb】宽度已按 pageWidth-24 夹过（夹取这一处单独负责"不与侧栏重叠"），
        * padding 只留固定小留白 —— 再按侧栏宽让一次 = 双重让位，内容会被挤成多行。 */
       /* 【tmwdcxlij 追加】左侧 28px 留给拖动块（只加横向，不加高 —— 选项栏对行数敏感）。 */
-      tb.style.padding = '4px 8px 4px 40px';
+      tb.style.padding = '4px 8px 4px 52px';
       return w;
     }
     tb.style.flexWrap = 'wrap';
@@ -460,7 +460,12 @@
     h.setAttribute('aria-label', '拖动位置');
     /* 【tmwdqls5h】可点区 16 → **32**：老板要的是"扩大拖动块可占范围"（上一位把 spacer 20→10，方向反了）。
      * 图标仍是 12px，靠 flex 居中 ⇒ 视觉不变、手感变大。 */
-    h.style.cssText = 'position:absolute;left:0;top:0;width:32px;height:44px;'
+    /* 【tmweeadh7】手柄朝向要跟条走（老板：选项栏那颗是**横向**扩展、画布工具栏是**竖向**）：
+     *   横条（#toolbar）⇒ 44×32（宽 > 高）；竖条（.mm-draw-bar）⇒ 32×44（高 > 宽）。
+     * 尺寸只在这里定一次，让位 padding 按同一组数算（见下方 `data-mm-drag-handle-pad` 那段）。 */
+    var hw = (key === 'drawbar') ? 32 : 44;
+    var hh = (key === 'drawbar') ? 44 : 32;
+    h.style.cssText = 'position:absolute;left:0;top:0;width:' + hw + 'px;height:' + hh + 'px;'
       + 'display:flex;align-items:center;justify-content:center;cursor:grab;z-index:6;'
       /* 内联→CSS：原 `border-radius:3px;color:var(--ink-3,…);background:transparent`
        * 已由 `.mm-drag-handle` 给出（卡 tmwdfkitr）；这里只留几何与交互手感。 */
@@ -533,10 +538,10 @@
         /* 【tmwdqls5h】手柄 32 + 间距 8 ⇒ 至少 40 的让位；**竖条留顶**（加左内边距会把 56 宽撑到 96，
          * 与"别把面板撑大"冲突），横条留左。 */
         var pt = parseFloat(cs.paddingTop) || 0;
-        if (pt < 40) el.style.paddingTop = "44px";
+        if (pt < 52) el.style.paddingTop = "52px";   /* 手柄高 44 + 间距 8 */
       } else {
         var pl = parseFloat(cs.paddingLeft) || 0;
-        if (pl < 40) el.style.paddingLeft = "40px";   /* 32 手柄 + 8 间距 + 4 边距 */
+        if (pl < 52) el.style.paddingLeft = "52px";   /* 手柄宽 44 + 间距 8 */
       }
     } catch (e) { /* 读不到就保持原样 */ }
     el.appendChild(h);
