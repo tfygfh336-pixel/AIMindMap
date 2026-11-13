@@ -972,9 +972,61 @@ try {
   console.log('[main] userData 重定向失败（继续用默认）：' + ((err && err.message) || err));
 }
 
+/* ============ 【tmwetnsgc】单实例锁被"僵尸进程"占死时的自愈 ============
+ * 现象（老板机器实拍）：双击图标 ⇒ `process_singleton_win.cc:318 Lock file can not be created:
+ *   拒绝访问 (0x5)` ⇒ 本次进程判"已有实例在运行" ⇒ 直接退出 ⇒ **没有任何窗口**。
+ * 而机器上那 7 个 electron.exe 既没有窗口、也杀不掉（taskkill / Stop-Process 都无效），
+ * 锁（Chromium 的命名 mutex/lockfile 句柄）就攥在它们手里。
+ * 判据不能只看 `requestSingleInstanceLock()` 的布尔值 —— 它把"有人"与"锁建不起来"混成一个 false。
+ * 所以补一份**心跳**：活着的实例每 3s 写一次 <userData>/instance-beat.json（带 pid 与时间）。
+ *   · 心跳新鲜（≤10s）⇒ 确实有活实例 ⇒ 维持原语义：把它调回前台，本次退出；
+ *   · 心跳缺失/过期 ⇒ 锁的持有者要么死了、要么是被卡住的僵尸 ⇒ **照常启动**（并响亮记一行），
+ *     不让"一次异常退出"永久性把双击这条路堵死。
+ * 代价（如实）：无主锁这个窗口期内，理论上可能同时起两个实例；心跳会在 3s 内把后来者挡在门外，
+ *   且两个实例共用同一份数据（projects/ 有 sync-guard 与变更日志兜底）。
+ * ============================================================== */
+/* 【tmwetnsgc】心跳：优先 userData；写不了（受限令牌/沙箱/CI）就退临时目录；都不行只记日志，不影响启动。 */
+function beatCandidates() {
+  const out = [path.join(app.getPath('userData'), 'instance-beat.json')];
+  try {
+    const os = require('os');
+    const key = require('crypto').createHash('sha1').update(String(app.getPath('userData'))).digest('hex').slice(0, 12);
+    out.push(path.join(os.tmpdir(), 'aimm-beat-' + key + '.json'));
+  } catch (e) { /* 忽略 */ }
+  return out;
+}
+const BEAT_FILE = path.join(app.getPath('userData'), 'instance-beat.json');
+const BEAT_STALE_MS = 10000;
+function readInstanceBeat() {
+  let best = null;
+  beatCandidates().forEach(function (p) {
+    try {
+      const b = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (b && typeof b.at === 'number' && (!best || b.at > best.at)) best = b;
+    } catch (e) { /* 这个候选读不到就算了 */ }
+  });
+  return best;
+}
+function writeInstanceBeat(extra) {
+  const payload = JSON.stringify(Object.assign({ pid: process.pid, at: Date.now() }, extra || {}));
+  for (const p of beatCandidates()) {
+    try { fs.writeFileSync(p, payload, 'utf8'); return p; } catch (e) { /* 下一个候选 */ }
+  }
+  console.log('[main] 心跳写不进去（userData 与临时目录都不允许写）—— 本次只能靠"没有心跳"判僵尸');
+  return null;
+}
 const headlessMode = !!(isSmoke || exportImageArgs || exportWindowArgs);
 const gotSingleLock = headlessMode ? true : app.requestSingleInstanceLock();
-if (!gotSingleLock) {
+/** 【tmwetnsgc】锁没拿到时，用心跳区分"真有实例"与"僵尸占锁" */
+const __beat = gotSingleLock ? null : readInstanceBeat();
+const zombieLocked = (!gotSingleLock) && !headlessMode
+  && (!__beat || (Date.now() - Number(__beat.at || 0)) > BEAT_STALE_MS);
+if (zombieLocked) {
+  console.log('[main] 单实例锁建不起来，但心跳显示**没有活着的实例**（'
+    + (__beat ? ('上次心跳 ' + Math.round((Date.now() - Number(__beat.at)) / 1000) + 's 前，pid=' + __beat.pid) : '从来没有心跳文件')
+    + '）⇒ 判定为僵尸占锁，本次照常启动');
+}
+if (!gotSingleLock && !zombieLocked) {
   console.log('[main] 已有实例在运行：本次启动只负责把它调回前台，然后退出');
   app.quit();
 }
@@ -7294,7 +7346,7 @@ function migrateLegacyHomeIfAny() {
 app.whenReady().then(() => {
   /* 【tmwepl3it】不再在这里同步迁移（见 startLegacyHomeMigration 的注释）：先让窗口活起来 */
   try {
-    if (!gotSingleLock) return;   // 已有实例：本次进程只负责把它调回前台（见上面的单实例说明）
+    if (!gotSingleLock && !zombieLocked) return;   // 已有实例：本次进程只负责把它调回前台（见上面的单实例说明）
     registerIpc();
     try { miniTool.init(); } catch (e) { console.log('[mini-tool] init 失败: ' + ((e && e.message) || e)); }
     console.log('[main] registerIpc ok');
@@ -7345,6 +7397,15 @@ app.whenReady().then(() => {
     }
     win.webContents.once('did-finish-load', () => {
       console.log('[main] did-finish-load, isSmoke=' + isSmoke);
+      /* 【tmwetnsgc】活实例心跳：每 3s 一次；退出时删掉（万一被杀，过期 10s 也算无主） */
+      if (!isSmoke) {
+        try {
+          writeInstanceBeat({ hasWindow: true, why: zombieLocked ? 'zombie-bypass' : 'normal' });
+          const beatTimer = setInterval(() => writeInstanceBeat({ hasWindow: true, why: zombieLocked ? 'zombie-bypass' : 'normal' }), 3000);
+          if (beatTimer.unref) beatTimer.unref();
+          app.on('will-quit', () => { try { clearInterval(beatTimer); fs.unlinkSync(BEAT_FILE); } catch (e) { /* 忽略 */ } });
+        } catch (e) { /* 心跳失败不影响启动 */ }
+      }
       /* 【tmwepl3it】页面已就绪 ⇒ 现在才拷旧 home（首启白屏就是被这次同步拷贝堵出来的）。
        * 侧栏服务启动前会等这个 promise（setMigrationGate），不会抢先初始化空 dsh-home。 */
       if (!isSmoke) {
