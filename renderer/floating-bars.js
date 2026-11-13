@@ -63,6 +63,7 @@
      *     拖回去 ⇒ 出界量归 0 ⇒ 宽度自动恢复。算法唯一实现处 = src/float-panel-metrics.js。 */
     function fpm() { return (typeof window !== 'undefined' && window.MMFloatPanelMetrics) || null; }
     function applyWidth() {
+      try {
       var avail = Math.max(240, (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 24);
       if (tb.dataset.mmCollapsed === '1') {
         tb.style.setProperty('width', COLLAPSED_PX + 'px', 'important');
@@ -73,10 +74,12 @@
       /* 内容最小宽：先量一次（宽度置 auto 再读 scrollWidth），量不到就退回 320 */
       var minW = 320;
       try {
-        var keepW = tb.style.width;
+        var keepW = tb.style.width, keepWrap = tb.style.flexWrap;
         tb.style.width = 'auto';
+        tb.style.flexWrap = 'nowrap';   /* 【tmweupeia】量最小宽必须禁换行，否则读到的是折行后的窄值 ⇒ 展开会变两行 */
         var sw = Math.max(320, Math.round(tb.scrollWidth));
         tb.style.width = keepW;
+        tb.style.flexWrap = keepWrap;
         minW = sw;
       } catch (e) { /* 量不到就用 320 */ }
       var r = m && m.panelWidth ? m.panelWidth({ userW: BASE_W, avail: avail, left: left, minW: minW })
@@ -84,8 +87,9 @@
       if (Math.round(r.left) !== Math.round(left)) { tb.style.left = Math.round(r.left) + 'px'; tb.style.right = 'auto'; }
       tb.style.setProperty('width', Math.round(r.width) + 'px', 'important');
       /* 左侧 52px 留给拖动块（只加横向，不加高 —— 选项栏对行数敏感） */
-      tb.style.padding = '4px 8px 4px 52px';
+      tb.style.padding = '4px 8px 4px 40px';   /* 【tmweupeia】拖动块 32 宽 + 8 间距（原 52 是按 44 宽留的） */
       return Math.round(r.width);
+      } catch (e) { window.__mmFloatBarErr = String(e).slice(0, 160); return 0; }
     }
     tb.style.flexWrap = 'wrap';
 
@@ -145,7 +149,22 @@
     tb.insertAdjacentHTML('beforeend', '<svg id=\"mm-floatbar-tb-icon\" viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\" style=\"position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round\"><path d=\"M2 3h12M2 8h7M2 13h12M11 6l3 2-3 2\"/></svg>');
 
     /* 折叠块：高度不变、left 不变（左对齐原地收缩） */
+    /* 【tmweupeia】toolbar 拖动块尺寸（老板："拖动按钮太大" / "折叠态与原有 UI 重叠"）：
+     *   展开 32×24（原 44×32）、折叠 24×24 —— 折叠面板只有 62px 宽，44 宽的手柄会压住
+     *   右下角的折叠按钮（实测手柄右缘 57 > 按钮左缘 53）。尺寸只在这里定，且两个分支都写死。 */
+    /* 台账以 src/float-panel-metrics.js 为准（drawbar 那行是别人的卡），本地只留兜底值，避免两处漂移 */
+    var TB_HANDLE = { expanded: { w: 32, h: 24 }, collapsed: { w: 24, h: 24 } };
+    function sizeHandle(collapsed) {
+      var h0 = tb.querySelector('.mm-drag-handle');
+      if (!h0) return;
+      var ledger = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.handleSize)
+        ? window.MMFloatPanelMetrics.handleSize('toolbar', !!collapsed) : null;
+      var d = ledger || (collapsed ? TB_HANDLE.collapsed : TB_HANDLE.expanded);
+      h0.style.width = d.w + 'px';
+      h0.style.height = d.h + 'px';
+    }
     function apply(collapsed) {
+      sizeHandle(!!collapsed);
       if (collapsed) {
         if (!expandedH) expandedH = Math.round(tb.getBoundingClientRect().height);
         tb.dataset.mmCollapsed = '1';
@@ -161,14 +180,19 @@
           c.style.visibility = 'hidden';
         });
         var ic = document.getElementById('mm-floatbar-tb-icon'); if (ic) ic.style.display = 'block';
+        /* 【tmweupeia】收尾再钉一次折叠宽：上面任何一步（含 __applyWidth 的异常路径）把宽度改回去，
+         * 这里都以折叠态为准（幂等；实测出现过 collapsed=true 但 width 仍是 920 的半状态）。 */
+        tb.style.setProperty('width', COLLAPSED_PX + 'px', 'important');
         btn.textContent = '⏵';
         btn.title = '展开选项栏';
       } else {
         delete tb.dataset.mmCollapsed;
-        if (tb.__applyWidth) tb.__applyWidth(); else tb.style.width = 'auto';
+        /* 【tmweupeia】先**恢复子元素可见**再算宽度：applyWidth 里要量 scrollWidth 求最小宽，
+         * 子元素还 hidden 时量到 0 ⇒ 最小宽退化成 320 ⇒ 展开后挤成两行（实测 789×80）。 */
+        [].forEach.call(tb.children, function (c) { c.style.visibility = ''; });
         tb.style.flexWrap = 'wrap';   /* 恢复换行（之前这里写 '' 把 :60 的 wrap 冲掉了，所以内联读到空串） */
         tb.style.height = '';
-        [].forEach.call(tb.children, function (c) { c.style.visibility = ''; });
+        if (tb.__applyWidth) tb.__applyWidth(); else tb.style.width = 'auto';
         var ic2 = document.getElementById('mm-floatbar-tb-icon'); if (ic2) ic2.style.display = 'none';
         btn.textContent = '⏴';
         btn.title = '折叠选项栏（再点展开）';
@@ -187,10 +211,33 @@
       apply(next);
       ls(KEY_TB, next ? '1' : '0');
     });
+    /* 【tmweupeia】折叠态"点整块 = 展开"与"拖动手柄"撞车：拖动结束时 click 会冒泡到这里
+     * ⇒ 老板看到"折叠状态下拖动位置，自动展开"。这里自己记一次按下到松开的位移，
+     * 超过 3px 就当拖动、**吞掉这次展开**（只在 toolbar 分支，不动共用函数）。 */
+    var dragDist = 0, downX = 0, downY = 0, tracking = false;
+    tb.addEventListener('mousedown', function (e) {
+      downX = e.clientX; downY = e.clientY; dragDist = 0; tracking = true;
+    }, true);
+    /* 位移必须盯 **document**：真拖动时指针会离开面板，挂在 tb 上的 mousemove 收不到 */
+    document.addEventListener('mousemove', function (e) {
+      if (!tracking) return;
+      dragDist = Math.max(dragDist, Math.abs(e.clientX - downX), Math.abs(e.clientY - downY));
+    }, true);
+    document.addEventListener('mouseup', function () {
+      if (!tracking) return;
+      tracking = false;
+      tb.__mmLastDragDist = dragDist;
+    }, true);
+
     /* 折叠块上点整块 = 展开 */
     tb.addEventListener('click', function () {
-      if (tb.dataset.mmCollapsed === '1') { apply(false); ls(KEY_TB, '0'); }
+      if (tb.dataset.mmCollapsed === '1') {
+        if ((tb.__mmLastDragDist || 0) > 3) { tb.__mmLastDragDist = 0; return; }   /* 刚才是拖，不展开 */
+        apply(false); ls(KEY_TB, '0');
+      }
     });
+    /* 手柄是在 setupToolbar() 返回之后才挂上的 ⇒ 下一拍补一次尺寸（展开态） */
+    setTimeout(function () { sizeHandle(tb.dataset.mmCollapsed === '1'); }, 0);
     return { apply: apply };
   }
 
@@ -306,6 +353,9 @@
       ls(KEY_DB, next ? '1' : '0');
     });
     db.addEventListener('click', function () {
+      /* 【tmweupiag】刚拖过就不算点击：折叠态拖位置时不再「自己展开 + 位置跳回偏好值」。
+       * 只拦这一次（拖完补出的那个 click），之后的正常点击照旧。 */
+      if (db.__mmDragMoved) { db.__mmDragMoved = false; return; }
       if (db.dataset.mmCollapsed === '1') { apply(false); ls(KEY_DB, '0'); }
     });
     return { apply: apply };
@@ -499,6 +549,7 @@
         r0 = el.getBoundingClientRect();
       }
       var dx = ev.clientX - r0.left, dy = ev.clientY - r0.top;
+      el.__mmDragMoved = false;   /* 【tmweupiag】每一拖从干净状态开始 */
       h.__drag = true;
       h.classList.add('is-drag');    /* 内联→CSS：拖动中保持透明（原 `if (!h.__drag)` 判断的等价物） */
       h.style.cursor = 'grabbing';
@@ -511,6 +562,10 @@
         var maxY = Math.max(0, window.innerHeight - Math.min(hh, 40));
         var x = Math.max(0, Math.min(Math.round(e2.clientX - dx), maxX));
         var y = Math.max(0, Math.min(Math.round(e2.clientY - dy), maxY));
+        /* 【tmweupiag】真动过（>3px）就打「刚拖过」标记：拖完浏览器会补一个 click
+         * （mousedown/mouseup 同元素）⇒ 折叠态的「整块点一下=展开」会被误触发，
+         * 面板随即展开、位置按偏好重摆 —— 这就是老板说的「自己展开 + 位置突然跳」。 */
+        if (Math.abs(x - Math.round(r0.left)) > 3 || Math.abs(y - Math.round(r0.top)) > 3) el.__mmDragMoved = true;
         el.style.left = x + 'px';
         el.style.top = y + 'px';
         el.style.right = 'auto';
@@ -548,7 +603,10 @@
         /* 【tmwdqls5h】手柄 32 + 间距 8 ⇒ 至少 40 的让位；**竖条留顶**（加左内边距会把 56 宽撑到 96，
          * 与"别把面板撑大"冲突），横条留左。 */
         var pt = parseFloat(cs.paddingTop) || 0;
-        if (pt < 52) el.style.paddingTop = "52px";   /* 手柄高 44 + 间距 8 */
+        /* 【tmweupiag】让位跟着**手柄实际尺寸**走（原来写死 52）：手柄高 + 8 间距；
+         * 手柄收小后留白同步收小，不再白白吃掉竖向条前 52px。 */
+        var need = hh + 8;
+        if (pt < need) el.style.paddingTop = need + "px";
       } else {
         var pl = parseFloat(cs.paddingLeft) || 0;
         if (pl < 52) el.style.paddingLeft = "52px";   /* 手柄宽 44 + 间距 8 */

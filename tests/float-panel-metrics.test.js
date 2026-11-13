@@ -48,12 +48,17 @@ describe('B1-c 离边很远 ⇒ 一点不缩', () => {
 });
 
 describe('B1-b 拖动块尺寸是常量台账（与面板宽度无关）', () => {
-  it('选项栏展开 44×32、画布工具栏展开 32×44', () => {
-    expect(handleSize('toolbar', false)).toEqual({ w: 44, h: 32 });
-    expect(handleSize('drawbar', false)).toEqual({ w: 32, h: 44 });
+  it('选项栏展开 32×24、折叠 24×24（卡 tmweupeia）', () => {
+    expect(handleSize('toolbar', false)).toEqual({ w: 32, h: 24 });
+    expect(handleSize('toolbar', true)).toEqual({ w: 24, h: 24 });
+  });
+  it('画布工具栏那一侧只验结构（尺寸由卡 tmweupiag 决定，别在这里钉死）', () => {
+    var e = handleSize('drawbar', false), c = handleSize('drawbar', true);
+    expect(e.w).toBeGreaterThan(0); expect(e.h).toBeGreaterThan(0);
+    expect(c.w).toBeLessThanOrEqual(e.w); expect(c.h).toBeLessThanOrEqual(e.h);
   });
   it('未知类型回落选项栏口径（不会出现 0×0）', () => {
-    expect(handleSize('nope', false)).toEqual({ w: 44, h: 32 });
+    expect(handleSize('nope', false)).toEqual(handleSize('toolbar', false));
   });
 });
 

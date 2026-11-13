@@ -26,8 +26,11 @@
   /* 拖动块尺寸台账：横条（选项栏）宽>高，竖条（画布工具栏）高>宽。
    * 折叠态允许**小一档**，但必须是固定常量（不随"当前面板宽/高"变）——这是 B1-b / B1-e 的根治点。 */
   var HANDLE = {
-    toolbar: { expanded: { w: 44, h: 32 }, collapsed: { w: 44, h: 18 } },
-    drawbar: { expanded: { w: 32, h: 44 }, collapsed: { w: 24, h: 24 } }
+    /* 【tmweupeia】选项栏：老板「拖动按钮太大」+「折叠态与原有 UI 重叠」⇒ 44×32/44×18 改成 32×24/24×24
+     * （折叠面板只有 50–62px 宽，44 宽的手柄会压住右下角折叠按钮：实测手柄右缘 57 > 按钮左缘 53）。 */
+    toolbar: { expanded: { w: 32, h: 24 }, collapsed: { w: 24, h: 24 } },
+    /* 【tmweupiag】画布工具栏这一侧老板说「拖动按钮太大」：32×44 / 24×24 → 26×36 / 20×20（图标仍 12px，视觉不变、只收可点区）。 */
+    drawbar: { expanded: { w: 26, h: 36 }, collapsed: { w: 20, h: 20 } }
   };
 
   function handleSize(kind, collapsed) {
