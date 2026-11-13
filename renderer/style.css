@@ -1891,7 +1891,7 @@ body.mm-secondary-mode #mm-secondary-ignored { display: inline-block; }
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   /* 【tmwbiwxod】补上左线：画布上方（工具栏那一段）此前没有任何线 ⇒ 老板看到的"缺口"就在这。
-   * 这条与画布 `#mindmap-container { border-right }` 落在**同一像素列**（两块都以 bandX 为界）
+   * 这条与画布 `#mindmap-container { border-right }` 落在**同一像素列**（两块都以 bandX 为界）。 */
   pointer-events: none;
   z-index: 65;
   display: none;

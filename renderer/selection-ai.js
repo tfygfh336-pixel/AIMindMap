@@ -26,12 +26,8 @@
     bar = document.createElement('div');
     bar.id = 'mm-sel-ai';
     bar.className = 'mm-sel-ai';
-    /* 【tmweegivc】定位不靠样式表：实测线上 `getComputedStyle(bar).position` 是 **static**
-     * （`.mm-sel-ai` 那条规则没被解析/没生效）⇒ 内联的 left/top 全部被忽略，
-     * 元素退化成块级流式布局 ⇒ rect = [0, 837, 1440, 23]（拉满整宽、贴左缘）。
-     * 这里把定位三件套直接写内联，样式表在不在都能摆对。 */
-    bar.style.position = 'fixed';
-    bar.style.zIndex = '60';
+    /* 【tmwef9z88】根因已在 style.css 修掉（那条注释没闭合，把后面 ~100 行规则全吞了），
+     * 这里不再需要内联 position：`.mm-sel-ai` 的 position:fixed 现在已能命中。 */
     bar.style.display = 'none';
     bar.innerHTML =
       '<button type="button" data-act="explain" title="让 AI 解释选中的这段">解释</button>'
