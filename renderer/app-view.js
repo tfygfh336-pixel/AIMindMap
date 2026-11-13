@@ -3135,7 +3135,46 @@
       const pan = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 };
       mmMinimapSyncCount++;
       const r = MM.minimap.push(rects, { s: pan.s, x: pan.x, y: pan.y });
-      return { count: (r && r.count) || 0, calls: mmMinimapSyncCount };
+      /* 【tmweld6m1】自愈补推：打开项目时布局是**分批**完成的 —— 首次 push 可能只拿到几个坐标
+       * （实测 162 节点项目只推了 **7** 条，之后再没人推 ⇒ 缩略图等于空白）。
+       * 这里比较"推出去的条数"与"节点总数"：不足 80% 就排一次补推（最多 8 次、每次 200ms），
+       * 布局补齐后自然停下（条数够了就不再排）。 */
+      var totalNodes = 0;
+      if (jm && jm.mind && jm.mind.nodes) { for (var _k in jm.mind.nodes) totalNodes++; }
+      var pushedCount = (r && r.count) || 0;
+      /* 【tmweld6m1 · 整树口径】未实例化节点（pendingSubtrees）没有 DOM 坐标 ⇒ 用共享估算器
+       * （`src/minimap-bounds.js` 的 EST_NODE_W/H/COLS，与纯函数单测**同一套常量**）把它们按网格
+       * 补在已实例化内容的右侧，并入 rects。这样缩略图显示的是整棵树，而不是"已铺开的几个"。 */
+      try {
+        if (pendingN > 0 && window.MMMinimapBounds && typeof window.MMMinimapBounds.EST_NODE_W === 'number') {
+          var B = window.MMMinimapBounds;
+          var maxY = 0, maxX = 0;
+          rects.forEach(function (q) { if (q.y + q.h > maxY) maxY = q.y + q.h; if (q.x + q.w > maxX) maxX = q.x + q.w; });
+          var i2 = 0;
+          for (var _pid in (MM.getState().pendingSubtrees || {})) {
+            var col = i2 % B.EST_COLS, row = Math.floor(i2 / B.EST_COLS);
+            rects.push({ x: maxX + B.EST_NODE_W + col * B.EST_NODE_W, y: row * B.EST_NODE_H,
+              w: B.EST_NODE_W, h: B.EST_NODE_H, label: '', depth: 2, estimated: true });
+            i2++;
+          }
+        }
+      } catch (e) { /* 估算失败就用已实例化的那批 */ }
+      /* 【tmweld6m1 · 口径 A】条数明显少于**整棵树**时，改走"整树口径"：
+       * `MM.minimap.refresh()` 内部用 boundsOfAll()（带 pending 估算），能把未实例化节点也画进去。
+       * 只用 jm.mind.nodes（已实例化）会让缩略图只剩 7 个节点 ⇒ 用户以为树就这么点。 */
+      var pendingN = 0;
+      try { var _st = MM.getState && MM.getState(); pendingN = (_st && _st.pendingSubtrees) ? Object.keys(_st.pendingSubtrees).length : 0; } catch (e) {}
+      if (pendingN > 0 && MM.minimap.refresh) {
+        try { MM.minimap.refresh(); } catch (e) { /* 整树口径失败不影响已推的那批 */ }
+      }
+      /* 【tmweld6m1】不只盯大项目：只要"推出去的条数"明显少于已实例化节点数（或干脆 0），就补推。 */
+      if (totalNodes > 0 && pushedCount < totalNodes * 0.8) {
+        mmMinimapSync.retry = (mmMinimapSync.retry || 0) + 1;
+        if (mmMinimapSync.retry <= 12) {
+          setTimeout(function () { try { mmMinimapSync(); } catch (e) { /* 补推失败不影响画布 */ } }, 200);
+        }
+      } else { mmMinimapSync.retry = 0; }
+      return { count: pushedCount, calls: mmMinimapSyncCount, total: totalNodes };
     } catch (e) { return { count: 0, why: "throw:" + ((e && e.message) || e) }; }
   }
   /* 【tmwbu1rru ①】给"高频改动"用的节流同步：一帧最多一次 */

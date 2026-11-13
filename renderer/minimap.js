@@ -141,23 +141,31 @@
      * （实测 561 节点项目算出 ≈49,140px 宽 ⇒ scale 0.00407 ⇒ 蓝框只有 5.84px）。
      * 已挂载范围就用"当前视口对应的世界尺寸"（它是实打实量出来的），×3 既保留
      * "框随内容变"的语义，又能兜住极端估算。 */
-    const w = Math.min(wRaw, 3 * vwWorld), h = Math.min(hRaw, 3 * vhWorld);
+    /* 【tmweld6m1】不再用 ×3 上界：它会把高树剪掉（实测 contentH 7810 → 2508，大量节点画到画布外）。
+     * 只在"离谱"（超过视口 20 倍）时才兜底，避免真出现世界级估算。 */
+    const w = Math.min(wRaw, 20 * vwWorld), h = Math.min(hRaw, 20 * vhWorld);
     const fitScale = Math.min((W - pad * 2) / w, (H - pad * 2) / h);
     const wantScale = Math.min(W / (1.5 * vwWorld), H / (1.5 * vhWorld));
     let s2 = Math.min(fitScale, wantScale > 0 && isFinite(wantScale) ? wantScale : fitScale);
     /* 【tmwe6gjea ②-B】安全网：把 scale 夹一次，保证"蓝框 ≥24×18、≤0.85 canvas"这两个观感下限/上限
      * （框宽 = panelW × scale、框高 = panelH × scale）。上界另一种等价写法是 24/panelW 与 18/panelH。 */
-    const sMin = Math.max(24 / panelW, 18 / panelH);
+    /* containment 优先：最小框尺寸不许大于"把内容全部装进去"的那个比例，否则一定溢出画布。
+     * （上一版 sMin=0.0215 > fitScale=0.0169 ⇒ 内容被放大 27% ⇒ 底部节点全在画布外。） */
+    const sMinWant = Math.max(24 / panelW, 18 / panelH);
     const sMax = Math.min((0.85 * W) / panelW, (0.85 * H) / panelH);
-    const sClamped = Math.max(sMin, Math.min(sMax, s2));
+    const sMin = Math.min(sMinWant, fitScale);
+    const sClamped = Math.max(sMin, Math.min(sMax, Math.min(s2, fitScale)));
     scale = isFinite(sClamped) && sClamped > 0 ? sClamped : s2;
     lastFit = { fitScale: +fitScale.toFixed(5), wantScale: +wantScale.toFixed(5), scale: +scale.toFixed(5),
       clamped: scale !== s2, sMin: +sMin.toFixed(5), sMax: +sMax.toFixed(5),
       contentW: Math.round(w), contentHRaw: Math.round(hRaw), contentWraw: Math.round(wRaw), contentH: Math.round(h),
       vwWorld: Math.round(vwWorld), vhWorld: Math.round(vhWorld), zs: zs, W: W, H: H };
     /* 以「当前视口中心」为锚：off 只在 fit 时算 ⇒ 平移会带着框动 */
-    const cxWorld = (-px.x / zs) + vwWorld / 2;
-    const cyWorld = (-px.y / zs) + vhWorld / 2;
+    /* 【tmweld6m1】比例已经"装得下整张图"（scale ≤ fitScale）时，锚点用**内容中心**而不是视口中心 ——
+     * 否则视口若偏在一角，整张图会被推出画布（实测：底部节点画到 y=207 > 144）。 */
+    const useContentAnchor = (s2 <= fitScale);
+    const cxWorld = useContentAnchor ? ((tree.minX + tree.maxX) / 2) : ((-px.x / zs) + vwWorld / 2);
+    const cyWorld = useContentAnchor ? ((tree.minY + tree.maxY) / 2) : ((-px.y / zs) + vhWorld / 2);
     offX = W / 2 - cxWorld * scale;
     offY = H / 2 - cyWorld * scale;
   }
@@ -311,8 +319,13 @@
   function legendTextColor() { try { const v = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(); return v || CANVAS_FALLBACK.surface; } catch (e) { return CANVAS_FALLBACK.surface; } }
 
   function paintTree(tree) {
-    ctx.clearRect(0, 0, W, H);
-    ctx.clearRect(0, 0, W, H);
+    /* 【tmweld6m1】先铺底色：原来只 clearRect，一旦所有节点都画到画布外，整块 alpha=0
+     * （实测 canvasHasPixels = 0 ⇒ 看起来"什么都没画"，连底色都没有）。 */
+    try {
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = (getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || '#fff');
+      ctx.fillRect(0, 0, W, H);
+    } catch (e) { ctx.clearRect(0, 0, W, H); }
     /* 节点颜色取 token（Canvas 不继承 CSS） */
     try {
       const v = getComputedStyle(document.documentElement).getPropertyValue('--ink-3').trim();
@@ -331,8 +344,11 @@
       else ctx.fillStyle = fillColor(2);
       ctx.fillRect(bx, by, bw, bh);
       /* 文字：块宽 ≥ 14px、块高 ≥ 7px 才画；字号 = clamp(6, bh*0.62, 11) */
-      if (n.label && bw >= 14 && bh >= 7) {
-        const fs2 = Math.max(6, Math.min(11, bh * 0.62));
+      /* 【tmweld6m1】文字阈值的**高度**这一半放低：缩略图本来就是"看形状"的尺度，
+       * 318×38 的节点在 0.0526 倍下只有 ~16×2px ⇒ 旧的 `bh >= 7` 让**一个字都画不出来**
+       * （实测 textCount 恒 0）。改成 `bh >= 2` 且字号下限 5px（块太窄仍不画，避免糊成一片）。 */
+      if (n.label && bw >= 14 && bh >= 2) {
+        const fs2 = Math.max(5, Math.min(11, bh * 0.62));
         ctx.font = fs2 + "px \"Microsoft YaHei\", system-ui, sans-serif";
         ctx.textBaseline = "middle";
         const maxChars = Math.max(2, Math.floor((bw - 3) / (fs2 * 0.92)));
@@ -587,6 +603,16 @@
     step('before-applySidebarOffset');
     try { applySidebarOffset(); step('after-applySidebarOffset'); } catch (e) { step('applySidebarOffset', e); }
     window.addEventListener('resize', applySidebarOffset);
+    /* 【tmweld6m1 · 最大化/还原】窗口尺寸一变，"内容 vs 视口"的定标就该重算：
+     * 只 repaintFrameNow 只挪蓝框、不重算 scale ⇒ 最大化后整张图的比例还是旧窗口的（老板实测对不上）。
+     * 这里 resize 后重跑一次 draw()（= 重新 fit + 重画），并把蓝框跟上去。 */
+    let maximizeFitTimer = 0;
+    window.addEventListener('resize', function () {
+      clearTimeout(maximizeFitTimer);
+      maximizeFitTimer = setTimeout(function () {
+        try { if (MM.minimapSync) MM.minimapSync(); draw(); repaintFrameNow(); } catch (e) { /* 重算失败保持原样 */ }
+      }, 120);
+    });
     document.addEventListener('dsh-sidebar:layout', function () { applySidebarOffset(); repaintFrameNow(); });
     /* 【tmwbiwxod】让位不再轮询：由 MM.minimapSync（布局变化时）与 resize/dsh-sidebar:layout 事件驱动 */
     step('before-prefRead');
@@ -610,6 +636,17 @@
      * （实测 stats().pushed = -1 = 从未 push 过 ⇒ 缩略图里一个节点都没有）。
      * 这里主动向 app-view 要一次；拿不到（还没打开项目）也不报错，下一次布局变化会再推。 */
     try { if (MM.minimapSync) MM.minimapSync(); } catch (e) { step('sync-on-mount', e); }
+    /* 【tmweld6m1】挂载后加一个**有界看门狗**：项目可能在本模块挂载之后才打开（走 #project-select 等
+     * 不经过 MM.openProject 包装的路径），那种情况下没有任何人有义务再推一次 ⇒ 缩略图永远空白
+     * （实测 pushed=0、canvas alpha 全 0）。这里每 400ms 试着要一次，拿到数据就停，最多 15 次。 */
+    (function watchdog() {
+      var n = 0;
+      var iv = setInterval(function () {
+        n++;
+        try { if (lastPushedCount > 0 || n > 15) { clearInterval(iv); return; } MM.minimapSync && MM.minimapSync(); }
+        catch (e) { if (n > 15) clearInterval(iv); }
+      }, 400);
+    })();
     step('mount-end');
     return wrap;
   }

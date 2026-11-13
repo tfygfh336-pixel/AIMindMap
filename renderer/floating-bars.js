@@ -54,37 +54,38 @@
     /* 宽度在 JS 里算：`min(基准, 窗口可用宽 - 侧栏宽 - 左右边距)`。
      * 不用 CSS calc(侧栏宽度变量)：侧栏关着时那个变量是**空串**，calc 整体失效会退回 auto（实测宽度不跟侧栏变）。 */
     var BASE_W = 920;
+    /* 【tmwemsexx】宽度口径（老板 5 条投诉的根）：
+     *   · 旧实现里有一段"不许与折叠按钮相交"的夹取，但那个按钮是**面板自己的子元素**
+     *     （`position:absolute; right:2px`）⇒ `room = tgL - 8 - tbL` 恒 ≈ `w - 28 < w`
+     *     ⇒ **每次调用都把宽度再减 28px**：拖回原位不回宽（只有缩、没有恢复路径）、
+     *     离边很远也缩（判据错），折叠按钮还可能被挤出去。
+     *   · 新口径：userW（默认宽）是常量，**只有右缘真出界才临时缩**，缩窄量 = 出界量；
+     *     拖回去 ⇒ 出界量归 0 ⇒ 宽度自动恢复。算法唯一实现处 = src/float-panel-metrics.js。 */
+    function fpm() { return (typeof window !== 'undefined' && window.MMFloatPanelMetrics) || null; }
     function applyWidth() {
-      /* 【tmwd0grsp】可用宽度只认 MM.pageWidth()。 */
       var avail = Math.max(240, (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 24);
-      var w = Math.min(BASE_W, avail);
-      /* 【tmwdqls5h ③】不许与折叠按钮相交：宽度夹到「折叠按钮左缘 − 8」。
-       * 之前只夹了"不与侧栏重叠"，用户把选项栏拖到左上角后右缘会压住折叠按钮 21px。 */
-      var tg = document.getElementById('mm-floatbar-tb-toggle');
-      if (tg && tg.getClientRects().length) {
-        var tgL = Math.round(tg.getBoundingClientRect().left);
-        var tbL = Math.round(tb.getBoundingClientRect().left);
-        var room = tgL - 8 - tbL;
-        if (room > 0 && room < w) {
-          /* 夹窄会让内容换行（本工程历史上的"加一个按钮就两行"）。
-           * ⇒ 夹得下就用夹后的宽；夹不下就**整体左推**，不把宽度压到低于内容最小宽。 */
-          var minW = Math.max(320, Math.round(tb.scrollWidth));
-          if (room >= minW) {
-            w = room;
-          } else {
-            w = minW;
-            tb.style.left = Math.max(0, tgL - 8 - minW) + 'px';
-            tb.style.right = 'auto';
-          }
-        }
+      if (tb.dataset.mmCollapsed === '1') {
+        tb.style.setProperty('width', COLLAPSED_PX + 'px', 'important');
+        return COLLAPSED_PX;
       }
-      if (tb.dataset.mmCollapsed === '1') { tb.style.setProperty('width', COLLAPSED_PX + 'px', 'important'); return w; }
-      tb.style.setProperty('width', w + 'px', 'important');
-      /* 【tmwd69inb】宽度已按 pageWidth-24 夹过（夹取这一处单独负责"不与侧栏重叠"），
-       * padding 只留固定小留白 —— 再按侧栏宽让一次 = 双重让位，内容会被挤成多行。 */
-      /* 【tmwdcxlij 追加】左侧 28px 留给拖动块（只加横向，不加高 —— 选项栏对行数敏感）。 */
+      var left = parseFloat(tb.style.left) || 0;
+      var m = fpm();
+      /* 内容最小宽：先量一次（宽度置 auto 再读 scrollWidth），量不到就退回 320 */
+      var minW = 320;
+      try {
+        var keepW = tb.style.width;
+        tb.style.width = 'auto';
+        var sw = Math.max(320, Math.round(tb.scrollWidth));
+        tb.style.width = keepW;
+        minW = sw;
+      } catch (e) { /* 量不到就用 320 */ }
+      var r = m && m.panelWidth ? m.panelWidth({ userW: BASE_W, avail: avail, left: left, minW: minW })
+        : { width: Math.min(BASE_W, avail), left: left };
+      if (Math.round(r.left) !== Math.round(left)) { tb.style.left = Math.round(r.left) + 'px'; tb.style.right = 'auto'; }
+      tb.style.setProperty('width', Math.round(r.width) + 'px', 'important');
+      /* 左侧 52px 留给拖动块（只加横向，不加高 —— 选项栏对行数敏感） */
       tb.style.padding = '4px 8px 4px 52px';
-      return w;
+      return Math.round(r.width);
     }
     tb.style.flexWrap = 'wrap';
 
@@ -259,13 +260,18 @@
          * ⇒ 折叠态把可点区缩到 **24×24**（仍比原来 16 大 50%），靠"手柄左上 / 按钮右下"拉开对角间距；
          * 不改折叠条高度，也不动折叠/展开动画。 */
         var gh = db.querySelector('.mm-drag-handle');
-        if (gh) { gh.style.width = '24px'; gh.style.height = '24px'; }
+        if (gh) { var hc = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.handleSize)
+          ? window.MMFloatPanelMetrics.handleSize('drawbar', true) : { w: 24, h: 24 };
+          gh.style.width = hc.w + 'px'; gh.style.height = hc.h + 'px'; }
         btn.textContent = '⏷';
         btn.title = '展开画布工具栏';
       } else {
         delete db.dataset.mmCollapsed;
         var gh2 = db.querySelector('.mm-drag-handle');
-        if (gh2) { gh2.style.width = ''; gh2.style.height = ''; }
+        if (gh2) { /* 【tmwemsexx】展开必须写回**同一组常量**（原来写 '' ⇒ 回落到样式表值 ⇒ 变大） */
+          var he = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.handleSize)
+            ? window.MMFloatPanelMetrics.handleSize('drawbar', false) : { w: 32, h: 44 };
+          gh2.style.width = he.w + 'px'; gh2.style.height = he.h + 'px'; }
         [].forEach.call(db.querySelectorAll('.mm-draw-btn'), function (x) { x.style.width = ''; });
         [].forEach.call(db.querySelectorAll('.mm-draw-label'), function (x) { x.style.opacity = ''; });
         db.style.height = '';
@@ -463,8 +469,12 @@
     /* 【tmweeadh7】手柄朝向要跟条走（老板：选项栏那颗是**横向**扩展、画布工具栏是**竖向**）：
      *   横条（#toolbar）⇒ 44×32（宽 > 高）；竖条（.mm-draw-bar）⇒ 32×44（高 > 宽）。
      * 尺寸只在这里定一次，让位 padding 按同一组数算（见下方 `data-mm-drag-handle-pad` 那段）。 */
-    var hw = (key === 'drawbar') ? 32 : 44;
-    var hh = (key === 'drawbar') ? 44 : 32;
+    /* 【tmwemsexx】尺寸只由（面板类型, 折叠态）决定，台账在 src/float-panel-metrics.js；
+     * 折叠/展开两个分支都写**显式**尺寸（旧实现展开写 '' ⇒ 回落到样式表值 ⇒ 折叠再展开就变大）。 */
+    var HS = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.handleSize)
+      ? window.MMFloatPanelMetrics.handleSize(key === 'drawbar' ? 'drawbar' : 'toolbar', false)
+      : { w: (key === 'drawbar' ? 32 : 44), h: (key === 'drawbar' ? 44 : 32) };
+    var hw = HS.w, hh = HS.h;
     h.style.cssText = 'position:absolute;left:0;top:0;width:' + hw + 'px;height:' + hh + 'px;'
       + 'display:flex;align-items:center;justify-content:center;cursor:grab;z-index:6;'
       /* 内联→CSS：原 `border-radius:3px;color:var(--ink-3,…);background:transparent`

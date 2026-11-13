@@ -68,6 +68,7 @@
   <!-- 【tmwbpvxtu】小窗内的蓝色虚线投放区（模块自己 guard：只在 mini 档生效） -->
   <script src="mini-dropzone.js"></script>
   <!-- 【tmwbw8xn7】顶部选项栏/画布工具栏：悬浮化 + 右下角折叠（模块自带 guard） -->
+  <script src="../src/float-panel-metrics.js"></script>
   <script src="floating-bars.js"></script>
   <!-- 顶部工具栏（flex-wrap：拖宽侧栏压缩空间时按钮自动换行，不被遮挡） -->
   <div id="toolbar">
@@ -666,6 +667,9 @@
 <script src="app-core.js"></script>
   <script src="view-bounds.js"></script>
   <script src="wheel-routing.js"></script>
+  <!-- 【tmweld6m1】小地图的整树估算器（UMD：浏览器里挂 window.MMMinimapBounds）——
+       必须在 app-view.js 之前，那里要用它给"未实例化节点"生成估算矩形。单源，不做副本。 -->
+  <script src="../src/minimap-bounds.js"></script>
   <script src="app-view.js"></script>
   <!-- 【F-032】视口裁剪（大图只挂看得见的部分）：必须在 app-view.js **之后**（要用它的
        MM.getPanState / MM.treeOffsetOf / MM.applyTreeOffsetTo / MM.cullBorderRect 的消费方），
