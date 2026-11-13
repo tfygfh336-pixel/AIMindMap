@@ -7322,25 +7322,63 @@ function startLegacyHomeMigration() {
   if (legacyHomeMigration) return legacyHomeMigration;
   legacyHomeMigration = new Promise(function (resolve) {
     setImmediate(function () {
-      try { migrateLegacyHomeIfAny(); } catch (e) { /* 内部已 try/catch，这里兜底 */ }
-      resolve();
+      try { resolve(migrateLegacyHomeIfAny()); } catch (e) { resolve(); }
     });
   });
   return legacyHomeMigration;
 }
+/* 【tmwffrpai】迁移**不许占主线程**：613MB / 11469 文件的同步 copyFile 循环会把事件循环按住
+ * 几十秒～几分钟；渲染层要等 IPC（项目列表/设置…）才画得出第一帧 ⇒ 主进程被按住时首启窗口
+ * 就是一片空白（真机实测：body.innerHTML.length = 0，等 260s 仍 0）。
+ * 做法：拷贝挪进 **worker_threads**，主线程只等消息；侧栏那侧闸门（setMigrationGate）仍等这个
+ * promise，DSH 不会抢在迁移前自建骨架。worker 起不来（打包/asar 差异）⇒ **回退同步拷贝**。 */
+function runMigrationInWorker(from, to) {
+  return new Promise(function (resolve, reject) {
+    let Worker;
+    try { Worker = require('worker_threads').Worker; } catch (e) { return reject(e); }
+    const code = [
+      "const { parentPort, workerData } = require('worker_threads');",
+      "let r;",
+      "try { const m = require(workerData.mod); r = m.migrateDshHome({ from: workerData.from, to: workerData.to }); }",
+      "catch (e) { r = { action: 'error', files: 0, bytes: 0, skipped: [], why: String((e && e.message) || e) }; }",
+      "parentPort.postMessage(r);"
+    ].join("\n");
+    let w;
+    try { w = new Worker(code, { eval: true, workerData: { mod: require.resolve('./src/userdata-migrate.js'), from: from, to: to } }); }
+    catch (e) { return reject(e); }
+    let done = false;
+    w.once('message', function (r) { done = true; try { w.terminate(); } catch (e) {} resolve(r); });
+    w.once('error', function (e) { if (!done) reject(e); });
+    w.once('exit', function (n) { if (!done && n !== 0) reject(new Error('worker exit ' + n)); });
+  });
+}
 function migrateLegacyHomeIfAny() {
-  try {
-    if (process.env.AI_MINDMAP_IMPORT_HOME === '0') return;
-    const cur = path.join(app.getPath('userData'), 'dsh-home');
-    const legacyRoot = process.env.APPDATA ? path.join(process.env.APPDATA, 'AI MindMap', 'dsh-home') : null;
-    if (!legacyRoot || !fs.existsSync(legacyRoot)) return;
-    if (path.resolve(legacyRoot) === path.resolve(cur)) return;   // 没搬走就无需拷
-    const r = userDataMigrate.migrateDshHome({ from: legacyRoot, to: cur });
-    console.log('[main] 旧 home 迁移：' + r.action + ' · ' + r.files + ' 文件 / ' + r.bytes + ' 字节 · ' + r.why
-      + (r.skipped.length ? (' · 跳过 ' + r.skipped.length + ' 项') : ''));
-  } catch (err) {
-    console.log('[main] 旧 home 迁移失败（不影响启动）：' + ((err && err.message) || err));
-  }
+  return new Promise(function (resolve) {
+    let cur, legacyRoot;
+    try {
+      if (process.env.AI_MINDMAP_IMPORT_HOME === '0') return resolve();
+      cur = path.join(app.getPath('userData'), 'dsh-home');
+      legacyRoot = process.env.APPDATA ? path.join(process.env.APPDATA, 'AI MindMap', 'dsh-home') : null;
+      if (!legacyRoot || !fs.existsSync(legacyRoot)) return resolve();
+      if (path.resolve(legacyRoot) === path.resolve(cur)) return resolve();
+    } catch (e) { return resolve(); }
+    const t0 = Date.now();
+    runMigrationInWorker(legacyRoot, cur).then(function (r) {
+      console.log('[main] 旧 home 迁移：' + r.action + ' · ' + r.files + ' 文件 / ' + r.bytes + ' 字节 · ' + r.why
+        + (r.skipped && r.skipped.length ? (' · 跳过 ' + r.skipped.length + ' 项') : '')
+        + ' · 用时 ' + (Math.round((Date.now() - t0) / 100) / 10) + 's（worker，不占主线程）');
+      resolve();
+    }, function (e) {
+      console.log('[main] 迁移 worker 起不来，回退同步拷贝：' + ((e && e.message) || e));
+      try {
+        const r = userDataMigrate.migrateDshHome({ from: legacyRoot, to: cur });
+        console.log('[main] 旧 home 迁移：' + r.action + ' · ' + r.files + ' 文件 / ' + r.bytes + ' 字节 · ' + r.why);
+      } catch (err) {
+        console.log('[main] 旧 home 迁移失败（不影响启动）：' + ((err && err.message) || err));
+      }
+      resolve();
+    });
+  });
 }
 
 app.whenReady().then(() => {
