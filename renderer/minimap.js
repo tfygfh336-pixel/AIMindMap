@@ -182,11 +182,10 @@
     try {
       const st = (MM.state || {});
       const projName = (st.project && st.project.name) || '';
-      if (st.pendingSubtrees && Object.keys(st.pendingSubtrees).length
-        && MM.lazyMaterialize && materializeDone !== projName) {
-        materializeDone = projName;
-        try { MM.lazyMaterialize(); } catch (e) { /* 挂不动就按现有节点算 */ }
-      }
+      /* 【tmweld6m1 · 2026-11-13】**绝不为了画缩略图去挂节点**：
+       * 旧实现这里调 MM.lazyMaterialize() 一次性挂 5955 个 pending ⇒ 55 轮 applyNodeShapes、42s+，
+       * 实测直接把渲染主线程卡死（dev-data 分阶段表：applyNodeShapes 27,976ms / shapeClass 11,504ms）。
+       * 缩略图只需要"范围"：pending 子树在 _data.view 里本来就有坐标，没有的用 EST_* 估算。 */
     const jm = jmOf();
     const all = (jm && jm.mind && jm.mind.nodes) ? jm.mind.nodes : {};
     const out = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, n: 0 };
@@ -198,6 +197,22 @@
       if (x < out.minX) out.minX = x; if (y < out.minY) out.minY = y;
       if (x + ww > out.maxX) out.maxX = x + ww; if (y + hh > out.maxY) out.maxY = y + hh;
     });
+    /* 【tmweld6m1】把 pending 子树里**已带数据坐标**的节点也并进来（它们的 _data.view 在懒挂载时就有），
+     * 这样不挂节点也能得到"整棵树的真实范围"。没有坐标的由 EST_* 在别处估算。 */
+    try {
+      const pend = (MM.state && MM.state.pendingSubtrees) || {};
+      Object.keys(pend).forEach(function (k) {
+        const arr = pend[k];
+        (Array.isArray(arr) ? arr : [arr]).forEach(function (n2) {
+          const v = n2 && n2._data && n2._data.view;
+          if (!v || v.abs_x === undefined) return;
+          out.n += 1;
+          const x = v.abs_x, y = v.abs_y, ww = v.width || 1, hh = v.height || 1;
+          if (x < out.minX) out.minX = x; if (y < out.minY) out.minY = y;
+          if (x + ww > out.maxX) out.maxX = x + ww; if (y + hh > out.maxY) out.maxY = y + hh;
+        });
+      });
+    } catch (e) { /* 没有 pending 数据就只算已挂载的 */ }
     if (!out.n) { out.minX = out.minY = 0; out.maxX = 1; out.maxY = 1; }
     lastBounds = out;
     return out;
