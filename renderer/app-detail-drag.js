@@ -220,6 +220,27 @@
 
   /** 松手（页面内这条）：先问主进程"是不是松在侧栏上"，再决定投喂还是普通收尾。
    *  ⚠️ 回执是异步的（P7 的既有做法）⇒ 收尾逻辑必须在 `.then` 里，不能在调用点同步收。 */
+  /* 【tmwefvmoh：05-1】带**确定期限**的收尾器（纯函数，可单测）。
+   * 语义：
+   *   · promise 在 ms 内 settle ⇒ 用它的值调一次 onSettle（并清掉定时器）；
+   *   · 到点还没回音 ⇒ 用 null 调一次 onSettle（= "按无投喂收尾"）；
+   *   · 到点之后才回来的值 **一律忽略**（settled 旗），保证只有一次收尾。 */
+  function fdSettleWithDeadline(promise, ms, onSettle) {
+    let settled = false;
+    const fire = (v) => {
+      if (settled) return;
+      settled = true;
+      try { onSettle(v); } catch (e) { /* 收尾里抛错不该影响调用方 */ }
+    };
+    const timer = setTimeout(() => fire(null), ms);
+    try {
+      Promise.resolve(promise).then((v) => { clearTimeout(timer); fire(v); })
+        .catch(() => { clearTimeout(timer); fire(null); });
+    } catch (e) { clearTimeout(timer); fire(null); }
+    return { cancel: () => { clearTimeout(timer); } };
+  }
+  MM.fdSettleWithDeadline = fdSettleWithDeadline;
+
   function fdEndDragSmart(e) {
     const d = fdDrag;
     const armed = fdDropArmed;
@@ -242,11 +263,17 @@
       return false;
     };
     if (!p || typeof p.then !== 'function') return normal();
-    Promise.resolve(p).then((v) => {
+    /* 【tmwefvmoh · 05-1】没有侧栏观察者时，主进程的判定可能迟迟不回（旧行为要等 30s 兜底）
+     * ⇒ 渲染层的收尾（终点写回 + 偏移还原 + 解锁）就永远不到，冒烟 05-1 因此判红。
+     * 这里给判定加一个**确定的收尾期限**：期限内没回音就按"普通结束"收尾（与有观察者时的
+     * 无投喂分支逐项相同），到点后再回来的结果一律忽略（armed 已被清）。 */
+    const settle = (v) => {
       if (v && v.ok && v.hit && armed) { fdDropToSidebar(armed, 'page'); return; }
       if (v && v.reason === 'already-ended' && armed && !armed.fed) fdDropCounts.alreadyEnded++;
       normal();
-    }).catch(() => { normal(); });
+    };
+    const verdictDeadlineMs = 600;   /* 远小于旧的 30s 兜底；正常机器判定 ~10ms 回来 */
+    fdSettleWithDeadline(p, verdictDeadlineMs, settle);
     return true;
   }
 
