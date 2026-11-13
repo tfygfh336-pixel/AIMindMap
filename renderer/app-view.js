@@ -3145,12 +3145,15 @@
            *   在小地图里却原地不动（"拖动后小地图不更新"的另一半）。两处用同一份真值，别再各算一套。 */
           /* 【tmweupaxv ②】折叠态要能在缩略图上看出来：**不可见的节点不推**。
            * 否则被收起的子树仍在 mind.nodes 里、abs_x 还是旧值 ⇒ 缩略图"永远展开"。 */
-          try { if (jm.view && jm.view.layout && typeof jm.view.layout.is_visible === 'function'
-                   && !jm.view.layout.is_visible(ns[k])) continue; } catch (e) { /* 判不了就照推 */ }
+          /* 【tmweupaxv】可见性**按 DOM 判**：折叠走的是 `layout.set_visible(children,false)`，
+           * 实测 `layout.is_visible` 仍返 true（expanded 7 → folded 7），而 DOM 里那些 jmnode 已经没盒子了。 */
+          try {
+            var domEl = document.querySelector('jmnode[nodeid="' + ns[k].id + '"]');
+            if (domEl && domEl.getClientRects().length === 0) continue;
+          } catch (e) { /* 查不到就照推 */ }
           const off = treeOffsetFor(ns[k].id) || { x: 0, y: 0 };
-          /* 【tmweupaxv ①】带上 parent：缩略图要画父子连线（原来只有方块）。 */
-          const pid = ns[k].parent ? ns[k].parent.id : null;   /* 父是 root 也要连线：root 自己也画了方块 */
-          rects.push({ id: ns[k].id, pid: pid, x: v.abs_x + (off.x || 0), y: v.abs_y + (off.y || 0), w: v.width || 1, h: v.height || 1,
+          /* 【tmweupaxv】parent 不在这里算：`minimap.js` 的 fillParents() 统一补（一处实现）。 */
+          rects.push({ id: ns[k].id, x: v.abs_x + (off.x || 0), y: v.abs_y + (off.y || 0), w: v.width || 1, h: v.height || 1,
             label: String(ns[k].topic || ''), depth: depth });
         }
       }

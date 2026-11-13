@@ -33,7 +33,8 @@
   let lastPushedCount = -1;
   /* 【tmwe6gjea ③】fit() 的读数（原来只赋值、没声明 ⇒ strict 下取不到，getter 会 ReferenceError）。 */
   let lastFit = null;
-  let lastTextCount = 0;   /* 【tmwbu1rru ③】上一次画了几个文字（读数用） */
+  let lastTextCount = 0;
+  let lastLineCount = 0;   /* 【tmweupaxv】上一次画了几条父子连线（读数用） */   /* 【tmwbu1rru ③】上一次画了几个文字（读数用） */
   let lastRects = [];      /* 【tmwbu1rru ①】上一次推送的矩形（判据据此算缩略坐标） */   /* 【tmwbiwxod】上次真正画进去的节点数（首帧空白自愈用） */
   let lastPan = '';
   let timer = null;
@@ -102,8 +103,15 @@
       const n = map[id];
       const v = n && n._data && n._data.view;
       if (!v || v.abs_x === undefined) continue;
+      /* 【tmweupaxv】折叠/收起的节点在 DOM 里 display:none（getClientRects=0）⇒ 缩略图不该再画。
+       * 必须放在 treeOf 里：draw()/refresh() 走的是这条，不只 mmMinimapSync。 */
+      try { var _e = document.querySelector('jmnode[nodeid="' + id + '"]');
+        if (_e && _e.getClientRects().length === 0) continue; } catch (e) { /* 查不到照画 */ }
       const x = v.abs_x, y = v.abs_y, w = v.width || 1, h = v.height || 1;
-      out.nodes.push({ x: x, y: y, w: w, h: h });
+      /* 【tmweupaxv】这条路径也要带 id/parent：否则 draw()/refresh() 推出来的那批没有 pid，
+       * 缩略图就一条连线都画不出来（实测 relayout 后 lines 从 6 变 0）。 */
+      out.nodes.push({ id: id, x: x, y: y, w: w, h: h,
+        label: String(n.topic || ''), depth: (function () { var d = 0, p = n; while (p && p.parent) { d++; p = p.parent; } return d; })() });
       if (x < out.minX) out.minX = x;
       if (y < out.minY) out.minY = y;
       if (x + w > out.maxX) out.maxX = x + w;
@@ -219,7 +227,22 @@
     } finally { fitting = false; }
   }
   /** 纯绘制：给定矩形清单，等比缩放后画进 canvas */
+  /** 【tmweupaxv】"矩形 → 带 pid 的矩形"**只有这一处**：两条 push 路径（mmMinimapSync 与 treeOf）
+   *  都可能不带父 id，统一在这里补；谁产出都过它，别在各自那边再抄一遍。 */
+  function fillParents(list) {
+    var jm = jmOf();
+    var map = (jm && jm.mind && jm.mind.nodes) || {};
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (!r || r.pid) continue;
+      var n = r.id ? map[r.id] : null;
+      r.pid = (n && n.parent && n.parent.id) ? n.parent.id : null;
+    }
+    return list;
+  }
+
   function paintList(list) {
+    try { fillParents(list); } catch (e) { /* 补不上就不画连线 */ }
     if (!ctx) return 0;
     if (!list.length) { ctx.clearRect(0, 0, W, H); return 0; }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -349,6 +372,25 @@
     } catch (e) { ctx.fillStyle = CANVAS_FALLBACK.ink3; }
     /* 【tmwbu1rru ③】色块 + 文字：字号随缩放自适应，块太小就不画字（避免糊成一团）。
      * 画了几个字记在 `lastTextCount`，供读数（判据不猜 DOM，Canvas 里数不出来）。 */
+    /* 【tmweupaxv ①】先画父子连线（原来只有方块、没有连线）。端点取两方块中心。 */
+    var lineCount = 0;
+    try {
+      var byId = {};
+      tree.nodes.forEach(function (n3) { if (n3 && n3.id) byId[n3.id] = n3; });
+      ctx.strokeStyle = (function () { try { var v = getComputedStyle(document.documentElement).getPropertyValue('--line').trim(); return v || CANVAS_FALLBACK.ink3; } catch (e) { return CANVAS_FALLBACK.ink3; } })();
+      ctx.lineWidth = 1;
+      tree.nodes.forEach(function (n3) {
+        if (!n3 || !n3.pid) return;
+        var p3 = byId[n3.pid];
+        if (!p3) return;
+        ctx.beginPath();
+        ctx.moveTo(p3.x * scale + offX + (p3.w * scale) / 2, p3.y * scale + offY + (p3.h * scale) / 2);
+        ctx.lineTo(n3.x * scale + offX + (n3.w * scale) / 2, n3.y * scale + offY + (n3.h * scale) / 2);
+        ctx.stroke();
+        lineCount++;
+      });
+    } catch (e) { window.__mmLineErr = String((e && e.message) || e); }
+    lastLineCount = lineCount;
     let textCount = 0;
     for (let i = 0; i < tree.nodes.length; i++) {
       const n = tree.nodes[i];
@@ -661,7 +703,22 @@
         try { if (lastPushedCount > 0 || n > 15) { clearInterval(iv); return; } MM.minimapSync && MM.minimapSync(); }
         catch (e) { if (n > 15) clearInterval(iv); }
       }, 400);
+    })();    /* 【tmweupaxv ②】展开/折叠是 jsMind 自己改 DOM 可见性，**不会**走 relayout 那条通知链 ⇒
+     * 缩略图会一直画着收起前的样子。这里挂一个 1s 的轻量看护：只要"屏上可见节点数"变了就补推一次，
+     * 不变就什么都不做（成本≈一次 querySelectorAll 计数）。 */
+    (function visWatch() {
+      var lastVis = -1;
+      setInterval(function () {
+        try {
+          var el = document.getElementById("mindmap-container") || document;
+          var all = el.querySelectorAll ? el.querySelectorAll("jmnode[nodeid]") : [];
+          var n = 0;
+          for (var ii = 0; ii < all.length; ii++) { if (all[ii].getClientRects().length > 0) n++; }
+          if (n !== lastVis) { lastVis = n; if (MM.minimapSync) MM.minimapSync(); }
+        } catch (e) { /* 数不出来就算了 */ }
+      }, 1000);
     })();
+
     step('mount-end');
     return wrap;
   }
@@ -674,7 +731,7 @@
     if (!ctx) return { painted: false, count: 0, why: "no-ctx" };
     const list = Array.isArray(rects) ? rects : [];
     /* 【tmweld6m1】保留 id：读数时要能"按节点查它在缩略图上的绘制坐标"（stats 的样本原来不带 id）。 */
-    lastRects = list.map(function (r) { return r && r.id ? r : { id: r && r.id, x: r.x, y: r.y, w: r.w, h: r.h, label: r.label, depth: r.depth, ct: r.ct }; });
+    lastRects = list.map(function (r) { return Object.assign({}, r); });
     paintList(list);
     try { paintViewAt(view || { s: 1, x: 0, y: 0 }); }
     catch (e) { window.__mmViewErr = String((e && e.stack) || e); }
@@ -691,7 +748,7 @@
     /* 【tmwe6gjea ③】lastFit 用 getter 暴露 —— fit() 可能在 MM.minimap 还不存在时先跑，
      * 那一刻赋值会抛（实测 lastFit 读到 null）。 */
     get lastFit() { return lastFit; },
-    stats: function () { return { textCount: lastTextCount, pushed: lastPushedCount, rectCount: (lastRects || []).length,
+    stats: function () { return { textCount: lastTextCount, lineCount: lastLineCount, pushed: lastPushedCount, rectCount: (lastRects || []).length,
       scale: scale, offX: offX, offY: offY, rects: (lastRects || []).slice(0, 40) }; },
     push: push,
     isOpen: function () { return open; },
