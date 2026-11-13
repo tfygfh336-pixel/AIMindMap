@@ -3164,9 +3164,9 @@
        * 只用 jm.mind.nodes（已实例化）会让缩略图只剩 7 个节点 ⇒ 用户以为树就这么点。 */
       var pendingN = 0;
       try { var _st = MM.getState && MM.getState(); pendingN = (_st && _st.pendingSubtrees) ? Object.keys(_st.pendingSubtrees).length : 0; } catch (e) {}
-      if (pendingN > 0 && MM.minimap.refresh) {
-        try { MM.minimap.refresh(); } catch (e) { /* 整树口径失败不影响已推的那批 */ }
-      }
+      /* 【tmweld6m1】这里**不再**调 MM.minimap.refresh()：它走 fit→boundsOfAll→lazyMaterialize→relayout
+       * → 又回到 mmMinimapSync ⇒ 首帧无限递归，渲染主线程卡死、整页空白（2026-11-13 实测）。
+       * 整树口径改由上面的"补估算矩形"承担，不重入画布。 */
       /* 【tmweld6m1】不只盯大项目：只要"推出去的条数"明显少于已实例化节点数（或干脆 0），就补推。 */
       if (totalNodes > 0 && pushedCount < totalNodes * 0.8) {
         mmMinimapSync.retry = (mmMinimapSync.retry || 0) + 1;
