@@ -1664,9 +1664,26 @@
 
   /** 收掉一次进行中的直接拖（项目重建/切项目时用：否则主进程那边会跟着一个永不结束的拖拽，
    *  虚影要等 30s 兜底才收 ✗）。这里**不投喂**：中止不是"送进侧栏"。 */
+  /* 【tmweupm0o · 二次】拖动节点期间**把选区虚线框收起来**（老板 2026-11-13：「已经在拖动节点的时候，
+   * 就不需要那个虚线框了」）。这是 QA 推翻我那版之后补的第二条路径：第一条是"按下在节点上却起了框选
+   * 橡皮筋"（72px 那种，已修在 mousedown 的 `onEmptyCanvas` 判据）；这一条是"先有选区、再拖节点"时
+   * `#dsh-selection-outline` 还挂在画布上（实测 283px），视觉上仍是"拖着节点还带个虚线框"。
+   * 只动**视觉开关**（`fdSelectionBoxVisible`）—— 选区数据一个字不改，松手后原样长回来。 */
+  function hideSelOutlineForDrag() {
+    if (!fdSelectionBoxVisible) return;
+    fdSelectionBoxVisible = false;
+    try { refreshSelectionOutline(); } catch (e) { /* 纯视觉：失败不阻断拖动 */ }
+  }
+  function restoreSelOutlineAfterDrag() {
+    if (fdSelectionBoxVisible) return;
+    fdSelectionBoxVisible = true;
+    try { refreshSelectionOutline(); } catch (e) { /* 同上 */ }
+  }
+
   function abortSelDrag(why) {
     const d = fdSelDrag;
     fdSelDrag = null;
+    restoreSelOutlineAfterDrag();          // 【tmweupm0o】中止也要把虚线框长回来
     if (!d || !d.armed) return false;
     try {
       if (window.desktop && desktop.dsh && desktop.dsh.selDragEnd) desktop.dsh.selDragEnd({ x: d.x, y: d.y });
@@ -1680,6 +1697,7 @@
    *  一次点击不该长出虚影，也不该让主进程为一个点击等 30s 兜底。 */
   function selDragArm(d, e) {
     d.armed = true;
+    hideSelOutlineForDrag();            // 【tmweupm0o】真的开始拖了 ⇒ 选区虚线框收起（松手再长回来）
     e.preventDefault();                 // 从这一刻起才是"真的在拖"：吞掉文本选择等默认动作（M2）
     const s = d.subject;
     if (!s) return;
@@ -1928,6 +1946,7 @@
         return;
       }
       selDragDrop(d, e);
+      restoreSelOutlineAfterDrag();     // 【tmweupm0o】松手 ⇒ 选区虚线框长回来（拖拽期间它被收起）
     }, true);
 
     /* ★ D4 闸：拖拽手势的**补发 click** 在这里被吞掉（捕获阶段 ⇒ 早于 `app-detail-content.js`
@@ -1980,9 +1999,20 @@
       const additive = !!(e.ctrlKey || e.metaKey);
       // 框选：主界面空白处左键按下 = 开始框选（节点上按下不算——那是选中/详情）。
       // 已有选区时点击**框外**（空白或节点）→ 先清除选区再按普通逻辑走（加选时**不清** ✓）。
-      if (e.button === 0 && !fdDragMode && (!fdSelection.length || additive)
-        && (e.target.tagName === 'JMNODES' || e.target.tagName === 'CANVAS'
-          || (e.target.closest && e.target.closest('jmnodes, canvas.jsmind')))) {
+      /* 【tmweupm0o 二次修复 · QA 真机推翻我那版】病根在**下面这个条件**：
+       * 旧的末尾那句 `e.target.closest('jmnodes, canvas.jsmind')` —— `jmnode` 就是 `jmnodes` 的**子元素**，
+       * 于是"在节点上按下"也命中 ⇒ **普通模式里拖一个节点**就起了框选橡皮筋，画出一个 72px 的虚线框
+       * （QA 在 f4fa872 / 学习链路-7书 561 节点上实测：拖动节点时 dashed 元素 **1 个、宽 72px**）。
+       * 上一轮我只改了拖动模式那条路径（`setDragMode`），**没覆盖"鼠标直接拖节点"这条真实路径**——这正是被推翻的原因。
+       * 现在改成**只认背景本身**：目标必须是 `JMNODES`/`CANVAS` 容器元素，且不在任何节点/展开钮里。 */
+      const onEmptyCanvas = (() => {
+        const t = e.target;
+        if (!t || !t.tagName) return false;
+        if (t.closest && t.closest('jmnode, jmexpander')) return false;     // 节点/展开钮上按下 ≠ 空白
+        if (t.tagName === 'JMNODES' || t.tagName === 'CANVAS') return true;  // 容器本身
+        return !!(t.closest && t.closest('canvas.jsmind'));
+      })();
+      if (e.button === 0 && !fdDragMode && (!fdSelection.length || additive) && onEmptyCanvas) {
         const pt = panelPoint(e.clientX, e.clientY);
         fdRubber = { x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y };
         fdRubberAdditive = additive;
