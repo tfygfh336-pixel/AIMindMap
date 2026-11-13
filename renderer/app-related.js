@@ -603,7 +603,6 @@
       + '<span class="rele-title">🔗 关联信息 · <b>' + esc(node.topic || node.id) + '</b></span>'
       + '<button type="button" class="rele-add' + (bar.pane === 'link' ? ' on' : '') + '">➕ 添加链接</button>'
       + '<button type="button" class="rele-new' + (bar.pane === 'assoc' ? ' on' : '') + '">📝 新建关联笔记</button>'
-      + '<span class="rele-hint">写操作经 CLI（校验闸门 + 原子写）</span>'
       + '<button type="button" class="rele-close" title="退出关联视图（Esc）">✕</button>'
       + '</div>'
       + '<div class="rele-links">'

@@ -75,9 +75,9 @@
     const tip = document.createElement('div');
     tip.className = 'mm-secondary-tip';
     const ev = (pair.evidence || []).map((e) => '<li>' + escapeHtml(e) + '</li>').join('');
-    tip.innerHTML = '<div class="st-head">二级关联 · ' + pair.score + ' 分 · '
-      + (SIGNAL_CN[pair.mainSignal] || pair.mainSignal) + '</div>'
-      + '<div class="st-pair">' + escapeHtml(pair.a.topic) + ' × ' + escapeHtml(pair.b.topic) + '</div>'
+    /* 【tmwec47dr】st-head 整行删除：分数与信号名是内部判据，不该给用户看（老板 2026-11-13 裁定）。
+     * 提示框保留"哪两个节点 × 依据原文 + 忽略这一对"。 */
+    tip.innerHTML = '<div class="st-pair">' + escapeHtml(pair.a.topic) + ' × ' + escapeHtml(pair.b.topic) + '</div>'
       + (ev ? '<ul class="st-ev">' + ev + '</ul>' : '<div class="st-ev">（无依据原文）</div>')
       + '<button class="st-ignore" type="button">忽略这一对</button>';
     tip.style.cssText = 'position:fixed;z-index:99;max-width:420px;background:#fffdf5;color:#3a2f10;'
