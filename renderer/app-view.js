@@ -1201,9 +1201,21 @@
                       : '拖动模式：按住左键拖动移动「' + topic + '」子树（只动它和它的后代），其他节点不动（右键 / Esc 退出）')))
           : '拖动模式：按住左键拖动平移画布（Esc 退出）')
       : '已退出拖动模式');
-    // 虚线框：进入（且锁定了目标树）→ 显示并框住整棵树；退出 → 隐藏
-    if (fdDragMode && fdDragTreeRoot) showTreeOutline(fdDragTreeRoot);
-    else hideTreeOutline();
+    /* 【tmweupm0o · 老板 2026-11-13 验收原话】「已经在拖动节点的时候，就不需要那个虚线框了；
+     * 虚线框应该是鼠标从画布空白处开始去框选节点的时候出现的。」
+     * ⇒ **拖动模式一律不画虚线框**（原来这里会对锁定的目标树 `showTreeOutline`，于是"拖节点"与
+     *   "空白处框选"共用同一种虚线视觉，两件事混在一起）。框选的虚线（`#dsh-rubber-band` 实时橡皮筋
+     *   与松手后的 `#dsh-selection-outline`）**完全不动** —— 那才是虚线框该出现的地方。
+     * 同时把**已存在的**两支虚线都收掉：拖动前若刚框选过，`#dsh-selection-outline` 还挂在画布上，
+     *   不收起的话"拖节点时仍有虚线框"这条仍然不成立（本卡只处理视觉，不改选区语义）。 */
+    hideTreeOutline();
+    if (fdDragMode) {
+      fdSelectionBoxVisible = false;
+      try { refreshSelectionOutline(); } catch (e) { /* 纯视觉：失败不阻断进入拖动模式 */ }
+    } else if (!fdSelectionBoxVisible) {
+      fdSelectionBoxVisible = true;                    // 退出拖动模式 ⇒ 选区虚线恢复（框选视觉原样）
+      try { refreshSelectionOutline(); } catch (e) { /* 同上 */ }
+    }
     return fdDragMode;
   }
 
@@ -3131,8 +3143,14 @@
            *   画布上每个节点的 transform 是 `treeOffsetFor(id)`（祖先偏移相加，见 applyTreeOffsetTo），
            *   而 `ownOffsetOf` 只回自己那一项 ⇒ 拖**带子树的根**时，子节点在画布上跟着走了、
            *   在小地图里却原地不动（"拖动后小地图不更新"的另一半）。两处用同一份真值，别再各算一套。 */
+          /* 【tmweupaxv ②】折叠态要能在缩略图上看出来：**不可见的节点不推**。
+           * 否则被收起的子树仍在 mind.nodes 里、abs_x 还是旧值 ⇒ 缩略图"永远展开"。 */
+          try { if (jm.view && jm.view.layout && typeof jm.view.layout.is_visible === 'function'
+                   && !jm.view.layout.is_visible(ns[k])) continue; } catch (e) { /* 判不了就照推 */ }
           const off = treeOffsetFor(ns[k].id) || { x: 0, y: 0 };
-          rects.push({ id: ns[k].id, x: v.abs_x + (off.x || 0), y: v.abs_y + (off.y || 0), w: v.width || 1, h: v.height || 1,
+          /* 【tmweupaxv ①】带上 parent：缩略图要画父子连线（原来只有方块）。 */
+          const pid = ns[k].parent ? ns[k].parent.id : null;   /* 父是 root 也要连线：root 自己也画了方块 */
+          rects.push({ id: ns[k].id, pid: pid, x: v.abs_x + (off.x || 0), y: v.abs_y + (off.y || 0), w: v.width || 1, h: v.height || 1,
             label: String(ns[k].topic || ''), depth: depth });
         }
       }
