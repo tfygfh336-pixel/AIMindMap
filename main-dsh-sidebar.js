@@ -1217,7 +1217,11 @@ function loadCurrentUrl() {
   //（hide() 本身不碰服务、不重载；刷新发生在 reopen 那一侧的 show()）。
   let cur = '';
   try { cur = state.view.webContents.getURL(); } catch (e) { cur = ''; }
-  if (cur === state.url) return;
+  /* 【tmwetnw52b】比较时去掉 query：带 token 首访会让地址 303 到同一地址的无 token 形态，
+   * 逐字比较时两者恒不相等 ⇒ 每次重开侧栏都整页重载（上面那段注释想防的正是这个）。
+   * 只比 origin+pathname：同址就不再重载；真要换地址（端口变了）仍然会载。 */
+  const normUrl = (u) => { try { const x = new URL(u); return x.origin + x.pathname; } catch (e) { return String(u || ''); } };
+  if (cur && normUrl(cur) === normUrl(state.url)) return;
   // 失败走**同一套**判定（r12 收口批）：真实 DSH 页面加载失败同样要响亮，良性的 `-3` 同样不吵。
   loadUrlTracked(state.view.webContents, state.url);
 }
