@@ -1611,6 +1611,10 @@
    *  顺序照既有拖动模式那一段：先落 transform，再让虚线框与连线跟上。 */
   function refreshAfterOffsetChange() {
     applyTreeOffsets();
+    /* 【tmwemsang】位置一变就让缩略图跟上：此前只有拖动路径（nudgeOffsetRoot 里的
+     * queueMinimapSync）会同步，程序化设偏移（setTreeOffsets → 这里）不会 ⇒
+     * 实测"移动节点后缩略图不动"（dxi = 0）。挂这一处即可同时覆盖两条路径（幂等、有重入闸）。 */
+    try { if (MM.minimapSync) MM.minimapSync(); } catch (e) { /* 缩略图失败不影响画布 */ }
     syncTreeOutline();
     refreshSelectionOutline();
     const jm = state.jm;
