@@ -1168,6 +1168,30 @@
         }
       });
       items.push('---');
+      /* 【tmwemsang】「重置子节点位置」：只清**该节点子树**里每个节点的偏移项（不碰整棵树、不碰数据）。
+       * 无子节点时隐藏 —— 与"没有选区就不显示"同一套判据：不给出点了没反应的项。 */
+      try {
+        const jm0 = app().getState && app().getState().jm;
+        const one = (sel.ids.length === 1) ? MM.adapter.getNode(jm0, sel.ids[0]) : null;
+        if (one && one.children && one.children.length) {
+          items.push({
+            label: '重置子节点位置',
+            action: () => {
+              const jm = app().getState && app().getState().jm;
+              const root = MM.adapter.getNode(jm, one.id);
+              const ids = [];
+              (function walk(n) { (n.children || []).forEach(function (c) { ids.push(c.id); walk(c); }); })(root);
+              const off = (app().getNodeOffsets && app().getNodeOffsets()) || {};
+              const next = {};
+              for (const k in off) if (ids.indexOf(k) < 0) next[k] = off[k];
+              if (app().setTreeOffsets) app().setTreeOffsets((app().getTreeOffsets && app().getTreeOffsets()) || {}, next);
+              if (app().refreshAfterOffsetChange) app().refreshAfterOffsetChange();
+              if (app().setStatus) app().setStatus('已重置 ' + ids.length + ' 个子节点位置（Ctrl+Z 可退回）');
+            }
+          });
+          items.push('---');
+        }
+      } catch (e) { /* 菜单项生成失败不影响其它项 */ }
     }
     items.push({ label: '收起所选', action: () => app().collapseSelection() });
     items.push({ label: '展开所选', action: () => app().expandSelection() });

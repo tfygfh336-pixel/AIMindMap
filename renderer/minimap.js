@@ -347,7 +347,7 @@
       /* 【tmweld6m1】文字阈值的**高度**这一半放低：缩略图本来就是"看形状"的尺度，
        * 318×38 的节点在 0.0526 倍下只有 ~16×2px ⇒ 旧的 `bh >= 7` 让**一个字都画不出来**
        * （实测 textCount 恒 0）。改成 `bh >= 2` 且字号下限 5px（块太窄仍不画，避免糊成一片）。 */
-      if (n.label && bw >= 14 && bh >= 2) {
+      if (n.label && bw >= 5 && bh >= 2) {
         const fs2 = Math.max(5, Math.min(11, bh * 0.62));
         ctx.font = fs2 + "px \"Microsoft YaHei\", system-ui, sans-serif";
         ctx.textBaseline = "middle";
@@ -675,7 +675,7 @@
     /* 【tmwe6gjea ③】lastFit 用 getter 暴露 —— fit() 可能在 MM.minimap 还不存在时先跑，
      * 那一刻赋值会抛（实测 lastFit 读到 null）。 */
     get lastFit() { return lastFit; },
-    stats: function () { return { textCount: lastTextCount, pushed: lastPushedCount,
+    stats: function () { return { textCount: lastTextCount, pushed: lastPushedCount, rectCount: (lastRects || []).length,
       scale: scale, offX: offX, offY: offY, rects: (lastRects || []).slice(0, 40) }; },
     push: push,
     isOpen: function () { return open; },

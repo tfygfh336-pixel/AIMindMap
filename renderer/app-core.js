@@ -1457,6 +1457,23 @@
     fdHideRootLinks = fdIsThemeMode(data); // 主题模式标志（连线绘制前置位）
     // 树偏移随画布重建复位：renderMind 是切换项目与 undo/redo 的唯一入口，
     // 重建即回到"初始布局"（与 fdView 重置同一语义，避免残留偏移错位）。
+    /* 【tmwemsang】但**折叠/展开**也会走这里（同名重建），那种情况必须保住用户摆的位置
+     * （老板实测：摆好位置 → 折叠根 → 展开 ⇒ 位置全丢）。语义：
+     *   · 切项目（项目名不同）⇒ 清（现状）
+     *   · undo/redo（`opts.collapseToRoot === false`，见 rebuildFromJson）⇒ 清（现状）
+     *   · 同名重建（折叠/展开/重排触发的重建）⇒ **快照后回填** */
+    let __keepOffsets = null;
+    try {
+      const isUndoRedo = !!(opts && opts.collapseToRoot === false);
+      const nextName = (data && data.meta && data.meta.name) || (data && data.name) || '';
+      const curName = (typeof state !== 'undefined' && state && state.project && state.project.name) || '';
+      if (!isUndoRedo && nextName && curName && nextName === curName) {
+        __keepOffsets = {
+          themes: (MM.getTreeOffsets && MM.getTreeOffsets()) || {},
+          nodes: (MM.getNodeOffsets && MM.getNodeOffsets()) || {}
+        };
+      }
+    } catch (e) { __keepOffsets = null; }
     if (MM.clearTreeOffsets) MM.clearTreeOffsets();
     if (MM.clearSelection) MM.clearSelection(); // 框选同理（纯视图状态，重建即清）
     if (MM.resetLayoutAnchor) MM.resetLayoutAnchor();   // 新树 = 新元素，重排锚点作废
@@ -1682,6 +1699,11 @@
      * （脱离文档的元素在那两处会踩空，见 `renderer/viewport-cull.js` 的 wrapView）
      * ③ 排一次首屏裁剪（下一拍）。布局、数据、绘制一个字节都不改。 */
     if (MM.cullInstall) MM.cullInstall(jm);
+    /* 【tmwemsang】同名重建（折叠/展开）⇒ 把重建前快照的树偏移回填（clearTreeOffsets 已经清过一次）。
+     * 放在这里的原因是：此刻节点 DOM 已就位，回填会立刻贴到元素上（内部走 applyTreeOffsets）。 */
+    if (__keepOffsets && MM.setTreeOffsets) {
+      try { MM.setTreeOffsets(__keepOffsets.themes, __keepOffsets.nodes); } catch (e) { /* 回填失败只是少一次平移 */ }
+    }
     /* 【tmw4yy6yt】画布键盘可达性：每棵新树装一次（幂等）—— 给挂载着的节点补
      * `data-node-id` + `tabindex=-1`，并让方向键/Home/End 能在层级里移动焦点。
      * 位置在这里的理由与裁剪相同：节点 DOM 已就位；裁剪会换元素，那边挂载后会再补属性。 */
