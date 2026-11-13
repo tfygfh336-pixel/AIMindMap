@@ -34,14 +34,32 @@ describe('migrateDshHome', () => {
     expect(r.files).toBe(0);
   });
 
-  it('目标已初始化（有 profiles）⇒ skipped-not-empty，一个文件都不写', () => {
+  it('目标已初始化（有 profiles/node_modules）⇒ skipped-not-empty，一个文件都不写', () => {
     const to = path.join(ROOT, 't2');
-    fs.mkdirSync(path.join(to, 'profiles', 'web'), { recursive: true });
-    fs.writeFileSync(path.join(to, 'profiles', 'web', 'package.json'), '{}');
+    fs.mkdirSync(path.join(to, 'profiles', 'node_modules'), { recursive: true });
+    fs.writeFileSync(path.join(to, 'profiles', 'node_modules', 'marker.txt'), 'x');
     const before = hashTree(to);
     const r = mig.migrateDshHome({ from: path.join(ROOT, 'src'), to });
     expect(r.action).toBe('skipped-not-empty');
     expect(hashTree(to)).toBe(before);
+  });
+
+  /* 【tmwetnw52】回归：DSH 自举出来的**空壳**不算"已初始化" —— 真机 bug：全新 profile 首启时
+   * dsh-home 里只有 profiles/web 与 storages（DSH 自己建的骨架），旧判据拿它当"已初始化"⇒
+   * 迁移跳过 ⇒ 侧栏一片空白。这条测试把"骨架不许拦迁移"钉住。 */
+  it('只有自举骨架（profiles/web + storages，无 node_modules/plugins）⇒ 仍然迁移，不跳过', () => {
+    const to = path.join(ROOT, 't2_skeleton');
+    fs.mkdirSync(path.join(to, 'profiles', 'web'), { recursive: true });
+    fs.writeFileSync(path.join(to, 'profiles', 'web', 'cordis.yml'), 'x: 1');
+    fs.mkdirSync(path.join(to, 'storages'), { recursive: true });
+    fs.writeFileSync(path.join(to, 'storages', 'workspace.json'), '{}');
+    const from = path.join(ROOT, 'src_skeleton');
+    fs.mkdirSync(from, { recursive: true });
+    fs.writeFileSync(path.join(from, 'real.txt'), 'hello');
+    const r = mig.migrateDshHome({ from, to });
+    expect(r.action).toBe('copied');
+    expect(fs.readFileSync(path.join(to, 'real.txt'), 'utf8')).toBe('hello');
+    expect(fs.existsSync(path.join(to, 'profiles', 'web', 'cordis.yml'))).toBe(true);   // 骨架文件不被删
   });
 
   it('正常拷：文件数/字节数对得上，内容逐字节相同；**源不变**', () => {

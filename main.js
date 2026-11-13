@@ -7386,6 +7386,10 @@ app.whenReady().then(() => {
     console.log('[main] menu ok');
     // DSH 侧边栏：默认打开 + 偏好恢复 + 驻留服务接管（--smoke / --export-image 不孵化）
     if (!isSmoke && !exportImageArgs) {
+      /* 【tmwetnw52】**闸门必须早于 init**：init 里就会 show()/startService()，而 DSH 一启动
+       * 就自建 profiles/ 与 storages/ 骨架 —— 迁移再来就判"目标已初始化"⇒ 跳过一个空壳。
+       * 实测（全新 profile）：先 init 后设闸 ⇒ 侧栏空白；闸门提到 init 之前 ⇒ 迁移先跑完、服务才起。 */
+      try { const p0 = startLegacyHomeMigration(); if (dshSidebar && typeof dshSidebar.setMigrationGate === 'function') dshSidebar.setMigrationGate(p0); } catch (e) { /* 忽略 */ }
       dshSidebar.init(win);
       startControlChannel();     // 外部 AI / 内置 DSH 的界面控制接口（协议见 src/control.js）
     } else if (isSmoke) {

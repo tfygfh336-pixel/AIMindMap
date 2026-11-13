@@ -326,7 +326,13 @@ function startService() {
     state.__waitedMigration = true;
     state.status = 'starting';
     log('[dsh-home] 正在等待旧 home 迁移完成，服务暂不启动');
-    whenMigrationSettled(function () { try { startService(); } catch (e) { log('[dsh-home] 迁移后启动失败：' + ((e && e.message) || e)); } });
+    /* 【tmwetnw52】回调里必须先把 status 从 'starting' 放回 'idle' —— 上面这行刚把它置成 'starting'，
+     * 而 startService() 开头就有 "status==='starting' 就 return" 的守卫 ⇒ 不还原就永远卡在 starting
+     *（真机实测：迁移明明 copied 完成，侧栏却一直停在 starting、页面空白）。 */
+    whenMigrationSettled(function () {
+      state.status = 'idle';
+      try { startService(); } catch (e) { log('[dsh-home] 迁移后启动失败：' + ((e && e.message) || e)); }
+    });
     return;
   }
   if (state.status === 'starting' || state.status === 'running') return;

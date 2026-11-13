@@ -14,8 +14,20 @@
 const fs = require('fs');
 const path = require('path');
 
-/** 目标"已初始化"的判据：这两样任一存在就不拷（profiles 是装配、storages 是状态） */
-const INIT_MARKERS = ['profiles', 'storages'];
+/** 目标"已初始化"的判据 —— 【tmwetnw52】**不再是"存在 profiles 或 storages"**。
+ *
+ * 真机 bug（2026-11-13）：全新 profile 首启 ⇒ 侧栏空白。实测现场 `<userData>/dsh-home` 只有
+ * `config/ profiles/web/{cordis.yml,package.json} storages/workspace.json skills/`（自举骨架），
+ * 而**真正的家**有 11469 文件（`plugins/` 八个包 + `profiles/node_modules/` 那片插件链接 + sessions…）。
+ *
+ * 成因：**DSH 一启动自己就建 `profiles/` 与 `storages/` 这套骨架** —— 旧判据拿这两样当"已初始化"，
+ * 于是迁移一跑就判"目标已初始化 ⇒ 不动"，把空壳当成家：服务能起、页面也渲染，但里面没有
+ * 插件/会话/装配 ⇒ 用户看到的就是"有位置、有折叠按钮、内容一片空白"。
+ *
+ * 新判据：只认**真正被装配过的痕迹** —— `profiles/node_modules`（内联实例的插件链接农场，骨架不建）
+ * 或 `plugins/`（用户装过的插件包目录）。两者都没有 ⇒ 视为"未初始化/只是骨架" ⇒ 照常从旧 home 拷
+ *（拷贝是**增量覆盖**，不删目标）。老 profile（11469 文件那种）两样都有 ⇒ 仍 `skipped-not-empty`。 */
+const INIT_MARKERS = [path.join('profiles', 'node_modules'), 'plugins'];
 
 function isInitialized(dir) {
   return INIT_MARKERS.some((m) => {
@@ -55,7 +67,7 @@ function migrateDshHome(o) {
   if (!from || !to) throw new Error('migrateDshHome 需要 from 与 to');
   /* 顺序有意：**先看目标**。目标已初始化时，源在不在都无所谓 —— 一个字节都不该动 */
   if (isInitialized(to)) {
-    return { action: 'skipped-not-empty', files: 0, bytes: 0, skipped: [], why: '目标已初始化（有 profiles/storages）⇒ 不动' };
+    return { action: 'skipped-not-empty', files: 0, bytes: 0, skipped: [], why: '目标已初始化（已有 profiles/node_modules 或 plugins）⇒ 不动' };
   }
   if (!fs.existsSync(from)) {
     return { action: 'skipped-no-source', files: 0, bytes: 0, skipped: [], why: '旧 home 不存在：' + from };
