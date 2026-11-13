@@ -124,19 +124,33 @@
   function fit(treeIgnored) {
     /* 传进来的 tree 只当已就绪的信号：**范围一律用 boundsOfAll()**（= 全树，必要时先干活挂载） */
     const tree = boundsOfAll();
-    const w = Math.max(1, tree.maxX - tree.minX), h = Math.max(1, tree.maxY - tree.minY);
+    const wRaw = Math.max(1, tree.maxX - tree.minX), hRaw = Math.max(1, tree.maxY - tree.minY);
     const pad = 6;
-    const fitScale = Math.min((W - pad * 2) / w, (H - pad * 2) / h);
     const hostEl = document.getElementById('mindmap-container') || panel;
     const panelW = (hostEl && hostEl.clientWidth) || 1400;
     const panelH = (hostEl && hostEl.clientHeight) || 800;
     const px = (MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 };
     const zs = px.s || 1;
     const vwWorld = panelW / zs, vhWorld = panelH / zs;
+    /* 【tmwe6gjea ②-A】内容包围盒**上界 = 已挂载范围 × 3**。
+     * 为什么：未挂载节点是"推算"出来的，推算一旦发散就会给出世界级的范围
+     * （实测 561 节点项目算出 ≈49,140px 宽 ⇒ scale 0.00407 ⇒ 蓝框只有 5.84px）。
+     * 已挂载范围就用"当前视口对应的世界尺寸"（它是实打实量出来的），×3 既保留
+     * "框随内容变"的语义，又能兜住极端估算。 */
+    const w = Math.min(wRaw, 3 * vwWorld), h = Math.min(hRaw, 3 * vhWorld);
+    const fitScale = Math.min((W - pad * 2) / w, (H - pad * 2) / h);
     const wantScale = Math.min(W / (1.5 * vwWorld), H / (1.5 * vhWorld));
-    scale = Math.min(fitScale, wantScale > 0 && isFinite(wantScale) ? wantScale : fitScale);
+    let s2 = Math.min(fitScale, wantScale > 0 && isFinite(wantScale) ? wantScale : fitScale);
+    /* 【tmwe6gjea ②-B】安全网：把 scale 夹一次，保证"蓝框 ≥24×18、≤0.85 canvas"这两个观感下限/上限
+     * （框宽 = panelW × scale、框高 = panelH × scale）。上界另一种等价写法是 24/panelW 与 18/panelH。 */
+    const sMin = Math.max(24 / panelW, 18 / panelH);
+    const sMax = Math.min((0.85 * W) / panelW, (0.85 * H) / panelH);
+    const sClamped = Math.max(sMin, Math.min(sMax, s2));
+    scale = isFinite(sClamped) && sClamped > 0 ? sClamped : s2;
     lastFit = { fitScale: +fitScale.toFixed(5), wantScale: +wantScale.toFixed(5), scale: +scale.toFixed(5),
-      contentW: Math.round(w), contentH: Math.round(h), vwWorld: Math.round(vwWorld), vhWorld: Math.round(vhWorld), zs: zs, W: W, H: H };
+      clamped: scale !== s2, sMin: +sMin.toFixed(5), sMax: +sMax.toFixed(5),
+      contentW: Math.round(w), contentHRaw: Math.round(hRaw), contentWraw: Math.round(wRaw), contentH: Math.round(h),
+      vwWorld: Math.round(vwWorld), vhWorld: Math.round(vhWorld), zs: zs, W: W, H: H };
     /* 以「当前视口中心」为锚：off 只在 fit 时算 ⇒ 平移会带着框动 */
     const cxWorld = (-px.x / zs) + vwWorld / 2;
     const cyWorld = (-px.y / zs) + vhWorld / 2;
@@ -188,7 +202,10 @@
       if (n.x + n.w > maxX) maxX = n.x + n.w; if (n.y + n.h > maxY) maxY = n.y + n.h;
     }
     fit({ minX: minX, minY: minY, maxX: maxX, maxY: maxY });
-    paintTree({ nodes: list });
+    /* 【tmwe6gjea ①】paintTree 一抛，push() 就在写 lastPushedCount 之前中断 ⇒
+     * 现象是 `pushed:0 / textCount:0` 但 `rects` 有内容。这里把原文打出来（只打一次）。 */
+    try { paintTree({ nodes: list }); }
+    catch (e) { window.__mmPaintErr = String((e && e.stack) || e); throw e; }
     return list.length;
   }
 
@@ -585,6 +602,10 @@
     /* 【tmwbiwxod · 单向数据流】这里**不再**轮询、不再 setTimeout 补画：
      * 小地图是**纯渲染器** —— 只吃 `push(rects, view)`；谁改布局谁推一次（唯一触发点 MM.minimapSync）。
      * 原来的 300ms 轮询与三次 setTimeout 已删（mount 中途一抛异常，它们会一起没了）。 */
+    /* 【tmwe6gjea ①】mount 后立刻要一次数据：小地图是纯渲染器，没人 push 它就是白的
+     * （实测 stats().pushed = -1 = 从未 push 过 ⇒ 缩略图里一个节点都没有）。
+     * 这里主动向 app-view 要一次；拿不到（还没打开项目）也不报错，下一次布局变化会再推。 */
+    try { if (MM.minimapSync) MM.minimapSync(); } catch (e) { step('sync-on-mount', e); }
     step('mount-end');
     return wrap;
   }
@@ -598,7 +619,8 @@
     const list = Array.isArray(rects) ? rects : [];
     lastRects = list.slice();
     paintList(list);
-    paintViewAt(view || { s: 1, x: 0, y: 0 });
+    try { paintViewAt(view || { s: 1, x: 0, y: 0 }); }
+    catch (e) { window.__mmViewErr = String((e && e.stack) || e); }
     lastPushedCount = list.length;
     return { painted: list.length > 0, count: list.length };
   }
@@ -609,6 +631,9 @@
     refresh: draw,       // 兼容旧调用（会自己读一次树）；新代码请用 push
     /* 【tmwbu1rru ⑤】只更新蓝框（拖/缩放时高频调用；不重画整树） */
     updateView: function (view) { try { paintViewAt(view); return true; } catch (e) { return false; } },
+    /* 【tmwe6gjea ③】lastFit 用 getter 暴露 —— fit() 可能在 MM.minimap 还不存在时先跑，
+     * 那一刻赋值会抛（实测 lastFit 读到 null）。 */
+    get lastFit() { return lastFit; },
     stats: function () { return { textCount: lastTextCount, pushed: lastPushedCount,
       scale: scale, offX: offX, offY: offY, rects: (lastRects || []).slice(0, 40) }; },
     push: push,

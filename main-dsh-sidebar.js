@@ -1652,9 +1652,28 @@ function sameGeometryReading(a, b) {
  *  ⚠️ 早退条件从 `!state.view` 放宽成 `!state.win`：**停靠面板不依赖侧栏视图存在** ——
  *     侧栏没开（或已收起）时面板照样要能停在窗口右缘，否则"面板独立"这条就只是句话。 */
 const GEOM_ZERO = { x: 0, y: 0, width: 0, height: 0 };
+/* 【tmwebt3fc】窗口尺寸的**唯一入口**：没显示的窗口/刚建还没 ready 时 `getContentSize()` 会返回 0，
+ * 而几何一旦拿 0 去算 ⇒ bandX=0 ⇒ 停靠面板 room=0 ⇒ `no-room` 被夹成 0（实测 dev-search 的 toggleDock 回执）。
+ * 兜底顺序：getContentSize → getBounds → 上一次的好尺寸 → 1440×900（并留一条日志，不静默）。 */
+let __winSizeWarned = false;
+function windowContentSize(win) {
+  let w = 0, h = 0, from = "contentSize";
+  try { const s2 = win.getContentSize(); w = s2[0]; h = s2[1]; } catch (e) { /* 忽略 */ }
+  if (!(w > 0 && h > 0)) {
+    try { const b = win.getBounds(); w = b.width; h = b.height; from = "bounds"; } catch (e) { /* 忽略 */ }
+  }
+  if (!(w > 0 && h > 0) && state.lastGoodWinSize) { w = state.lastGoodWinSize[0]; h = state.lastGoodWinSize[1]; from = "lastGood"; }
+  if (!(w > 0 && h > 0)) { w = 1440; h = 900; from = "fallback"; }
+  if (from !== "contentSize" && !__winSizeWarned) {
+    __winSizeWarned = true;
+    log("[dsh-sidebar] 窗口尺寸取不到 contentSize（窗口可能还没显示），本次按 " + from + " = " + w + "×" + h + " 算几何");
+  }
+  state.lastGoodWinSize = [w, h];
+  return [w, h];
+}
 function relayout() {
   if (!state.win || state.win.isDestroyed()) return;
-  const [w, h] = state.win.getContentSize();
+  const [w, h] = windowContentSize(state.win);
   state.width = clampWidth(state.width);
   const g = panelGeometry.computeGeometry({
     winWidth: w,

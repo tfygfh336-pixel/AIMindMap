@@ -1777,8 +1777,22 @@
       document.body.classList.toggle('dsh-sidebar-on', width > 0);
       // 侧栏宽度变量必须显式写：不写就回落到 style.css 的兜底值 420px，
       // 而侧栏实际可能只有 308 ⇒ 页面多留 112px ⇒ 就是用户看到的"侧栏隔壁灰色背景"。
-      document.body.style.setProperty('--dsh-sidebar-width', width + 'px');
-      window.__dshSidebarW = width;
+      /* 【tmwebt3fc】inFlow 下主进程给的 `width` 是 occupiedWidth()=**0**（列由页面承载，它不知道列宽）；
+       * 而 `renderer/dsh-in-flow.js` 的 applyBasis() 早已把**列宽**（如 390）写进同一个变量。
+       * 这里无条件用 width 覆盖 ⇒ 变量被清零，与 #dsh-in-flow-col（390）打架 ⇒ 小地图 right 偏移算错。
+       * 修：inFlow 时这个变量**以列的真实宽度为准**；overlay 模式仍照旧用主进程给的 width。 */
+      var __inFlowW = (function () {
+        try {
+          if (!document.body.classList.contains('dsh-in-flow')) return null;
+          var col = document.getElementById('dsh-in-flow-col');
+          if (!col) return null;
+          var cw = Math.round(col.getBoundingClientRect().width);
+          return cw > 0 ? cw : null;
+        } catch (e) { return null; }
+      })();
+      var __wVar = (__inFlowW !== null) ? __inFlowW : width;
+      document.body.style.setProperty('--dsh-sidebar-width', __wVar + 'px');
+      window.__dshSidebarW = __wVar;   /* 【tmwebt3fc】与变量同一口径 */
       // 侧栏那条带自己的宽 + 侧栏是否在屏上（拖宽热区那两个前提，见下面的 sidebarLeftEdge）
       window.__dshSidebarBandW = sidebarWidth;
       window.__dshSidebarVisible = visible;
