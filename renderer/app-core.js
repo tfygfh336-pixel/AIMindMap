@@ -1654,9 +1654,25 @@
     const restoredView = (viewRestored && data.meta && data.meta.view) ? data.meta.view : null;
     if (restoredView && MM.setViewTransform) {
       try { MM.setViewTransform(restoredView); } catch (e) { /* 还原失败不阻断打开 */ }
+      /* 【tmwgi8s7p】**还原的视野必须"根节点可见"才算有效**。
+       * 病灶（老板 2026-11-14 截图）：`meta.view` 是上次会话记下的 pan/zoom，落盘时没记窗口几何；
+       * 换窗口宽度 / 侧栏开合后照搬，整棵树就被推到画布左边界外 —— 「AI产品经理」实测
+       * `meta.view={x:176.55,y:85.8,s:0.9}`，一打开根节点只剩右半截 "),见视频课)"。
+       * 修法：还原之后用**唯一那处**"把节点摆进视口"的实现复查一次，`always:false` ⇒
+       *   🔸 根已完整可见：**一个像素都不动**（"记住视野"这个能力原样保留）；
+       *   🔸 根被挤出（部分或全部）：自动重摆到正中 —— 打开就能看到内容，而不是看到一半。
+       * 不在这里改 `meta.view` 的值：下一次 `scheduleViewStateSave` 会把修正后的视野写回（自愈）。 */
+      try {
+        if (MM.centerOnNode) MM.centerOnNode('root', { always: false });
+      } catch (e) { /* 复查失败不阻断打开（下一拍仍会走延迟居中的兜底） */ }
     } else {
       setTimeout(() => { if (state.jm === jm) { neutralizeScroll(); centerOnRoot(); } }, 80);
     }
+    /* 【tmwgi8p27】打开项目后，等布局落定再让一次：**画布内容不许压在左侧悬浮工具栏下面**。
+     * 两条分支（还原视野 / 居中）都走这里，避免各写一遍。幂等：不相交时位移为 0。 */
+    setTimeout(() => {
+      try { if (state.jm === jm && MM.clearOfFloatingBar) MM.clearOfFloatingBar(); } catch (e) { }
+    }, 140);
 
     fdStartWatch();
 
