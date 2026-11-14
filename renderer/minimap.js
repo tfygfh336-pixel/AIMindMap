@@ -131,9 +131,11 @@
    *      · 内容比视口大 ⇒ fitScale 更小 ⇒ 用 fitScale（整树铺进缩略图，框自然小且随缩放变小）；
    *      · 内容比视口小 ⇒ fitScale 更大 ⇒ 用 wantScale（框 = 视口×1.5 ≈ 0.67，不再虚大铺满）。
    * 几何夹取与拖动语义未动。 */
-  function fit(treeIgnored) {
-    /* 传进来的 tree 只当已就绪的信号：**范围一律用 boundsOfAll()**（= 全树，必要时先干活挂载） */
-    const tree = boundsOfAll();
+  function fit(treeArg) {
+    /* 【tmwgi8vro】范围**必须和"实际画的那些矩形"一致**：原来一律用 boundsOfAll()（全树，含未实例化的估算），
+     * 而 list 只含已实例化/可见的节点 ⇒ 162 节点项目里 7 个方块被挤进左侧一小条、框却按全树比例铺满
+     * （老板 11-14 截图就是这个）。现在：调用方给 bounds 就用它，否则才回退全树。 */
+    const tree = treeArg || boundsOfAll();
     const wRaw = Math.max(1, tree.maxX - tree.minX), hRaw = Math.max(1, tree.maxY - tree.minY);
     const pad = 6;
     const hostEl = document.getElementById('mindmap-container') || panel;
@@ -251,11 +253,17 @@
       if (n.x < minX) minX = n.x; if (n.y < minY) minY = n.y;
       if (n.x + n.w > maxX) maxX = n.x + n.w; if (n.y + n.h > maxY) maxY = n.y + n.h;
     }
-    fit({ minX: minX, minY: minY, maxX: maxX, maxY: maxY });
+    /* 【tmwgi8vro】取景回到**整树口径**（boundsOfAll）：把视口并进来会让框贴着视野边界 ⇒
+     * 实测 162 项目框宽占比从 0.67 涨到 0.92（更糟）。整树口径才看得出"我在整棵树的哪儿"。 */
+    fit();
+
     /* 【tmwe6gjea ①】paintTree 一抛，push() 就在写 lastPushedCount 之前中断 ⇒
      * 现象是 `pushed:0 / textCount:0` 但 `rects` 有内容。这里把原文打出来（只打一次）。 */
     try { paintTree({ nodes: list }); }
     catch (e) { window.__mmPaintErr = String((e && e.stack) || e); throw e; }
+    /* 【tmwgi8vro】框必须在**同一拍**、用**刚算出来的 scale/offX/offY** 画一次：
+     * 否则它会用上一帧的比例，出现"节点缩在一小块、框却快铺满"（老板 11-14 截图）。 */
+    try { paintViewAt((MM.getPanState && MM.getPanState()) || { s: 1, x: 0, y: 0 }); } catch (e) { /* 框画不出不影响图 */ }
     return list.length;
   }
 

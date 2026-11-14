@@ -2341,6 +2341,50 @@
   /** 打开项目 / 还原视图时把根节点摆到面板正中（= `centerOnNode('root')` 的**无条件**那一档） */
   function centerOnRoot() { return centerOnNode('root', { always: true }); }
 
+  /* 【tmwgi8p27】悬浮画布工具栏**不许压住画布内容**（老板反复提过的那条）。
+   * 病根：这栏是 position:fixed 的浮层，位置是用户偏好（会跨会话保留）⇒ 它和"根节点居中"
+   * 两件事各算各的，谁也不知道谁 ⇒ 打开窗口就可能正好压在根节点那一行上（老板实测：根节点
+   * 「AI产品经理（6门视频课）」被切掉左半）。
+   * 做法：把它当成**画布的安全区**——还原视图/打开项目之后，若可见节点的包围盒与它相交，
+   * 就把视图整体右移，直到内容完全落在它右侧 8px 之外。只推一次、只改 fdView.x，不动布局。
+   * @returns {number} 实际的位移量（0 = 本来就不相交）
+   */
+  function clearOfFloatingBar() {
+    try {
+      const db = document.getElementById('draw-bar');
+      const p = fdPanel();
+      if (!db || !p) return 0;
+      const cs = getComputedStyle(db);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return 0;
+      const dr = db.getBoundingClientRect();
+      if (!(dr.width > 0 && dr.height > 0)) return 0;
+      const pr = p.getBoundingClientRect();
+      /* 只看"和这栏同侧"的情况：把栏拖到右边时不该推画布（否则会推错方向） */
+      if (dr.left > pr.left + pr.width / 2) return 0;
+      let minLeft = Infinity, minRight = -Infinity, minTop = Infinity, minBottom = -Infinity;
+      const nodes = document.querySelectorAll('jmnode');
+      for (let i = 0; i < nodes.length; i++) {
+        const r = nodes[i].getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0)) continue;      // 被裁剪/折叠的不算
+        if (r.left < minLeft) minLeft = r.left;
+        if (r.right > minRight) minRight = r.right;
+        if (r.top < minTop) minTop = r.top;
+        if (r.bottom > minBottom) minBottom = r.bottom;
+      }
+      if (!isFinite(minLeft)) return 0;
+      const ovX = Math.min(dr.right, minRight) - Math.max(dr.left, minLeft);
+      const ovY = Math.min(dr.bottom, minBottom) - Math.max(dr.top, minTop);
+      if (ovX <= 0 || ovY <= 0) return 0;                 // 垂直方向都没碰 ⇒ 不算遮挡
+      const dx = Math.ceil(dr.right + 8 - minLeft);
+      if (!(dx > 0)) return 0;
+      fdView.x += dx;
+      fdApplyView();
+      flushCull('clearDrawBar');
+      return dx;
+    } catch (e) { return 0; }
+  }
+  MM.clearOfFloatingBar = clearOfFloatingBar;
+
   /* —— 主题模式：让顶层主题互相独立 ——
    * 数据仍是单根树，但把根当「容器」：隐藏其方框、标题转角标，并在绘制连线时
    * 精确跳过「父节点是根」的那些线（按节点父子关系判定，不猜坐标）。 */
@@ -2856,7 +2900,9 @@
       }
     }
     syncFdBoxes();
-    setStatus(centered ? '已还原视图：100% 缩放，根节点居中' : '还原视图没成功：找不到根节点的位置');
+    /* 【tmwgi8p27】还原之后把内容推出悬浮工具栏的覆盖区（老板口径：默认状态就不许遮挡内容）。 */
+    const pushed = clearOfFloatingBar();
+    setStatus(centered ? ('已还原视图：100% 缩放，根节点居中' + (pushed ? '（已让开左侧工具栏 ' + pushed + 'px）' : '')) : '还原视图没成功：找不到根节点的位置');
   }
 
   /** 全部展开。⚠️ 【MS3】图形档的画布是 SVG（节点可见性由 `expanded` 现算）⇒ 展开/收起之后要
