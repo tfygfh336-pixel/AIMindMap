@@ -393,6 +393,8 @@
       ctx.lineWidth = 1;
       tree.nodes.forEach(function (n3) {
         if (!n3 || !n3.pid) return;
+        /* 只画骨架线（depth ≤ 2）：更深层的线在缩略图尺度上只会糊成一片。 */
+        if ((n3.depth || 0) > 2) return;
         var p3 = byId[n3.pid];
         if (!p3) return;
         ctx.beginPath();
@@ -407,7 +409,8 @@
     for (let i = 0; i < tree.nodes.length; i++) {
       const n = tree.nodes[i];
       const bx = n.x * scale + offX, by = n.y * scale + offY;
-      const bw = Math.max(1, n.w * scale), bh = Math.max(1, n.h * scale);
+      /* 【tmwgi8vro】可读性：块最小 2px 高（1px 在 561 节点档看起来就是噪点）。 */
+      const bw = Math.max(1, n.w * scale), bh = Math.max(2, n.h * scale);
       if (n.depth === 0) ctx.fillStyle = fillColor();
       else if (n.depth === 1) ctx.fillStyle = fillColor(1);
       else ctx.fillStyle = fillColor(2);
@@ -637,7 +640,27 @@
       return (MM.pageRect && MM.pageRect().sidebarWidth) || 0;   /* 【tmwd0grsp】统一真源 */
     };
     const applySidebarOffset = () => {
-      if (wrap.dataset.mmDragged === '1') return;   // 用户手动拖过 ⇒ 尊重它的 left/top
+      /* 【tmwgi8vro】**默认不许压内容**：拖拽记忆保留，但如果当前位置把画布中央区域盖住一半以上，
+       * 就直接收回右下角（并清掉拖拽记忆），否则只把它夹进安全区。 */
+      if (wrap.dataset.mmDragged === '1') {
+        try {
+          const vw0 = root.innerWidth || 0, vh0 = root.innerHeight || 0;
+          const r0 = wrap.getBoundingClientRect();
+          const cx0 = vw0 * 0.25, cx1 = vw0 * 0.75, cy0 = vh0 * 0.25, cy1 = vh0 * 0.75;
+          const ow = Math.max(0, Math.min(r0.right, cx1) - Math.max(r0.left, cx0));
+          const oh = Math.max(0, Math.min(r0.bottom, cy1) - Math.max(r0.top, cy0));
+          const cover = (r0.width && r0.height) ? (ow * oh) / (r0.width * r0.height) : 0;
+          if (cover > 0.5) {
+            wrap.dataset.mmDragged = '0';
+            wrap.style.left = 'auto'; wrap.style.top = 'auto';
+          } else {
+            const nx = Math.min(Math.max(8, Math.round(r0.left)), Math.max(8, vw0 - r0.width - 8));
+            const ny = Math.min(Math.max(8, Math.round(r0.top)), Math.max(8, vh0 - r0.height - 8));
+            wrap.style.left = nx + 'px'; wrap.style.top = ny + 'px';
+            return;
+          }
+        } catch (e) { /* 量不出来就按默认角落放 */ }
+      }
       wrap.style.right = (sidebarOffsetPx() + 16) + 'px';
       wrap.style.bottom = '16px';
     };
