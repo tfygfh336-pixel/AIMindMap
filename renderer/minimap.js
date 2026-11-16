@@ -19,7 +19,8 @@
   /* 【tmwbu1rru ⑤】位图尺寸必须**等于 CSS 显示尺寸**（200×144）。
    * 原来位图是 208×150、CSS 显示 200×144 ⇒ 浏览器把整幅图缩了 200/208，
    * 而蓝框是 DOM 元素、按 CSS 像素定位 ⇒ **框和缩略图内容比例对不上**（老板实测"对不上"就在这）。 */
-  const W = 200, H = 144;
+  /* 【tmwipca86】尺寸可变：200×144 是默认值，不再是常量（右上/左下把手会改它）。 */
+  let W = 200, H = 144;
   const REDUCE = () => {
     try { return !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
   };
@@ -496,6 +497,8 @@
         const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
         const w = wrap.offsetWidth || PANEL_W, h = wrap.offsetHeight || PANEL_H;
         const rr = wrap.getBoundingClientRect();
+        /* 【tmwipca86 ②】拖完必须重画一次：否则会看到"拖完内容不见"（旧画布残留/没重绘）。 */
+        try { draw(); repaintFrameNow(); } catch (e) { /* 重画失败不影响位置 */ }
         prefSave({ xPct: (rr.left - 8) / spanX(w),   /* 【tmwdci9w8】分母随模式（整窗/画布） */
                    yPct: vh > h ? (rr.top - 8) / Math.max(1, (vh - h - 16)) : 0 });
       };
@@ -625,6 +628,49 @@
     wrap.appendChild(head); wrap.appendChild(stage);
     d.body.appendChild(wrap);
     panel = wrap; canvas = cv; ctx = cv.getContext('2d'); boxEl = bx;
+    /* 【tmwipca86】右上 + 左下各一个缩放把手：拖动时**只改尺寸、不重画**（重画太重会卡主线程），
+     * 松手后一次性重算并记住尺寸。 */
+    (function addResizers() {
+      var MIN_W = 160, MIN_H = 120, MAX_W = 640, MAX_H = 480;
+      function applySize(nw, nh, save) {
+        nw = Math.max(MIN_W, Math.min(MAX_W, Math.round(nw)));
+        nh = Math.max(MIN_H, Math.min(MAX_H, Math.round(nh)));
+        W = nw; H = nh;
+        cv.width = nw; cv.height = nh;
+        cv.style.width = nw + 'px'; cv.style.height = nh + 'px';
+        wrap.style.width = (nw + 8) + 'px'; wrap.style.height = (nh + 10) + 'px';
+        if (save) {
+          try { lastPan = ''; draw(); repaintFrameNow(); } catch (e) { /* 重算失败保持原尺寸 */ }
+          try { prefSave({ minimapW: nw, minimapH: nh }); } catch (e) {}
+        }
+        return { w: nw, h: nh };
+      }
+      function mk(id, corner, sx, sy) {
+        var h = document.createElement('div');
+        h.id = id; h.className = 'mm-minimap-resize mm-minimap-resize-' + corner;
+        h.title = '拖动改变小地图大小';
+        h.addEventListener('pointerdown', function (ev) {
+          ev.preventDefault(); ev.stopPropagation();
+          var x0 = ev.clientX, y0 = ev.clientY, w0 = W, h0 = H;
+          try { h.setPointerCapture(ev.pointerId); } catch (e) {}
+          var mv = function (e2) { applySize(w0 + sx * (e2.clientX - x0), h0 + sy * (e2.clientY - y0), false); };
+          var up = function () {
+            document.removeEventListener('pointermove', mv);
+            document.removeEventListener('pointerup', up);
+            applySize(W, H, true);
+          };
+          document.addEventListener('pointermove', mv);
+          document.addEventListener('pointerup', up);
+        });
+        wrap.appendChild(h);
+      }
+      mk('mm-minimap-resize-tr', 'tr', 1, -1);
+      mk('mm-minimap-resize-bl', 'bl', -1, 1);
+      var pf = {}; try { pf = prefAll(); } catch (e) {}
+      if (pf.minimapW || pf.minimapH) { applySize(pf.minimapW || W, pf.minimapH || H, false); }
+      MM.minimap = MM.minimap || {};
+      MM.minimap.applySize = applySize;
+    })();
     /* 【tmwilychi】**小地图上右键出菜单**（另两块悬浮面板都有）。菜单只做三件与面板自身相关的：
      * 折叠/展开、隐藏小地图、恢复默认位置 —— 不碰项目数据。 */
     (function addMiniContextMenu() {
@@ -635,8 +681,8 @@
         menu = document.createElement('div');
         menu.className = 'mm-minimap-ctx';
         [
-          ['刷新', function () { try { if (MM.minimapSync) MM.minimapSync(); draw(); } catch (e) { /* 重算失败保持原样 */ } }],
-          ['关闭', function () { wrap.style.display = 'none'; }]
+          ['刷新', function () { try { lastPan = ''; if (MM.minimapSync) MM.minimapSync(); draw(); repaintFrameNow(); } catch (e) {} }],
+          ['关闭', function () { wrap.style.display = 'none'; try { prefSave({ visible: false }); } catch (e) {} }]
         ].forEach(function (it) {
           var d = document.createElement('div');
           d.className = 'mm-minimap-ctx-item';
@@ -648,7 +694,12 @@
         var r = menu.getBoundingClientRect();
         menu.style.left = Math.min(x, (window.innerWidth || 0) - r.width - 8) + 'px';
         menu.style.top = Math.min(y, (window.innerHeight || 0) - r.height - 8) + 'px';
-        setTimeout(function () { document.addEventListener('mousedown', close, { once: true }); }, 0);
+        setTimeout(function () {
+          document.addEventListener('mousedown', function onDoc(ev) {
+            if (!menu || (ev.target && menu.contains(ev.target))) return;
+            document.removeEventListener('mousedown', onDoc); close();
+          });
+        }, 0);
       }
       wrap.addEventListener('contextmenu', function (e) {
         e.preventDefault(); e.stopPropagation(); open(e.clientX, e.clientY);
@@ -689,27 +740,18 @@
       return (MM.pageRect && MM.pageRect().sidebarWidth) || 0;   /* 【tmwd0grsp】统一真源 */
     };
     const applySidebarOffset = () => {
-      /* 【tmwgi8vro】**默认不许压内容**：拖拽记忆保留，但如果当前位置把画布中央区域盖住一半以上，
-       * 就直接收回右下角（并清掉拖拽记忆），否则只把它夹进安全区。 */
+      /* 【tmwipca86 ①】去掉"盖住中央就强制收回角落"：老板实测"拖动反常识、拖完内容不见" ——
+       * 一拖到中间就被弹回角落。现在只做安全区夹取：拖到哪就在哪，越界才往里推。 */
       if (wrap.dataset.mmDragged === '1') {
         try {
-          const vw0 = root.innerWidth || 0, vh0 = root.innerHeight || 0;
-          const r0 = wrap.getBoundingClientRect();
-          const cx0 = vw0 * 0.25, cx1 = vw0 * 0.75, cy0 = vh0 * 0.25, cy1 = vh0 * 0.75;
-          const ow = Math.max(0, Math.min(r0.right, cx1) - Math.max(r0.left, cx0));
-          const oh = Math.max(0, Math.min(r0.bottom, cy1) - Math.max(r0.top, cy0));
-          const cover = (r0.width && r0.height) ? (ow * oh) / (r0.width * r0.height) : 0;
-          if (cover > 0.5) {
-            wrap.dataset.mmDragged = '0';
-            wrap.style.left = 'auto'; wrap.style.top = 'auto';
-          } else {
-            const nx = Math.min(Math.max(8, Math.round(r0.left)), Math.max(8, vw0 - r0.width - 8));
-            const ny = Math.min(Math.max(8, Math.round(r0.top)), Math.max(8, vh0 - r0.height - 8));
-            wrap.style.left = nx + 'px'; wrap.style.top = ny + 'px';
-            return;
-          }
-        } catch (e) { /* 量不出来就按默认角落放 */ }
-      }
+          const vw1 = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh1 = root.innerHeight || 0;
+          const r1 = wrap.getBoundingClientRect();
+          const nx = Math.min(Math.max(8, Math.round(r1.left)), Math.max(8, vw1 - r1.width - 8));
+          const ny = Math.min(Math.max(8, Math.round(r1.top)), Math.max(8, vh1 - r1.height - 8));
+          wrap.style.left = nx + 'px'; wrap.style.top = ny + 'px';
+        } catch (e) { /* 量不出来就不动 */ }
+        return;
+     }
       wrap.style.right = (sidebarOffsetPx() + 16) + 'px';
       wrap.style.bottom = '16px';
     };

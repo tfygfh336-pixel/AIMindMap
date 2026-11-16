@@ -2021,3 +2021,12 @@ body.mm-alt-select jmnode {
   border: 1px solid var(--border); border-radius: var(--r-chip); box-shadow: 0 6px 20px color-mix(in srgb, var(--text) 18%, transparent); }
 .mm-minimap-ctx-item { padding: 4px 8px; font-size: var(--fs-meta); color: var(--text); border-radius: var(--r-chip); cursor: pointer; }
 .mm-minimap-ctx-item:hover { background: var(--hover); color: var(--text); }
+
+/* 【tmwipca86】小地图缩放把手：右上角 + 左下角（各 14×14，只在角落露出一条折角，不挡内容）。 */
+.mm-minimap-resize { position: absolute; width: 14px; height: 14px; z-index: 7; touch-action: none;
+  opacity: .55; }
+.mm-minimap-resize:hover { opacity: 1; }
+.mm-minimap-resize-tr { right: 0; top: 0; cursor: nesw-resize;
+  background: linear-gradient(225deg, color-mix(in srgb, var(--accent) 60%, transparent) 0 2px, transparent 2px); }
+.mm-minimap-resize-bl { left: 0; bottom: 0; cursor: nesw-resize;
+  background: linear-gradient(45deg, color-mix(in srgb, var(--accent) 60%, transparent) 0 2px, transparent 2px); }
