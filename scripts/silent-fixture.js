@@ -71,6 +71,13 @@ const LIMITS = [
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/* 退出兜底：异常/未捕获中断时也要把占用的 profile 槽解锁（否则下一轮会误以为被占） */
+const __heldSlots = [];
+function releaseAllHeld() { while (__heldSlots.length) { try { releaseProfile(__heldSlots.pop()); } catch (e) {} } }
+process.on('exit', releaseAllHeld);
+process.on('SIGINT', () => { releaseAllHeld(); process.exit(130); });
+process.on('uncaughtException', (e) => { releaseAllHeld(); console.error(e); process.exit(1); });
+
 /**
  * 找一个**真的空闲**的端口（不能只掷随机数：端口被占时 Electron 会照样起窗口，
  * 但 DevTools 端口用不上 ⇒ 夹具会误报"实例没起来"）。
@@ -139,6 +146,95 @@ function connect(wsUrl) {
   return { send, ready, close: () => { try { ws.close(); } catch (e) {} } };
 }
 
+
+/* ========== 卡 tmwiqw3rd：静默 profile 的**复用与自清理** ==========
+ * 背景：原来每次 launch 都新建 `aimm-ud-silent-<ts>` ⇒ 一天攒了 67 个 profile，
+ * 而每个 profile **首次启动**还要从旧 home 迁 613MB/11469 文件（又慢又占盘）。
+ * 现在的口径：
+ *   · **默认复用一份工作 profile**（`D:/.user_skills/aimm-ud-silent-work`），
+ *     第一次跑时它自己迁移一次，之后**每轮只清可变部分**（缓存/会话/锁），不再拷贝；
+ *   · 并发跑（同一份 profile 被占）时自动用 `-2 / -3`… 槽位（最多 4 个），**不再每次新建**；
+ *   · `close()` 与**异常/退出**路径都走 `releaseProfile()`：解锁 + 清可变部分；
+ *   · 只有显式 `{keepUserData:true}`（或 `{freshProfile:true}`）才保留/新建独立目录，
+ *     且都会把路径打印出来，方便排查；
+ *   · 所有日志/截图产物**不放 userData 里**，集中到 `<仓库>/.review/_silent-artifacts/`。
+ */
+const PROFILE_BASE = path.join('D:/', '.user_skills', 'aimm-ud-silent-work');
+const ARTIFACT_DIR = path.join(ROOT, '.review', '_silent-artifacts');
+/** 每轮都要清掉的"可变部分"（缓存/会话/锁/崩溃产物）——模板（dsh-home/配置）保留 */
+const PROFILE_VOLATILE = ['Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache',
+  'ShaderCache', 'GrShaderCache', 'GraphiteDawnCache', 'Local Storage', 'Session Storage', 'Service Worker',
+  'Network Persistent State', 'TransportSecurity', 'Trust Tokens', 'Cookies', 'Cookies-journal',
+  'SingletonLock', 'SingletonCookie', 'SingletonSocket', 'lockfile', 'blob_storage', 'Crashpad', 'crashpad',
+  'logs', 'LOG', 'LOG.old'];
+
+function ensureArtifactDir() {
+  try { fs.mkdirSync(ARTIFACT_DIR, { recursive: true }); } catch (e) { /* 建不出来就别写 */ }
+  return ARTIFACT_DIR;
+}
+
+/** 清掉一个 profile 的可变部分（模板部分保留 ⇒ 下一轮不用再迁 613MB） */
+function cleanVolatile(ud) {
+  let removed = 0;
+  for (const name of PROFILE_VOLATILE) {
+    const p = path.join(ud, name);
+    try {
+      if (fs.existsSync(p)) { fs.rmSync(p, { recursive: true, force: true }); removed++; }
+    } catch (e) { /* 被占用就留到下一轮 */ }
+  }
+  return removed;
+}
+
+/**
+ * 拿一个 profile 槽位：优先复用工作 profile；被占用则顺延到 -2/-3/-4。
+ * 用 `.lock` 目录做互斥（mkdir 是原子的），避免两个进程共用同一 userData 触发单实例锁。
+ */
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+/** 锁是不是"陈旧"的：owner 进程已不在，或锁超过 30 分钟 */
+function staleLockTakeover(lock) {
+  try {
+    const ownerFile = path.join(lock, 'owner.json');
+    let owner = null;
+    try { owner = JSON.parse(fs.readFileSync(ownerFile, 'utf8')); } catch (e) { owner = null; }
+    if (!owner || !owner.pid) return true;                       // 没有 owner 记录 ⇒ 陈旧
+    if (Date.now() - (owner.at || 0) > 30 * 60 * 1000) return true;
+    return !pidAlive(Number(owner.pid));
+  } catch (e) { return false; }
+}
+
+function acquireProfile(slotMax) {
+  const max = slotMax || 4;
+  let lastErr = null;
+  for (let i = 1; i <= max; i++) {
+    const ud = i === 1 ? PROFILE_BASE : PROFILE_BASE + '-' + i;
+    const lock = ud + '.lock';
+    try {
+      fs.mkdirSync(lock);                  // 原子占用；已存在 ⇒ 这个槽被别人用着
+    } catch (e) {
+      if (staleLockTakeover(lock)) {        // 陈旧锁 ⇒ 接管，不让一次强杀把槽位永久占死
+        try { fs.rmSync(lock, { recursive: true, force: true }); fs.mkdirSync(lock); lastErr = null; }
+        catch (e2) { lastErr = e2; continue; }
+      } else {
+        continue;
+      }
+    }
+    try { fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, at: Date.now() })); } catch (e) {}
+    fs.mkdirSync(ud, { recursive: true });
+    cleanVolatile(ud);                      // 上一轮的可变部分先清掉
+    return { dir: ud, lock: lock, slot: i };
+  }
+  throw new Error('静默 profile 槽位全被占用（' + max + ' 个）—— 有别的测试还在跑，稍后重试' + (lastErr ? '：' + lastErr.message : ''));
+}
+
+function releaseProfile(p) {
+  if (!p) return;
+  try { cleanVolatile(p.dir); } catch (e) { /* 清不动不影响解锁 */ }
+  try { fs.rmdirSync(p.lock); } catch (e) { /* 已经没了 */ }
+}
+
 function killTree(pid) {
   try { execSync('taskkill /PID ' + pid + ' /T /F', { stdio: 'ignore', timeout: 20000 }); } catch (e) { /* 已退出 */ }
 }
@@ -183,8 +279,21 @@ function procsMatching(pat) {
 async function launch(opts) {
   const o = opts || {};
   const port = o.port || freePort();
-  const ud = o.userData || path.join('D:/', '.user_skills', 'aimm-ud-silent-' + Date.now());
-  fs.mkdirSync(ud, { recursive: true });
+  /* keepUserData=true 或 freshProfile=true ⇒ 显式要一个独立目录（排查用，跑完**不删**）
+   * 其余情况（默认）⇒ 复用工作 profile：不新建目录、不再迁 613MB */
+  let slot = null;
+  let ud;
+  if (o.userData) {
+    ud = o.userData;
+    fs.mkdirSync(ud, { recursive: true });
+  } else if (o.keepUserData || o.freshProfile) {
+    ud = path.join('D:/', '.user_skills', 'aimm-ud-silent-' + Date.now());
+    fs.mkdirSync(ud, { recursive: true });
+  } else {
+    slot = acquireProfile(o.slots);
+    __heldSlots.push(slot);
+    ud = slot.dir;
+  }
   if (o.project) {
     try {
       fs.writeFileSync(path.join(ud, 'dsh-sidebar-prefs.json'),
@@ -194,7 +303,8 @@ async function launch(opts) {
   const env = Object.assign({}, process.env);
   for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'NO_PROXY', 'no_proxy']) delete env[k];
 
-  const logPath = ud + '-console.log';
+  ensureArtifactDir();
+  const logPath = path.join(ARTIFACT_DIR, 'silent-' + path.basename(ud) + '-' + Date.now() + '.log');
   const out = fs.openSync(logPath, 'w');
   const child = spawn(path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe'),
     ['.', '--no-sandbox', '--headless-control', '--remote-debugging-port=' + port, '--user-data-dir=' + ud],
@@ -212,6 +322,8 @@ async function launch(opts) {
   }
   if (!page) {
     killTree(child.pid);
+    if (slot) releaseProfile(slot);                       /* 复用槽：解锁即可，目录保留 */
+    else if (!o.keepUserData) { try { fs.rmSync(ud, { recursive: true, force: true }); } catch (e) {} }
     throw new Error('静默实例没起来（日志：' + logPath + '）');
   }
   const c = connect(page.webSocketDebuggerUrl);
@@ -220,6 +332,7 @@ async function launch(opts) {
   await c.send('Page.enable');
 
   /* 等页面脚本就绪（不依赖具体业务对象） */
+  try { for (let i = 0; i < 40; i++) { if (await c.send('Runtime.evaluate', { expression: '!!window.__mindReady', returnByValue: true }).then(r => r.result && r.result.value)) break; await sleep(250); } } catch (e) {}
   for (let i = 0; i < 40; i++) {
     const r = await c.send('Runtime.evaluate', { expression: 'document.readyState === "complete" && !!document.body && document.body.innerHTML.length > 0', returnByValue: true });
     if (r.result && r.result.value) break;
@@ -311,17 +424,25 @@ async function launch(opts) {
       const r = await race(c.send('Page.captureScreenshot', Object.assign({ format: 'png' }, opts2 || {})));
       return Buffer.from(r.data, 'base64');
     },
-    /** 收：按 pid 精确回收（/T 连子进程），并按需删临时 userData */
+    /** 收：按 pid 精确回收（/T 连子进程），并按口径处理 userData（见下） */
     async close() {
       c.close();
       killTree(child.pid);
       await sleep(1500);
       killByUserData(ud);
       await sleep(1500);   /* 等 taskkill /T 真收完，否则残留计数会误报 */
-      if (!o.keepUserData) {
-        try { fs.rmSync(ud, { recursive: true, force: true }); } catch (e) { /* 占用则留待下次 */ }
-      }
-      return { pid: child.pid, leftoverProcs: procsMatching(ud.split(/[\\/]/).pop()) };
+      /* 【卡 tmwiqw3rd】三种收尾口径：
+       *   · 复用槽（默认）⇒ **只解锁 + 清可变部分**，目录留给下一轮（不再产生新目录）；
+       *   · keepUserData / freshProfile ⇒ **保留**（排查用），路径已在返回值里给出；
+       *   · 调用方自指定 userData 但没说要留 ⇒ 整个删掉。 */
+      if (slot) releaseProfile(slot);
+      else if (!o.keepUserData) { try { fs.rmSync(ud, { recursive: true, force: true }); } catch (e) { /* 占用则留待下次 */ } }
+      return {
+        pid: child.pid,
+        leftoverProcs: procsMatching(ud.split(/[\\/]/).pop()),
+        profile: ud,
+        profileKept: !!(o.keepUserData || o.freshProfile || o.userData || slot)
+      };
     },
     /* 供自检用：读 CDP 侧的真实输入能力 */
     _cdp: c
