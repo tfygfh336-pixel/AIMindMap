@@ -1327,6 +1327,11 @@ function createWindow(opts) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      /* 【tmwixideg】inFlow 档把侧栏交给页面里的 <webview> 承载（renderer/dsh-in-flow.js）。
+       * 但 webviewTag 在 Electron 里默认 false —— 不显式打开时 <webview> 只是一块惰性未知元素：
+       * 节点建得出来、src 也写进去了，却**没有 guest**（实测 executeJavaScript/getURL 都是 undefined），
+       * 页面里于是只剩一列空白 ⇒ 用户看到的"没有侧栏"。只开这一个开关，其余安全项不动。 */
+      webviewTag: true,
       // 关键：隐藏窗口若被后台节流，定时器降频、rAF 暂停，冒烟断言与截图会拿到旧帧/黑屏。
       backgroundThrottling: !headless,
       // 关键：保证 show:false 的窗口在首次显示前也进行绘制（capturePage 才能读到真实帧）。

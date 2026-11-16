@@ -259,24 +259,41 @@
   }
 
   /** 服务地址是**异步**出现的（主进程要先拉起 dsh web 才拿到带 token 的 url）⇒ 首帧常常还没有。
-   *  所以：拿到 enabled 但没 url 时**等**（最多 30 秒、每 1.5 秒问一次），拿到就挂上。
-   *  这里同样不写任何画布宽度 —— 只等 url。 */
+   *  所以：拿到 enabled 但没 url 时**等**，拿到就挂上。这里不写任何画布宽度 —— 只等 url。
+   *
+   *  【tmwixideg】以前这里**最多等 30 秒（20 次 × 1.5s）就放弃，且此后再无重试**：
+   *  全新 userData 首启要先在后台拷 613MB 旧 home（实测 54.6s）+ DSH 冷启动 ⇒ url 往往 60–90s 才出，
+   *  30 秒窗口必然错过 ⇒ webview 一个都不建、页面里没有侧栏列（老板看到的"没有侧栏"），
+   *  而主进程那边服务是好的（独立 target 有内容）—— 这就是"侧栏没挂进来"的真因。
+   *  现在：① 窗口放到 **6 分钟**（240 次）；② 期间只要收到一次 `dsh-sidebar:layout`
+   *  （主进程在服务就绪/布局变化时会广播）就**立刻再问一次**，不用等下一个 tick。 */
   let waitTimer = null;
+  const WAIT_TRIES = 240;
   function waitForUrl() {
     if (waitTimer) return;
     let tries = 0;
-    waitTimer = setInterval(() => {
-      tries++;
+    const hit = () => {
       const d = window.desktop;
-      if (!(d && d.dsh && typeof d.dsh.inFlow === 'function')) return;
-      Promise.resolve(d.dsh.inFlow()).then((r) => {
+      if (!(d && d.dsh && typeof d.dsh.inFlow === 'function')) return Promise.resolve();
+      return Promise.resolve(d.dsh.inFlow()).then((r) => {
         if (r && r.enabled && r.url) {
           clearInterval(waitTimer); waitTimer = null;
           info = { enabled: true, url: r.url, width: (r && r.width) || info.width };
           ensureEl();
           if (el && el.parentNode) el.addEventListener('ipc-message', onGuestMessage);
-        } else if (tries >= 20) { clearInterval(waitTimer); waitTimer = null; }
-      }).catch(() => { if (tries >= 20) { clearInterval(waitTimer); waitTimer = null; } });
+        }
+      }).catch(() => {});
+    };
+    /* 布局事件 = 立刻补问一次（服务就绪就是走这条广播出来的） */
+    try {
+      if (window.desktop && typeof window.desktop.on === 'function') {
+        window.desktop.on('dsh-sidebar:layout', () => { if (!el && waitTimer) hit(); });
+      }
+    } catch (e) { /* 通道没接不影响轮询 */ }
+    waitTimer = setInterval(() => {
+      tries++;
+      hit();
+      if (tries >= WAIT_TRIES) { clearInterval(waitTimer); waitTimer = null; }
     }, 1500);
   }
   function mount() {
@@ -284,7 +301,9 @@
     if (!(d && d.dsh && typeof d.dsh.inFlow === 'function')) return Promise.resolve({ ok: false, reason: 'no-api' });
     return Promise.resolve(d.dsh.inFlow()).then((r) => {
       info = { enabled: !!(r && r.enabled), url: (r && r.url) || null, width: (r && r.width) || 0 };
-      if (!info.enabled) return { ok: true, enabled: false };      // 默认档：DOM 一个都不建
+      /* 【tmwixideg】enabled 也可能**晚到**（偏好读取在主进程侧异步完成）：以前这里直接 return，
+       * 之后没有任何重试 ⇒ 若首次询问赶在偏好生效之前，侧栏永远不会挂。这里也走同一个等待循环。 */
+      if (!info.enabled) { waitForUrl(); return { ok: true, enabled: false }; }
       if (!info.url) { waitForUrl(); return { ok: false, reason: 'waiting-url' }; }   // 服务地址还没出：等它
       ensureEl();
       if (el) el.addEventListener('ipc-message', onGuestMessage);
