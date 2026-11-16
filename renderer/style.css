@@ -1651,6 +1651,16 @@ jmnode[data-node-id]:focus-visible {
 }
 .mm-minimap[data-mm-minimap-collapsed="1"] .mm-minimap-stage { display: none; }
 .mm-minimap-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border-bottom: 1px solid var(--rule); }
+/* 【tmwillear】小地图右下角的折叠按钮：18×18、贴面板右下内缘，压在缩略图之上但只占一角。 */
+.mm-minimap-collapse-br {
+  position: absolute; right: 2px; bottom: 2px; width: 18px; height: 18px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  font: inherit; font-size: var(--fs-meta); line-height: 1; background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid var(--border); border-radius: var(--r-chip); color: var(--ink-3, var(--text));
+  cursor: pointer; z-index: 6;
+}
+.mm-minimap-collapse-br:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+
 .mm-minimap-toggle { font: inherit; font-size: var(--fs-meta); background: transparent; border: 0; color: var(--accent); cursor: pointer; }
 .mm-minimap-stage { position: relative; padding: 4px; }
 .mm-minimap-canvas { display: block; width: 200px; height: 144px; background: var(--sunken); border-radius: var(--r-chip); }
@@ -1997,3 +2007,7 @@ body.mm-alt-select jmnode {
   background: var(--accent); border-color: var(--accent); color: var(--surface);
 }
 #btn-dock-toggle svg { display: block; }
+
+/* 【tmwillear】折叠态必须留住把手与折叠按钮：实测折完面板高只有 2px ⇒ 按钮被裁掉、无法再展开。 */
+.mm-minimap[data-mm-minimap-collapsed="1"] { min-height: 26px; }
+.mm-minimap[data-mm-minimap-collapsed="1"] .mm-minimap-stage { display: none; }

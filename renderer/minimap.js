@@ -624,6 +624,24 @@
     wrap.appendChild(head); wrap.appendChild(stage);
     d.body.appendChild(wrap);
     panel = wrap; canvas = cv; ctx = cv.getContext('2d'); boxEl = bx;
+    /* 【tmwillear】右下角折叠按钮：与选项栏/画布工具栏同一范式（能折、能展、折叠态仍可拖动）。
+     * 复用已有的折叠状态 `data-mm-minimap-collapsed`（标题条那个按钮置灰不显示，但语义是同一份）。 */
+    (function addCornerToggle() {
+      var b = document.createElement('button');
+      b.type = 'button'; b.id = 'mm-minimap-collapse-br'; b.className = 'mm-minimap-collapse-br';
+      var isCollapsed = function () { return wrap.getAttribute('data-mm-minimap-collapsed') === '1'; };
+      b.textContent = isCollapsed() ? '▸' : '▾';
+      b.title = '折叠小地图（再点展开）';
+      b.addEventListener('click', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        var on = !isCollapsed();
+        wrap.setAttribute('data-mm-minimap-collapsed', on ? '1' : '0');
+        b.textContent = on ? '▸' : '▾';
+        b.title = on ? '展开小地图' : '折叠小地图（再点展开）';
+        try { if (on) { draw(); } } catch (err) { /* 折叠不改内容 */ }
+      });
+      wrap.appendChild(b);
+    })();
     /* 【tmwbu1rru ④】收起/展开 = **双击地图本体**（不占地方；标题与按钮都已隐藏）。
      * ⚠️ 必须放在 stage/panel 都已定义的**这里**：上一版插在 head 阶段 ⇒ 引用未定义变量 ⇒ mount 抛错、小地图整个挂不上（实测踩过）。 */
     stage.style.cursor = 'zoom-in';
