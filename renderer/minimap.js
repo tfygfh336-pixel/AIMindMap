@@ -618,12 +618,43 @@
       document.addEventListener('mouseup', done, { once: true });
       startPanelDrag(ev);
     });
-    stage.appendChild(grip);
-    stage.appendChild(grip);
+    /* 【tmwilychi】把手挂到 **wrap**（不是 stage）：折叠时 stage 被 display:none，把手会跟着消失
+     * ⇒ 折起来就抓不动。挂 wrap 后折叠态仍能拖（绝对定位相对 wrap，位置不变）。 */
+    wrap.appendChild(grip);
 
     wrap.appendChild(head); wrap.appendChild(stage);
     d.body.appendChild(wrap);
     panel = wrap; canvas = cv; ctx = cv.getContext('2d'); boxEl = bx;
+    /* 【tmwilychi】**小地图上右键出菜单**（另两块悬浮面板都有）。菜单只做三件与面板自身相关的：
+     * 折叠/展开、隐藏小地图、恢复默认位置 —— 不碰项目数据。 */
+    (function addMiniContextMenu() {
+      var menu = null;
+      function close() { if (menu && menu.parentNode) menu.parentNode.removeChild(menu); menu = null; }
+      function open(x, y) {
+        close();
+        menu = document.createElement('div');
+        menu.className = 'mm-minimap-ctx';
+        [
+          ['刷新', function () { try { if (MM.minimapSync) MM.minimapSync(); draw(); } catch (e) { /* 重算失败保持原样 */ } }],
+          ['关闭', function () { wrap.style.display = 'none'; }]
+        ].forEach(function (it) {
+          var d = document.createElement('div');
+          d.className = 'mm-minimap-ctx-item';
+          d.textContent = it[0];
+          d.addEventListener('click', function (ev) { ev.stopPropagation(); close(); it[1](); });
+          menu.appendChild(d);
+        });
+        document.body.appendChild(menu);
+        var r = menu.getBoundingClientRect();
+        menu.style.left = Math.min(x, (window.innerWidth || 0) - r.width - 8) + 'px';
+        menu.style.top = Math.min(y, (window.innerHeight || 0) - r.height - 8) + 'px';
+        setTimeout(function () { document.addEventListener('mousedown', close, { once: true }); }, 0);
+      }
+      wrap.addEventListener('contextmenu', function (e) {
+        e.preventDefault(); e.stopPropagation(); open(e.clientX, e.clientY);
+      });
+      wrap.__openMiniCtx = open;
+    })();
     /* 【tmwillear】右下角折叠按钮：与选项栏/画布工具栏同一范式（能折、能展、折叠态仍可拖动）。
      * 复用已有的折叠状态 `data-mm-minimap-collapsed`（标题条那个按钮置灰不显示，但语义是同一份）。 */
     (function addCornerToggle() {

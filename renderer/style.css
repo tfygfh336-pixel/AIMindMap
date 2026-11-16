@@ -2011,3 +2011,13 @@ body.mm-alt-select jmnode {
 /* 【tmwillear】折叠态必须留住把手与折叠按钮：实测折完面板高只有 2px ⇒ 按钮被裁掉、无法再展开。 */
 .mm-minimap[data-mm-minimap-collapsed="1"] { min-height: 26px; }
 .mm-minimap[data-mm-minimap-collapsed="1"] .mm-minimap-stage { display: none; }
+
+/* 【tmwilychi】折叠态必须保留拖动把手（与选项栏/画布工具栏一致）：小地图折起后仍能抓。#mm-minimap-grip
+ * 本来就在 wrap 里，但折叠时面板只有 26px 高、内容被 stage 隐藏带走 ⇒ 这里显式钉住把手。 */
+.mm-minimap[data-mm-minimap-collapsed="1"] #mm-minimap-grip { display: flex; opacity: 1; visibility: visible; }
+
+/* 【tmwilychi】小地图右键菜单（与其它悬浮面板的菜单同一观感：纸面、细边、圆角）。 */
+.mm-minimap-ctx { position: fixed; z-index: 9999; min-width: 148px; padding: 4px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--r-chip); box-shadow: 0 6px 20px color-mix(in srgb, var(--text) 18%, transparent); }
+.mm-minimap-ctx-item { padding: 4px 8px; font-size: var(--fs-meta); color: var(--text); border-radius: var(--r-chip); cursor: pointer; }
+.mm-minimap-ctx-item:hover { background: var(--hover); color: var(--text); }

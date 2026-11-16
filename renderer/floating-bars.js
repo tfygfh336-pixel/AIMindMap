@@ -276,6 +276,14 @@
     db.insertAdjacentHTML('beforeend', '\u003csvg id="mm-floatbar-db-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round"\u003e\u003cpath d="M3 2v12M8 2v12M13 2v5M13 11v3M11 12l2 2 2-2"/\u003e\u003c/svg\u003e');
 
     function apply(collapsed) {
+      /* 【tmwillmf3】先把"现在在哪"记下来：折叠/展开只该改尺寸，位置必须是同一个。 */
+      var keepLeft = db.style.left || '';
+      var keepTop = db.style.top || '';
+      if (!keepLeft) {
+        var rk = db.getBoundingClientRect();
+        keepLeft = Math.round(rk.left) + 'px';
+        keepTop = Math.round(rk.top) + 'px';
+      }
       if (collapsed) {
         /* 【tmwbw8xn7】上边界必须不变：先钉住当前 top，再收高度（否则会因为对齐方式改而整体下移） */
         var r0 = db.getBoundingClientRect();
@@ -307,9 +315,17 @@
          * ⇒ 折叠态把可点区缩到 **24×24**（仍比原来 16 大 50%），靠"手柄左上 / 按钮右下"拉开对角间距；
          * 不改折叠条高度，也不动折叠/展开动画。 */
         var gh = db.querySelector('.mm-drag-handle');
+        var hcNow = { w: 20, h: 20 };
         if (gh) { var hc = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.handleSize)
-          ? window.MMFloatPanelMetrics.handleSize('drawbar', true) : { w: 24, h: 24 };
+          ? window.MMFloatPanelMetrics.handleSize('drawbar', true) : { w: 20, h: 20 };
+          hcNow = hc;
           gh.style.width = hc.w + 'px'; gh.style.height = hc.h + 'px'; }
+        /* 【tmwillmf3】折叠态**顶留白必须跟着折叠手柄收**：attachDragHandle 给的是"展开手柄 36 + 8 = 44"，
+         * 折叠后条高只有 50 ⇒ 内容区只剩 6px，折叠按钮被挤成 16×14 贴着下边缘（老板：折叠按钮不见了）。
+         * 这里改成"折叠手柄高 + 6"，并把折叠按钮做成 22×22 的可见方块。 */
+        db.style.paddingTop = (hcNow.h + 6) + 'px';
+        btn.style.top = 'auto'; btn.style.bottom = '2px'; btn.style.right = '2px';
+        btn.style.width = '22px'; btn.style.height = '22px'; btn.style.lineHeight = '20px'; btn.style.fontSize = '13px';
         btn.textContent = '⏷';
         btn.title = '展开画布工具栏';
       } else {
@@ -322,10 +338,30 @@
         [].forEach.call(db.querySelectorAll('.mm-draw-btn'), function (x) { x.style.width = ''; });
         [].forEach.call(db.querySelectorAll('.mm-draw-label'), function (x) { x.style.opacity = ''; });
         db.style.height = '';
+        /* 【tmwillmf3】展开态顶留白要还原成"展开手柄 + 8"（折叠时被我们压到了 26）。 */
+        try {
+          var heM = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.handleSize)
+            ? window.MMFloatPanelMetrics.handleSize('drawbar', false) : { w: 26, h: 36 };
+          db.style.paddingTop = (heM.h + 8) + 'px';
+          /* 【tmwillmf3】展开态同样要 22×22：原来这里写 '' ⇒ 回落到样式表 12×16，展开后
+           * 折叠按钮只剩一个小三角（老板："折叠按钮不见了"）。两态统一成同一块可见按钮。 */
+          btn.style.width = '22px'; btn.style.height = '22px'; btn.style.lineHeight = '20px'; btn.style.fontSize = '13px';
+          /* 【tmwillmf3】**必须同时把 top 清成 auto**：样式表里给这颗按钮定了 top，
+           * absolute 元素 top/bottom 同时有值时 top 赢 ⇒ 展开态按钮被钉在 44px 处
+           * （混在工具图标中间、看着像"不见了"）。折叠分支清过 top，展开分支原来没清。 */
+          btn.style.top = 'auto';
+          btn.style.right = '2px'; btn.style.bottom = '2px';
+        } catch (e) { }
         /* 【tmwdcxlij ⑤】展开时还原 spacer/按钮的原始布局 */
         spacer.style.position = ''; spacer.style.left = ''; spacer.style.right = '';
         spacer.style.bottom = ''; spacer.style.height = ''; spacer.style.margin = '';
         btn.style.top = ''; btn.style.bottom = '';
+        /* 【tmwillmf3】上面这行会把折叠按钮的 top/bottom 一起清掉（它和 spacer 共用一次重置）⇒
+         * 展开态按钮于是回落到样式表里的 top:44px，正好落在工具图标中间、看着像"不见了"。
+         * 这里在重置**之后**重新钉一次：锚在条底、22×22。 */
+        btn.style.top = 'auto';
+        btn.style.bottom = '2px';
+        btn.style.right = '2px';
         var dic2 = document.getElementById('mm-floatbar-db-icon'); if (dic2) dic2.style.display = 'none';
         [].forEach.call(db.children, function (c) { c.style.visibility = ''; });
         /* 【tmwdia6oe ②】位置是**用户偏好**：展开只还原尺寸，绝不把 left/top 抹回默认。
@@ -333,12 +369,21 @@
         db.style.transform = 'none';
         /* 【tmwdijn92】展开时也走同一套比例换算（不再直写像素）。 */
         try { if (window.MM_FLOATBAR && MM_FLOATBAR.drawbar && document.getElementById('draw-bar').__mmPlaceByPct) { document.getElementById('draw-bar').__mmPlaceByPct(); } } catch (e) { }
-        var savedDb = readPos()['drawbar'];
-        if (savedDb && typeof savedDb.x === 'number') {
-          db.style.left = savedDb.x + 'px';
-          db.style.top = savedDb.y + 'px';
+        /* 【tmwillmf3】"折叠再展开位置跳"的根因：这里原来回读 **localStorage 里的旧偏好** 写回 left/top，
+         * 而折叠时钉住的是"当前实测位置"⇒ 两者一旦不同（用户上次拖过 / 位置被别处夹取过），
+         * 展开就跳到旧地方（实测：折叠 488 → 展开 307）。改成**只在没有当前位置时才回退到偏好**。 */
+        var curL = keepLeft, curT = keepTop;
+        if (curL) {
+          db.style.left = curL;
+          db.style.top = curT || '';
         } else {
-          db.style.top = '';
+          var savedDb = readPos()['drawbar'];
+          if (savedDb && typeof savedDb.x === 'number') {
+            db.style.left = savedDb.x + 'px';
+            db.style.top = savedDb.y + 'px';
+          } else {
+            db.style.top = '';
+          }
         }
         btn.textContent = '⏶';
         btn.title = '折叠画布工具栏（再点展开）';
