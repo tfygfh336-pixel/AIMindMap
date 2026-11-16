@@ -737,7 +737,13 @@
 
     let dragging = false;
     const onMove = (e) => { if (dragging) { jumpAt(e.clientX, e.clientY); } };
-    cv.addEventListener('pointerdown', (e) => { dragging = true; try { cv.setPointerCapture(e.pointerId); } catch (err) {} jumpAt(e.clientX, e.clientY); });
+    /* 【tmwilychi ③】移动视野**只认左键**（e.button === 0）：老板原话"右键的移动红框效果要去掉"。
+     * 右键在 canvas 上只负责弹菜单（wrap 的 contextmenu 监听）。 */
+    cv.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      dragging = true; try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+      jumpAt(e.clientX, e.clientY);
+    });
     cv.addEventListener('pointermove', onMove);
     cv.addEventListener('pointerup', () => { dragging = false; });
     cv.addEventListener('pointercancel', () => { dragging = false; });
