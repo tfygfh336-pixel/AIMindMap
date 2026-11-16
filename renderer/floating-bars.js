@@ -389,6 +389,19 @@
         btn.title = '折叠画布工具栏（再点展开）';
       }
     }
+    /* 【tmwipcfzl】老板 2026-11-16：**画布工具栏默认展开**（上一轮为了不挡内容把它改成默认折叠，方向错了）。
+     * 难点：老 profile 的 localStorage 里可能留着 '1'（上一版默认折叠时写下的）⇒ 光改默认值他看到的还是折叠。
+     * 做法：加一个**一次性迁移标记** —— 第一次跑到这里时，把遗留的 '1' 清成 '0'（= 展开），并写下标记；
+     *   · 之后用户自己点折叠，值照常被记住（不会每次都弹开）；
+     *   · 全新 profile 没有 '1' ⇒ 本来就是展开态，迁移对他 no-op。
+     * "默认展开"与"选项栏默认展开"口径一致（选项栏那侧 want = ls(KEY_TB)==='1' 也是同一套）。 */
+    var MIGRATED = 'aimm.floatbar.drawbar.expandedByDefault';
+    try {
+      if (ls(MIGRATED) !== '1') {
+        if (ls(KEY_DB) === '1') ls(KEY_DB, '0');
+        ls(MIGRATED, '1');
+      }
+    } catch (e) { /* 无痕模式：本次按"默认展开"走 */ }
     var want = ls(KEY_DB) === '1';
     apply(want);
     btn.addEventListener('click', function (e) {
