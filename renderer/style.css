@@ -2030,3 +2030,12 @@ body.mm-alt-select jmnode {
   background: linear-gradient(225deg, color-mix(in srgb, var(--accent) 60%, transparent) 0 2px, transparent 2px); }
 .mm-minimap-resize-bl { left: 0; bottom: 0; cursor: nesw-resize;
   background: linear-gradient(45deg, color-mix(in srgb, var(--accent) 60%, transparent) 0 2px, transparent 2px); }
+
+/* 【tmwj1fejy】折叠态收成**小块**（与选项栏 50×44 / 画布工具栏 54×44 同一范式），不再是一条 208×26 的横条。
+ * 尺寸用 !important：面板宽高平时由 applySize 写内联，折叠态必须压过它。 */
+.mm-minimap[data-mm-minimap-collapsed="1"] {
+  width: 48px !important; height: 44px !important; min-height: 44px; overflow: hidden;
+}
+.mm-minimap[data-mm-minimap-collapsed="1"] .mm-minimap-stage { display: none; }
+.mm-minimap[data-mm-minimap-collapsed="1"] #mm-minimap-grip { left: 4px; top: 4px; }
+.mm-minimap[data-mm-minimap-collapsed="1"] #mm-minimap-collapse-br { right: 2px; bottom: 2px; }

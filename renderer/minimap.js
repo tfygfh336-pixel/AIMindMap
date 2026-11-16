@@ -254,9 +254,10 @@
       if (n.x < minX) minX = n.x; if (n.y < minY) minY = n.y;
       if (n.x + n.w > maxX) maxX = n.x + n.w; if (n.y + n.h > maxY) maxY = n.y + n.h;
     }
-    /* 【tmwgi8vro】取景回到**整树口径**（boundsOfAll）：把视口并进来会让框贴着视野边界 ⇒
-     * 实测 162 项目框宽占比从 0.67 涨到 0.92（更糟）。整树口径才看得出"我在整棵树的哪儿"。 */
-    fit();
+    /* 【tmwj13hh9】取景跟**当前展开状态**走：用"这一次真正要画的矩形"的范围（收起的分支不在 list 里
+     * ⇒ 不再撑大范围）。红框几何不变（仍 = 真实视野）。退化保护：范围不足 1px 时按 1px 处理，避免除零。 */
+    if (!isFinite(minX) || maxX - minX < 1 || maxY - minY < 1) { minX = minX === Infinity ? 0 : minX; minY = minY === Infinity ? 0 : minY; maxX = minX + 1; maxY = minY + 1; }
+    fit({ minX: minX, minY: minY, maxX: maxX, maxY: maxY });
 
     /* 【tmwe6gjea ①】paintTree 一抛，push() 就在写 lastPushedCount 之前中断 ⇒
      * 现象是 `pushed:0 / textCount:0` 但 `rects` 有内容。这里把原文打出来（只打一次）。 */
