@@ -313,7 +313,7 @@ function whenMigrationSettled(fn) {
   const g = migrationGate;
   g.then(function () { fn(); }).catch(function () { fn(); });
 }
-function startService() {
+async function startService() {
   // 冒烟模式：**唯一孵化点**要拦住 —— 只在 adoptOrStart() 里拦是不够的 ✗：
   // show() 发现"没在跑"时也会直接调这里，于是冒烟仍然会孵出一个真服务（实测 status=running ✗），
   // 既拖慢 G5（40–60s、随负载抖到 172.7s ✗），又可能接管用户正在用的那个服务 ✗。
@@ -371,17 +371,39 @@ function startService() {
   ensureSidebarSkill(); // 侧栏 AI 的操作能力注入（幂等）
 
   // 运行锁（与维护互斥）。陈旧锁（持有进程已死）自动接管。
+  /* 【tmwj61x90】先扫一遍"活着但服务不可用"的陈旧锁（见 sweepStaleRuntimeLock 注释）。
+   * 这一步不会动真正在跑的服务：只有 HTTP 探活不通时才清锁。 */
+  try { await sweepStaleRuntimeLock(); } catch (e) { log('[dsh-sidebar] 陈旧锁清扫异常（继续原流程）: ' + ((e && e.message) || e)); }
   try {
     state.procLock = dshPackage.acquireRuntimeLock(userDataPath(), { op: 'sidebar' }, 'run');
   } catch (e) {
     // 锁被活跃持有 = 已有驻留服务在跑（比如上一个主界面还没退干净，或用户
     // 独立启动过）→ 尝试接管而不是报错（解耦的关键路径）
     log('锁被持有，尝试接管驻留服务: ' + e.message);
-    if (adoptExistingService()) return;
-    state.status = 'error';
-    state.lastError = e.message;
-    broadcastStatus();
-    return;
+    /* 【tmwj61x90】这里以前写的是 `if (adoptExistingService()) return;` —— 它是 **async**，
+     * 返回 Promise **恒为真** ⇒ 不管接管成不成都会 return，下面那条 error 分支实际走不到，
+     * 接管失败时状态就停在 starting：用户看到"侧栏打不开"，只能重启电脑。
+     * 现在：先真的等接管结果；接管不成 ⇒ 按**陈旧锁**处理（清锁 + 清记录 + 自己孵服务）。
+     * 安全边界不变：只要服务 HTTP 探活通过（adopt 成功）就仍然**接管不抢**。 */
+    const adopted = await adoptExistingService();
+    if (adopted) return;
+    const stalePid = (function () { try { const i = readServiceInfo(); return i ? i.pid : 0; } catch (x) { return 0; } })();
+    const clearedByPid = dshPackage.clearRuntimeLockFor(userDataPath(), stalePid);
+    const clearedByForce = clearedByPid ? false : forceClearRuntimeLock();
+    log('[dsh-sidebar] 检测到陈旧锁（持有者活着但服务不可用 / 服务记录已失效）：' + e.message
+      + ' ⇒ 已' + ((clearedByPid || clearedByForce) ? '清理锁文件，' : '') + '自行孵化服务（不需要重启电脑）');
+    clearServiceInfo();
+    state.lastError = null;
+    state.status = 'idle';
+    try {
+      state.procLock = dshPackage.acquireRuntimeLock(userDataPath(), { op: 'sidebar' }, 'run');
+    } catch (e2) {
+      state.status = 'error';
+      state.lastError = '清锁后仍拿不到运行锁：' + ((e2 && e2.message) || e2);
+      log('[dsh-sidebar] ' + state.lastError);
+      broadcastStatus();
+      return;
+    }
   }
 
   state.status = 'starting';
@@ -558,6 +580,38 @@ function readServiceInfo() {
   } catch (e) { return null; }
 }
 
+/** 【tmwj61x90】强制清运行锁：**只在**"锁的持有者活着但服务确实不可用（HTTP 探活失败）"
+ *  之后调用 —— 那种锁是残留下来的，不清掉就永远开不了侧栏。正常接管路径不会走到这里。 */
+/** 【tmwj61x90】开锁前的**陈旧锁清扫**：锁文件在那里、持有者 pid 还活着，但"服务"根本不通
+ *  （典型现场：被杀了一半残留的进程，或服务记录指向一个已经没人监听的端口）。
+ *  判据只用**服务可用性**（HTTP 探活），不看 pid 活不活 —— pid 活着不等于服务可用。
+ *  · 服务真活着 ⇒ 什么都不动（交给 adoptExistingService 接管，绝不抢）；
+ *  · 服务不通 ⇒ 清锁 + 清服务记录，日志写明"检测到陈旧锁…自行孵化"，随后照常孵服务。
+ *  @returns {{action:string}} action: absent | dead-pid | live-service | cleared-stale
+ */
+async function sweepStaleRuntimeLock() {
+  const file = path.join(userDataPath(), dshPackage.RUNTIME_LOCK || 'dsh-runtime.lock');
+  if (!fs.existsSync(file)) { log('[dsh-sidebar] 陈旧锁清扫：没有锁文件（' + file + '）'); return { action: 'absent' }; }
+  let cur = null;
+  try { cur = JSON.parse(String(fs.readFileSync(file, 'utf8')).replace(/^\uFEFF/, '')); } catch (e) { cur = null; }
+  if (!cur || !pidAlive(cur.pid)) { log('[dsh-sidebar] 陈旧锁清扫：持有者 pid=' + (cur && cur.pid) + ' 已不在 ⇒ 交给 acquire 接管'); return { action: 'dead-pid' }; }   // 死锁文件：acquire 自己会接管
+  const info = readServiceInfo();
+  const url = info && info.url ? info.url : null;
+  const alive = url ? await httpAlive(url, 2500) : false;
+  if (alive) { log('[dsh-sidebar] 陈旧锁清扫：服务可用（' + String(url).replace(/token=[^&]+/, 'token=***') + '）⇒ 不动，走接管'); return { action: 'live-service' }; }
+  log('[dsh-sidebar] 检测到陈旧锁：持有者 pid=' + cur.pid + ' 活着，但它记录的服务不可用（'
+    + (url ? String(url).replace(/token=[^&]+/, 'token=***') : '没有服务记录') + '）⇒ 清理锁并自行孵化服务（不需要重启电脑）');
+  try { fs.unlinkSync(file); } catch (e) { /* 删不掉就按 ELOCKED 走 */ }
+  clearServiceInfo();
+  return { action: 'cleared-stale' };
+}
+function forceClearRuntimeLock() {
+  try {
+    const file = path.join(userDataPath(), dshPackage.RUNTIME_LOCK || 'dsh-runtime.lock');
+    fs.unlinkSync(file);
+    return true;
+  } catch (e) { return false; }
+}
 function clearServiceInfo() {
   try { fs.unlinkSync(serviceInfoFile()); } catch (e) { /* ignore */ }
 }
