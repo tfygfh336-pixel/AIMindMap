@@ -259,7 +259,9 @@
      * ⇒ 立刻进拖宽 ⇒ "按一下窄一点点"）；hover 时才加宽到 8px，方便抓。
      * 位置也往画布侧挪了 1px（left:-4px ⇒ 覆盖 −4..−2），保证**折叠按钮那 18px 区间里
      * elementFromPoint 永远是按钮**。 */
-    grip.style.cssText = 'position:absolute;left:-4px;top:0;bottom:0;width:2px;cursor:col-resize;z-index:5;background:transparent';
+    /* 【tmwkel0ge】手柄原本 left:-4px 探出列容器 ⇒ 落在画布最右缘、某些布局下撑出横向可滚动区域（hover 时滚动条闪出）。
+   * 改成 left:0（贴着列左缘内侧），宽度仍是 2px 的命中带。 */
+  grip.style.cssText = 'position:absolute;left:0;top:0;bottom:0;width:2px;cursor:col-resize;z-index:5;background:transparent';
     grip.addEventListener('mouseenter', () => { grip.style.width = '8px'; grip.style.left = '-7px'; });
     grip.addEventListener('mouseleave', () => { grip.style.width = '2px'; grip.style.left = '-4px'; });
     grip.addEventListener('mousedown', onGripDown);

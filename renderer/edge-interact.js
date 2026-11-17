@@ -234,7 +234,9 @@
         try { activeCtl.drawEdges(fb); } catch (e) { /* 画不上不影响数据 */ }
         if (activeCtl.onStatus && why !== lastFailReason) {
           lastFailReason = why;
-          activeCtl.onStatus({ ok: false, reason: '布局变化后重算：' + why + '（' + deg + '/' + fb.length + ' 条降级为直线）' });
+          /* 【tmwkeq4ul】降级画直线是**画出来了**（不是失败）：不该用 is-error 常驻红字挡视线。
+           * 改成 ok:true 的信息级提示，并让文案读成"已画出（N 条为直线）"。 */
+          activeCtl.onStatus({ ok: true, reason: '连线已画出：' + deg + '/' + fb.length + ' 条以直线显示' });
         }
         return Object.assign({}, rt, { routes: fb, degraded: deg });
       }
