@@ -521,8 +521,7 @@
      *   · 在详情框头部补一颗「加图片」按钮（原图片栏里唯一的入口是添加，删区不能把它一起删掉）。
      * 代价（如实记）：只存在于 node.data.images、正文里没有 <img> 的图，从此不在详情框里显示，
      * 但仍能通过 CLI/ASSETS 看到；需要恢复时把本块还原即可。 */
-    const ic = fdQ(box, '.fd-images-content');
-    if (ic) { ic.innerHTML = ''; ic.style.display = 'none'; }
+    /* 【tmwkt8u6y-2】容器已从模板删除 ⇒ 这里不再"清空+隐藏"，只保留入口按钮。 */
     ensureAddImageButton(box, node);
     // 相关知识点（我引用谁 + 谁引用我）——异步经主进程 CLI（跨项目反查后双向合并）
     // 圆钮：**每次详情渲染都刷新** ✓（用户要求「固定每次和节点详情一起刷新」）

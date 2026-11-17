@@ -122,8 +122,9 @@
         + ' --note-md "…"</code></span>';
     }
 
-    // 关联没有图片
-    fdQ(box, '.fd-images-content').innerHTML = '';
+    // 关联没有图片（图片栏已删；容器不再是模板的一部分 ⇒ 空值保护）
+    const imgBar = fdQ(box, '.fd-images-content');
+    if (imgBar) imgBar.innerHTML = '';
 
     // 不在此页再列"关联入口"（避免自指）
     fdQ(box, '.fd-assoc').innerHTML = '';

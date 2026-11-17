@@ -924,6 +924,11 @@
         return false;
       }
     }
+    /* 【tmwkt9bzm】换项目/换图那一刻必须**先退出关联视图**：关联高亮与关系线是挂在"旧图"上的，
+     * 不退出就会出现"新图上还挂着关联模式"（实测：切项目后 body 仍带 mm-assoc-mode、编辑条还在，
+     * 而新图里那个锚点节点已不存在 ⇒ 用户以为"退不出去"）。
+     * 幂等，放在确认守卫之后（用户取消切换时不该动视图）。 */
+    try { if (MM.clearRelated) MM.clearRelated(); } catch (e) { /* 退出失败不阻断切换 */ }
     try {
       projectEpoch++;   // 切换开始 ⇒ 在途的旧读盘结果一律作废（见 projectEpoch 说明）
       const r = await window.desktop.project.read(name);
