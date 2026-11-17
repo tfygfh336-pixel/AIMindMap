@@ -89,7 +89,7 @@ function launchApp() {
    * 应用就会误判"已有实例在运行"并退出 —— 这是今晚"端口连不上"的真根因之一。 */
   const ud = path.join(ROOT, '.mm-runtime', 'uiprobe-' + PORT + '-' + Date.now());
   fs.mkdirSync(ud, { recursive: true });
-  const args = ['--remote-debugging-port=' + PORT, '--no-sandbox', '--user-data-dir=' + ud, '.'];
+  const args = ['--remote-debugging-port=' + PORT, '--no-sandbox', '--headless-control', '--user-data-dir=' + ud, '.'];
   const env = Object.assign({}, process.env, { AI_MINDMAP_USER_DATA: ud });
   const child = spawn(electron, args, { cwd: ROOT, stdio: 'ignore', detached: false, env: env });
   child.on('exit', (code) => { if (!keepAlive) process.exitCode = process.exitCode || code || 0; });

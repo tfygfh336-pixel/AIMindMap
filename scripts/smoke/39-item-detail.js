@@ -179,7 +179,8 @@ const mm = require('../smoke-assertions.js');
 const WAIT = require('./_wait.js');   // 等真帧/等条件：理由见该文件头部第 5 条
 
 /** 主进程的系统剪贴板（断言④用它验证"复制值真的进了剪贴板"，而不是只看自报） */
-let electronClipboard = null;
+let electronClipboard = null; // silent-exempt: 这里只是 require('electron').clipboard 读剪贴板，不起进程
+
 try { electronClipboard = require('electron').clipboard || null; } catch (e) { electronClipboard = null; }
 
 /**

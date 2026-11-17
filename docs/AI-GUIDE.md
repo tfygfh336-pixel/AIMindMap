@@ -16,6 +16,7 @@
 1. 数据是 `projects/<项目>/<项目>.json`（节点树），**只通过 CLI 改**（有校验闸门），不直接手改 JSON。
 2. 每次改动**同步更新 CHANGELOG.md（[Unreleased]）+ README.md**，缺一不可。
 3. 测试一律 headless：`npm run verify`（单测 → CLI 集成 → 冒烟 → validate-all → 文档基线），**禁止用鼠标键盘操作界面测试**。
+   这一条**由门禁守着**：静默相关（抢焦点/抢键鼠/全屏抓屏 API、或起 electron 却没 `--headless-control`）一律过 `npm run check:silent`（验证链 step 5b / 门禁 S2）；起界面只用 `scripts/silent-fixture.js`。
 
 > **你不需要内嵌 DSH**：应用里虽有内嵌 DSH 侧边栏（人类开桌面界面用的），
 > 但你**就是** AI agent——操作笔记直接走本文的 CLI/MCP，不要启动或连接内嵌实例

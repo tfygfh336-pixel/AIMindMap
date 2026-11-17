@@ -136,7 +136,7 @@ async function evalIn(c, expr) {
     fs.mkdirSync(candidate, { recursive: true });
     log('▶ 起实例：userData=' + candidate + ' port=' + PORT);
     child = spawn(path.join(ROOT, 'node_modules/electron/dist/electron.exe'),
-      ['.', '--no-sandbox', '--user-data-dir=' + candidate, '--remote-debugging-port=' + PORT],
+      ['.', '--no-sandbox', '--headless-control', '--user-data-dir=' + candidate, '--remote-debugging-port=' + PORT],
       { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
 
     let lastLog = '';

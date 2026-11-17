@@ -206,7 +206,7 @@ stage('spawn', '起 electron…');
 const logFd = fs.openSync(LOG_FILE, 'a');
 let child = null;
 try {
-  child = spawn(ELECTRON, CHILD_ARGV, {
+  child = spawn(ELECTRON, ['--headless-control'].concat(CHILD_ARGV), {
     cwd: ROOT, env: CHILD_ENV, windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe']
   });

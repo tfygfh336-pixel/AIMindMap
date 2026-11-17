@@ -91,7 +91,7 @@ function main() {
   }
 
   const electron = require(path.join(REPO, 'node_modules', 'electron'));
-  const argv = [REPO, '--no-sandbox', '--user-data-dir=' + userData];
+  const argv = [REPO, '--no-sandbox', '--headless-control', '--user-data-dir=' + userData];
 
   if (args.smoke) {
     if (!/^[0-9]{2}(,[0-9]{2})*$/.test(String(args.smoke))) fail('--smoke 只收域号，如 20 或 20,21（收到：' + args.smoke + '）');

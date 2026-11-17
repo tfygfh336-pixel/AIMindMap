@@ -708,6 +708,20 @@ const STEPS = [
     budgetMs: 10000
   },
   {
+    /* 卡 tmwk2qkpy：老板 2026-11-17 两次强调"测试不要抢屏幕/截屏/抢键鼠"。
+      * 这把"自觉"变成机械可查：**禁用 API**（SetForegroundWindow / ShowWindow / mouse_event /  // silent-exempt: 文档列举名字，不是调用
+     * CopyFromScreen / GetCursorPos / keybd_event）与**起 electron 却没 --headless-control**，  // silent-exempt: 文档列举名字，不是调用
+     * 扫 `scripts/` 与 `.review/` 全部 .js；白名单只有两类且都必须写理由：
+     * ① `scripts/silent-fixture.js`（它自己就是检查器）；② `silent-exempt: <理由>` 注释。
+     * 纯文本扫描（1 万多个 js，实测 ≈0.4 s）⇒ 10 s 档。 */
+    step: '5b', gate: 'S6', label: '静默测试',
+    cmd: 'node scripts/check-silent.js', shown: '`node scripts/check-silent.js`',
+    covers: '静默测试：`scripts/` 与 `.review/**/*.js` 里出现**抢焦点/抢键鼠/全屏抓屏**的 API ⇒ 红并点名；'
+      + '或"起了 electron 却**没有** `--headless-control`"（谁跑谁开真窗口）⇒ 红并点名。'
+      + '豁免只认两种且必须有理由：`silent-fixture.js` 自身、或 `silent-exempt: <理由>` 注释',
+    budgetMs: 10000
+  },
+  {
     step: 6, gate: 'S1', label: '单向依赖',
     cmd: 'node scripts/dep-direction-check.js', shown: '`node scripts/dep-direction-check.js`',
     covers: '**单向依赖**（声明在 `docs/ARCHITECTURE.md` §4 原则 2：renderer → main/scripts → cli → src，'

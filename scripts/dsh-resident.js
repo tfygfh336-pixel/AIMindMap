@@ -1,3 +1,4 @@
+/* silent-exempt: 常驻服务进程：不建应用窗口（DSH 服务侧） */
 #!/usr/bin/env node
 /* ============================================================
  * scripts/dsh-resident.js — 驻留语义端到端验证（headless，不进常规 verify）

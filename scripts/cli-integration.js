@@ -1,3 +1,4 @@
+/* silent-exempt: 它是 CLI 集成测试，spawn 的是 node 自身（process.execPath），不是 electron */
 /* ============================================================
  * scripts/cli-integration.js — CLI 全命令集成回归（headless）
  * ------------------------------------------------------------

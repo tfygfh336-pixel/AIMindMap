@@ -32,7 +32,8 @@
     "dist:portable": "electron-builder --win portable",
     "test:serial": "vitest run --no-file-parallelism",
     "start:personal": "node scripts/start-personal.js",
-    "check:block-looks": "node scripts/check-block-looks.js"
+    "check:block-looks": "node scripts/check-block-looks.js",
+    "check:silent": "node scripts/check-silent.js"
   },
   "devDependencies": {
     "electron": "^44.3.0",

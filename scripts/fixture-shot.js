@@ -124,7 +124,7 @@ function runOne(file) {
   const ud = path.join(ROOT, '.mm-runtime', 'fixture-shot-userdata-' + process.pid);
   fs.mkdirSync(ud, { recursive: true });
   const url = 'file:///' + file.replace(/\\/g, '/').replace(/^\//, '');
-  const r = spawnSync(electron, [__filename, url, '--no-sandbox', '--user-data-dir=' + ud], { cwd: ROOT, env, encoding: 'utf8', timeout: 120000 });
+  const r = spawnSync(electron, [__filename, url, '--no-sandbox', '--headless-control', '--user-data-dir=' + ud], { cwd: ROOT, env, encoding: 'utf8', timeout: 120000 });
   const out = (r.stdout || '') + (r.stderr || '');
   const m = out.match(/RESULT (\{[\s\S]*\})/);
   if (!m) return { ok: false, raw: out.slice(-400) };
