@@ -79,6 +79,26 @@
    *  调用点：① `renderMind` 载入之后；② `app-view.js` 每次布局之后 ——
    *  重排（展开/折叠/增删）会**重建节点元素**，新元素上不会有我们加的类。
    *  @returns {number} 这次真的改动过的节点数 */
+  /** 【tmwkt7tmz】只读读数：数据里的形状 vs DOM 上贴出来的形状（判"形状丢了"用这一处）。
+   * 返回 { data, dom, mismatch:[{id,data,dom}] } —— data 统计数据里非 rect 的节点数，
+   * dom 统计带 `data-mm-shape` 或 mm-shape-* 类的节点数。 */
+  function shapesState(jm) {
+    const j = resolveMind(jm);
+    const host = (j && j.view && j.view.e_panel) || document.getElementById('jsmind_container');
+    const out = { data: 0, dom: 0, mismatch: [] };
+    if (!j || !host || !host.querySelectorAll) return out;
+    const nodes = (j.mind && j.mind.nodes) ? j.mind.nodes : {};
+    Object.keys(nodes).forEach((id) => {
+      const want = MM.shapeOf ? MM.shapeOf(nodes[id]) : 'rect';
+      if (want !== 'rect') out.data += 1;
+      const el = host.querySelector('jmnode[nodeid="' + id + '"]');
+      if (!el) return;
+      const got = el.getAttribute('data-mm-shape') || (el.classList && /mm-shape-/.test(el.className) ? '?': 'rect');
+      if (got !== 'rect') out.dom += 1;
+      if (got !== want) out.mismatch.push({ id: id, data: want, dom: got });
+    });
+    return out;
+  }
   function applyNodeShapes(jm) {
     const j = resolveMind(jm);
     const host = (j && j.view && j.view.e_panel) || document.getElementById('jsmind_container');
@@ -95,10 +115,12 @@
 
   MM.applyShapeToEl = applyShapeToEl;
   MM.applyNodeShapes = applyNodeShapes;
+  MM.shapesState = shapesState;
   /* 命名空间档（给调用方一个自解释的入口）：`MM.nodeShape.setDefaultMind` 是主窗唯一的注册点。 */
   MM.nodeShape = {
     applyShapeToEl: applyShapeToEl,
     applyNodeShapes: applyNodeShapes,
+    shapesState: shapesState,
     setDefaultMind: setDefaultMind
   };
 })();

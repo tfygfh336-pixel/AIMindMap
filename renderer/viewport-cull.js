@@ -291,6 +291,13 @@
     /* 树偏移是**我们写在元素上的**视图记账（jsMind 只写 left/top）⇒ 摘掉期间没人贴，挂回时补一次。
      * 唯一实现是 `app-view.js` 的 `applyTreeOffsetTo`（`applyTreeOffsets` 的循环体用的也是它）。 */
     if (MM.applyTreeOffsetTo) { try { MM.applyTreeOffsetTo(id, el); } catch (e) { /* 偏移贴不上只是少一次平移 */ } }
+    /* 【tmwkt7tmz】形状也要补：节点框形状是**画在元素类上的**（mm-shape-*）；
+     * 元素被摘掉期间若走过重建/换实例的路径，类就没了 ⇒ 挂回来时按数据重贴一次（幂等，零成本）。 */
+    try {
+      const jm = (MM.state && MM.state.jm) || null;
+      const node = (jm && MM.adapter && MM.adapter.getNode) ? MM.adapter.getNode(jm, id) : null;
+      if (node && MM.shapeOf && MM.applyShapeToEl) MM.applyShapeToEl(el, MM.shapeOf(node));
+    } catch (e) { /* 贴不上只影响一个节点 */ }
     return 1;
   }
 

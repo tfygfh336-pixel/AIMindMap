@@ -321,6 +321,11 @@
       });
       revealed += 1;
     });
+    /* 【tmwkr5y9t】批量结束：恢复 relayout 并**只重排一次**（取代上面上百次） */
+    if (__origRelayout) {
+      __view.relayout = __origRelayout;
+      try { __origRelayout.call(__view); } catch (e) { /* 重排失败不阻断打开 */ }
+    }
     if (typeof MM.embedRequestLayout === "function") { try { MM.embedRequestLayout(jm); } catch (e) { /* 忽略 */ } }
     return revealed;
   }
@@ -1750,28 +1755,34 @@
     /* 内嵌块贴到新 DOM 上（`data.embed` → 宿主节点里一个绝对定位的块元素）。
      * 同样必须在 `installEdgeLayer()` 之前 —— 带 embed 的节点，`measureNodes` 量的是**块的盒子**，
      * 于是边的端点（四条边中点=锚点）与收据里的 overlap/edgesCrossNodes 自动按块算。 */
-    /* 【tmwkr5y9t】大项目**先出树、再挂块**：分段计时实测  vs 
-     * —— 十几秒全花在把 15 个内嵌块（svg / mermaid / chart）挂进 DOM 上，这段时间用户看到的就是
-     * 白屏 + 「有块没加载出来」。
-     * 口径：节点数 > 800 的项目把「挂块 + 露块」推到下一帧（rAF）⇒ 首屏先出树；小项目仍同步（既有判据不变）。 */
+    /* 【tmwkr5y9t】大项目**只推迟「挂块」，不推迟「露块」**：
+     * 分段计时实测 afterShow=18ms → afterRevealEmbed=10840ms ⇒ 十几秒几乎全在 15 个内嵌块的 DOM 挂载上；
+     * 而  会**展开带块的祖先**（comnet 里 3 个节点 → 143 个），它是树才出现的关键，
+     * 必须保持同步（第一版把它也推迟 ⇒ 打开瞬间只有 3 个节点，等于树没出来）。
+     * 口径：节点数 > 800 的项目， 推到下一帧；小项目仍同步（既有判据不变）。
+     * 块挂上后会走既有  重算边，端点在下一帧对齐。 */
+    /* 判据不能只看「已挂载节点数」：comnet 打开时只挂 146 个（其余在 pendingSubtrees 里），
+     * 而 15 个内嵌块就在这 146 个里面 ⇒ 按「节点数 > 800」永远不触发（实测确实没触发）。
+     * 改成：**待补全的 pending 父节点数**也计入规模。 */
     const __deferBlocks = (function () {
-      try { return Object.keys((jm && jm.mind && jm.mind.nodes) || {}).length > 800; } catch (e) { return false; }
+      try {
+        const mounted = Object.keys((jm && jm.mind && jm.mind.nodes) || {}).length;
+        const pend = (state.pendingSubtrees && Object.keys(state.pendingSubtrees).length) || 0;
+        return mounted > 800 || pend > 40;
+      } catch (e) { return false; }
     })();
-    const __mountBlocks = function () {
-      try { if (MM.embedSyncBlocks) MM.embedSyncBlocks(jm); } catch (e) { /* 块挂不上不阻断树 */ }
-      try { revealEmbedNodes(jm, 40); } catch (e) { /* 露不出来不阻断打开 */ }
-      __rmArk('blocksMounted');
-    };
-    if (__deferBlocks && typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(function () { __mountBlocks(); });
-    } else {
-      __mountBlocks();
+    if (MM.embedSyncBlocks) {
+      if (__deferBlocks && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(function () { try { MM.embedSyncBlocks(jm); } catch (e) { /* 块挂不上不阻断 */ } });
+      } else {
+        MM.embedSyncBlocks(jm);
+      }
     }
     __f017Seg.applyTopicMarkup = __f017Ms(__f017T);
     state.jm = jm;
     /* 【tmwkeq9sd】到这里树才真正可查（`jm.get_node` 才拿得到节点）⇒ 此时把"带内嵌块"的祖先链逐层补出来。
      * 早一步调过（在 loadTree 之后、state.jm 之前），实测 revealed=15 但 dom 仍是 3 —— 因为那时拿不到节点。 */
-    /* revealEmbedNodes 已并入上面的 __mountBlocks（大项目里同一帧之后执行） */
+    try { revealEmbedNodes(jm, 40); } catch (e) { /* 露不出来不阻断打开 */ }
     applyRootMode(jm, data);
     __rmArk('afterRootMode');
     // 树偏移：**数据 → 视图**。顺序有讲究：必须在 `state.jm` 就位、节点 DOM 建好之后
@@ -1877,6 +1888,11 @@
       total: __f017Total, unaccounted: Math.round((__f017Total - __f017Sum) * 10) / 10
     };
     if (typeof window !== 'undefined') window.__F017 = Object.assign(window.__F017 || {}, { segments: __f017Out, segmentsAt: new Date().toISOString() });
+    /* 【tmwksvtur】首次渲染完成 ⇒ 撤掉骨架（它是纯装饰：没有它应用照常工作，忘了撤只是多一层盖布） */
+    try {
+      const bs = document.getElementById('boot-skeleton');
+      if (bs) { bs.style.opacity = '0'; bs.style.transition = 'opacity .12s'; setTimeout(() => bs.remove(), 140); }
+    } catch (e) { /* 忽略 */ }
   }
 
   function rebuildFromJson(json) {

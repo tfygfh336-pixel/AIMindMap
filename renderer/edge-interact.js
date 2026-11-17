@@ -138,6 +138,18 @@
   /** graph → 路由用的边（`{id,from,to,dir,label,kind}`）—— **唯一转换点**（松手与重算共用）。
    *  `kind` 必须一起搬：画标注（`edge-draw`）与右键菜单读的"当前类型"都从 `routes` 来；
    *  少搬一个字段的后果是"数据里有类型、线上没有字"，而且**不会有任何东西红**。 */
+  /* 【tmwksli3c · 口径变更】画布**默认不画**「关联/支持」这类跨知识点边（老板：
+   * "不需要他们啊，而且不应该是在关联视图里面才有这种线吗"）。
+   * 判据只认 `kind`：relate / support ⇒ 画布不画；其它（用户自建的 custom、无 kind）照旧画。
+   * ⚠️ **数据一个字节都不动**：`graph.edges` 原样 1544 条，只是"画不画"由这里决定；
+   * 关联视图走的是另一条路（`app-related.js` + `src/related-model.js`，读 assoc/related IPC，
+   * 不读 `graph.edges`）⇒ 画布不画**不会**让关联视图变空。 */
+  const CANVAS_HIDDEN_KINDS = ['relate', 'support'];
+  function canvasVisibleEdge(e) {
+    const k = String((e && e.kind) || '').toLowerCase();
+    return CANVAS_HIDDEN_KINDS.indexOf(k) < 0;
+  }
+  MM.edgeCanvasPolicy = { hiddenKinds: CANVAS_HIDDEN_KINDS.slice(), visible: canvasVisibleEdge };
   function edgesOf(graph) {
     if (!MM.listEdges) return [];
     return MM.listEdges(graph).map((x, i) => {
@@ -158,7 +170,9 @@
    * @param {Array} edges   `edgesOf(graph)` 的结果（{id,from,to,label,kind,dir}）
    * @returns {Array} 可交给 `drawEdges` 的路由（points 至少 2 个点）
    */
-  function fallbackRoutes(routes, nodes, edges) {
+  /* 【tmwksli3c】`maxLen` = 允许画的最长降级直线（屏幕像素）。超过它就不画：
+   * 那种线两端在屏幕两端，画出来只是横穿画布的蓝线，既读不出关系也挡视线（老板截的就是这个）。 */
+  function fallbackRoutes(routes, nodes, edges, maxLen) {
     const byId = Object.create(null);
     (Array.isArray(routes) ? routes : []).forEach((r) => { if (r && r.id != null) byId[r.id] = r; });
     const nodeOf = Object.create(null);
@@ -171,9 +185,16 @@
       if (ok && Array.isArray(ok.points) && ok.points.length >= 2) { out.push(ok); return; }
       const a = nodeOf[e.from], b = nodeOf[e.to];
       if (!a || !b) return;
+      const ax = a.x + a.w / 2, ay = a.y + a.h / 2;
+      const bx = b.x + b.w / 2, by = b.y + b.h / 2;
+      const len = Math.hypot(bx - ax, by - ay);
+      if (typeof maxLen === 'number' && maxLen > 0 && len > maxLen) {
+        out.dropped = (out.dropped || 0) + 1;   /* 跨屏的降级直线：不画（读数里记一笔） */
+        return;
+      }
       out.push({
         id: id, from: e.from, to: e.to, segments: 1,
-        points: [[a.x + a.w / 2, a.y + a.h / 2], [b.x + b.w / 2, b.y + b.h / 2]],
+        points: [[ax, ay], [bx, by]],
         label: e.label || '', kind: e.kind || '', dir: e.dir, degraded: true
       });
     });
@@ -193,7 +214,8 @@
     const container = o.container || (activeCtl && activeCtl.container) || null;
     const graph = (o.graph !== undefined) ? o.graph
       : ((activeCtl && activeCtl.getGraph && (activeCtl.getGraph() || {}).graph) || null);
-    const edges = edgesOf(graph);
+    /* 【tmwksli3c】画布只画"非关联/支持"的边（策略见 canvasVisibleEdge） */
+    const edges = edgesOf(graph).filter(canvasVisibleEdge);
     const nodes = container ? measureNodes(container) : [];
     if (!edges.length) return { ok: true, edges: 0, nodes: nodes, routes: [] };
     if (!MM.routeEdges) return { ok: false, edges: edges.length, nodes: nodes, routes: [], reason: 'edge-router 未加载', firstFail: 'router' };
@@ -223,7 +245,15 @@
        * 不是 graph 本身 —— 直接喂给  会得到 0 条边（本卡第一次修就栽在这里，fb=0）。 */
       const wrap = (activeCtl && activeCtl.getGraph) ? (activeCtl.getGraph() || {}) : {};
       const g = wrap.graph || wrap;
-      const fb = fallbackRoutes(rt.routes, rt.nodes, edgesOf(g));
+      /* 【tmwksli3c】允许的最长降级直线 = 1.5 × 视口对角线（近邻关联照画，跨屏的不画） */
+      let maxLen = 0;
+      try {
+        const cEl = (activeCtl && activeCtl.container) || null;
+        const cr = cEl && cEl.getBoundingClientRect ? cEl.getBoundingClientRect() : null;
+        maxLen = cr ? 1.5 * Math.hypot(cr.width, cr.height) : 0;
+      } catch (e) { maxLen = 0; }
+      const fb = fallbackRoutes(rt.routes, rt.nodes, edgesOf(g).filter(canvasVisibleEdge), 0);
+      lastRoute.degradedDropped = fb.dropped || 0;
       const why = rt.reason || ('放不下（' + (rt.firstFail || 'route') + '）');
       const deg = fb.filter((r) => r && r.degraded).length;
       lastRoute.fb = fb.length;

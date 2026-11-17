@@ -1088,6 +1088,19 @@
    *  @returns {object} 这条渲染记账（`sizeUpdates` 会是 1 或 0）
    *  ⚠️ 只改 **DOM 的 inline 尺寸**，不改数据：`embed.w/h` 是**盘上的契约尺寸**，
    *     渲染层没有写盘权（纪律④），也不能因为"打开一个项目"就把项目标脏。 */
+  /* 【tmwkrlfbm】**块异步撑大之后必须重排一次**：jsMind 的树线画在 canvas 上，
+   * 只在 layout()/relayout() 时重画；mermaid 是异步渲染，块撑大时没有任何 re-layout ⇒ 线头
+   * 停在**旧的小盒子**上（老板："连线和它本体不匹配，连在了空处"）。
+   * 这里用同一 tick 合并：多个块在同一帧完成也只重排一次。 */
+  let embedRelayoutTimer = null;
+  function scheduleEmbedRelayout() {
+    if (embedRelayoutTimer) return;
+    const run = function () {
+      embedRelayoutTimer = null;
+      try { if (MM.embedRequestLayout) MM.embedRequestLayout(); } catch (e) { /* 重排失败不影响块 */ }
+    };
+    embedRelayoutTimer = (typeof setTimeout === 'function') ? setTimeout(run, 0) : 0;
+  }
   function applyRenderedSize(el, rec, svgText, embedRaw) {
     if (!el || !el.style) return rec;
     const box = mermaidBoxOfSvg(svgText);
@@ -1115,6 +1128,12 @@
     if (rec.sizeUpdates > 0) return rec;                 // ★ 只改一次（重复完成不再动 DOM）
     el.style.width = box.w + 'px';
     el.style.height = box.h + 'px';
+    /* 【tmwkrlfbm】块把节点撑大之后，**节点尺寸缓存必须作废**： 现在读的是
+     *  的缓存（只在 jsMind relayout 时失效），而块渲染完成不会触发 relayout ⇒
+     * 边会按**旧的（小的）节点盒子**算端点 ⇒ 线头落在空处（老板报的 kn-ipv4 就是这条）。
+     * 作废后，下面  的那次重路由就能量到新尺寸。 */
+    try { if (MM.invalidateNodeSizes) MM.invalidateNodeSizes(); } catch (e) { /* 作废失败不影响渲染 */ }
+    scheduleEmbedRelayout();   /* 块把节点撑大了 ⇒ 请 jsMind 重排一次（树线跟着重画） */
     rec.w = box.w; rec.h = box.h; rec.sizeUpdates = 1;
     rec.sizedBy = 'render';
     if (measuredByEmbed && embedRaw && typeof embedRaw === 'object') {
@@ -2569,6 +2588,8 @@
     r.w = Math.max(GESTURE.minW, Math.min(LIMITS.maxW, Math.round(r.w0 + dx)));
     r.h = Math.max(GESTURE.minH, Math.min(LIMITS.maxH, Math.round(r.h0 + dy)));
     if (r.el.style) { r.el.style.width = r.w + 'px'; r.el.style.height = r.h + 'px'; }
+    /* 【tmwkrlfbm】拖拽改尺寸同样要作废节点尺寸缓存（否则边仍按旧盒子算端点） */
+    try { if (MM.invalidateNodeSizes) MM.invalidateNodeSizes(); } catch (e) { /* 作废失败不影响拖拽 */ }
     return true;
   }
 

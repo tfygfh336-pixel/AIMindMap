@@ -51,6 +51,35 @@
     return out;
   }
 
+  /* 【tmwkq9yyo-2】**用 DOM 真实矩形**量盒子，而不是模型的 offset/尺寸。
+   *  真机踩到的坑：内嵌块（layered/mermaid）把节点撑高之后，jsMind 模型里的 offset_y 还是旧值，
+   *  `get_node_point()` 算出来"不重叠"，而屏幕上两块**左上角同点**、真真切切压着。
+   *  所以分离扫描必须以"屏幕上量到的矩形"为准。 */
+  function domBoxes(jm) {
+    var nodes = jm.mind ? jm.mind.nodes : {};
+    var out = [];
+    for (var id in nodes) {
+      var n = nodes[id];
+      if (!jm.layout.is_visible(n)) continue;
+      var el0 = n._data && n._data.view && n._data.view.element;
+      if (!el0 || !el0.getBoundingClientRect) continue;
+      var r = el0.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      out.push({ node: n, x: r.left, y: r.top, w: r.width, h: r.height, dir: (n._data.layout || {}).direction || 0 });
+    }
+    return out;
+  }
+
+  /** DOM 像素 → 模型单位 的换算（应用有自管缩放/平移） */
+  function scaleOf(jm, bs) {
+    try {
+      for (var i = 0; i < bs.length; i++) {
+        var v = bs[i].node._data.view;
+        if (v && v.width > 0 && bs[i].w > 0) return bs[i].w / v.width;
+      }
+    } catch (e) { /* 忽略 */ }
+    return 1;
+  }
   function countOverlap(bs) {
     var pairs = 0, area = 0;
     for (var i = 0; i < bs.length; i++) {
@@ -75,22 +104,24 @@
   /* 求解本身用**纯函数**（src/deoverlap.js，有单测：tests/deoverlap.test.js）；
    * 这里只做三件"跟 jsMind 打交道"的事：把盒子喂进去、把 offset_y 写回、把缓存作废。 */
   function separate(jm, viewOffset) {
-    var bs = boxes(jm, viewOffset);
     var solver = (typeof window !== "undefined" && window.MMDeoverlap) || null;
     if (!solver) return { passes: 0, moved: 0, pairs: -1, area: -1, converged: false };
-    var r = solver.solve(bs.map(function (b) { return { x: b.x, y: b.y, w: b.w, h: b.h, dir: b.dir }; }), { gap: GAP });
+    var bs = domBoxes(jm);
+    var k = scaleOf(jm, bs) || 1;
+    var r = solver.solve(bs.map(function (b) { return { x: b.x, y: b.y, w: b.w, h: b.h, dir: b.dir }; }), { gap: GAP * k });
     var moved = 0;
     bs.forEach(function (b, i) {
       var d = r.offsets[i] || 0;
       if (!d) return;
       var L = b.node._data.layout;
-      L.offset_y = (L.offset_y || 0) + d;
+      L.offset_y = (L.offset_y || 0) + d / k;   // DOM 像素 → 模型单位
       invalidate(jm, b.node);
       moved++;
     });
     if (moved) {
       jm.layout.cache_valid = false;
-      try { jm.view.show(false); } catch (e) { /* 单次失败不影响结论 */ }
+      try { jm.view.show_nodes(); } catch (e) { /* 单次失败不影响结论 */ }
+      try { jm.view.show_lines(); } catch (e) { /* 连线画不出不影响不遮挡 */ }
     }
     return { passes: r.passes, moved: moved, pairs: r.pairs, area: r.area, converged: r.converged };
   }
@@ -121,22 +152,60 @@
           if (el2.scrollHeight > el2.clientHeight + 1) el2.style.minHeight = (el2.scrollHeight + 2) + "px";
         } catch (e) { /* 单个节点量不到就跳过 */ }
       }
-      // 2) 用真实尺寸重排一次
-      jm.layout.cache_valid = false;
-      jm.layout.layout();
-      jm.view.show(false);
-      // 3) 分离扫描
-      var off = jm.view.get_view_offset();
-      var r = separate(jm, off);
-      // 4) 收尾：节点 + 连线一起落到新位置
-      jm.view.show(false);
-      try { jm.view.show_lines(); } catch (e) { /* 连线画不出不影响不遮挡本身 */ }
-      var bs = boxes(jm, off);
-      var ov = countOverlap(bs);
-      return { ok: ov.pairs === 0, pairs: ov.pairs, area: ov.area, passes: r.passes, moved: r.moved, nodes: bs.length };
+      /* 2)+3) 重排 → 分离，最多三轮：内嵌块撑高会让邻居连续位移，
+       * 一轮不一定收干净（真机实测：一轮后还剩 1 对 3,263px²）。 */
+      var passes = 0, moved = 0;
+      for (var round = 0; round < 3; round++) {
+        jm.layout.cache_valid = false;
+        jm.layout.layout();
+        jm.view.show(false);
+        var off0 = jm.view.get_view_offset();
+        var rr = separate(jm, off0);
+        passes += rr.passes; moved += rr.moved;
+        // 以**应用之后**的 DOM 读数为准（solver 内部收敛 ≠ 屏幕已收干净）
+        var check = countOverlap(domBoxes(jm));
+        if (check.pairs === 0) break;
+      }
+      /* 【tmwkq9yyo】还剩重叠 ⇒ **加大布局间距再排一次**：内嵌块把父节点撑高后，
+       * 子节点仍按旧的 vspace/hspace 摆位，光靠"逐对分离"收不干净（comnet 实测还剩 17 对）。
+       * 这里把 vspace/hspace 各放大 50%（只影响本次布局，不改数据），重排后再量一次。 */
+      var bump = null;
+      try {
+        var ov0 = countOverlap(domBoxes(jm));
+        if (ov0.pairs > 0 && jm.options && jm.options.view) {
+          var v0 = jm.options.view.vspace || 15, h0 = jm.options.view.hspace || 40;
+          jm.options.view.vspace = Math.round(v0 * 1.5);
+          jm.options.view.hspace = Math.round(h0 * 1.5);
+          jm.layout.cache_valid = false;
+          jm.layout.layout();
+          jm.view.show(false);
+          try { void document.body.offsetHeight; } catch (e2) {}
+          bump = { vspace: jm.options.view.vspace, hspace: jm.options.view.hspace };
+        }
+      } catch (e3) { bump = null; }
+      /* 收尾：强制一次同步 reflow 再量（否则量到的是上一帧的矩形，真机表现为 ok:false 但屏幕上已经干净） */
+      try { jm.view.show(false); } catch (e) { }
+      try { void document.body.offsetHeight; } catch (e) { }
+      var bs2 = domBoxes(jm);
+      var ov = countOverlap(bs2);
+      return { ok: ov.pairs === 0, pairs: ov.pairs, area: ov.area, passes: passes, moved: moved, nodes: bs2.length, bump: bump };
     } catch (e) {
       return { ok: false, reason: String((e && e.message) || e) };
     }
+  }
+
+  /** 异步版：跑完等一帧再量（jsMind 的 show 可能把写样式排到下一帧，同步量会读到旧矩形）。
+   *  验收/断言请用它；`run()` 仍在（自动触发与"立即生效"用）。 */
+  function runAsync(jm) {
+    return new Promise(function (resolve) {
+      var sync = run(jm);
+      var done = function () {
+        var bs = domBoxes(jm);
+        var ov = countOverlap(bs);
+        resolve({ ok: ov.pairs === 0, pairs: ov.pairs, area: ov.area, nodes: bs.length, sync: sync });
+      };
+      try { window.requestAnimationFrame(function () { setTimeout(done, 40); }); } catch (e) { setTimeout(done, 60); }
+    });
   }
 
   var pending = null;
@@ -183,5 +252,5 @@
   }
 
   window.MM = window.MM || {};
-  window.MM.deoverlap = { run: run, bind: bind, schedule: schedule, pause: pause, GAP: GAP };
+  window.MM.deoverlap = { run: run, runAsync: runAsync, bind: bind, schedule: schedule, pause: pause, GAP: GAP };
 })();

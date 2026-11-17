@@ -1319,6 +1319,10 @@ function createWindow(opts) {
      * 退路：MM_NO_FRAMELESS=1 ⇒ 回到系统默认边框（保留原生标题栏，功能不残）。 */
     ...(process.platform === 'win32' && !process.env.MM_NO_FRAMELESS ? { frame: false } : {}),
     show: (opts && opts.show) !== false,
+    /* 【tmwksvtur】首帧底色：窗口一出现就是纸色，而不是 Chromium 默认的白 ——
+     * 页面脚本有 95 个、DOMContentLoaded 实测 ~1.0s，这段时间里用户看到的就是这块底色。
+     * 取的是纸张皮肤的背景（#f7f4ee），与 `skins/paper.css` 的 --bg 一致；换肤后页面自己会盖住。 */
+    backgroundColor: '#f7f4ee',
     // 构造期直接声明不进任务栏：对从未显示过的隐藏窗口，事后 setSkipTaskbar
     // 的 Windows 样式不生效（14 号断言实测 isSkipTaskbar=false），必须走构造选项。
     skipTaskbar: headless,
