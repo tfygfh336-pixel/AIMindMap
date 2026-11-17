@@ -4286,6 +4286,8 @@ module.exports = {
   //   · openMapPage()            —— 重新加载导图页 + 还原停靠宽度 + 回到上次的项目
   closeMapPage, openMapPage, destroyView, mapClosedPage, rendererDirty,
   setCurrentProject, bootProject, setBootProject, setMapPageListener,
+  /* 【tmwksvp2q】只读：main.js 启动预热要知道上次打开的是哪个项目 */
+  getCurrentProject: () => state.lastProject,
   // 第 4 个原生面板（停靠面板 · 2026-10-18 底座批）：开/关/退化 + 两条几何读数
   //   —— 导出的都是**产品路径**（菜单与冒烟域都调它们，不另写一条通道）
   openDockPanel, closeDockPanel, toggleDockPanel, setDockWidth, isDockOpen,

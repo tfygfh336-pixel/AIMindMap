@@ -3647,8 +3647,10 @@ function registerIpc() {
   });
 
   ipcMain.handle('project:read', (e, name) => {
+    const __t0 = Date.now();
     // 走 store.read()：BOM 容错 + 路径校验 + 项目不存在时给出明确错误
     const r = store.read(name);
+    console.log('[perf] project:read ' + name + ' ' + (Date.now() - __t0) + 'ms cached=' + !!r.cached);
     // 记下渲染层这一份是从哪个版本读来的 —— project:save 的并发闸门要用它
     // ⚠️ 因此这条通道**有副作用**：用它的前提是"渲染层读完就采纳这一版"。渲染层里那条
     // **可能读了却不采纳**的路（自动重读：读盘期间切了项目 / 期间又变脏 ⇒ 拒绝采纳，见
@@ -7466,6 +7468,18 @@ app.whenReady().then(() => {
       ? { show: false, width: SMOKE_VIEW.width, height: SMOKE_VIEW.height }
       : (headlessControl ? { show: false, width: 1680, height: 1050 } : undefined));
     console.log('[main] window created');
+    /* 【tmwksvp2q】启动预热：窗口出来之后的空闲档，把**上次打开的项目**读进解析缓存。
+     * 目的：用户真正点开时命中缓存（10MB 项目实测省掉 ~360ms：读 198 + 指纹 109 + 解析 52）。
+     * 只读、只在 idle 跑一次；失败静默（预热不是功能）。 */
+    setTimeout(function prewarmProjectCache() {
+      try {
+        const last = (dshSidebar && dshSidebar.getCurrentProject && dshSidebar.getCurrentProject()) || null;
+        if (!last) return;
+        const t0 = Date.now();
+        store.read(last);
+        console.log('[perf] 预热项目缓存: ' + last + ' 用时 ' + (Date.now() - t0) + 'ms');
+      } catch (e) { /* 预热失败不影响启动 */ }
+    }, 1200);
     /* 【tmwepl3it】迁移改到 did-finish-load 之后（见下面那个 handler）：窗口先活，再拷数据 */
     DRAFT.mainWin = win;        // 草稿窗要问主窗口"当前项目 / 落点候选"（它不是主窗的 child，见 DRAFT 注释）
     buildMenu(win);

@@ -19,6 +19,25 @@
   else root.MMDataStore = factory(null, null, null, null, null, null);
 })(typeof self !== 'undefined' ? self : this, function (fs, path, crypto, concurrency, changes, heat) {
   'use strict';
+/* 【tmwksvp2q】解析缓存：键 = 项目文件绝对路径，值 = {size, mtimeMs, version, buf}。
+ * 上限 4 个：只服务"最近打开的几个项目"，不做无限缓存（大项目对象会占内存）。 */
+const readCache = new Map();
+const READ_CACHE_MAX = 4;
+function v8Serialize(obj) {
+  const v8 = require('v8');
+  return v8.serialize(obj);
+}
+function v8deserialize(buf) {
+  const v8 = require('v8');
+  return v8.deserialize(Buffer.from(buf));
+}
+function cacheSet(file, entry) {
+  if (readCache.size >= READ_CACHE_MAX && !readCache.has(file)) {
+    const oldest = readCache.keys().next().value;
+    if (oldest) readCache.delete(oldest);
+  }
+  readCache.set(file, entry);
+}
 
   /**
    * 版本冲突的**错误码**（单源在 `src/concurrency.js`）。
@@ -660,8 +679,24 @@
           });
       },
 
+      /* 【tmwksvp2q】解析缓存：comnet 这种 10MB / 6216 节点的项目，read() 的三段分别是
+       * `readFileSync 198ms + sha256(全量文本) 109ms + JSON.parse 52ms`（实测，见
+       * `.review/20261117-数据侧优化/基准.md`）。同一份文件只要 (mtimeMs,size) 没变，
+       * 这三段都可以省掉 —— 缓存里存**v8 序列化后的缓冲**，命中时 `deserialize` 约 42ms。
+       * 为什么存缓冲而不是直接存对象：`read()` 的返回值会被调用方长期持有/比较，
+       * 直接共享同一个对象会有"谁改了它"的隐性风险；deserialize 每次给一份新副本，语义与解析一致。 */
       read(name) {
         const file = projectFile(name);
+        /* 缓存命中：只 stat 一次（0.3ms），命中就 deserialize（约 40ms）直接返回 */
+        try {
+          const hit = readCache.get(file);
+          if (hit) {
+            const st0 = fs.statSync(file);
+            if (st0.size === hit.size && st0.mtimeMs === hit.mtimeMs) {
+              return { file: file, data: v8deserialize(hit.buf), version: hit.version, cached: true };
+            }
+          }
+        } catch (e) { /* 缓存坏了就当没命中，走原路 */ }
         /* 三档判据（**不许**再用 `existsSync` 当"在不在"）：`existsSync` 对"存在但读不回来"
          * 的文件回 true，随后 `readFileSync` 抛的是 Node 原始报文（`Cannot create a string longer
          * than 0x1fffffe8 characters`）—— 读的人只能看到一句与自己无关的实现细节，
@@ -684,10 +719,13 @@
             + '（`changes` 命令有逐条写入记录）。');
         }
         // version 一并返回：调用方（CLI 的 ctx / GUI 主进程）用它做写入前的并发闸门
+        /* 解析成功 ⇒ 存一份 v8 缓冲供下一次命中（写盘时由 write() 显式失效） */
+        try { cacheSet(file, { size: onDisk.bytes, mtimeMs: fs.statSync(file).mtimeMs, version: onDisk.version, buf: v8Serialize(data) }); } catch (e) { /* 缓存失败不影响读 */ }
         return { file, data, version: onDisk.version };
       },
 
       write(name, data, opts) {
+        try { readCache.delete(projectFile(name)); } catch (e) { /* 忽略 */ }
         const o = opts || {};
         // 把项目名一并交给校验器：同项目的链接/关联成员要以"即将写下去的这份数据"
         // 为准（见 schema.validateProject 的 selfProject 说明），否则闸门慢一步。
