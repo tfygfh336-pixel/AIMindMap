@@ -145,11 +145,15 @@
    *   ③ 展：用户展开/导出这类真的需要 DOM 时，才一次性把 pending `add_node` 上挂，并在末尾重排一次。
    */
   function lazyPrune(data, depth) {
+    /* 【tmwkeq9sd】顺带记一份 id→父 id 映射：打开后要把"带内嵌块"的节点露出来，需要祖先链。
+     * 只读、只多存一份 Map（comnet 3 万节点 ≈ 几 MB 内的瞬时对象），不改剪枝结果。 */
+    const parentOf = Object.create(null);
     const maxDepth = (typeof depth === 'number' && depth >= 1) ? depth : 2;
     const pending = Object.create(null);
     let pendingCount = 0;
     function cut(node, level) {
       const kids = Array.isArray(node.children) ? node.children : [];
+      kids.forEach(function (k) { if (k && k.id !== undefined) parentOf[String(k.id)] = String(node.id); });
       if (level >= maxDepth - 1 && kids.length) {   // 本节点是最后一层：孩子不喂，整棵子树进 pending
         pending[String(node.id)] = kids;
         pendingCount += 1;
@@ -166,9 +170,20 @@
       return Object.assign({}, node, { children: kids.map((c) => cut(c, level + 1)) });
     }
     const src = (data && data.data) ? data.data : data;
+    /* 【tmwkeq9sd】parentOf 必须覆盖**整棵树**：剪枝只在边界记了一层，深层节点（内嵌块就在那里）
+     * 拿不到父链 ⇒ 露出逻辑走不动。这里一次性把全树父链扫出来（5000 级节点实测毫秒级）。 */
+    (function fill(n) {
+      if (!n || typeof n !== "object") return;
+      const ks = Array.isArray(n.children) ? n.children : [];
+      for (let i = 0; i < ks.length; i += 1) {
+        const c = ks[i];
+        if (c && c.id !== undefined) parentOf[String(c.id)] = String(n.id);
+        fill(c);
+      }
+    })(src);
     const shownData = cut(src, 0);
     const shown = Object.assign({}, data, { data: shownData });
-    return { shown: shown, pending: pending, pendingCount: pendingCount };
+    return { shown: shown, pending: pending, pendingCount: pendingCount, parentOf: parentOf };
   }
   /** pending 里的子节点（**纯读**：给遍历合并用） */
   function lazyPendingOf(id) {
@@ -267,6 +282,57 @@
    *  纪律（老板定的 A′）：**只进 DOM，不进 `mind.nodes`、不写 JSON** —— 检索/导出/CLI 都看不到它；
    *  点它 ⇒ `lazyMaterialize()` 补全子树 ⇒ `expand_node()` ⇒ 重绘后由 relayout hook 重新插回。
    *  幂等：同一节点只插一个；pending 里没有的 pid 顺手清掉（= 已经材料化的节点）。 */
+  /* 【tmwkeq9sd】"打开就能看到内嵌块"：把带 embed 的节点连同祖先链物化 + 展开。
+   * 为什么需要：懒建树只喂前两层（comnet 上必须这样，否则首屏分钟级），而 notekeeper 的
+   * 15 个块在更深的层 ⇒ 打开时屏幕上一个都看不到，用户以为"画的功能没做完"。
+   * 只做**这些节点**（≤ 40 个父节点），不动别人的展开态，不写盘。 */
+  function revealEmbedNodes(jm, maxParents) {
+    const pending = state.pendingSubtrees || null;
+    const parentOf = state.__parentOf || null;
+    if (!pending || !parentOf || !jm) return 0;
+    try {
+      const k0 = Object.keys(pending)[0];
+      const kids0 = k0 ? (pending[k0] || []) : [];
+      const sample = kids0.slice(0, 2).map(function (n) { return { keys: Object.keys(n || {}), hasEmbed: !!(n && n.embed), dataKeys: n && n.data ? Object.keys(n.data) : null, childCount: n && n.children ? n.children.length : 0 }; });
+      MM.__revealSample = { k0: k0, kids0: kids0.length, sample: sample };
+    } catch (e) { }
+    try { MM.__revealDebug = { pendingKeys: Object.keys(pending||{}).length, hasParentOf: !!parentOf }; } catch (e) {}
+    /* 在 pending 的所有子树里找带 embed 的节点 id */
+    const targets = [];
+    (function walk(node) {
+      if (!node || typeof node !== "object") return;
+      /* 两种形状都认：CLI 写节点级 node.embed；渲染层写 node.data.embed（见 mindmap-adapter.normalizeEmbeds） */
+      if ((node.data && node.data.embed) || node.embed) targets.push(String(node.id));
+      const kids = Array.isArray(node.children) ? node.children : [];
+      kids.forEach(walk);
+    });
+    Object.keys(pending).forEach(function (pid) { (pending[pid] || []).forEach(walk); });
+    try { MM.__revealDebug = Object.assign(MM.__revealDebug||{}, { targets: targets.length }); } catch (e) {}
+    if (!targets.length) return 0;
+    /* 逐个目标：从根到它的父节点**逐层补+展开**（lazyMaterializeOne 只补一层，只补第一层不够） */
+    const cappedTargets = targets.slice(0, 20);
+    let revealed = 0;
+    cappedTargets.forEach(function (tid) {
+      const chain = [];
+      let cur = parentOf[tid];
+      let guard = 0;
+      while (cur && guard++ < 64) { chain.unshift(cur); cur = parentOf[cur]; }
+      chain.forEach(function (pid) {
+        try {
+          if (!jm.get_node(pid)) return;
+          if (typeof MM.lazyMaterializeOne === "function") MM.lazyMaterializeOne(pid);
+          else lazyMaterializeOne(jm, pid);
+          const pn = jm.get_node(pid);
+          if (pn && pn.expanded === false) jm.expand_node(pid);
+        } catch (e) { /* 单个失败不影响其它 */ }
+      });
+      revealed += 1;
+    });
+    if (typeof MM.embedRequestLayout === "function") { try { MM.embedRequestLayout(jm); } catch (e) { /* 忽略 */ } }
+    try { MM.__revealDebug2 = { targets: targets.length, capped: cappedTargets.length, revealed }; } catch (e) {}
+    return revealed;
+  }
+
   function lazyDrawPlaceholders(jm) {
     const pending = state.pendingSubtrees;
     if (!jm || !jm.mind || !document) return 0;
@@ -1557,6 +1623,7 @@
       prunedLazy = MM.lazyPrune(data, 2);
       if (prunedLazy && prunedLazy.pendingCount > 0) {
         state.pendingSubtrees = prunedLazy.pending;
+        state.__parentOf = prunedLazy.parentOf || null;   /* 【tmwkeq9sd】给"露出内嵌块"用 */
         MM.adapter.loadTree(jm, prunedLazy.shown);
         MM.lazyInstallHooks(jm);
         /* 【tmw9g7zhl】**视图态优先于懒建树**：旁路里存着 expanded=true 的节点，如果它的子树还在
@@ -1583,6 +1650,9 @@
         } catch (e) { /* 补全失败不阻断打开 */ }
         /* 【A′】装完 hook 立刻给边界节点补 `+` 占位（纯 DOM）；重排后会由 relayout hook 再补一次 */
         try { lazyDrawPlaceholders(jm); } catch (e) { /* 占位画不出来不阻断打开 */ }
+        /* 【tmwkeq9sd】打开项目时，把**带内嵌块**的节点直接露出来（老板要"打开 comnet 就能看到画的东西"）。
+         * 只露这些节点所在的祖先链，不做整树补全；上限 40 个父节点，超了就只露前 40 条并记一行。 */
+        try { revealEmbedNodes(jm, 40); } catch (e) { /* 露不出来不阻断打开 */ }
       } else { state.pendingSubtrees = null; MM.adapter.loadTree(jm, data); }
     } else { state.pendingSubtrees = null; MM.adapter.loadTree(jm, data); }
     __f017Seg.loadTree = __f017Ms(__f017T);

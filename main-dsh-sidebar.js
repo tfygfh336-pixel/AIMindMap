@@ -238,7 +238,24 @@ function log(msg) { console.log('[dsh-sidebar] ' + msg); }
  *   数据目录路径 + 服务日志路径（<userData>/dsh-service.log），不再留白。
  * ============================================================================== */
 function userDataPath() { return app.getPath('userData'); }
-function dshHome() { return path.join(userDataPath(), 'dsh-home'); }
+/* 【tmwkfd3qc】内置 DSH 的数据源 = **项目根 `.appdata/dsh-home`**（老板 2026-11-17 定的）。
+ * 规则（只加一条分支，其余语义不变）：
+ *   · dev（未打包）且 `<工程>/.appdata/dsh-home` 存在 ⇒ 用它；
+ *   · 否则退回原来的 `<userData>/dsh-home`（打包场景、自定义 --user-data-dir 的探针/静默夹具
+ *     仍然各用各的，不受影响）；
+ *   · 显式覆盖：`AI_MINDMAP_DSH_HOME=<绝对路径>` 优先于上面两条（排查/回归用）。
+ * 注意：这份目录是**数据源**，不是运行包 —— 运行包仍是 vendor/dsh（bundledRoot）。 */
+const PROJECT_DSH_HOME = path.join(__dirname, ".appdata", "dsh-home");
+function dshHome() {
+  try {
+    const o = process.env.AI_MINDMAP_DSH_HOME;
+    if (o && String(o).trim()) return path.resolve(String(o).trim());
+  } catch (e) { /* 忽略 */ }
+  try {
+    if (!app.isPackaged && fs.existsSync(PROJECT_DSH_HOME)) return PROJECT_DSH_HOME;
+  } catch (e) { /* 忽略 */ }
+  return path.join(userDataPath(), 'dsh-home');
+}
 /** 服务启动/运行日志（stdio 落这个文件而不是 pipe —— 见 startService 的说明） */
 function serviceLogFile() { return path.join(userDataPath(), 'dsh-service.log'); }
 
@@ -269,6 +286,13 @@ function projectRoot() {
 const SKILL_DIR_NAME = 'ai-mind-map';
 
 /** 生成指针 skill 内容（真源路径注入；内容生成在 src/dsh-sidebar-skill.js 可单测） */
+/** 【tmwkfd3qc】启动时点名数据源（项目根 .appdata / userData / 环境变量覆盖）。 */
+function argvLogHome() {
+  const h = dshHome();
+  const kind = (h === PROJECT_DSH_HOME) ? '项目根 .appdata'
+    : (process.env.AI_MINDMAP_DSH_HOME ? '环境变量覆盖' : 'userData');
+  log('[dsh-home] 数据源：' + h + '（' + kind + '）');
+}
 function ensureSidebarSkill() {
   try {
     const dir = path.join(dshHome(), 'skills', SKILL_DIR_NAME);
@@ -368,6 +392,8 @@ async function startService() {
     log("[dsh-home] " + why + "：" + dshHome() + " ⇒ 自举中（首次启动会在这里初始化）");
     if (state.visible && state.view) showStatusPage(initHomePageHtml(dshHome(), !homeExisted));
   }
+  /* 【tmwkfd3qc】把**数据源**写进日志：以后"用的是哪一份 dsh-home"一句话就能查。 */
+  argvLogHome();
   ensureSidebarSkill(); // 侧栏 AI 的操作能力注入（幂等）
 
   // 运行锁（与维护互斥）。陈旧锁（持有进程已死）自动接管。
@@ -2526,6 +2552,8 @@ function isVisible() { return state.visible; }
 function getStatus() {
   const b = viewBounds();
   return {
+    /* 【tmwkfd3qc】数据源（可读字段）：排查"用的是哪一份 dsh-home"不用再猜、也不用看日志。 */
+    home: dshHome(),
     status: state.status, visible: state.visible, error: state.lastError,
     width: state.width,
     collapsed: !!state.collapsed,          // 【tmwd5gw3n】折叠不等于关闭
@@ -4227,6 +4255,8 @@ module.exports = {
   // 工程根（= 侧栏 AI 会话的 cwd）。**导出给 main.js 采样「AI 改了哪些文件」用** ——
   // 被采样的目录必须与 AI 真正干活的目录是同一个，所以这一处路径只在这里推导一次。
   projectRoot,
+  /* 【tmwkfd3qc】数据源解析（main.js 的迁移目标必须与它同一份判据） */
+  dshHome,
   viewBounds,
   /* 【tmwd57aqx】把当前宽度写进偏好（inFlow 下 DOM 手柄拖完要落盘） */
   persistWidth: () => { try { savePrefs(); return state.width; } catch (e) { return state.width; } },

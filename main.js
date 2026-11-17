@@ -7368,7 +7368,9 @@ function migrateLegacyHomeIfAny() {
     let cur, legacyRoot;
     try {
       if (process.env.AI_MINDMAP_IMPORT_HOME === '0') return resolve();
-      cur = path.join(app.getPath('userData'), 'dsh-home');
+      /* 【tmwkfd3qc】目标 = 与 sidebar 模块**同一个** dshHome()（项目根 .appdata/dsh-home 优先），
+       * 否则侧栏用项目根那份、迁移却往 userData 拷 ⇒ 两份数据永远对不上。 */
+      cur = (dshSidebar && typeof dshSidebar.dshHome === 'function') ? dshSidebar.dshHome() : path.join(app.getPath('userData'), 'dsh-home');
       legacyRoot = process.env.APPDATA ? path.join(process.env.APPDATA, 'AI MindMap', 'dsh-home') : null;
       if (!legacyRoot || !fs.existsSync(legacyRoot)) return resolve();
       if (path.resolve(legacyRoot) === path.resolve(cur)) return resolve();

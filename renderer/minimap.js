@@ -77,7 +77,12 @@
    * style.left 本就是视口坐标（不欠 offsetParent），出错的只是上限用了 innerWidth(1600) ⇒ 拖到 1500 被夹到 1384。 */
   function paneRect() {
     var pane = document.getElementById('mindmap-container');
-    if (pane) { var r = pane.getBoundingClientRect(); if (r && r.width) return r; }
+    if (pane) { var r = pane.getBoundingClientRect(); if (r && r.width) {
+      /* 【tmwkel0ge】右/下边界再按**视口**夹一次：侧栏折叠时 #mindmap-container 可能比窗口还宽，
+       * 用它的 right 当上限会把小地图放到视口外 ⇒ 窗口最右边闪出横向滚动条。 */
+      var iw2 = (root.innerWidth || r.right), ih2 = (root.innerHeight || r.bottom);
+      return { left: r.left, top: r.top, right: Math.min(r.right, iw2), bottom: Math.min(r.bottom, ih2) };
+    } }
     var iw = (root.innerWidth || 0);
     return { left: 0, top: 0, right: (MM.pageWidth ? MM.pageWidth() : iw), bottom: (root.innerHeight || 0) };
   }
