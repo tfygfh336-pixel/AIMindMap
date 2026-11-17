@@ -2561,9 +2561,9 @@ function buildMenu(win) {
         /* 【tmwd5a2p3】用 AI 描述导入：**只给建议**，执行永远由人点按钮（见 renderer/import-ai.js） */
         { id: 'map-menu-import-ai', label: '用 AI 描述要导入什么…', click: () => send('menu:import-ai') },
         { type: 'separator' },
-        { id: 'map-menu-import-md', label: '导入 Markdown…', accelerator: 'CmdOrCtrl+I',
-          click: () => send('menu:import-md') },
-        { id: 'map-menu-import-files', label: '导入 Markdown 文件…（可多选，导到当前节点下）',
+        /* 【tmwkq9qam】原来两条"导入 Markdown"（单选一条、多选一条）能力重合 ⇒ 合成一条：
+         * 走多选那条（能选一个也能选多个），保留 Ctrl+I。 */
+        { id: 'map-menu-import-files', label: '导入 Markdown…（可多选，导到当前节点下）', accelerator: 'CmdOrCtrl+I',
           click: () => send('menu:import-files') },
         { id: 'map-menu-import-dir', label: '导入文件夹成新项目…（整库，先看预览）',
           click: () => send('menu:import-dir') },
@@ -2597,28 +2597,8 @@ function buildMenu(win) {
       { type: 'separator' },
       { label: '编辑详情…', accelerator: 'CmdOrCtrl+E',
         click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:open-detail-editor'); } catch (e) { } } },
-      { type: 'separator' },
-      { id: 'map-menu-expand-all', label: '展开全部', accelerator: 'CmdOrCtrl+Shift+E',
-        click: sendIfCap('map-menu-expand-all', 'menu:expand-all') },
-      { id: 'map-menu-collapse-all', label: '收起全部', accelerator: 'CmdOrCtrl+Shift+C',
-        click: sendIfCap('map-menu-collapse-all', 'menu:collapse-all') },
-      { type: 'separator' },
-      { id: 'map-menu-palette', label: '命令面板…', accelerator: 'CmdOrCtrl+P', click: () => send('menu:palette') },
-      { id: 'map-menu-audit', label: '关系审计…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('menu:audit') }
-    ]},
-    /* 【tmwc2298u】新增一级「插入」。这些能力**当前没有菜单实现**（图片/附件入口在上一轮按老板要求
-     * 从右键里删了，块/关联另有各自入口）⇒ 按卡里"没现成实现就灰项 + 说明原因"处理，不删不写死。 */
-    { label: '插入', submenu: [
-      { label: '子主题', enabled: false, toolTip: '用「编辑 ▸ 新建节点」即可（同一实现）' },
-      { label: '同级主题', enabled: false, toolTip: '当前版本没有"同级"语义：导图是单根树，用「新建节点」' },
-      { label: '标注', enabled: false, toolTip: '标注走节点详情（选中节点后按 F2 编辑）' },
-      { label: '链接', enabled: false, toolTip: '节点链接在详情框里编辑' },
-      { label: '图片', enabled: false, toolTip: '图片入口已按老板要求从菜单移除（改由详情框/拖拽）' },
-      { label: '块', enabled: false, submenu: [
-        { label: 'SVG', enabled: false }, { label: '图表', enabled: false },
-        { label: '分层', enabled: false }, { label: '交互', enabled: false }
-      ]},
-      { label: '关联笔记', enabled: false, toolTip: '关联入口在画布右侧的关系按钮（二级关联）' }
+      /* 【tmwkq9qam】「展开/收起/命令面板/关系审计」原来挤在「编辑」里 —— 它们改的是**视图**不是内容，
+       * 已整体搬到「视图 ▸ 显示」；编辑栏只留真正改内容的项。 */
     ]},
     { label: '视图', submenu: [
       { label: '外观', submenu: [
@@ -2639,6 +2619,16 @@ function buildMenu(win) {
         { id: 'menu-skin-modern', label: '现代', type: 'radio', checked: currentSkin === 'modern',
           click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:skin', 'modern'); } catch (e) { } } }
       ]},
+      /* 【tmwkq9qam】从「编辑」搬来的四项（都是"看"的操作，不产生内容变更） */
+      { label: '显示', submenu: [
+        { id: 'map-menu-expand-all', label: '展开全部', accelerator: 'CmdOrCtrl+Shift+E',
+          click: sendIfCap('map-menu-expand-all', 'menu:expand-all') },
+        { id: 'map-menu-collapse-all', label: '收起全部', accelerator: 'CmdOrCtrl+Shift+C',
+          click: sendIfCap('map-menu-collapse-all', 'menu:collapse-all') },
+        { type: 'separator' },
+        { id: 'map-menu-palette', label: '命令面板…', accelerator: 'CmdOrCtrl+P', click: () => send('menu:palette') },
+        { id: 'map-menu-audit', label: '关系审计…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('menu:audit') }
+      ]},
       { label: '画布', submenu: [
         { label: '显示小地图', type: 'checkbox', checked: true,
           click: (item) => {
@@ -2647,17 +2637,18 @@ function buildMenu(win) {
               if (w) w.webContents.send('app:minimap-visible', !!item.checked);
             } catch (e) { }
           } },
-        { label: '适应画面', enabled: false, toolTip: '画布滚轮缩放；「适应画面」尚无菜单实现' },
-        { label: '居中选中', enabled: false, toolTip: '双击节点即居中选中' }
+        /* 【tmwkq9qam】「适应画面 / 居中选中」两项**永远是灰的**（没有实现）⇒ 删。
+         * 能力没丢：滚轮缩放 + 双击节点居中。 */
       ]},
       { type: 'separator' },
       /* 【tmwcvll6t】剖面注记删了之后，切剖面只剩菜单这一条路（原来唯一入口是被删的那个按钮）。 */
       { id: 'map-menu-full-profile', label: '切换到全开剖面', click: () => send('menu:full-profile') },
-      { label: '切换 DSH 侧边栏', accelerator: 'CmdOrCtrl+B', click: () => dshSidebar.toggle() },
+      { label: '内置 DSH', submenu: [
+      { label: '显示 / 隐藏侧边栏', accelerator: 'CmdOrCtrl+B', click: () => dshSidebar.toggle() },
       /* 【tmwd4q97h】侧栏布局开关：默认就是 **进 flex 布局流**（根治路径）；
        * 取消勾选 = **回退**到旧 WebContentsView（那条路只在偏好显式 false 时走，代码完整保留）。
        * 点它只改偏好，**重启生效**（webview 的 src 带 token，启动时取一次）。 */
-      { id: 'map-menu-sidebar-in-flow', label: '侧栏放进页面布局（取消勾选=回退旧样式）', type: 'checkbox',
+      { id: 'map-menu-sidebar-in-flow', label: '用新版侧栏布局（取消勾选＝回到旧版，重启生效）', type: 'checkbox',
         checked: !!(dshSidebar.isSidebarInFlow && dshSidebar.isSidebarInFlow()),
         click: (mi) => {
           const r = dshSidebar.setSidebarInFlow(!!(mi && mi.checked));
@@ -2683,12 +2674,17 @@ function buildMenu(win) {
         click: () => dshSidebar.openMapPage().catch((e) => {
           console.log('[dsh-sidebar] openMapPage 失败: ' + ((e && e.message) || e));
         }) }
+      ]}
     ]},
     /* 【tmwc2298u】新增一级「窗口」：三条原生窗口动作从「视图」移过来（accelerator 未变）。 */
+    /* 【tmwkq9qam】原来这一栏是三条 Electron 角色项（reload / 开发者工具 / 全屏）——
+     * "重新加载"和"开发者工具"是**开发期**的东西，混在给用户的「窗口」里不合理 ⇒
+     * 用户动作只留最小化/缩放；开发期两项挪到「帮助 ▸ 故障排查」。 */
     { label: '窗口', submenu: [
-      { role: 'reload' },
-      { role: 'toggleDevTools' },
-      { role: 'togglefullscreen' }
+      { role: 'minimize', label: '最小化' },
+      { role: 'zoom', label: '缩放' },
+      { type: 'separator' },
+      { role: 'togglefullscreen', label: '全屏' }
     ]},
     { label: '帮助', submenu: [
       /* 【tmwc31odl】P1-1：这一项**不再禁用** —— 点它让渲染层打开「快捷键速查」页。
@@ -2697,8 +2693,11 @@ function buildMenu(win) {
           try { if (win && !win.isDestroyed()) win.webContents.send('app:open-shortcuts'); }
           catch (e) { /* 窗口没了就不弹：不静默改别的 */ }
       } },
-      { label: '使用手册', enabled: false, toolTip: '尚未实现（P1 排期）' },
+      /* 【tmwkq9qam】「使用手册」永远灰（没实现）⇒ 删；提示统一由「快捷键速查」承担。 */
       { label: '故障排查', submenu: [
+        { role: 'reload', label: '重新加载窗口' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' },
         { label: '重启 DSH 服务', click: () => dshSidebar.restartService() },
         { label: '停止 DSH 服务', click: () => {
             const st = dshSidebar.getStatus();
