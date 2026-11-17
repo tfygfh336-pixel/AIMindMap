@@ -73,11 +73,17 @@
     } catch (e) { return false; }
   }
   /** 小地图的水平上限：inFlow 允许压到侧栏带上，overlay 只能停在画布内 */
-  function maxLeftFor(w) {
+  /* 【tmwk1gd8b】夹取上限统一按画布可用区（#mindmap-container），不用窗口宽：面板是 position:fixed，
+   * style.left 本就是视口坐标（不欠 offsetParent），出错的只是上限用了 innerWidth(1600) ⇒ 拖到 1500 被夹到 1384。 */
+  function paneRect() {
+    var pane = document.getElementById('mindmap-container');
+    if (pane) { var r = pane.getBoundingClientRect(); if (r && r.width) return r; }
     var iw = (root.innerWidth || 0);
-    if (inFlowOn()) return Math.max(8, iw - w - 8);
-    var pw = (MM.pageWidth ? MM.pageWidth() : iw);
-    return Math.max(8, pw - w - 8);
+    return { left: 0, top: 0, right: (MM.pageWidth ? MM.pageWidth() : iw), bottom: (root.innerHeight || 0) };
+  }
+  function maxLeftFor(w) {
+    var pr = paneRect();
+    return Math.max(pr.left + 8, pr.right - w - 8);
   }
   /** xPct 的分母也要跟着走：inFlow 按整窗，overlay 按画布 */
   function spanX(w) {
@@ -482,14 +488,19 @@
       e.preventDefault();
       const r0 = wrap.getBoundingClientRect();
       const dx = e.clientX - r0.left, dy = e.clientY - r0.top;
+      /* 【tmwk1gd8b】拖动落点换算：style.left/top 相对 offsetParent，不是相对视口。之前直接写视口坐标 ⇒
+       * 整体偏移一个 offsetParent.left（实测 284px=侧栏宽，直接越界到侧栏）。夹取也用画布可用区。 */
+      const opBox = () => { var op = wrap.offsetParent || document.body; var r = op.getBoundingClientRect();
+        return { x: r.left + (op.clientLeft || 0), y: r.top + (op.clientTop || 0) }; };
+      const paneLocal = () => { var o = opBox(); var pane = document.getElementById('mindmap-container');
+        var pr = pane ? pane.getBoundingClientRect() : { left: 0, top: 0, right: (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), bottom: (root.innerHeight || 0) };
+        return { l: pr.left - o.x, t: pr.top - o.y, r: pr.right - o.x, b: pr.bottom - o.y }; };
       const move = (ev) => {
-        const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
-        const w = wrap.offsetWidth || PANEL_W, h = wrap.offsetHeight || PANEL_H;
-        let x = ev.clientX - dx, y = ev.clientY - dy;
-        x = Math.max(8, Math.min(Math.round(x), maxLeftFor(w)));   /* 【tmwdci9w8】 */
-        y = Math.max(8, Math.min(Math.round(y), vh - h - 8));
-        wrap.style.left = x + 'px';
-        wrap.style.top = y + 'px';
+        var w = wrap.offsetWidth || PANEL_W, h = wrap.offsetHeight || PANEL_H;
+        var o = opBox(), bd = paneLocal();
+        var x = Math.max(bd.l + 8, Math.min(Math.round(ev.clientX - dx - o.x), Math.max(bd.l + 8, bd.r - w - 8)));
+        var y = Math.max(bd.t + 8, Math.min(Math.round(ev.clientY - dy - o.y), Math.max(bd.t + 8, bd.b - h - 8)));
+        wrap.style.left = x + 'px'; wrap.style.top = y + 'px';
         wrap.style.right = 'auto'; wrap.style.bottom = 'auto';
       };
       const up = () => {
@@ -500,8 +511,12 @@
         const rr = wrap.getBoundingClientRect();
         /* 【tmwipca86 ②】拖完必须重画一次：否则会看到"拖完内容不见"（旧画布残留/没重绘）。 */
         try { draw(); repaintFrameNow(); } catch (e) { /* 重画失败不影响位置 */ }
-        prefSave({ xPct: (rr.left - 8) / spanX(w),   /* 【tmwdci9w8】分母随模式（整窗/画布） */
-                   yPct: vh > h ? (rr.top - 8) / Math.max(1, (vh - h - 16)) : 0 });
+        /* 【tmwk1gd8b】存的百分比必须与 applyPct 的**同一套分母**（画布可用区），否则 resize 会按旧分母重算 ⇒ 跳。 */
+        const _pz = paneRect();
+        const _denX = Math.max(1, maxLeftFor(w) - _pz.left - 8);
+        const _denY = Math.max(1, (_pz.bottom - h - 8) - _pz.top - 8);
+        prefSave({ xPct: (rr.left - _pz.left - 8) / _denX,
+                   yPct: (rr.top - _pz.top - 8) / _denY });
       };
       document.addEventListener('mousemove', move);
       document.addEventListener('mouseup', up);
@@ -548,7 +563,8 @@
         const pct = (pr.xPct == null) ? 1 : pr.xPct;
         const py = (pr.yPct == null) ? 0.5 : pr.yPct;
         const maxX = maxLeftFor(w);   /* 【tmwdci9w8】inFlow 放开到整窗，overlay 仍夹在画布内 */
-        const maxY = Math.max(8, vh - h - 8);
+        const _pz = paneRect();
+        const maxY = Math.max(_pz.top + 8, _pz.bottom - h - 8);
         const x = Math.max(8, Math.min(Math.round(pct * (maxX - 8) + 8), maxX));
         const y = Math.max(8, Math.min(Math.round(py * (vh - h)), maxY));
         wrap.style.left = x + 'px';
@@ -606,7 +622,7 @@
     grip.setAttribute('aria-label', '拖动小地图');
     grip.style.cssText = 'position:absolute;left:4px;top:4px;width:16px;height:16px;'
       + 'display:flex;align-items:center;justify-content:center;cursor:grab;'
-      /* 内联→CSS：原 `border-radius:4px;color:var(--ink-3,…);background:transparent`
+      /* 内联→CSS：原 `border-radius:var(--r-chip);color:var(--ink-3,…);background:transparent`
        * 已由 `.mm-mini-grip` 给出（卡 tmwdfkitr）；这里只留几何与交互手感。 */
       + 'z-index:4;'
       + 'touch-action:none;user-select:none;';
@@ -671,6 +687,7 @@
       if (pf.minimapW || pf.minimapH) { applySize(pf.minimapW || W, pf.minimapH || H, false); }
       MM.minimap = MM.minimap || {};
       MM.minimap.applySize = applySize;
+      MM.minimap.reclamp = function () { try { applySidebarOffset(); } catch (e) { return false; } return true; };
     })();
     /* 【tmwilychi】**小地图上右键出菜单**（另两块悬浮面板都有）。菜单只做三件与面板自身相关的：
      * 折叠/展开、隐藏小地图、恢复默认位置 —— 不碰项目数据。 */
@@ -713,13 +730,25 @@
       var b = document.createElement('button');
       b.type = 'button'; b.id = 'mm-minimap-collapse-br'; b.className = 'mm-minimap-collapse-br';
       var isCollapsed = function () { return wrap.getAttribute('data-mm-minimap-collapsed') === '1'; };
-      b.textContent = isCollapsed() ? '▸' : '▾';
+      /* 【tmwk1pmdn】尺寸/贴边取唯一常量（与选项栏、画布工具栏同一套），字形统一 ▾/▸ */
+      var CS = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.collapseSize)
+        ? window.MMFloatPanelMetrics.collapseSize() : { size: 22, inset: 2 };
+      b.style.width = CS.size + 'px'; b.style.height = CS.size + 'px';
+      b.style.right = CS.inset + 'px'; b.style.bottom = CS.inset + 'px';
+      b.style.boxSizing = 'border-box'; b.style.lineHeight = '1';
+      /* 【tmwk1pmdn】外观与另两处**同一组声明**（写在 JS 里而不是各自样式表，避免三处再漂） */
+      b.style.minHeight = '0'; b.style.minWidth = '0';
+      b.style.background = 'transparent';
+      b.style.border = '1px solid var(--border)';
+      b.style.color = 'var(--ink-3)';
+      b.style.borderRadius = 'var(--r-chip)';   /* 兜底：根上没有 --r-chip 时 var() 无效 ⇒ 直角 */   /* 【tmwk1pmdn】与另两个同口径，别被行高撑高 */
+      b.textContent = isCollapsed() ? '▾' : '▴';   /* 【tmwk1pmdn】箭头按实际方向：收起=下缘往上收 ⇒ ▴ / 展开 ⇒ ▾ */
       b.title = '折叠小地图（再点展开）';
       b.addEventListener('click', function (e) {
         e.preventDefault(); e.stopPropagation();
         var on = !isCollapsed();
         wrap.setAttribute('data-mm-minimap-collapsed', on ? '1' : '0');
-        b.textContent = on ? '▸' : '▾';
+        b.textContent = on ? '▾' : '▴';
         b.title = on ? '展开小地图' : '折叠小地图（再点展开）';
         try { if (on) { draw(); } } catch (err) { /* 折叠不改内容 */ }
       });
@@ -745,14 +774,28 @@
        * 一拖到中间就被弹回角落。现在只做安全区夹取：拖到哪就在哪，越界才往里推。 */
       if (wrap.dataset.mmDragged === '1') {
         try {
-          const vw1 = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh1 = root.innerHeight || 0;
-          const r1 = wrap.getBoundingClientRect();
-          const nx = Math.min(Math.max(8, Math.round(r1.left)), Math.max(8, vw1 - r1.width - 8));
-          const ny = Math.min(Math.max(8, Math.round(r1.top)), Math.max(8, vh1 - r1.height - 8));
+          /* 【tmwk1gd8b】夹取按**画布可用区**（#mindmap-container 的 rect，天然扣掉 DSH 侧栏），不按窗口算；
+           * 可用区尺寸变化时位置按相对比例跟着走（缩放前在右下角 ⇒ 最大化后仍在右下角）。 */
+          const pane = document.getElementById('mindmap-container');
+          const pr = pane ? pane.getBoundingClientRect() : null;
+          const BL = pr ? pr.left : 0, BT = pr ? pr.top : 0;
+          const BR = pr ? pr.right : (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0));
+          const BB = pr ? pr.bottom : (root.innerHeight || 0);
+          const r0 = wrap.getBoundingClientRect();
+          let lx = r0.left, ly = r0.top;
+          const availW = Math.max(1, BR - BL), availH = Math.max(1, BB - BT);
+          if (applySidebarOffset.pw && applySidebarOffset.ph) {
+            lx = BL + (r0.left - applySidebarOffset.pl) * (availW / applySidebarOffset.pw);
+            ly = BT + (r0.top - applySidebarOffset.pt) * (availH / applySidebarOffset.ph);
+          }
+          applySidebarOffset.pw = availW; applySidebarOffset.ph = availH;
+          applySidebarOffset.pl = BL; applySidebarOffset.pt = BT;
+          const nx = Math.min(Math.max(BL + 8, Math.round(lx)), Math.max(BL + 8, BR - r0.width - 8));
+          const ny = Math.min(Math.max(BT + 8, Math.round(ly)), Math.max(BT + 8, BB - r0.height - 8));
           wrap.style.left = nx + 'px'; wrap.style.top = ny + 'px';
         } catch (e) { /* 量不出来就不动 */ }
         return;
-     }
+      }
       wrap.style.right = (sidebarOffsetPx() + 16) + 'px';
       wrap.style.bottom = '16px';
     };
