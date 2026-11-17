@@ -290,24 +290,17 @@
     const pending = state.pendingSubtrees || null;
     const parentOf = state.__parentOf || null;
     if (!pending || !parentOf || !jm) return 0;
-    try {
-      const k0 = Object.keys(pending)[0];
-      const kids0 = k0 ? (pending[k0] || []) : [];
-      const sample = kids0.slice(0, 2).map(function (n) { return { keys: Object.keys(n || {}), hasEmbed: !!(n && n.embed), dataKeys: n && n.data ? Object.keys(n.data) : null, childCount: n && n.children ? n.children.length : 0 }; });
-      MM.__revealSample = { k0: k0, kids0: kids0.length, sample: sample };
-    } catch (e) { }
-    try { MM.__revealDebug = { pendingKeys: Object.keys(pending||{}).length, hasParentOf: !!parentOf }; } catch (e) {}
+
     /* 在 pending 的所有子树里找带 embed 的节点 id */
     const targets = [];
-    (function walk(node) {
+    const walk = function (node) {
       if (!node || typeof node !== "object") return;
       /* 两种形状都认：CLI 写节点级 node.embed；渲染层写 node.data.embed（见 mindmap-adapter.normalizeEmbeds） */
       if ((node.data && node.data.embed) || node.embed) targets.push(String(node.id));
       const kids = Array.isArray(node.children) ? node.children : [];
       kids.forEach(walk);
-    });
+    };
     Object.keys(pending).forEach(function (pid) { (pending[pid] || []).forEach(walk); });
-    try { MM.__revealDebug = Object.assign(MM.__revealDebug||{}, { targets: targets.length }); } catch (e) {}
     if (!targets.length) return 0;
     /* 逐个目标：从根到它的父节点**逐层补+展开**（lazyMaterializeOne 只补一层，只补第一层不够） */
     const cappedTargets = targets.slice(0, 20);
@@ -329,10 +322,11 @@
       revealed += 1;
     });
     if (typeof MM.embedRequestLayout === "function") { try { MM.embedRequestLayout(jm); } catch (e) { /* 忽略 */ } }
-    try { MM.__revealDebug2 = { targets: targets.length, capped: cappedTargets.length, revealed }; } catch (e) {}
     return revealed;
   }
 
+  /* 【tmwkeq9sd】暴露给读数/复验（不改变行为） */
+  MM.revealEmbedNodes = (jm) => revealEmbedNodes(jm || state.jm, 40);
   function lazyDrawPlaceholders(jm) {
     const pending = state.pendingSubtrees;
     if (!jm || !jm.mind || !document) return 0;
@@ -1652,7 +1646,7 @@
         try { lazyDrawPlaceholders(jm); } catch (e) { /* 占位画不出来不阻断打开 */ }
         /* 【tmwkeq9sd】打开项目时，把**带内嵌块**的节点直接露出来（老板要"打开 comnet 就能看到画的东西"）。
          * 只露这些节点所在的祖先链，不做整树补全；上限 40 个父节点，超了就只露前 40 条并记一行。 */
-        try { revealEmbedNodes(jm, 40); } catch (e) { /* 露不出来不阻断打开 */ }
+        /* 【tmwkeq9sd】露出内嵌块改到 `state.jm = jm` 之后（见下面），此处不再调 */
       } else { state.pendingSubtrees = null; MM.adapter.loadTree(jm, data); }
     } else { state.pendingSubtrees = null; MM.adapter.loadTree(jm, data); }
     __f017Seg.loadTree = __f017Ms(__f017T);
@@ -1703,6 +1697,9 @@
     if (MM.embedSyncBlocks) MM.embedSyncBlocks(jm);
     __f017Seg.applyTopicMarkup = __f017Ms(__f017T);
     state.jm = jm;
+    /* 【tmwkeq9sd】到这里树才真正可查（`jm.get_node` 才拿得到节点）⇒ 此时把"带内嵌块"的祖先链逐层补出来。
+     * 早一步调过（在 loadTree 之后、state.jm 之前），实测 revealed=15 但 dom 仍是 3 —— 因为那时拿不到节点。 */
+    try { revealEmbedNodes(jm, 40); } catch (e) { /* 露不出来不阻断打开 */ }
     applyRootMode(jm, data);
     // 树偏移：**数据 → 视图**。顺序有讲究：必须在 `state.jm` 就位、节点 DOM 建好之后
     // （setTreeOffsets 要按当前树筛掉不存在的主题/节点），且在 centerOnRoot 之前 ——

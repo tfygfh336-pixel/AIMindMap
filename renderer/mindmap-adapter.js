@@ -169,7 +169,29 @@
   function expandAll(jm) { return jm.expand_all(); }
 
   /** 载入一整棵树（库的 show）—— 重建导图的唯一入口，app-core.js 的 renderMind 用。 */
-  function loadTree(jm, data) { return jm.show(data); }
+  /* 【tmwkeq9sd】内嵌块有两种历史形状，**读时统一**：
+   *   · CLI/`src/query.js` 写的是**节点级** `node.embed`；
+   *   · 渲染层（`app-core` 的 setNodeEmbed 与 `embed-block`）读的是 **`node.data.embed`**。
+   * `jm.show()` 只认 `data` 字段 ⇒ 节点级 `embed` 会被**直接丢掉**，块永远画不出来。
+   * 这里在喂给库之前把 `node.embed` 搬进 `data.embed`（不改盘、不改写入口，只统一读法）；
+   * 已经有 `data.embed` 的节点不动（渲染层自己写的优先）。
+   * 为什么不在 CLI 侧改：盘上已有 15 个块是节点级形状，改写法要迁移数据；读时兼容零风险。 */
+  function normalizeEmbeds(node) {
+    if (!node || typeof node !== "object") return node;
+    const out = Object.assign({}, node);
+    const kids = Array.isArray(node.children) ? node.children.map(normalizeEmbeds) : undefined;
+    if (kids) out.children = kids;
+    if (node.embed && typeof node.embed === "object" && !Array.isArray(node.embed)) {
+      const d = (node.data && typeof node.data === "object") ? Object.assign({}, node.data) : {};
+      if (!d.embed) d.embed = node.embed;
+      out.data = d;
+    }
+    return out;
+  }
+  function loadTree(jm, data) {
+    const src = (data && data.data) ? Object.assign({}, data, { data: normalizeEmbeds(data.data) }) : normalizeEmbeds(data);
+    return jm.show(src);
+  }
 
   /** 按**容器当前尺寸**重排一次（库的 resize）。
    *  ⚠️ 为什么必须有它（`DM` 草稿图批新增，真实观测到的一次错位）：本库的 `view.expand_size()`
