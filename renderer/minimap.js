@@ -474,7 +474,7 @@
     wrap.className = 'mm-minimap';
     wrap.setAttribute('data-mm-minimap', '1');
     /* 【tmwdci9w8】必须高于 inFlow 的 <webview> 层：取 800（webview 宿主与折叠按钮都在 640 一档）。 */
-    wrap.style.zIndex = '800';
+    wrap.style.zIndex = '20';   /* 【tmwk5kqq8】改设计：不再跟 DSH 侧栏抢层级（webview 永远在上面）⇒ 只求"待在画布可用区内"。 */
     /* 【tmwc2o87i ②】容器**贴着内容**长：之前 .mm-minimap 被父容器拉满高度（实测 208×623），
      * 而画布只有 200×144 ⇒ 下面露出一大块白底，位置还与地图本体对不上。 */
     wrap.style.height = 'auto';
