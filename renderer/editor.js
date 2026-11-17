@@ -156,11 +156,22 @@
 
     /* ================= 节点编辑对话框 ================= */
     let editingId = null;
+    /* 【卡 tmwktkas3】打开编辑对话框那一刻的原文：保存时逐字段比对，**没改的字段不写**。 */
+    let editOriginal = null;
 
     function openEditDialog(id) {
       const node = getNode(id);
       if (!node) return false;
       editingId = node.id;
+      /* 【卡 tmwktkas3】记下原文（三个可编辑字段 + 展开态），保存时用来判断"到底改没改" */
+      editOriginal = {
+        id: node.id,
+        topic: String(node.topic === undefined ? '' : node.topic),
+        detail: String((node.detail !== undefined && node.detail !== null) ? node.detail
+          : ((node.data && node.data.detail) || '')),
+        tags: (((node.tags || (node.data && node.data.tags)) || []).join(',')),
+        expanded: node.expanded !== false
+      };
       $('#edit-dialog-title').textContent = '编辑节点：' + node.topic;
       $('#edit-topic').value = node.topic;
       if (caps.editTags) $('#edit-tags').value = ((node.tags || (node.data && node.data.tags)) || []).join(',');
@@ -178,6 +189,7 @@
       const d = $('#edit-dialog');
       if (d) d.style.display = 'none';
       editingId = null;
+      editOriginal = null;   /* 【卡 tmwktkas3】原文只活在一次编辑会话里 */
     }
 
     function saveEditDialog() {
@@ -190,10 +202,20 @@
         : null;
       const detail = $('#edit-detail').value;
       const expanded = caps.editExpanded ? $('#edit-expanded').checked : null;
+      /* 【卡 tmwktkas3】逐字段比对"改没改" —— 没改的字段一律不写，全没改就直接关（不判脏、不入栈） */
+      const orig = editOriginal && editOriginal.id === node.id ? editOriginal : null;
+      const topicChanged = !orig ? true : (topic !== orig.topic);
+      const detailChanged = !orig ? true : (detail !== orig.detail);
+      const tagsChanged = !orig ? true : ((tags ? tags.join(',') : '') !== orig.tags);
+      const expandedChanged = !orig ? true : (expanded !== null && !!expanded !== !!orig.expanded);
+      if (orig && !topicChanged && !detailChanged && !tagsChanged && !expandedChanged) {
+        closeEditDialog();
+        return true;                     // 打开又保存、一个字没动 ⇒ 什么都不写
+      }
 
       // 记录快照后修改（快照那一步归宿主：主窗**改标题不进撤销栈**，这是改前的语义）
       const jm = getJm();
-      if (node.topic !== topic) adapter.updateNode(jm, node.id, topic);
+      if (topicChanged && node.topic !== topic) adapter.updateNode(jm, node.id, topic);
       // 标题里若含行内 Markdown（`**加粗**` / 反引号代码），在这里补一次渲染期转换 ——
       // jsMind 刚把原文写进节点元素，是唯一需要重转的时机（详见 app-core.js 的 applyTopicMarkup）。
       // 为什么经宿主：那是**主窗的渲染层**（草稿页不加载 app-core.js）。
@@ -208,7 +230,9 @@
        * 展开/收起沿用 `renderer/embed-block.js` 那一套；"撤销一次"的原件放**渲染层内存**
        * （`MM.pasteFoldUndo`，不写盘、不进数据契约）⇒ 见 `app-detail-content.js` 的撤销按钮。 */
       const pf = window.MM && window.MM.pasteFold;
-      const willFold = !!(pf && typeof pf.shouldFold === 'function' && pf.shouldFold(detail));
+      /* 【卡 tmwktkas3】折叠是"改完内容"的落盘形态：**只有 detail 真变了**才折，
+       * 否则"打开长正文节点点保存"会把 detail 搬进 embed（实测 4/4 假脏就是这个）。 */
+      const willFold = !!(detailChanged && pf && typeof pf.shouldFold === 'function' && pf.shouldFold(detail));
       if (willFold) {
         const prev = {
           detail: node.data.detail === undefined ? '' : node.data.detail,
@@ -220,11 +244,11 @@
         window.MM.pasteFoldUndo[String(node.id)] = prev;   // 只留**最近一次** ⇒ 恰好"能撤销一次"
         /* 块是**画布层的装饰**：数据改了必须让块层重画，否则页面上看不到那个块（实测）。 */
         try { if (window.MM && typeof window.MM.embedSyncBlocks === 'function' && jm) window.MM.embedSyncBlocks(jm); } catch (e) { /* 重画失败不影响数据 */ }
-      } else {
+      } else if (detailChanged) {
         node.data.detail = detail;
       }
-      if (tags) { if (tags.length) node.data.tags = tags; else delete node.data.tags; }
-      if (expanded !== null && node.expanded !== expanded) {
+      if (tags && tagsChanged) { if (tags.length) node.data.tags = tags; else delete node.data.tags; }
+      if (expandedChanged && expanded !== null && node.expanded !== expanded) {
         if (expanded) adapter.expandNode(jm, node.id); else adapter.collapseNode(jm, node.id);
       }
       setStatus('节点已更新，点击保存生效');
