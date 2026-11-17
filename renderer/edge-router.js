@@ -80,9 +80,12 @@
     const receipt = (MM.renderReceipt || function () { return { ok: true, verdict: 'ok' }; });
     const tryRoute = (maxSeg) => {
       const routes = [];
+      const skipped = [];
       for (const e of (edges || [])) {
         const a = byId[e.from], b = byId[e.to];
-        if (!a || !b) return { fail: '边 ' + (e.id || '') + ' 的端点不存在：' + e.from + '→' + e.to, routes: [] };
+        /* 【tmwkeq4ul】端点当前不可见（折叠/裁剪）**不是错误**：跳过这条边继续画别的，
+         * 绝不因为一条边把整批 routes 清空（comnet 1544 条边里屏上只有 3 个节点 ⇒ 以前一条都画不出）。 */
+        if (!a || !b) { skipped.push(e.id || ''); continue; }
         const cands = candidates(a, b, seg, pad).map(dedupe).filter((pts) => segCount(pts) <= maxSeg);
         if (!cands.length) return { fail: '边 ' + (e.id || '') + ' 在 ' + maxSeg + ' 段内无法绕开节点', routes: [] };
         /* 逐候选过 renderReceipt：要求 edgesCrossNodes 为 0 才采纳（这是"不许穿节点"的唯一判据） */
@@ -101,14 +104,23 @@
           label: e.label || '', dir: e.dir || 'forward', kind: e.kind || ''
         });
       }
-      return { routes: routes };
+      return { routes: routes, skipped: skipped };
     };
 
-    let attempts = 0, got = null, lastFail = '';
+    /* 【tmwkeq4ul】先把"端点当前不可见"的边挑出去：它们**不参与**路由也不参与成败判定。
+     * 全都不可见时直接成功返回空 routes（清空边层但不报错）—— comnet 打开就是这个形态。 */
+    const byId0 = {}; (nodes || []).forEach(function (n) { byId0[n.id] = n; });
+    const visibleEdges = [], hiddenIds = [];
+    (edges || []).forEach(function (e) { if (byId0[e.from] && byId0[e.to]) visibleEdges.push(e); else hiddenIds.push(e.id || ''); });
+    if ((edges || []).length && !visibleEdges.length) {
+      return { ok: true, verdict: 'ok', routes: [], skipped: hiddenIds, fail: '' };
+    }
+    let attempts = 0, got = null, lastFail = '', lastSkipped = hiddenIds.slice();
     for (const maxSeg of [3, 4, MAX_SEG].slice(0, MAX_RETRY)) {
       attempts++;
       const r = tryRoute(maxSeg);
-      if (r.routes.length === (edges || []).length) { got = r.routes; break; }
+      /* 成功 = 能画的都画上了（端点不可见的那批按跳过计，不算失败）。 */
+      if (r.routes.length + (r.skipped ? r.skipped.length : 0) >= (edges || []).length) { got = r.routes; lastSkipped = (r.skipped || []).concat(hiddenIds); break; }
       lastFail = r.fail || 'route failed';
     }
     const routeSegments = got ? got.reduce((m, x) => Math.max(m, x.segments), 0) : 0;

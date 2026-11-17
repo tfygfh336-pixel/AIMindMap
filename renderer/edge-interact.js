@@ -240,7 +240,11 @@
       }
       /* 连降级都拼不出（没有节点几何）⇒ 才清空 */
       if (activeCtl && activeCtl.clearEdges) { try { activeCtl.clearEdges(); } catch (e) { /* 清不掉不抛 */ } }
-      if (activeCtl && activeCtl.onStatus && why !== lastFailReason) {
+      /* 【tmwkeq4ul】端点当前不可见（折叠/裁剪）是**正常状态**，不是错误：
+       * 这种时候只清边层、**不往状态栏写红字**（以前会常驻一行"端点不存在…旧连线已收起"，
+       * comnet 一开就挂着，老板看着像坏了）。真正算失败（无节点几何）才报。 */
+      const onlyHidden = !!(rt && (rt.skipped && rt.skipped.length) && !(rt.fail));
+      if (!onlyHidden && activeCtl && activeCtl.onStatus && why !== lastFailReason) {
         lastFailReason = why;
         activeCtl.onStatus({ ok: false, reason: '布局变化后重算：' + why + '（旧连线已收起）' });
       }
