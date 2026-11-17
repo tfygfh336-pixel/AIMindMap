@@ -68,6 +68,10 @@
     } catch (e) { /* 没有 DOM（单测桩）时只返回读数 */ }
     writePref(m);
     refreshMenu();
+    /* 【tmwkq9v7r】把"现在哪一档"推回主进程 ⇒ **原生菜单的勾选跟着变**。
+     * 病根：「视图 ▸ 外观」三个 radio 是主进程按构建时的值画的，渲染层切档后没人告诉它 ⇒
+     * 老板看到的就是"切了主题，菜单上显示还是原来那档"。skin 那条早有 skinSync，明暗这条漏了。 */
+    try { if (root.desktop && root.desktop.themeSync) root.desktop.themeSync(m); } catch (e) { /* 旧 preload：静默 */ }
     pushToDsh();   /* 【tmwd7ak8e】切明暗 ⇒ 内置 DSH 立即跟随 */
     return { mode: m, theme: resolved };
   }

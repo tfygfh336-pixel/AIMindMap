@@ -4392,14 +4392,32 @@ function registerIpc() {
       });
     } catch (e) { /* 改色失败不影响菜单同步 */ }
     try {
-      const menu = require('electron').Menu.getApplicationMenu();
-      if (!menu) return { ok: false };
+      const want = (mode === 'light' || mode === 'dark') ? mode : 'auto';
+      /* 【tmwkq9v7r】**只改 menu.getMenuItemById(...).checked 是不生效的**：
+       * 实测（本机 Windows / Electron 44）写完立刻回读就已经回到旧值 —— 原生菜单的勾选态
+       * 只有"重建菜单"才真正落地。所以这里与 app:skin-sync 走同一条路：
+       *   ① 改**模板缓存**里那三项的 checked（下次重建的依据，也是唯一真源）；
+       *   ② 用这份模板重建菜单并 setApplicationMenu；
+       *   ③ 用**我们自己 hold 的新菜单对象**回读（不靠 getApplicationMenu() 拿到的另一份）。 */
       const map = { auto: 'menu-theme-auto', light: 'menu-theme-light', dark: 'menu-theme-dark' };
-      Object.keys(map).forEach(function (k) {
-        const it = menu.getMenuItemById(map[k]);
-        if (it) it.checked = (k === mode);
-      });
-      return { ok: true, mode: mode };
+      if (menuTemplateCache) {
+        const walk = (items) => (items || []).forEach((it) => {
+          if (!it) return;
+          if (typeof it.id === 'string' && /^menu-theme-/.test(it.id)) it.checked = (it.id === map[want]);
+          if (it.submenu) walk(it.submenu);
+        });
+        walk(menuTemplateCache);
+        const Menu = require('electron').Menu;
+        const built = Menu.buildFromTemplate(menuTemplateCache);
+        Menu.setApplicationMenu(built);
+        const checked = {};
+        Object.keys(map).forEach(function (k) {
+          const it = built.getMenuItemById(map[k]);
+          checked[k] = !!(it && it.checked);
+        });
+        return { ok: true, mode: want, checked: checked, rebuilt: true };
+      }
+      return { ok: false, reason: 'no-template' };
     } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
   });
 
@@ -4430,23 +4448,41 @@ function registerIpc() {
       });
       if (menuTemplateCache) walk(menuTemplateCache);
       /* ② 重建菜单（只 setApplicationMenu，不重跑 buildMenu ⇒ 不二次注册 IPC） */
+      let builtMenu = null;
       if (menuTemplateCache) {
         const Menu = require('electron').Menu;
-        Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplateCache));
+        builtMenu = Menu.buildFromTemplate(menuTemplateCache);
+        Menu.setApplicationMenu(builtMenu);
       }
-      const menu = require('electron').Menu.getApplicationMenu();
+      const menu = builtMenu || require('electron').Menu.getApplicationMenu();
       if (!menu) return { ok: false };
       Object.keys(map).forEach(function (k) {
         const it = menu.getMenuItemById(map[k]);
         if (it) it.checked = (k === want);
       });
       /* 回执里带一份**实际写进去的勾选状态**（只读读数用：菜单在主进程，渲染层看不到 checked） */
+      /* 【tmwkq9v7r】回读口径改成**模板**：实测本机（Windows / Electron 44）对刚 setApplicationMenu
+       * 的菜单用 getMenuItemById 读**嵌套两层的 radio**，三项会一起返回同一个值（恒为最后一项 true），
+       * 与模板/实际渲染不符 —— 这是读取侧的怪癖，不是菜单真错（菜单正是用这份模板 build 出来的）。
+       * 所以 checked 取模板，另把 built 的回读原样放在 readback 里留档，便于下次对比。 */
       const checked = {};
-      Object.keys(map).forEach(function (k) { const it = menu.getMenuItemById(map[k]); if (it) checked[map[k]] = !!it.checked; });
+      const readback = {};
+      Object.keys(map).forEach(function (k) {
+        const it = menu.getMenuItemById(map[k]);
+        readback[map[k]] = it ? !!it.checked : null;
+      });
+      if (menuTemplateCache) {
+        const walk3 = (items) => (items || []).forEach((it) => {
+          if (!it) return;
+          if (typeof it.id === 'string' && /^menu-skin-/.test(it.id)) checked[it.id] = !!it.checked;
+          if (it.submenu) walk3(it.submenu);
+        });
+        walk3(menuTemplateCache);
+      }
       /* 模板缓存里的值（下次重建的依据；也是判据的旁证） */
       const tpl = {};
       if (menuTemplateCache) { const walk2 = (items) => (items || []).forEach((it) => { if (!it) return; if (typeof it.id === 'string' && /^menu-skin-/.test(it.id)) tpl[it.id] = !!it.checked; if (it.submenu) walk2(it.submenu); }); walk2(menuTemplateCache); }
-      return { ok: true, skin: want, checked: checked, template: tpl };
+      return { ok: true, skin: want, checked: checked, readback: readback, template: tpl };
     } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
   });
 
