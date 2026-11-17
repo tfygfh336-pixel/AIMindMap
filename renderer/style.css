@@ -33,12 +33,26 @@ body { display: flex; flex-direction: column; background: var(--ground); color: 
 /* 选项栏底部的折叠热区（整条可点）：原来内联 `background:transparent` */
 .mm-fb-strip { background: transparent; }
 /* 两条栏的折叠箭头按钮：原内联 `border:0;background:transparent;color:var(--ink-3);font-size:…` */
-.mm-fb-collapse {
-  border: 0;
-  background: transparent;
-  color: var(--ink-3);
-  font-size: var(--fs-meta);   /* 内联→CSS：原内联写死 10px 字号 ⇒ var(--fs-meta)（六档最小档；原值无对应 token，见报告） */
+/* 【tmwk1pmdn】折叠按钮统一范式（三处共用这一组声明；尺寸 22×22 由 src/float-panel-metrics.js 的
+ * COLLAPSE 定义，JS 侧内联写入 —— 这里只定**外观**，不写宽高，避免两处各说一套）。 */
+.mm-fb-collapse,
+.mm-minimap-collapse-br {
+  border: 1px solid var(--border) !important;
+  background: transparent !important;
+  color: var(--ink-3) !important;
+  font-size: var(--fs-meta) !important;
+  border-radius: var(--r-chip) !important;   /* 三档 token（门禁要求）；实测在面板作用域里能解析到 4px */
+  line-height: 1 !important;
+  padding: 0 !important;
+  min-height: 0 !important; min-width: 0 !important;   /* 选项栏面板自身的按钮规则会把高度顶到 32 */
+  cursor: pointer;
+  box-sizing: border-box !important;
 }
+/* 悬停/按下：必须带 !important —— 上面基础块用了 !important，裸的 :hover 会被它压掉（实测 hover 不变色）。 */
+.mm-fb-collapse:hover,
+.mm-minimap-collapse-br:hover { background: var(--hover) !important; color: var(--ink) !important; border-color: var(--control) !important; }
+.mm-fb-collapse:active,
+.mm-minimap-collapse-br:active { background: var(--line) !important; color: var(--ink) !important; }
 /* 状态浮层 #mm-status-toast：圆角 8px 与面板壳不同，单独一条 */
 .mm-fb-toast {
   border-radius: var(--r-card);
@@ -1653,13 +1667,10 @@ jmnode[data-node-id]:focus-visible {
 .mm-minimap-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border-bottom: 1px solid var(--rule); }
 /* 【tmwillear】小地图右下角的折叠按钮：18×18、贴面板右下内缘，压在缩略图之上但只占一角。 */
 .mm-minimap-collapse-br {
-  position: absolute; right: 2px; bottom: 2px; width: 18px; height: 18px; padding: 0;
-  display: flex; align-items: center; justify-content: center;
-  font: inherit; font-size: var(--fs-meta); line-height: 1; background: color-mix(in srgb, var(--surface) 82%, transparent);
-  border: 1px solid var(--border); border-radius: var(--r-chip); color: var(--ink-3, var(--text));
-  cursor: pointer; z-index: 6;
+  /* 【tmwk1pmdn】只留定位与居中；宽高/贴边由 JS 按 COLLAPSE 常量写内联（三处同一套）。 */
+  position: absolute; display: flex; align-items: center; justify-content: center;
+  font: inherit; z-index: 6;
 }
-.mm-minimap-collapse-br:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 
 .mm-minimap-toggle { font: inherit; font-size: var(--fs-meta); background: transparent; border: 0; color: var(--accent); cursor: pointer; }
 .mm-minimap-stage { position: relative; padding: 4px; }

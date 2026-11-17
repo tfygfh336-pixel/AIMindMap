@@ -24,6 +24,13 @@
 
   /** 侧栏要占的那一列宽（只写 flex-basis；不碰画布） */
   function applyBasis(px) {
+    /* 诊断留痕：能区分"applyBasis 没被调"与"调了但写不进去" */
+    try {
+      window.__dshBasisCalls = window.__dshBasisCalls || [];
+      window.__dshBasisCalls.push({ px: px, hasEl: !!el, hasCol: !!col,
+        colInDoc: !!(col && document.body.contains(col)), at: Date.now() });
+      if (window.__dshBasisCalls.length > 40) window.__dshBasisCalls.shift();
+    } catch (e) { /* 忽略 */ }
     if (!el) return 0;
     const n = Math.max(0, Math.round(Number(px) || 0));
     if (col) col.style.flex = '0 0 ' + n + 'px';   // ← 只改列（画布跟着变）
@@ -281,6 +288,7 @@
           info = { enabled: true, url: r.url, width: (r && r.width) || info.width };
           ensureEl();
           if (el && el.parentNode) el.addEventListener('ipc-message', onGuestMessage);
+          attachLayoutListener();   /* 【tmwk1peg8】这条路径以前不订阅布局 ⇒ 宽度/折叠广播全丢 */
         }
       }).catch(() => {});
     };
@@ -296,6 +304,42 @@
       if (tries >= WAIT_TRIES) { clearInterval(waitTimer); waitTimer = null; }
     }, 1500);
   }
+  /* 【tmwk1peg8】布局订阅**两条挂载路径共用一份**。
+   * 以前这段只写在 mount() 的成功分支里，而"服务慢 ⇒ 靠 waitForUrl 补挂"那条路根本不订阅
+   * （全新 profile / 首次启动最常走这条）⇒ 之后主进程广播的宽度/折叠**全到不了列**：
+   * 页面里那一列纹丝不动，画布与浮动件却按新宽度重排 ⇒ 拖动时看到的就是"闪"。
+   * 抽成幂等函数，mount 与 waitForUrl 都调。 */
+  let layoutBound = false;
+  function attachLayoutListener() {
+    if (layoutBound) return;
+    try {
+      if (!(window.desktop && typeof window.desktop.on === 'function')) return;
+      layoutBound = true;
+      try { window.__dshLayoutBound = true; } catch (e2) { /* 诊断用，失败无妨 */ }
+      window.desktop.on('dsh-sidebar:layout', (v) => {
+        if (!el) return;
+        if (v && typeof v.visible === 'boolean') applyVisible(v.visible);
+        /* 【tmwd57aqx】inFlow 下 actualWidth/sidebarWidth 是**让位后的 0**（flex 列不算让位），
+         * 直接拿来写 flex-basis 会把侧栏一次次压成 0（实测踩到：宽度一改就塌）。
+         * 所以取**意图宽** v.width（偏好里的那条）。 */
+        const want = (v && typeof v.width === 'number' && v.width > 0) ? v.width
+          : ((v && typeof v.sidebarWidth === 'number') ? v.sidebarWidth : 0);
+        /* 【tmwk1peg8】顺序很重要：以前是"先 applyBasis(want)，再 applyCollapsed(false)"，
+         * 而 applyCollapsed 展开分支会把 flex 写回 `data-expanded-w`/`info.width`（**挂载时的旧值**）
+         * ⇒ 拖动改宽的结果被它一秒钟盖回去，列宽永远停在初始值（拖不动）。
+         * 现在：① 先把新宽度记进 info/data-expanded-w；② 折叠态先落地；③ 展开态再写 flex。 */
+        if (want > 0) {
+          info.width = want;
+          try { if (col && !(v && v.collapsed)) col.setAttribute('data-expanded-w', String(want)); } catch (e2) { /* 忽略 */ }
+        }
+        /* 诊断留痕（与 app-core 的 __dshLayoutLast 同一风格）：能区分"事件没到"与"到了但算错" */
+        try { window.__dshFlowLayoutLast = { want: want, hasEl: !!el, hasCol: !!col, collapsed: !!(v && v.collapsed), at: Date.now() }; } catch (e2) { /* 忽略 */ }
+        /* 【tmwd609nw】折叠态由主进程一起下发 ⇒ 菜单折叠与页面按钮折叠走同一条落地（都进 applyCollapsed） */
+        if (v && typeof v.collapsed === 'boolean') applyCollapsed(v.collapsed);
+        if (want > 0 && !(v && v.collapsed)) applyBasis(want);
+      });
+    } catch (e) { layoutBound = false; /* 通道没接也不影响挂载 */ }
+  }
   function mount() {
     const d = window.desktop;
     if (!(d && d.dsh && typeof d.dsh.inFlow === 'function')) return Promise.resolve({ ok: false, reason: 'no-api' });
@@ -308,22 +352,7 @@
       ensureEl();
       if (el) el.addEventListener('ipc-message', onGuestMessage);
       /* 侧栏开合/宽度变化：dsh-sidebar:layout 里的 visible 与 width 直接喂给 flex-basis */
-      try {
-        if (window.desktop && typeof window.desktop.on === 'function') {
-          window.desktop.on('dsh-sidebar:layout', (v) => {
-            if (!el) return;
-            if (v && typeof v.visible === 'boolean') applyVisible(v.visible);
-            /* 【tmwd57aqx】inFlow 下 actualWidth/sidebarWidth 是**让位后的 0**（flex 列不算让位），
-             * 直接拿来写 flex-basis 会把侧栏一次次压成 0（实测踩到：宽度一改就塌）。
-             * 所以取**意图宽** v.width（偏好里的那条）。 */
-            const want = (v && typeof v.width === 'number' && v.width > 0) ? v.width
-              : ((v && typeof v.sidebarWidth === 'number') ? v.sidebarWidth : 0);
-            if (want > 0) applyBasis(want);
-            /* 【tmwd609nw】折叠态由主进程一起下发 ⇒ 菜单折叠与页面按钮折叠走同一条落地（都进 applyCollapsed） */
-            if (typeof v.collapsed === "boolean") applyCollapsed(v.collapsed);
-          });
-        }
-      } catch (e) { /* 通道没接也不影响挂载 */ }
+      attachLayoutListener();
       return { ok: true, enabled: true, url: info.url.replace(/token=[^&]+/, 'token=***'), width: info.width };
     }).catch((e) => ({ ok: false, reason: String((e && e.message) || e) }));
   }

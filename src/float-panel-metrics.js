@@ -33,6 +33,14 @@
     drawbar: { expanded: { w: 26, h: 36 }, collapsed: { w: 20, h: 20 } }
   };
 
+  /* 【tmwk1pmdn】三个悬浮面板（选项栏 / 画布工具栏 / 小地图）的**折叠按钮**统一范式：
+   *   正方形 22×22、贴面板右下内缘 2px、圆角走 --r-chip；
+   *   图标只有两个字形：展开态 ▾（点了收起）、折叠态 ▸（点了展开）；
+   *   视觉：透明底 + 1px --border、hover 换 --hover 底 / --ink 字、active 用 --line。
+   * 这是**唯一**尺寸来源（样式表若要写死，必须与本表一致；JS 侧一律从 handleSize/collapseSize 取）。 */
+  var COLLAPSE = { size: 22, inset: 2 };
+  function collapseSize() { return { size: COLLAPSE.size, inset: COLLAPSE.inset }; }
+
   function handleSize(kind, collapsed) {
     var k = HANDLE[kind] ? kind : 'toolbar';
     var v = collapsed ? HANDLE[k].collapsed : HANDLE[k].expanded;
@@ -63,5 +71,5 @@
       clamped: width < cap && width === Math.min(minW, cap), right: finalLeft + width };
   }
 
-  return { handleSize: handleSize, panelWidth: panelWidth, HANDLE: HANDLE };
+  return { handleSize: handleSize, collapseSize: collapseSize, COLLAPSE: COLLAPSE, panelWidth: panelWidth, HANDLE: HANDLE };
 });

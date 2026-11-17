@@ -62,6 +62,9 @@
      *   · 新口径：userW（默认宽）是常量，**只有右缘真出界才临时缩**，缩窄量 = 出界量；
      *     拖回去 ⇒ 出界量归 0 ⇒ 宽度自动恢复。算法唯一实现处 = src/float-panel-metrics.js。 */
     function fpm() { return (typeof window !== 'undefined' && window.MMFloatPanelMetrics) || null; }
+    /* 【tmwk1peg8】最小宽缓存：量宽要把元素临时置 auto（宽度会跳成整行宽），拖侧栏时每帧量一次
+     * ⇒ 老板看到的"拖动时悬浮选项栏闪烁"。内容固定 ⇒ 量一次缓存住。 */
+    var minWCache = 0;
     function applyWidth() {
       try {
       var avail = Math.max(240, (MM.pageWidth ? MM.pageWidth() : window.innerWidth) - 24);
@@ -71,17 +74,20 @@
       }
       var left = parseFloat(tb.style.left) || 0;
       var m = fpm();
-      /* 内容最小宽：先量一次（宽度置 auto 再读 scrollWidth），量不到就退回 320 */
+      /* 内容最小宽：**只量一次**并缓存（见 minWCache 注释）。 */
       var minW = 320;
-      try {
-        var keepW = tb.style.width, keepWrap = tb.style.flexWrap;
-        tb.style.width = 'auto';
-        tb.style.flexWrap = 'nowrap';   /* 【tmweupeia】量最小宽必须禁换行，否则读到的是折行后的窄值 ⇒ 展开会变两行 */
-        var sw = Math.max(320, Math.round(tb.scrollWidth));
-        tb.style.width = keepW;
-        tb.style.flexWrap = keepWrap;
-        minW = sw;
-      } catch (e) { /* 量不到就用 320 */ }
+      if (!minWCache) {
+        try {
+          var keepW = tb.style.width, keepWrap = tb.style.flexWrap;
+          tb.style.width = 'auto';
+          tb.style.flexWrap = 'nowrap';   /* 【tmweupeia】量最小宽必须禁换行，否则读到的是折行后的窄值 ⇒ 展开会变两行 */
+          var sw = Math.max(320, Math.round(tb.scrollWidth));
+          tb.style.width = keepW;
+          tb.style.flexWrap = keepWrap;
+          minWCache = sw;
+        } catch (e) { minWCache = 320; /* 量不到就用 320 */ }
+      }
+      minW = minWCache || 320;
       var r = m && m.panelWidth ? m.panelWidth({ userW: BASE_W, avail: avail, left: left, minW: minW })
         : { width: Math.min(BASE_W, avail), left: left };
       if (Math.round(r.left) !== Math.round(left)) { tb.style.left = Math.round(r.left) + 'px'; tb.style.right = 'auto'; }
@@ -137,13 +143,24 @@
     btn.type = 'button';
     btn.id = 'mm-floatbar-tb-toggle';
     btn.title = '折叠选项栏（再点展开）';
-    btn.textContent = '⏴';
+    btn.textContent = '◂';   /* 【tmwk1pmdn】箭头按**实际方向**：选项栏是横向条，收起是把右缘往左收 ⇒ ◂ */
     /* 内联→CSS：原 `padding:0;border:0;background:transparent;color:var(--ink-3,…);font-size:11px/10px`
      * 两段重复声明（后段 font-size 10px 生效）⇒ `.mm-fb-collapse`（卡 tmwdfkitr）；
      * 这里只留**几何**（right/bottom/width/height/line-height/z-index）与 cursor。 */
     btn.className = 'mm-fb-collapse';
-    btn.style.cssText = 'position:absolute;right:2px;bottom:2px;width:18px;height:16px;line-height:14px;padding:0;z-index:6;'
-      + 'cursor:pointer;z-index:2;';
+    /* 【tmwk1pmdn】尺寸与贴边取自**唯一常量表**（src/float-panel-metrics.js 的 COLLAPSE）：
+     * 22×22、右下内缘 2px —— 与画布工具栏、小地图同一套。 */
+    var CS_TB = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.collapseSize)
+      ? window.MMFloatPanelMetrics.collapseSize() : { size: 22, inset: 2 };
+    btn.style.cssText = 'position:absolute;right:' + CS_TB.inset + 'px;bottom:' + CS_TB.inset + 'px;'
+      + 'width:' + CS_TB.size + 'px;height:' + CS_TB.size + 'px;'
+      + 'display:flex;align-items:center;justify-content:center;padding:0;z-index:6;cursor:pointer;'
+      /* 【tmwk1pmdn】显式 line-height + border-box：只给 width/height 时按钮会被行高撑到 32 高（实测 22×32）。 */
+      + 'box-sizing:border-box;line-height:1;'
+      /* 【tmwk1pmdn】选项栏里那条更"重"的规则（面板自己的按钮样式）会把 min-height 顶到 32、底色刷白
+       * ⇒ 与画布工具栏/小地图不是一个外观。这里把外观也用内联钉住，取值与另两处同一组 token。 */
+      + 'min-height:0;min-width:0;background:transparent;border:1px solid var(--border);'
+      + 'color:var(--ink-3);border-radius:var(--r-chip);';
     tb.appendChild(btn);
     strip.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); btn.click(); });
     tb.insertAdjacentHTML('beforeend', '<svg id=\"mm-floatbar-tb-icon\" viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\" style=\"position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round\"><path d=\"M2 3h12M2 8h7M2 13h12M11 6l3 2-3 2\"/></svg>');
@@ -183,7 +200,7 @@
         /* 【tmweupeia】收尾再钉一次折叠宽：上面任何一步（含 __applyWidth 的异常路径）把宽度改回去，
          * 这里都以折叠态为准（幂等；实测出现过 collapsed=true 但 width 仍是 920 的半状态）。 */
         tb.style.setProperty('width', COLLAPSED_PX + 'px', 'important');
-        btn.textContent = '⏵';
+        btn.textContent = '▸';   /* 折叠态要往右长回去 ⇒ ▸ */
         btn.title = '展开选项栏';
       } else {
         delete tb.dataset.mmCollapsed;
@@ -194,15 +211,25 @@
         tb.style.height = '';
         if (tb.__applyWidth) tb.__applyWidth(); else tb.style.width = 'auto';
         var ic2 = document.getElementById('mm-floatbar-tb-icon'); if (ic2) ic2.style.display = 'none';
-        btn.textContent = '⏴';
+        btn.textContent = '◂';   /* 【tmwk1pmdn】选项栏横向：收起 = 右缘往左收 ⇒ ◂ */
         btn.title = '折叠选项栏（再点展开）';
       }
     }
     var expandedH = 0;
     var want = ls(KEY_TB) === '1';
     apply(want);
-    /* 侧栏宽度变化（拖拽/切换）⇒ 重算一次（maxWidth 用的是 CSS 变量，重排即可生效） */
-    var relayout = function () { var w = tb.style.width; tb.style.width = '1px'; void tb.offsetWidth; tb.style.width = w; };
+    /* 侧栏宽度变化（拖拽/切换）⇒ 重算一次（maxWidth 用的是 CSS 变量，重排即可生效）
+     * 【tmwk1peg8】原实现是"把宽度置 1px、强制 reflow、再还原"来触发重排 —— 那一瞬页面真的只有
+     * 1px 宽 ⇒ 拖动侧栏（60 次/秒的 layout 事件）时选项栏**直接闪**。改成走 applyWidth() 重算，
+     * 并且用 rAF 合并同一帧里的多次事件（拖宽每帧最多重排一次）。 */
+    var relayoutPending = false;
+    var relayout = function () {
+      if (relayoutPending) return;
+      relayoutPending = true;
+      var run = function () { relayoutPending = false; try { applyWidth(); } catch (e) { /* 单次失败不影响 */ } };
+      if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run);
+      else setTimeout(run, 16);
+    };
     window.addEventListener('resize', relayout);
     document.addEventListener('dsh-sidebar:layout', relayout);
     btn.addEventListener('click', function (e) {
@@ -254,7 +281,7 @@
     btn.type = 'button';
     btn.id = 'mm-floatbar-db-toggle';
     btn.title = '折叠画布工具栏（再点展开）';
-    btn.textContent = '⏶';
+    btn.textContent = '▴';   /* 【tmwk1pmdn】竖向条：收起来是往下收 ⇒ ▴（展开 ▾） */
     /* 内联→CSS：原 `padding:0;border:0;background:transparent;color:var(--ink-3,…);font-size:10px`
      * ⇒ `.mm-fb-collapse`（卡 tmwdfkitr）；只留几何与 cursor。 */
     btn.className = 'mm-fb-collapse';
@@ -324,9 +351,20 @@
          * 折叠后条高只有 50 ⇒ 内容区只剩 6px，折叠按钮被挤成 16×14 贴着下边缘（老板：折叠按钮不见了）。
          * 这里改成"折叠手柄高 + 6"，并把折叠按钮做成 22×22 的可见方块。 */
         db.style.paddingTop = (hcNow.h + 6) + 'px';
-        btn.style.top = 'auto'; btn.style.bottom = '2px'; btn.style.right = '2px';
-        btn.style.width = '22px'; btn.style.height = '22px'; btn.style.lineHeight = '20px'; btn.style.fontSize = '13px';
-        btn.textContent = '⏷';
+        db.style.paddingBottom = '0px';   /* 【tmwk1pmdn】折叠态不需要给最下面的工具留净空 */
+        var CS_DB = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.collapseSize)
+          ? window.MMFloatPanelMetrics.collapseSize() : { size: 22, inset: 2 };
+        btn.style.top = 'auto'; btn.style.bottom = CS_DB.inset + 'px'; btn.style.right = CS_DB.inset + 'px';
+        btn.style.width = CS_DB.size + 'px'; btn.style.height = CS_DB.size + 'px';
+        btn.style.lineHeight = (CS_DB.size - 2) + 'px'; btn.style.fontSize = '13px';
+        /* 【tmwk1pmdn】外观与选项栏/小地图**同一组声明**（三处各写一处就必漂 ⇒ 这里钉死） */
+        btn.style.minHeight = '0'; btn.style.minWidth = '0';
+        btn.style.background = 'transparent';
+        btn.style.border = '1px solid var(--border)';
+        btn.style.color = 'var(--ink-3)';
+        btn.style.borderRadius = 'var(--r-chip)';
+        btn.style.boxSizing = 'border-box';
+        btn.textContent = '▾';   /* 【tmwk1pmdn】展开 = 下缘往下长 ⇒ ▾ */
         btn.title = '展开画布工具栏';
       } else {
         delete db.dataset.mmCollapsed;
@@ -342,16 +380,29 @@
         try {
           var heM = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.handleSize)
             ? window.MMFloatPanelMetrics.handleSize('drawbar', false) : { w: 26, h: 36 };
-          db.style.paddingTop = (heM.h + 8) + 'px';
+          db.style.paddingTop = (heM.h + 2) + 'px';   /* 【tmwk1pmdn】老板：留给拖动按钮的空间太大 ⇒ 8 → 2 */
           /* 【tmwillmf3】展开态同样要 22×22：原来这里写 '' ⇒ 回落到样式表 12×16，展开后
            * 折叠按钮只剩一个小三角（老板："折叠按钮不见了"）。两态统一成同一块可见按钮。 */
-          btn.style.width = '22px'; btn.style.height = '22px'; btn.style.lineHeight = '20px'; btn.style.fontSize = '13px';
+          var CS_DB2 = (window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.collapseSize)
+            ? window.MMFloatPanelMetrics.collapseSize() : { size: 22, inset: 2 };
+          btn.style.width = CS_DB2.size + 'px'; btn.style.height = CS_DB2.size + 'px';
+          btn.style.lineHeight = (CS_DB2.size - 2) + 'px'; btn.style.fontSize = '13px';
+          btn.style.minHeight = '0'; btn.style.minWidth = '0';
+          btn.style.background = 'transparent';
+          btn.style.border = '1px solid var(--border)';
+          btn.style.color = 'var(--ink-3)';
+          btn.style.borderRadius = 'var(--r-chip)';
+          btn.style.boxSizing = 'border-box';
           /* 【tmwillmf3】**必须同时把 top 清成 auto**：样式表里给这颗按钮定了 top，
            * absolute 元素 top/bottom 同时有值时 top 赢 ⇒ 展开态按钮被钉在 44px 处
            * （混在工具图标中间、看着像"不见了"）。折叠分支清过 top，展开分支原来没清。 */
           btn.style.top = 'auto';
           btn.style.right = '2px'; btn.style.bottom = '2px';
         } catch (e) { }
+        /* 【tmwk1pmdn】老板：折叠按钮与**最下面那个工具按钮**打架 ⇒ 展开态底部留按钮高 + 6 的净空
+         * （放在重置之后写，否则会被上面那批''清掉）。折叠态改由折叠分支清空。 */
+        db.style.paddingBottom = ((window.MMFloatPanelMetrics && window.MMFloatPanelMetrics.collapseSize)
+          ? window.MMFloatPanelMetrics.collapseSize().size : 22) + 6 + 'px';
         /* 【tmwdcxlij ⑤】展开时还原 spacer/按钮的原始布局 */
         spacer.style.position = ''; spacer.style.left = ''; spacer.style.right = '';
         spacer.style.bottom = ''; spacer.style.height = ''; spacer.style.margin = '';
@@ -360,8 +411,8 @@
          * 展开态按钮于是回落到样式表里的 top:44px，正好落在工具图标中间、看着像"不见了"。
          * 这里在重置**之后**重新钉一次：锚在条底、22×22。 */
         btn.style.top = 'auto';
-        btn.style.bottom = '2px';
-        btn.style.right = '2px';
+        btn.style.bottom = CS_DB2.inset + 'px';
+        btn.style.right = CS_DB2.inset + 'px';
         var dic2 = document.getElementById('mm-floatbar-db-icon'); if (dic2) dic2.style.display = 'none';
         [].forEach.call(db.children, function (c) { c.style.visibility = ''; });
         /* 【tmwdia6oe ②】位置是**用户偏好**：展开只还原尺寸，绝不把 left/top 抹回默认。
@@ -385,7 +436,7 @@
             db.style.top = '';
           }
         }
-        btn.textContent = '⏶';
+        btn.textContent = '▴';   /* 【tmwk1pmdn】竖向条：收起 = 下缘往上收 ⇒ ▴ */
         btn.title = '折叠画布工具栏（再点展开）';
       }
     }
@@ -663,11 +714,11 @@
         var pt = parseFloat(cs.paddingTop) || 0;
         /* 【tmweupiag】让位跟着**手柄实际尺寸**走（原来写死 52）：手柄高 + 8 间距；
          * 手柄收小后留白同步收小，不再白白吃掉竖向条前 52px。 */
-        var need = hh + 8;
+        var need = hh + 2;   /* 【tmwk1pmdn】老板：给拖动按钮留的空间太大 ⇒ 8px 间距收到 2px */
         if (pt < need) el.style.paddingTop = need + "px";
       } else {
         var pl = parseFloat(cs.paddingLeft) || 0;
-        if (pl < 52) el.style.paddingLeft = "52px";   /* 手柄宽 44 + 间距 8 */
+        if (pl < 46) el.style.paddingLeft = (hw + 2) + "px";   /* 【tmwk1pmdn】同上：46 → 手柄宽 + 2 */
       }
     } catch (e) { /* 读不到就保持原样 */ }
     el.appendChild(h);
