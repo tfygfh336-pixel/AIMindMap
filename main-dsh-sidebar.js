@@ -1293,6 +1293,11 @@ function loadCurrentUrl() {
 /* RAIL_WIDTH 的声明在文件顶部常量区（「控制栏宽」那条）—— 顶层 const 有 TDZ，
  * `RIGHTBAR_MIN_BAND` 在常量区就要用它做带宽→视口的换算。这里只剩拖动计时器。 */
 let dragTimer = null;
+/* 【tmwk9oqdf】拖宽手势的状态：按下点 / 开始拖时的宽度 / 是否真的移动过 */
+const DRAG_THRESHOLD_PX = 4;   // 位移小于这个值 = 单击（不改宽度）
+let dragStartX = 0;
+let dragStartWidth = 0;
+let dragMoved = false;
 
 /* ---------------- 左侧原生控制栏（把三个浮层并成一条） ----------------
  * 由来（用户实测 + 设计分析）：原先 −/✕ 是**浮在 DSH 页面上方**的两个小热区，
@@ -1366,18 +1371,27 @@ function beginWidthDrag() {
     log('仅侧栏模式（导图页已卸载）：忽略拖宽（拖宽只调"停靠宽度"，会破坏重开时的还原值）');
     return;
   }
-  // **用户手动改宽度** = 自动档从此让位（右栏让位与内容预算都不再自动改宽/还原）。
-  // 写入点只有这一处（`endWidthDrag` 也走同一次拖拽，不必写两遍）。
-  // ⚠️ 放在**两个早退之后**（实测踩到）：原先写在最前面 ⇒ 仅侧栏模式下"根本没开始拖"也会把
-  // 自动档永久关掉（那条早退是 return，不是拖拽）。同一个坑在门禁里表现为跨域污染：
-  // 模拟一次拖宽之后，后面的「右栏自动加宽」整条红（加宽=false/694）—— 两个域各自都是对的 ✗。
-  state.userTookOver = true;
-  if (state.contentBudget) state.contentBudget.tier = 'user-takeover-pending';
+  /* 【tmwk9oqdf】**点一下不许改宽度**。真因（老板日志）：他点的是左缘那条拖宽手柄，
+   * 以前 mousedown 就立刻按"窗口右缘 − 光标x"算新宽度 ⇒ 每点一次就窄 24px 左右
+   *（24 不是步长，是光标到右缘的距离），夹到 MIN_WIDTH=280 就卡死，永远折不起来。
+   * 现在：按下只**记起点**，位移超过阈值（4px）才算拖拽；没超过就是一次单击 ⇒
+   * 不改宽度，语义改成"折叠/展开"（与那颗小按钮、Ctrl+B 同一条实现）。 */
   const { screen } = require('electron');
-  log('开始拖宽（起始 ' + state.width + 'px）');
+  dragStartX = screen.getCursorScreenPoint().x;
+  dragStartWidth = state.width;
+  dragMoved = false;
   dragTimer = setInterval(() => {
     if (!state.win || state.win.isDestroyed()) { endWidthDrag(); return; }
     const cursor = screen.getCursorScreenPoint();
+    if (!dragMoved && Math.abs(cursor.x - dragStartX) < DRAG_THRESHOLD_PX) return;   // 单击：一个像素都不改
+    if (!dragMoved) {
+      dragMoved = true;
+      // **用户手动改宽度** = 自动档从此让位（右栏让位与内容预算都不再自动改宽/还原）。
+      // 只在"真的开始拖"这一刻写，单击不会污染 userTookOver（以前按下就写 ✗）。
+      state.userTookOver = true;
+      if (state.contentBudget) state.contentBudget.tier = 'user-takeover-pending';
+      log('开始拖宽（起始 ' + dragStartWidth + 'px）');
+    }
     const bounds = state.win.getContentBounds(); // {x,y,width,height} 屏幕坐标（DIP）
     const right = bounds.x + bounds.width;
     setWidth(clampWidth(right - cursor.x)); // 向左拖=加宽，向右拖=变窄，绝对跟随
@@ -1388,8 +1402,22 @@ function endWidthDrag() {
   if (!dragTimer) return;
   clearInterval(dragTimer);
   dragTimer = null;
+  if (!dragMoved) {
+    /* 【tmwk9oqdf】单击手柄 ⇒ **宽度不变、也不折叠**（什么都不做）。
+     * 折叠只保留一条通路（折叠按钮 / 菜单 / Ctrl+B），避免两个入口在同一 tick 里互抵。 */
+    state.width = dragStartWidth;
+    log('单击拖宽手柄（未拖动）⇒ 不改宽度、不折叠');
+    return;
+  }
   savePrefs();
   log('拖宽结束（当前 ' + state.width + 'px）');
+}
+
+/** 【tmwk9oqdf】标记"用户手动改过宽度"（拖宽手柄松手时由渲染层请求）。
+ *  语义仍只有一处：自动档（右栏让位 / 内容预算）从此不再自动改宽/还原。 */
+function markUserTookOver() {
+  state.userTookOver = true;
+  if (state.contentBudget) state.contentBudget.tier = 'user-takeover-pending';
 }
 
 function clampWidth(w) {
@@ -2376,7 +2404,19 @@ function setCollapsed(on) {
   log("[dsh-sidebar] " + (next ? "已折叠（view 保留、服务不停；按钮在侧栏左上角）" : "已展开（回到折叠前的宽度）"));
   return { ok: true, collapsed: next, changed: true, width: state.width };
 }
-function toggleCollapsed() { return setCollapsed(!state.collapsed); }
+/* 【tmwk9oqdf】折叠去抖：语义上只有一条入口（折叠按钮 / 菜单 / Ctrl+B），但现场可能有两条到达路径
+ *（按钮点击 + 原生控制栏那颗同时命中同一位置）。300ms 内的重复触发只算一次，
+ * 否则「点一下」会被算两次 ⇒ 折了又立刻展开（实测连点序列出现 360/0/360/360）。 */
+let lastToggleAt = 0;
+function toggleCollapsed() {
+  const now = Date.now();
+  if (now - lastToggleAt < 300) {
+    log('折叠去抖：300ms 内重复触发已忽略（当前 collapsed=' + !!state.collapsed + '）');
+    return { ok: true, collapsed: !!state.collapsed, changed: false, width: state.width, debounced: true };
+  }
+  lastToggleAt = now;
+  return setCollapsed(!state.collapsed);
+}
 function occupiedWidth() {
   /* 【tmwd3cwr3】A 二期：侧栏是页面里的 flex 项 ⇒ 页面**不再让位**（可用宽=整窗）。默认 false 时一个字节都不变。 */
   if (state.inFlow) return collapsedWidth();   // 【tmwd5gw3n】折叠态即使 inFlow 也要让出按钮宽（按钮在页面里占一列）
@@ -4192,6 +4232,7 @@ module.exports = {
   persistWidth: () => { try { savePrefs(); return state.width; } catch (e) { return state.width; } },
   /* 【tmwd5gw3n】折叠（不等于关闭）：菜单与页面按钮共用这一条实现 */
   isCollapsed, setCollapsed, toggleCollapsed, collapsedWidth, COLLAPSED_W,
+  markUserTookOver,
   /* 【tmwepl3it】首启迁移闸门（时序） */
   setMigrationGate,
   /* 【tmwd7ak8e】主题注入：渲染层推状态 + 立刻重注入（菜单/皮肤面板都走这一条） */

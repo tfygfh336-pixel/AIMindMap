@@ -5453,9 +5453,15 @@ function registerIpc() {
   });
   ipcMain.handle('dsh-sidebar:toggle-collapse', () => { try { return dshSidebar.toggleCollapsed(); } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; } });
   /* 【tmwd57aqx】inFlow 下页面里的 DOM 手柄拖完，把宽度写回同一份偏好（state.width + savePrefs） */
-  ipcMain.handle('dsh-sidebar:set-width', (_e, w) => {
-    try { dshSidebar.setWidth(Number(w)); if (dshSidebar.persistWidth) dshSidebar.persistWidth(); return { ok: true, width: (dshSidebar.getStatus() || {}).width }; }
-    catch (err) { return { ok: false, reason: String((err && err.message) || err) }; }
+  ipcMain.handle('dsh-sidebar:set-width', (_e, w, opts) => {
+    try {
+      /* 【tmwk9oqdf】opts.user=true ⇒ 这一次是用户手动改的宽（拖宽手柄松手）；自动档从此让位，
+       * 否则自动加宽/内容预算会在半秒内把宽度拉回去（实测：拖窄后又弹回原值）。 */
+      if (opts && opts.user && typeof dshSidebar.markUserTookOver === 'function') dshSidebar.markUserTookOver();
+      dshSidebar.setWidth(Number(w));
+      if (dshSidebar.persistWidth) dshSidebar.persistWidth();
+      return { ok: true, width: (dshSidebar.getStatus() || {}).width };
+    } catch (err) { return { ok: false, reason: String((err && err.message) || err) }; }
   });
   /* 【tmwd3cwr3 · A 二期】渲染层挂 <webview> 前问一句：开没开、url（带 token）、宽度。**只在 enabled 时**回 url。 */
   ipcMain.handle('dsh-sidebar:in-flow', () => {

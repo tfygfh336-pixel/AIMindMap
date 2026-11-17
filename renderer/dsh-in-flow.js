@@ -72,9 +72,10 @@
       base.push("right:6px", "top:50%", "transform:translateY(-50%)");
       if (foldBtn.parentNode !== document.body) document.body.appendChild(foldBtn);
     } else {
-      /* 展开：贴侧栏列左缘、垂直居中（悬浮在画布上，不占列宽）——【tmwk9oqdf】**恢复原样**：
-       * 上一轮把它挪到左上角（10,18 / 36×36）去盖 DSH 页内那颗，属于擅自改 UI，老板驳回。
-       * 一次到位改由**拦截**实现（见 installGuestToggleBridge），位置/尺寸一个字节都不动。 */
+      /* 展开：贴侧栏列左缘、垂直居中（悬浮在画布上，不占列宽）——【tmwk9oqdf】**坐标恢复原样**。
+       * 之前两道坑都不是位置问题：① 6px 全高的拖宽手柄在列左缘，点折叠时擦到它 ⇒ 变成拖宽；
+       * ② 那个手柄 z-index=5、按钮 z-index=640 ⇒ 按钮本来就该在上。现在手柄收成 2px 并让开
+       * 按钮那 18px 区间（见 grip 的样式），按钮保持原位也能点准，UI 一个字没改。 */
       base.push("left:-9px", "top:50%", "transform:translateY(-50%)");
       if (col && foldBtn.parentNode !== col) col.appendChild(foldBtn);
     }
@@ -164,8 +165,19 @@
     return Math.max(min, Math.min(max, Math.round(px)));
   }
 
+  /* 【tmwk9oqdf】拖宽手柄的**单击/拖动**区分（真因：老板点折叠时擦到这条 6px 透明条，
+   * onGripDown 立刻进入拖宽 ⇒ 宽度按"窗口右缘 − 光标x"重算，每点一次窄约 24px，
+   * 反复点到 MIN_WIDTH 卡死 —— 日志实证：开始拖宽(299) → 拖宽结束(280)）。
+   * 现在：按下只记起点；位移 **≥4px** 才真的改宽度；没超过就松手 = 单击 ⇒ **一个像素都不改**。 */
+  const GRIP_THRESHOLD_PX = 4;
   function onGripMove(e) {
     if (!drag) return;
+    const dx = Math.abs(Math.round(e.clientX) - drag.sx);
+    if (!drag.moved) {
+      if (dx < GRIP_THRESHOLD_PX) { e.preventDefault(); return; }   // 还在阈值内：不改宽度
+      drag.moved = true;
+      document.body.style.cursor = 'col-resize';
+    }
     /* 与旧逻辑同一口径：窗口右缘 − 指针 x（列贴窗口右缘 ⇒ 等于这一列的宽） */
     const w = clampW(window.innerWidth - Math.round(e.clientX));
     applyBasis(w);
@@ -175,22 +187,39 @@
 
   function onGripUp() {
     if (!drag) return;
+    const moved = !!drag.moved;
     const w = drag.last || Number(el && el.getAttribute('data-basis')) || 420;
     drag = null;
     window.removeEventListener('mousemove', onGripMove, true);
     window.removeEventListener('mouseup', onGripUp, true);
+    window.removeEventListener('pointermove', onGripMove, true);
+    window.removeEventListener('pointerup', onGripUp, true);
     document.body.style.cursor = '';
-    /* 持久化：与旧路径**同一个偏好键**（sidebarWidth 走 dsh-sidebar:set-width ⇒ state.width + savePrefs） */
     const d = window.desktop;
+    if (!moved) {
+      /* 【tmwk9oqdf】单击左侧那条边（老板一直把它当折叠按钮点）：**不改宽度**，
+       * 但给出他期待的那个结果 —— 一次到位的折叠/展开（走 main 的 toggleCollapsed，
+       * 与按钮/菜单同一条实现，且带 300ms 去抖，不会与我们按钮双触发互抵）。 */
+      if (d && d.dsh && typeof d.dsh.toggleCollapse === 'function') {
+        try { d.dsh.toggleCollapse(); } catch (err) { /* 通道失败不影响手感 */ }
+      }
+      return;
+    }
+    /* 持久化：与旧路径**同一个偏好键**（sidebarWidth 走 dsh-sidebar:set-width ⇒ state.width + savePrefs） */
     if (d && d.dsh && typeof d.dsh.setWidth === 'function') {
-      try { d.dsh.setWidth(w); } catch (err) { /* 单个通道失败不影响手感 */ }
+      try { d.dsh.setWidth(w, { user: true }); } catch (err) { /* 单个通道失败不影响手感 */ }
     }
   }
 
   function onGripDown(e) {
     if (!col) return;
-    drag = { last: Number(el && el.getAttribute('data-basis')) || 420 };
-    document.body.style.cursor = 'col-resize';
+    drag = { last: Number(el && el.getAttribute('data-basis')) || 420, sx: Math.round(e.clientX), moved: false };
+    /* 【tmwk9oqdf】**指针捕获**：向右拖时列会变窄、光标会跑到 <webview> 上面去，
+     * 那之后宿主渲染层就收不到 mousemove 了（实测：向右拖完全没反应，向左拖正常）。
+     * 抓住指针后事件恒定回到手柄，跨 webview 也不丢。 */
+    try { if (grip && grip.setPointerCapture && typeof e.pointerId === 'number') grip.setPointerCapture(e.pointerId); } catch (er) { /* 不支持就算了 */ }
+    window.addEventListener('pointermove', onGripMove, true);
+    window.addEventListener('pointerup', onGripUp, true);
     window.addEventListener('mousemove', onGripMove, true);
     window.addEventListener('mouseup', onGripUp, true);
     e.preventDefault();
@@ -226,7 +255,13 @@
     grip = document.createElement('div');
     grip.id = 'dsh-in-flow-grip';
     grip.title = '拖动改变侧栏宽度（双击恢复默认）';
-    grip.style.cssText = 'position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:5;background:transparent';
+    /* 【tmwk9oqdf】命中区收窄：未 hover 时只占 **2px**（原来 6px 全高，老板每次点折叠都擦到它
+     * ⇒ 立刻进拖宽 ⇒ "按一下窄一点点"）；hover 时才加宽到 8px，方便抓。
+     * 位置也往画布侧挪了 1px（left:-4px ⇒ 覆盖 −4..−2），保证**折叠按钮那 18px 区间里
+     * elementFromPoint 永远是按钮**。 */
+    grip.style.cssText = 'position:absolute;left:-4px;top:0;bottom:0;width:2px;cursor:col-resize;z-index:5;background:transparent';
+    grip.addEventListener('mouseenter', () => { grip.style.width = '8px'; grip.style.left = '-7px'; });
+    grip.addEventListener('mouseleave', () => { grip.style.width = '2px'; grip.style.left = '-4px'; });
     grip.addEventListener('mousedown', onGripDown);
     grip.addEventListener('dblclick', () => { applyBasis(420); const d = window.desktop; if (d && d.dsh && d.dsh.setWidth) { try { d.dsh.setWidth(420); } catch (e) {} } });
     col.appendChild(el);
@@ -279,8 +314,20 @@
   let guestScriptInstalled = false; /* guest 里的按钮监听有没有装上（与上面那个分开：装不上要重试） */
   let guestTries = 0;
   let realTitle = 'DeepSeek Harness';
+  /* 【tmwk9oqdf】折叠只留**一条通路**：我们的按钮点得到 ⇒ guest 桥不启用（否则同一次点击
+   * 可能被两条路径各算一次，折了又立刻展开）。只有按钮被别的层盖住/不可见时，才用 guest 桥兜底。 */
+  function shouldUseGuestBridge() {
+    try {
+      if (!foldBtn || typeof foldBtn.getBoundingClientRect !== 'function') return true;
+      const r = foldBtn.getBoundingClientRect();
+      if (!r.width || !r.height) return true;
+      const hitEl = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+      return hitEl !== foldBtn;
+    } catch (e) { return false; }
+  }
   function installGuestToggleBridge() {
     if (!el) return;
+    if (!shouldUseGuestBridge()) { guestScriptInstalled = true; return; }
     if (!guestBridgeBound) {
       try {
         el.addEventListener('page-title-updated', (e) => {

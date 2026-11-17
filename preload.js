@@ -286,7 +286,7 @@ contextBridge.exposeInMainWorld('desktop', {
     /* 【tmwd3cwr3 · A 二期】侧栏进 flex 布局流：问开关/url + 代发到 guest（webview 对象只在渲染层） */
     inFlow: () => ipcRenderer.invoke('dsh-sidebar:in-flow'),
     /* 【tmwd57aqx】inFlow 下 DOM 手柄拖完写偏好：与旧路径同一个宽度来源 */
-    setWidth: (w) => ipcRenderer.invoke('dsh-sidebar:set-width', w),
+    setWidth: (w, opts) => ipcRenderer.invoke('dsh-sidebar:set-width', w, opts),
     /* 【tmwd5gw3n】折叠（不等于关闭）：与菜单共用主进程那条实现 */
     toggleCollapse: () => ipcRenderer.invoke('dsh-sidebar:toggle-collapse'),
     /* 【tmwd7ak8e】把 AI MindMap 当前 skin/theme 推给主进程 ⇒ 它立刻重注入内置 DSH（不等页面重载） */
