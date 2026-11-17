@@ -2050,3 +2050,7 @@ body.mm-alt-select jmnode {
 .mm-minimap[data-mm-minimap-collapsed="1"] .mm-minimap-stage { display: none; }
 .mm-minimap[data-mm-minimap-collapsed="1"] #mm-minimap-grip { left: 4px; top: 4px; }
 .mm-minimap[data-mm-minimap-collapsed="1"] #mm-minimap-collapse-br { right: 2px; bottom: 2px; }
+
+/* 【tmwkel0ge】兜底：折叠态侧栏列贴着视口右缘时，任何 2px 越界都会让文档横向可滚（scrollWidth 1442 > 1440）。
+ * 画布的平移是 transform，不依赖滚动 ⇒ 在 #main 上禁掉横向滚动，从根上不给出滚动条。 */
+#main { overflow-x: hidden; }

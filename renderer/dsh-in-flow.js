@@ -249,7 +249,10 @@
     /* 列容器：**真正的 flex 项**（宽度只在它身上改），webview 填满它，手柄绝对定位在它左缘 */
     col = document.createElement('div');
     col.id = 'dsh-in-flow-col';
-    col.style.cssText = 'flex:0 0 ' + (info.width || 420) + 'px;min-width:0;display:flex;position:relative;align-self:stretch';
+    /* 【tmwkel0ge】折叠态下列容器就贴在视口右缘（--dsh-sidebar-width:0），手柄那 2px 会落到视口外 ⇒
+   * documentElement.scrollWidth 比 clientWidth 多 2px、横向滚动条出现。这里给列容器 overflow:hidden，
+   * 把手被裁在列内，不再撑宽文档（手柄仍可命中，只是不再越界）。 */
+  col.style.cssText = 'flex:0 0 ' + (info.width || 420) + 'px;min-width:0;display:flex;position:relative;align-self:stretch;overflow:hidden';
     el.style.flex = '1 1 auto';
     el.style.width = '100%';
     grip = document.createElement('div');
