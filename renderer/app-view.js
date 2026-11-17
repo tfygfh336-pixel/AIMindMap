@@ -2405,12 +2405,29 @@
    * 为后续「移动单个 / 所有节点」功能奠基。
    * 返回 {left,right,top,bottom,cx,cy}；cx/cy 为边框中心。
    */
+  /* 【tmwkr5y9t】节点尺寸缓存（见 nodeBorderRect 的说明）：relayout 之后由 app-core 调 invalidateNodeSizes() 作废。 */
+  let nodeSizeEpoch = 0;
+  const nodeSizeCache = new WeakMap();
+  function sizeOfNode(el) {
+    if (!el) return { w: 0, h: 0 };
+    const hit = nodeSizeCache.get(el);
+    if (hit && hit.epoch === nodeSizeEpoch) return hit;
+    const rec = { w: el.offsetWidth || 0, h: el.offsetHeight || 0, epoch: nodeSizeEpoch };
+    try { nodeSizeCache.set(el, rec); } catch (e) { /* 非对象键忽略 */ }
+    return rec;
+  }
+  MM.invalidateNodeSizes = function () { nodeSizeEpoch += 1; };
   function nodeBorderRect(el, treeId) {
     const to = treeOffsetFor(treeId);
     const tx = to ? to.x : 0, ty = to ? to.y : 0;
     const x = parseFloat(el.style.left || '0') + tx;
     const y = parseFloat(el.style.top || '0') + ty;
-    const w = el.offsetWidth || 0, h = el.offsetHeight || 0;
+    /* 【tmwkr5y9t】尺寸走**按元素缓存的弱表**：`offsetWidth/Height` 在布局脏的时候会把整篇文档强制排一遍，
+     * 而这段对**每个节点**都要跑（连线端点）⇒ trace 里 Layout 681 次的主要来源之一。
+     * 失效口径：jsMind 每次 relayout 之后尺寸才可能变 ⇒ 由 app-core 的 relayout 钩子调 `MM.invalidateNodeSizes()`；
+     * 取不到缓存时仍读 offset*（= 旧行为，不会因为缓存失效而算错，只是慢一次）。 */
+    const sz = sizeOfNode(el);
+    const w = sz.w, h = sz.h;
     /* ⚠️ `w`/`h` **必须一起给**（2026-11-11 修）：这里原来只给 left/right/top/bottom/cx/cy，
      * 而**未挂载**那条路（`MM.cullBorderRect`）是带 `w/h` 的 —— 两个"同一口径"的盒子形状不一致，
      * 于是 `centerOnNode` 里的 `br.w` 对**挂载中**的节点是 `undefined`：

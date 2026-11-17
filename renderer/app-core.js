@@ -359,8 +359,10 @@
       const el = v && v.element;
       const ex = v && v.expander;
       if (!el || !ex) return;                                   // 没有自己的 expander 就不画（不另造）
-      const cs = (typeof getComputedStyle === 'function') ? getComputedStyle(el) : null;
-      if (cs && cs.display === 'none') return;                   // 节点不可见就别画
+      /* 【tmwkr5y9t】可见性只看**内联** display： 会强制一次样式重算，
+       * 这段对 94 个 pending 节点 × 每轮 relayout 都跑 ⇒ trace 里 UpdateLayoutTree 9116 次的重要来源。
+       * jsMind 隐藏节点就是写内联 ，所以等价且零代价。 */
+      if (el.style.display === 'none') return;                   // 节点不可见就别画
       /* 位置：与库 `_show_expander` 逐字同一个公式（同一份 layout 缓存 + 同一个 view offset） */
       let pt = null;
       try { pt = jm.layout.get_expander_point(node); } catch (e) { pt = null; }
@@ -434,8 +436,9 @@
       const orig = vw.relayout;
       vw.relayout = function () {
         const r = orig.apply(vw, arguments);
+        try { if (MM.invalidateNodeSizes) MM.invalidateNodeSizes(); } catch (e) { /* 缓存作废失败就用旧的 */ }
         try { lazyDrawPlaceholders(jm); } catch (e) { /* 画不出来不影响重排结果 */ }
-        try { placeExpanders(jm); } catch (e) { /* 圆钮摆不上不影响重排结果 */ }
+        try { placeExpandersSoon(jm); } catch (e) { /* 圆钮摆不上不影响重排结果 */ }
         return r;
       };
     }
@@ -464,12 +467,20 @@
    *   ② 其余节点全部用**布局数据**（ + 那个仿射）解析出屏幕位置，
    *      **不再逐个量**；可见性只看内联 display（jsMind 隐藏节点就是写内联 display:none）。
    *   ③ 一次写 pass，中间不夹任何读 ⇒ 整轮只有 1 次强制重排（原来 2×N 次）。 */
+  /* 【tmwkr5y9t】第二刀：这一版**完全不读 DOM 尺寸**。
+   * 上一版虽然读写分了 pass，但读 pass 里每个节点都要  —— 而我们刚刚
+   * 写过样式、布局是脏的 ⇒ **每次 offset 读都会强制执行一次 Layout**（trace 实测：一次 renderMind
+   * 里  被强制 **1015 次 = 145 节点 × 7 轮**， 9449 次 / 2988ms）。
+   *
+   * 现在：位置一律由**布局数据**算（，jsMind 排版后就有），
+   * 再用**整批一次采样**校正系统性偏差（量第一个圆钮与它节点的屏幕残差，换算成 e_panel 像素整批平移）
+   * ⇒ 每轮只有 2 次 rect 读（不是 2×N），Layout 次数从 145/轮 降到 1/轮。 */
+  const EXPANDER_H = 19;   /* 圆钮直径（样式表 .mm-fd-expander 19px；数据侧算 y 用它定心） */
   function placeExpanders(jm) {
     const layer = document.querySelector('jmnodes');
     if (!layer || !jm) return 0;
     const list = layer.querySelectorAll('jmexpander');
     if (!list.length) return 0;
-    /* 读 pass：只读不写（offset* 与 expander 高度一次读全），避免读写交替触发强制重排 */
     const items = [];
     for (let i = 0; i < list.length; i++) {
       const ex = list[i];
@@ -477,14 +488,14 @@
       if (!id) continue;
       const node = jm.get_node(id);
       const v = node && node._data && node._data.view;
-      const el = v && v.element;
-      if (!el || el.style.display === 'none') continue;
-      /* ⚠️ 一律用**真实 DOM 尺寸**（offsetWidth/Height）： 是排版当时的值，
-       * 字体/图标/多行落定后会偏（实测按 v.height 算出来圆钮比节点中心高 4px）。 */
-      items.push({ ex: ex, x: el.offsetLeft + el.offsetWidth + EXPANDER_GAP,
-        y: el.offsetTop + (el.offsetHeight - (ex.offsetHeight || 14)) / 2 });
+      if (!v || v.abs_x === undefined) continue;
+      const w = v.width || 0, h = v.height || 0;
+      if (!w || !h) continue;
+      items.push({ ex: ex, el: v.element,
+        x: v.abs_x + w + EXPANDER_GAP,
+        y: v.abs_y + (h - EXPANDER_H) / 2 });
     }
-    /* 写 pass：一次写完，中间不夹读 */
+    if (!items.length) return 0;
     function writeAll(ddx, ddy) {
       for (let i = 0; i < items.length; i++) {
         items[i].ex.style.left = Math.round(items[i].x + ddx) + 'px';
@@ -492,22 +503,32 @@
       }
     }
     writeAll(0, 0);
-    /* 闭环校正（**整批一次**，不再逐节点量）：拿第一个 item 量残差，换算成 e_panel 像素后整批平移。
-     * 这样既保留原来「屏幕上真的贴住」的精度，又把每节点 2 次 rect 读降到整批 1 次。 */
+    /* 整批一次闭环校正（只有这一处读 rect） */
     try {
       const it = items[0];
-      const v = jm.get_node(it.ex.getAttribute('nodeid') || it.ex.getAttribute('data-lazy-plus'));
-      const el = v && v._data && v._data.view && v._data.view.element;
-      if (el) {
-        const nr = el.getBoundingClientRect();
+      if (it.el) {
+        const nr = it.el.getBoundingClientRect();
         const er = it.ex.getBoundingClientRect();
-        const sc = (el.offsetWidth ? nr.width / el.offsetWidth : 1) || 1;
+        const sc = (it.el.offsetWidth ? nr.width / it.el.offsetWidth : 1) || 1;
         const ddx = ((nr.right + EXPANDER_GAP * sc) - er.left) / sc;
         const ddy = ((nr.top + nr.height / 2) - (er.top + er.height / 2)) / sc;
         if (isFinite(ddx) && isFinite(ddy) && (Math.abs(ddx) > 0.5 || Math.abs(ddy) > 0.5)) writeAll(ddx, ddy);
       }
     } catch (e) { /* 量不到就保留上面那一版 */ }
     return items.length;
+  }
+  /* 【tmwkr5y9t】同一帧内的多次重排只摆一次：relayout 钩子在一次 renderMind 里会被调 7 次左右，
+   * 每次都全量摆圆钮纯属浪费（而且每次都要强制一次布局）。rAF 合并 ⇒ 一帧一次。 */
+  let placeExpandersPending = 0;
+  function placeExpandersSoon(jm) {
+    /* 取证用开关（只影响本轮：给 bench 脚本做 A/B 对比，不改变正常行为） */
+    if (window.__mmSkipExpanders) return 0;
+    if (placeExpandersPending) return placeExpandersPending;
+    placeExpandersPending = requestAnimationFrame(function () {
+      placeExpandersPending = 0;
+      try { placeExpanders(jm); } catch (e) { /* 摆不上不影响重排 */ }
+    });
+    return placeExpandersPending;
   }
   MM.lazyPrune = lazyPrune;
   MM.lazyMaterialize = () => lazyMaterialize(state.jm);
@@ -1156,6 +1177,7 @@
     if (want === 'rect') delete node.data.shape;
     else node.data.shape = want;
     MM.applyNodeShapes(jm);
+    __rmArk('afterNodeShapes');
     /* 判脏不必另外动手：`serializeTree` 会把这个键带进快照 ⇒ `isDirty()` 自己就变 true
      * （与 `edgeCommit` 同一条口径：写数据 → 快照比较 → 脏）。 */
     const word = want === 'rect' ? '矩形（缺省）' : (want === 'diamond' ? '菱形' : '圆角');
@@ -1179,7 +1201,6 @@
     if (!node.data) node.data = {};
     if (embed === null || embed === undefined) {
       delete node.data.embed;
-      if (MM.embedSyncBlocks) MM.embedSyncBlocks(jm);
     /* 【tmw58zq8i】标题被 2 行封顶后，全文靠 hover：把 topic 写进节点元素的 title（jsMind 不写）。 */
     try {
       for (const nid in jm.mind.nodes) {
@@ -1456,6 +1477,12 @@
     return n;
   }
 
+  /* 【tmwkr5y9t】分段计时插桩（**只在 window.__mmProfileRender 为真时记账**，正常路径零成本）：
+   * 用途是把「renderMind 那几秒花在哪一段」变成可复跑读数，而不是靠猜。 */
+  function __rmArk(tag) {
+    if (!window.__mmProfileRender) return;
+    try { (window.__mmRenderMarks = window.__mmRenderMarks || []).push([tag, Math.round(performance.now() - window.__mmRenderT0)]); } catch (e) {}
+  }
   function renderMind(data, opts) {
     // 【折叠默认】"只展开根"只属于**打开/重载项目的首屏**，不属于撤销/重做：
     //   · 打开项目（`app-actions.js` 的 openProject）与"外部改盘自动重读"都是"从盘上取一份新数据来渲染"
@@ -1562,6 +1589,7 @@
     if (MM.clearSelection) MM.clearSelection(); // 框选同理（纯视图状态，重建即清）
     if (MM.resetLayoutAnchor) MM.resetLayoutAnchor();   // 新树 = 新元素，重排锚点作废
 
+    __rmArk('beforeNewJsMind');
     const jm = new jsMind({
       container: 'jsmind_container',
       theme: 'primary',
@@ -1714,6 +1742,7 @@
     // `collapseBelowRoot(jm)` 把视图归一成"只展开根"（用户反馈：新开的树/新编辑的子树应当默认折叠），
     // 但它只改顶层的显示 + 顶层主题的 `expanded`，**深层的展开态与盘上数据都不动** ✓。
     __f017T = __f017Now();
+    __rmArk('afterShow');
     applyTopicMarkup(jm);
     /* 节点形状贴到新 DOM 上（`data.shape` → 类 + `data-mm-shape`）。必须在节点 DOM 建好之后、
      * 且在 `installEdgeLayer()` 之前 —— 那条路会**量节点**，量的时候读的就是 `data-mm-shape`。 */
@@ -1721,13 +1750,30 @@
     /* 内嵌块贴到新 DOM 上（`data.embed` → 宿主节点里一个绝对定位的块元素）。
      * 同样必须在 `installEdgeLayer()` 之前 —— 带 embed 的节点，`measureNodes` 量的是**块的盒子**，
      * 于是边的端点（四条边中点=锚点）与收据里的 overlap/edgesCrossNodes 自动按块算。 */
-    if (MM.embedSyncBlocks) MM.embedSyncBlocks(jm);
+    /* 【tmwkr5y9t】大项目**先出树、再挂块**：分段计时实测  vs 
+     * —— 十几秒全花在把 15 个内嵌块（svg / mermaid / chart）挂进 DOM 上，这段时间用户看到的就是
+     * 白屏 + 「有块没加载出来」。
+     * 口径：节点数 > 800 的项目把「挂块 + 露块」推到下一帧（rAF）⇒ 首屏先出树；小项目仍同步（既有判据不变）。 */
+    const __deferBlocks = (function () {
+      try { return Object.keys((jm && jm.mind && jm.mind.nodes) || {}).length > 800; } catch (e) { return false; }
+    })();
+    const __mountBlocks = function () {
+      try { if (MM.embedSyncBlocks) MM.embedSyncBlocks(jm); } catch (e) { /* 块挂不上不阻断树 */ }
+      try { revealEmbedNodes(jm, 40); } catch (e) { /* 露不出来不阻断打开 */ }
+      __rmArk('blocksMounted');
+    };
+    if (__deferBlocks && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function () { __mountBlocks(); });
+    } else {
+      __mountBlocks();
+    }
     __f017Seg.applyTopicMarkup = __f017Ms(__f017T);
     state.jm = jm;
     /* 【tmwkeq9sd】到这里树才真正可查（`jm.get_node` 才拿得到节点）⇒ 此时把"带内嵌块"的祖先链逐层补出来。
      * 早一步调过（在 loadTree 之后、state.jm 之前），实测 revealed=15 但 dom 仍是 3 —— 因为那时拿不到节点。 */
-    try { revealEmbedNodes(jm, 40); } catch (e) { /* 露不出来不阻断打开 */ }
+    /* revealEmbedNodes 已并入上面的 __mountBlocks（大项目里同一帧之后执行） */
     applyRootMode(jm, data);
+    __rmArk('afterRootMode');
     // 树偏移：**数据 → 视图**。顺序有讲究：必须在 `state.jm` 就位、节点 DOM 建好之后
     // （setTreeOffsets 要按当前树筛掉不存在的主题/节点），且在 centerOnRoot 之前 ——
     // 偏移只动子树、不动根节点，先落偏移再定视口少闪一下 ✓。
@@ -1802,6 +1848,7 @@
      * 重渲染会把挂在那里的 `<svg>` 连同 jmnode 一起清掉（jsMind 的 `clear_nodes`），所以必须每次补。
      * ⚠️ 每次渲染都调是**对的**：jsMind 会重建节点 DOM（旧把手随之消失），容器也是新的； */
     installEdgeLayer();
+    __rmArk('afterEdgeLayer');
     /* 【F-032】视口裁剪：**每棵新树装一次**（换项目 / 撤销重做都从这里过）。
      * 位置必须在 `installEdgeLayer()` 之后 —— 那时节点 DOM、形状类（`applyNodeShapes`）、
      * 内嵌块（`embedSyncBlocks`）、边层都已就位，摘/挂都不会漏掉这三样东西。
