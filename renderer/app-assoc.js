@@ -271,11 +271,16 @@
         } else if (id2) {
           MM.showRelated(id2);
         }
-        const on = !!(MM.isRelatedActive && MM.isRelatedActive());
-        // ⚠️ 圆钮现在住在**卫星浮层**里（与 MM.fdPanel() 返回的 e_panel **同级**，不是它的后代 ✗）
-        //    ⇒ 必须按浮层找；继续用 fdPanel() 会一个都找不到（所有圆钮的 is-on 都刷不到 ✗）
-        (MM.fdSatLayer ? MM.fdSatLayer() : document).querySelectorAll('.rel-show-btn')
-          .forEach((b) => b.classList.toggle('is-on', on));
+        /* 【tmwkt9bzm-4】状态灯要在**进入动作真的完成之后**再刷：`showRelated` 是异步的，
+         * 点完当下读 isRelatedActive() 还是 false ⇒ 圆钮不亮（用户以为没进去/没退出来）。 */
+        const paint = () => {
+          const on = !!(MM.isRelatedActive && MM.isRelatedActive());
+          (MM.fdSatLayer ? MM.fdSatLayer() : document).querySelectorAll('.rel-show-btn')
+            .forEach((b) => { b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+        };
+        paint();
+        setTimeout(paint, 120);
+        setTimeout(paint, 600);
       });
     }
     // 位置**不再"新建时定一次"**（那正是"浮动/滞后"的来源 ✗）：每次 MM.syncFdSatellites 都按框的

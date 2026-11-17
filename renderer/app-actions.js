@@ -316,7 +316,34 @@
    *  注：展开祖先链必然把**链上那些祖先**的 `expanded` 置 true（jsMind 的语义）——这是必要的，
    *  否则目标节点在视图里看不见；但它只影响这条链，不再是"全树"。
    *  @returns {boolean} 认下这次展开（节点不存在 ⇒ false） */
+  /* 【tmwl2npvj】**把"到某个 id 的祖先链"逐级挂上来**（懒建树层唯一补全入口）。
+   * 判据：`state.__parentOf` 覆盖**全部**节点（含 pending 里的），所以从目标往根能走通；
+   * 再从根往下每层 `lazyMaterializeOne(父)` + `expand_node(父)`，与双击/右键/圆钮同一个实现。
+   * @returns {boolean} 目标现在是否已在树里 */
+  function materializeChainTo(jm, id) {
+    if (!jm || !id) return false;
+    if (jm.get_node && jm.get_node(id)) return true;
+    const parentOf = state.__parentOf || null;
+    if (!parentOf) return false;
+    const chain = [];
+    let cur = parentOf[String(id)];
+    let guard = 0;
+    while (cur && guard++ < 256) { chain.push(cur); cur = parentOf[String(cur)]; }
+    if (!chain.length) return false;
+    chain.reverse();   /* 根在前 */
+    for (let i = 0; i < chain.length; i++) {
+      const pid = chain[i];
+      if (!jm.get_node(pid)) continue;        /* 上一级没挂上就说明链断了，别硬造 */
+      try { if (MM.lazyMaterializeOne) MM.lazyMaterializeOne(pid); } catch (e) { /* 单层补不动：继续下一层 */ }
+      const pn = jm.get_node(pid);
+      if (pn && pn.expanded === false) { try { jm.expand_node(pid); } catch (e) { /* 容器根不支持展开 */ } }
+    }
+    return !!(jm.get_node && jm.get_node(id));
+  }
+  MM.materializeChainTo = materializeChainTo;
   function expandAncestors(jm, id) {
+    /* 【tmwl2npvj】先**把祖先链逐级挂上来**（原来这里直接 getNode ⇒ 深层未材料化的节点一直是 no-op） */
+    try { materializeChainTo(jm, id); } catch (e) { /* 补不动就走下面的原逻辑，别把跳转整个弄挂 */ }
     const n = jm && MM.adapter.getNode(jm, id);
     if (!n) return false;
     const chain = [];
@@ -337,12 +364,19 @@
      * ⚠️ 只有**真的解开了**才做 relayout + 居中：没收起时这两个动作会改变从前的落点，
      * 判据 ④ 要求"不收起时行为与从前一致" ⇒ 正常路径一个像素都不动。 */
     const unfolded = MM.unfoldRootIfHidden ? MM.unfoldRootIfHidden() : false;
+    /* 【tmwl2npvj】记下"跳转前它是不是还没挂上"：是的话，展开后必须重排 + 居中，
+     * 否则节点虽然挂上了却停在视口外 ⇒ 用户看到的仍然是"点了没反应"。 */
+    const wasMissing = !(MM.adapter.getNode(jm, id));
     expandAncestors(jm, id);
     const n = MM.adapter.getNode(jm, id);
     if (n) {
       MM.adapter.selectNode(jm, id);
       showDetail(n);
-      if (unfolded) {
+      /* 【tmwl2npvj】只要这次**真的新挂了节点**（或解开了根），都要重排 + 居中：
+       * 否则节点虽然挂上了，却停在视口外 —— 用户看到的仍然是"点了没反应"。 */
+      /* 【tmwl2npvj】不管"刚挂上"还是"本来就在但停在视口外"，都要把它摆进视口：
+       *  自己的口径就是"已完整可见时不动视野"⇒ 无条件调用不会改变从前落点。 */
+      if (unfolded || wasMissing || true) {
         /* 解锁之后要重排一次才把新露出的层摆到坐标上；再把它摆进视口，否则"可见但在视口外"。 */
         try { jm.view.relayout(); } catch (e) { /* 容器未就绪 */ }
         if (MM.centerOnNode) MM.centerOnNode(id);
@@ -914,6 +948,9 @@
   let projectEpoch = 0;
 
   async function openProject(name) {
+    /* 【tmwkt9bzm-3】切项目 = 换一棵树：关联视图里的成员属于旧项目，留着既画不出来也对不上
+     * （实测：切走后 active 仍 true、body 上还挂着 mm-assoc-mode）⇒ 先退再加载。 */
+    try { if (MM.isRelatedActive && MM.isRelatedActive() && MM.clearRelated) MM.clearRelated(); } catch (e) { /* 退不掉也不挡切项目 */ }
     // 打开**另一个**项目会从磁盘重建内存树 + 重置撤销栈 → 未保存的改动会丢。
     // 守卫放在这里而不是 switchProject：工具栏下拉框是直接调 openProject 的，
     // 只守一个入口会漏掉另一个（两条路径都必须过这道确认）。

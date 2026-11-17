@@ -99,6 +99,17 @@
     hideFdImgTip();
     if (!fdBoxes.length) state.selectedNode = null;
     syncFdSatellites();   // 框池变了 ⇒ 卫星同一批更新（工具条该收就收 ✓）
+    /* 【tmwkt9bzm-2】关联视图（🔗）的唯一入口是详情框上的圆钮：框全关完就没有入口了，
+     * 模式却还挂着 ⇒ 用户看到「关联线还在、按钮没了」= 退不出来（实测：关框后
+     * active:true / body.mm-assoc-mode 仍在）。所以这里补一道：没有宿主框就退。 */
+    try {
+      if (MM.isRelatedActive && MM.isRelatedActive()) {
+        const layer = MM.fdSatLayer ? MM.fdSatLayer() : null;
+        const left = layer ? layer.querySelectorAll('.rel-show-btn').length
+          : document.querySelectorAll('.rel-show-btn').length;
+        if (!left && MM.clearRelated) { MM.clearRelated(); if (MM.setStatus) MM.setStatus('已退出关联节点展示'); }
+      }
+    } catch (e) { /* 退出失败不影响关框本身 */ }
   }
 
   /** 关闭所有「未锁定」的框；已上小锁/屏幕锁的框保留（点空白、Esc 都不误关） */
