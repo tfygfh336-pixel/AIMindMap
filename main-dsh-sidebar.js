@@ -2602,6 +2602,12 @@ function notifyRenderer() {
   // --dsh-sidebar-width：渲染层那 5 处消费者（#main margin / #toolbar padding / .overlay 与
   // #lightbox 的 right / .dialog-box 的 max-width）为一个数，所以面板一开它们**自动**正确。
   let width = occupiedWidth();
+  /* 【tmwk1peg8】折叠态 ⇒ 页面预留量**归零**。
+   *   overlay 档（sidebarInFlow=false）以前把 width 取 geometry.occupiedWidth —— 那个数只看
+   *   "侧栏可见"、不看"折叠"，所以折叠后原生 view 确实收成 0 宽，页面却仍预留 390px：
+   *   老板看到的就是"按一下只折进去一点点"（折掉的是那点 view，预留的灰带还在）。
+   *   这里直接把总量归零，并把 collapsed 一起下发（渲染层据此收变量/按钮态）。 */
+  if (state.collapsed) width = 0;
   if (!state.geometry && state.visible) {
     // 还没算过几何（服务启动早期）：按同一公式回退，别发 0（发 0 = 页面一点都不让 ⇒ 工具栏被盖住）
     try {
@@ -2612,6 +2618,9 @@ function notifyRenderer() {
   state.win.webContents.send('dsh-sidebar:layout', {
     visible: !!state.visible,
     width: width,
+    /* 【tmwk1peg8】折叠态随包下发：渲染层据此收 --dsh-sidebar-width 与按钮朝向
+     *（overlay 档没有 flex 列，只能靠这个字段知道自己被折了） */
+    collapsed: !!state.collapsed,
     // 侧栏那条带自己的宽（渲染层的拖宽热区用它；用总量会把热区推到面板左缘 ✗）
     sidebarWidth: sidebarBandWidth(),
     /* 【tmwcx52u8】第 4 个停靠面板开没开 —— 选项栏那颗按钮的**选中态**读它（只加一个字段，
@@ -2777,6 +2786,17 @@ function injectThemeInto(wc, skin, theme) {
    * 也就是：谁把这行删掉，配色会**静默失效**（界面只是"没换皮"，日志里不会有错）。
    * 只在注入这一步加工 —— `src/dsh-theme-inject.js` 的产出与单测口径一字不动。 */
   css = String(css).replace(/:\s*([^;\n]+);/g, ": $1 !important;");
+  /* 【tmwk1gmaq】"不彻底"的具体化：整页 121 个可见元素里，**只有一处**不跟皮肤 ——
+   * DSH 的「预览版」角标（span[class*=previewBadge]）用的是写死的淡蓝底 + 深蓝字
+   * （实测三套恒为 rgb(228,237,253) / rgb(14,48,116)），在一套暖纸色里非常突兀。
+   * 这里把它接到已映射的语义变量上（layer-2 底 / 次要文字 / l1 边框），
+   * 三套皮肤就各走各的；不引入新色值、不改 DSH 的识别度（只是"同族"）。
+   * 类名带构建哈希 ⇒ 用 *= (contains) 选择器，避免改名后失效。 */
+  css += '\n/* [tmwk1gmaq] 预览版角标接入皮肤 */\n'
+    + 'span[class*="previewBadge"], [class*="previewBadge"] {'
+    + ' background: var(--dsw-alias-bg-layer-2) !important;'
+    + ' color: var(--dsw-alias-label-secondary) !important;'
+    + ' border-color: var(--dsw-alias-border-l1) !important; }';
   var attr = inj.buildBodyAttr(theme);
   var expect = built.vars || {};   /* 【tmwdovxpa】期望值也来自同一张（配置）表 */
   var want = expect['--dsw-alias-bg-base'];
