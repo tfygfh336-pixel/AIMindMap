@@ -339,6 +339,34 @@
     });
   }
 
+  /* 【tmwkt8u6y】详情框头部的「加图片」按钮：原独立图片栏没了，**入口必须留着**。
+   * 幂等（每次渲染复用同一颗），点击走既有的 MMEditor.openImageDialog —— 不另写一套对话框。 */
+  function ensureAddImageButton(box, node) {
+    const btns = fdQ(box, '.fd-head-btns');
+    if (!btns) return;
+    let b = btns.querySelector('.fd-add-image');
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'fd-add-image';
+      b.title = '添加图片…（内容备注会写进图片，AI 凭它理解）';
+      b.setAttribute('aria-label', '添加图片');
+      b.innerHTML = (MM.icon ? MM.icon('plus', 14) : '+');
+      btns.insertBefore(b, btns.firstChild);
+    }
+    b.onclick = function (e) {
+      e.preventDefault(); e.stopPropagation();
+      /* 【tmwkt8u6y】id 取**点击时**的框上节点（闭包里的 node 可能是渲染期的旧对象/别处的同名变量，
+       * 实测拿到 undefined ⇒ openImageDialog 直接报"请先选中节点"）⇒ 双保险：box.node 优先，再退回入参。 */
+      const live = (box && box.node) || node || null;
+      const id = (live && live.id) || (node && node.id) || '';
+      if (!id) { if (MM.setStatus) MM.setStatus('请先选中节点再添加图片', true); return; }
+      if (window.MMEditor && typeof window.MMEditor.openImageDialog === 'function') {
+        window.MMEditor.openImageDialog(id);
+      } else if (MM.setStatus) { MM.setStatus('图片入口不可用：编辑模块未加载', true); }
+    };
+  }
+
   /** 渲染某个框的内容（标题/标签/详情/图片/引用关系/附件） */
   function renderFdBox(box, node) {
     const detail = node.detail || (node.data && node.data.detail) || '';
@@ -486,116 +514,16 @@
         lpc.appendChild(a);
       }
     }
-    // 图片区
-    // 这里**只放图片**：节点声明的 links 不再在此重复展示。
-    // 原先此区还渲染一行「🔗 跳转到 <项目> / <id>」，但它对本项目内链接是**死链接**
-    // ——点击一律走 switchProject()，而后者开头就 `name === state.project.name → return`，
-    // 于是同项目链接点了毫无反应（实测 comnet 的 47 条链接全属本项目内 → 47 个死链接）。
-    // 关系展示已由下方「相关知识点」完整承担，且它做得更对：区分同项目/跨项目、
-    // 带方向箭头与 caption、显示解析后的标题而非裸 id。故删除本区的链接行，避免
-    // 同一框内同一条关系出现两次（其中一次还是坏的）。
+    /* 【tmwkt8u6y】老板 2026-11-17：**去掉独立的「图片栏」** —— 图片已经能在详情正文里内联显示，
+     * 同一个节点在两处各画一次属于重复。这里不再渲染 （连虚线分隔线一起收掉：
+     * 空容器仍会画出 border-top），改为：
+     *   · 容器清空 + display:none（元素保留 ⇒ 其它模块 fdQ() 拿到的是空壳，不会 null 崩）；
+     *   · 在详情框头部补一颗「加图片」按钮（原图片栏里唯一的入口是添加，删区不能把它一起删掉）。
+     * 代价（如实记）：只存在于 node.data.images、正文里没有 <img> 的图，从此不在详情框里显示，
+     * 但仍能通过 CLI/ASSETS 看到；需要恢复时把本块还原即可。 */
     const ic = fdQ(box, '.fd-images-content');
-    const imgs = nodeImages(node);
-    if (!imgs.length) {
-      ic.innerHTML = '<span class="placeholder">该节点暂无图片</span>';
-    } else {
-      /* 【2026-11-05 · 图片自由位置 P1】两区混排 —— 口径只写在这一处：
-       *   · **有 `x/y` 的** ⇒ 进 `.fd-img-free`（相对图片区的百分比定位，可拖动摆放）；
-       *   · **没有 `x/y` 的** ⇒ 仍走原来的纵向流式列表，顺序与从前逐项相同。
-       * 老项目一个像素都不挪 —— 这正是"缺省 = 不写这两个键"的用意（契约见 `src/schema.js` 的 images 段）。
-       * 为什么坐标是百分比：框宽会自适应（`fitFdWidth`，380–560）、导图还会缩放，px 会漂。 */
-      const imgHasPos = (img) => !!img && typeof img.x === 'number' && typeof img.y === 'number';
-      const clampPct = (v) => Math.max(0, Math.min(100, Math.round(Number(v) * 10) / 10));
-      const blockHtml = (img, i, free) => {
-        // 图片地址 =「项目资源基址 + 项目名 + 文件」——**串不在这里拼**：判据与地址都由
-        // `MM.imageLinkOf` 给（唯一实现在 `src/path-chain.js` 的 `rendererUrlOf`）。
-        const link = MM.imageLinkOf(state.project, img.file);
-        const style = free ? ' style="left:' + clampPct(img.x) + '%;top:' + clampPct(img.y) + '%"' : '';
-        const cls = 'img-block' + (free ? ' is-free' : '');
-        if (!link.ok) {
-          // 判据 3「打不开必须显式报错」：改前这里是一颗**静默的裂图**（`<img src>` 指向项目外/不存在）。
-          // ⚠️ 「移除该图」按钮**照旧留着** —— 坏引用恰恰是最需要能被移除的那种。
-          return '<div class="' + cls + '" data-i="' + i + '"' + style + '><span class="placeholder">图片引用不可用：'
-            + escHtml(link.reason) + '｜' + escHtml(img.file) + '</span>'
-            + '<button class="img-remove" data-i="' + i + '">移除该图</button></div>';
-        }
-        const full = link.url;
-        return '<div class="' + cls + '" data-i="' + i + '"' + style + '>'
-          + '<img data-full="' + escHtml(full) + '" data-file="' + escHtml(img.file) + '" src="' + escHtml(full)
-          + '" alt="' + escHtml(img.caption || '') + '" draggable="false">'
-          + (img.caption ? '<div class="img-caption">' + escHtml(img.caption) + '</div>' : '')
-          + (img.source ? '<div class="img-src">来源：' + escHtml(img.source) + '</div>' : '')
-          + '<button class="img-remove" data-i="' + i + '">移除该图</button>'
-          + '</div>';
-      };
-      const freeIdx = [];
-      const flowIdx = [];
-      imgs.forEach((img, i) => { (imgHasPos(img) ? freeIdx : flowIdx).push(i); });
-      let html = '';
-      if (freeIdx.length) {
-        html += '<div class="fd-img-free" data-free-zone="1">';
-        freeIdx.forEach((i) => { html += blockHtml(imgs[i], i, true); });
-        html += '<div class="fd-hint fd-free-hint">拖动图片可摆放位置（点「保存」后生效）</div></div>';
-      }
-      flowIdx.forEach((i) => { html += blockHtml(imgs[i], i, false); });
-      html += '<div class="fd-hint">双击图片可放大预览（预览中滚轮缩放）</div>';
-      ic.innerHTML = html;
-      /* 拖动 = 写回 `node.data.images[i].x/y`（与「移除该图」**同一条**保存通道：内存改 + 提示保存）。
-       * 三条边界：① 只有自由区里的块可拖；② 按在「移除该图」按钮上不拖；
-       * ③ 没真的移动过（只是点/双击）⇒ **一个字节都不写**（灯箱双击照旧）。 */
-      ic.querySelectorAll('.fd-img-free .img-block.is-free[data-i]').forEach((blk) => {
-        blk.addEventListener('pointerdown', (ev) => {
-          if (ev.button !== 0) return;
-          if (ev.target.closest && ev.target.closest('button')) return;
-          const zone = blk.parentElement;
-          const zr = zone.getBoundingClientRect();
-          if (!zr.width || !zr.height) return;
-          const idx = Number(blk.dataset.i);
-          let moved = false;
-          const place = (e) => {
-            const x = clampPct(((e.clientX - zr.left) / zr.width) * 100);
-            const y = clampPct(((e.clientY - zr.top) / zr.height) * 100);
-            blk.style.left = x + '%';
-            blk.style.top = y + '%';
-            blk.dataset.x = String(x);
-            blk.dataset.y = String(y);
-            moved = true;
-          };
-          const up = () => {
-            window.removeEventListener('pointermove', place);
-            window.removeEventListener('pointerup', up);
-            if (!moved) return;
-            const arr = nodeImages(node).slice();
-            if (!arr[idx]) return;
-            arr[idx] = Object.assign({}, arr[idx], { x: Number(blk.dataset.x), y: Number(blk.dataset.y) });
-            const d = node.data || (node.data = {});
-            d.images = arr;
-            setStatus('图片位置已改，点击保存生效');
-          };
-          window.addEventListener('pointermove', place);
-          window.addEventListener('pointerup', up);
-        });
-      });
-    }
-    // 移除图片
-    ic.querySelectorAll('.img-remove').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.i);
-        const imgs2 = nodeImages(node).slice();
-        imgs2.splice(idx, 1);
-        const d = node.data || (node.data = {});
-        d.images = imgs2;
-        setStatus('图片已移除，点击保存生效');
-        renderFdBox(box, node); positionFdBox(box); // 刷新本框
-      });
-    });
-    // 双击图片 → 灯箱放大预览；悬停 → 鼠标旁显示"双击浏览"
-    ic.querySelectorAll('img[data-full]').forEach((img) => {
-      img.addEventListener('dblclick', () => openLightbox(img.getAttribute('data-full')));
-      img.addEventListener('mouseenter', showFdImgTip);
-      img.addEventListener('mousemove', moveFdImgTip);
-      img.addEventListener('mouseleave', hideFdImgTip);
-    });
+    if (ic) { ic.innerHTML = ''; ic.style.display = 'none'; }
+    ensureAddImageButton(box, node);
     // 相关知识点（我引用谁 + 谁引用我）——异步经主进程 CLI（跨项目反查后双向合并）
     // 圆钮：**每次详情渲染都刷新** ✓（用户要求「固定每次和节点详情一起刷新」）
     // 与关联数据无关 ⇒ 没有关联笔记 / 没有链接的节点也一定有一颗 ✓
