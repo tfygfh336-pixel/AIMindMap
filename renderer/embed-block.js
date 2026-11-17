@@ -1168,6 +1168,13 @@
    *  @param {Element} el 块元素
    *  @param {Element} body 块体（渲染成功时 SVG 落到这里）
    */
+  /* 【tmwkq1qul】**mermaid 渲染串行闸**：每个块的  都是 CPU 密集 + 强制排版，
+   * comnet 有 5 个 mermaid 块，同时开工 ⇒ 主线程被按住十几秒（实测：渲染完成后页面仍无法响应 CDP），
+   * 用户看到的就是「有块一直显示 渲染中…」。改成**一次只跑一个**，块与块之间让出一帧，
+   * 于是第一块很快出图、后面的逐块补上（观感从卡住变成陆续出来）。 */
+  var mermaidGate = Promise.resolve();
+  const YIELD_MS = 24;
+
   function queueMermaid(node, info, el, body) {
     const id = (node && node.id !== undefined && node.id !== null) ? String(node.id) : '';
     const token = ++mermaidSeq;
@@ -1207,7 +1214,9 @@
     let p = null;
     try { p = loader(); } catch (e) { return fail((e && e.message) || String(e)); }
     let stale = false;
-    Promise.resolve(p).then(function (m) {
+    /* 【tmwkq1qul】走串行闸：把这一块的整条渲染链挂到上一条之后 */
+    const runOne = function () { return new Promise(function (res) { setTimeout(res, YIELD_MS); })
+      .then(function () { return Promise.resolve(p); }).then(function (m) {
       if (!alive()) { stale = true; return null; }
       if (!m || typeof m.render !== 'function') throw new Error('MM.mdLoadMermaid 返回的对象没有 render()');
       /* 【F-027 体验补齐】浅/深主题跟随：每次渲染前把主题钉进 mermaid 的全局配置。
@@ -1255,7 +1264,8 @@
       if (typeof MM.edgeScheduleRoute === 'function') {
         try { MM.edgeScheduleRoute(0, 'embed-mermaid'); } catch (e) { /* 没有边层也不影响块 */ }
       }
-    }).catch(function (err) {
+    }); };   /* runOne 结束 */
+    mermaidGate = mermaidGate.then(runOne, runOne).catch(function (err) {
       if (mermaidRuns[id] !== rec) return;
       if (!stillMounted(el)) return;
       fail((err && err.message) || String(err));

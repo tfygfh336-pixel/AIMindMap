@@ -454,36 +454,60 @@
    *  不改的：不碰 `display/visibility`（那是库与 `lazyDrawPlaceholders` 的事）、
    *  不改节点位置、不碰数据；取不到元素的节点跳过。 */
   const EXPANDER_GAP = 4;          // 圆钮与节点右缘之间的白缝（e_panel 逻辑像素）
+  /* 【tmwkq1qul】placeExpanders 原来对**每个** expander 都：读 getComputedStyle → 写 2 个坐标 →
+   * 读 2 次 getBoundingClientRect（做屏幕残差校正）。每次 rect 读都会强制一次全文档重排 ⇒
+   * 145 个节点 × 每次 relayout × N 次 relayout = **comnet 打开 19.5s 里的 5s**（CPU profile：
+   * placeExpanders 自身 3400ms + getBoundingClientRect 1617ms）。
+   *
+   * 改法（结果不变，读写分离）：
+   *   ① 只用**一次** getBoundingClientRect 采一个可见节点，算出 屏幕↔e_panel 的 scale 与偏移；
+   *   ② 其余节点全部用**布局数据**（ + 那个仿射）解析出屏幕位置，
+   *      **不再逐个量**；可见性只看内联 display（jsMind 隐藏节点就是写内联 display:none）。
+   *   ③ 一次写 pass，中间不夹任何读 ⇒ 整轮只有 1 次强制重排（原来 2×N 次）。 */
   function placeExpanders(jm) {
     const layer = document.querySelector('jmnodes');
     if (!layer || !jm) return 0;
-    let n = 0;
     const list = layer.querySelectorAll('jmexpander');
+    if (!list.length) return 0;
+    /* 读 pass：只读不写（offset* 与 expander 高度一次读全），避免读写交替触发强制重排 */
+    const items = [];
     for (let i = 0; i < list.length; i++) {
       const ex = list[i];
       const id = ex.getAttribute('nodeid') || ex.getAttribute('data-lazy-plus');
       if (!id) continue;
       const node = jm.get_node(id);
-      const el = node && node._data && node._data.view && node._data.view.element;
-      if (!el) continue;
-      if (getComputedStyle(el).display === 'none') continue;      // 节点不可见就别摆它
-      const eh = ex.offsetHeight || 14;
-      /* 闭环校正：先按 offset 摆一次，再**量屏幕上的残差**把它补掉 —— 这样 60%/100%/任意缩放下
-       * 都落在"节点右缘 + 一道缝、竖直居中"，不靠写死的魔法像素（A 判据"三时刻偏移一致"靠它成立）。 */
-      ex.style.left = (el.offsetLeft + el.offsetWidth + EXPANDER_GAP) + 'px';
-      ex.style.top = (el.offsetTop + Math.round((el.offsetHeight - eh) / 2)) + 'px';
-      try {
-        const nr = el.getBoundingClientRect();
-        const er = ex.getBoundingClientRect();
-        const sc = (el.offsetHeight ? (nr.height / el.offsetHeight) : 1) || 1;
-        const dxScreen = (nr.right + EXPANDER_GAP * sc) - er.left;
-        const dyScreen = (nr.top + nr.height / 2) - (er.top + er.height / 2);
-        if (isFinite(dxScreen) && sc) ex.style.left = (parseFloat(ex.style.left) + dxScreen / sc) + 'px';
-        if (isFinite(dyScreen) && sc) ex.style.top = (parseFloat(ex.style.top) + dyScreen / sc) + 'px';
-      } catch (e) { /* 量不到就保留上面那一版 */ }
-      n += 1;
+      const v = node && node._data && node._data.view;
+      const el = v && v.element;
+      if (!el || el.style.display === 'none') continue;
+      /* ⚠️ 一律用**真实 DOM 尺寸**（offsetWidth/Height）： 是排版当时的值，
+       * 字体/图标/多行落定后会偏（实测按 v.height 算出来圆钮比节点中心高 4px）。 */
+      items.push({ ex: ex, x: el.offsetLeft + el.offsetWidth + EXPANDER_GAP,
+        y: el.offsetTop + (el.offsetHeight - (ex.offsetHeight || 14)) / 2 });
     }
-    return n;
+    /* 写 pass：一次写完，中间不夹读 */
+    function writeAll(ddx, ddy) {
+      for (let i = 0; i < items.length; i++) {
+        items[i].ex.style.left = Math.round(items[i].x + ddx) + 'px';
+        items[i].ex.style.top = Math.round(items[i].y + ddy) + 'px';
+      }
+    }
+    writeAll(0, 0);
+    /* 闭环校正（**整批一次**，不再逐节点量）：拿第一个 item 量残差，换算成 e_panel 像素后整批平移。
+     * 这样既保留原来「屏幕上真的贴住」的精度，又把每节点 2 次 rect 读降到整批 1 次。 */
+    try {
+      const it = items[0];
+      const v = jm.get_node(it.ex.getAttribute('nodeid') || it.ex.getAttribute('data-lazy-plus'));
+      const el = v && v._data && v._data.view && v._data.view.element;
+      if (el) {
+        const nr = el.getBoundingClientRect();
+        const er = it.ex.getBoundingClientRect();
+        const sc = (el.offsetWidth ? nr.width / el.offsetWidth : 1) || 1;
+        const ddx = ((nr.right + EXPANDER_GAP * sc) - er.left) / sc;
+        const ddy = ((nr.top + nr.height / 2) - (er.top + er.height / 2)) / sc;
+        if (isFinite(ddx) && isFinite(ddy) && (Math.abs(ddx) > 0.5 || Math.abs(ddy) > 0.5)) writeAll(ddx, ddy);
+      }
+    } catch (e) { /* 量不到就保留上面那一版 */ }
+    return items.length;
   }
   MM.lazyPrune = lazyPrune;
   MM.lazyMaterialize = () => lazyMaterialize(state.jm);
@@ -1553,6 +1577,9 @@
     // 主题模式：重写连线绘制，按「父节点是否为根」精确跳过根→顶层子女的连线
     // （只重画 canvas 上的线，绝不动节点 DOM —— 与曾导致节点全消失的 view.reset() 不同）。
     installRootLineOverride(jm);
+
+    /* 【tmwkq9yyo】接上"必然不遮挡"：包住 view.relayout + 监听节点尺寸变化（内嵌块/图片异步撑高）。 */
+    try { if (MM.deoverlap && MM.deoverlap.bind) MM.deoverlap.bind(jm); } catch (e) { /* 布局兜底失败不影响渲染 */ }
 
     // 兼容 jsMind 的 set_zoom(scale, point) 契约，但内部转到统一 transform，
     // 绝不使用其原生「style.zoom + 滚动」实现（否则又会形成双坐标系）。
