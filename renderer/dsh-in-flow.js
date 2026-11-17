@@ -72,11 +72,10 @@
       base.push("right:6px", "top:50%", "transform:translateY(-50%)");
       if (foldBtn.parentNode !== document.body) document.body.appendChild(foldBtn);
     } else {
-      /* 展开：**盖住 DSH 页内自带折叠控件那一格**（guest 里实测 x=10,y=18,36×36）。
-       * 【tmwk5kjse】老板点的就是那个角落那颗 —— 以前我们的按钮竖着居中在列左缘，
-       * 他点的是 DSH 自带的 `button.hHd-Xa_toggle`（只切它自己的 rail ⇒ "折一点点"）。
-       * 现在我们的按钮与它**同尺寸同位置**并压在 webview 之上 ⇒ 点下去就是一次到位。 */
-      base.push("left:10px", "top:18px", "width:36px", "height:36px");
+      /* 展开：贴侧栏列左缘、垂直居中（悬浮在画布上，不占列宽）——【tmwk9oqdf】**恢复原样**：
+       * 上一轮把它挪到左上角（10,18 / 36×36）去盖 DSH 页内那颗，属于擅自改 UI，老板驳回。
+       * 一次到位改由**拦截**实现（见 installGuestToggleBridge），位置/尺寸一个字节都不动。 */
+      base.push("left:-9px", "top:50%", "transform:translateY(-50%)");
       if (col && foldBtn.parentNode !== col) col.appendChild(foldBtn);
     }
     foldBtn.style.cssText = base.join(";");
@@ -310,8 +309,26 @@
       '  if (!document.querySelector(SEL)) return "no-toggle";',
       '  window.__realTitle = document.title;',
       '  window.__dshToggleMatch = function(el){ try { return !!(el && el.closest && el.closest(SEL)); } catch (e) { return false; } };',
+      '  /* 【tmwk9oqdf】还要按**几何**判：某些状态下 DSH 会在整个面板上盖一层 div[class*="_mask_"]，',
+      '   * 真鼠标点下去命中的是那层 mask（实测 elementFromPoint(27,36) 拿到的是 mask），',
+      '   * closest() 就匹配不到按钮 ⇒ 归一失效。这里加一条：命中点落在那颗按钮的矩形内也算"点的是它"。',
+      '   * 只认那 36×36 的头部区域，面板其它地方的点击一概不管（不抢 DSH 的交互）。 */',
+      '  window.__dshInToggleRect = function(x, y){',
+      '    try {',
+      '      var b = document.querySelector(SEL); if (!b) return false;',
+      '      var r = b.getBoundingClientRect();',
+      '      if (!r.width || !r.height) return false;',
+      '      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;',
+      '    } catch (e) { return false; }',
+      '  };',
       '  window.__dshToggleFire = function(ev){',
-      '    if (!window.__dshToggleMatch(ev.target)) return;',
+      '    var hit = window.__dshToggleMatch(ev.target);',
+      '    if (!hit) {',
+      '      var x = (typeof ev.clientX === "number") ? ev.clientX : -1;',
+      '      var y = (typeof ev.clientY === "number") ? ev.clientY : -1;',
+      '      if (x >= 0 && y >= 0) hit = window.__dshInToggleRect(x, y);',
+      '    }',
+      '    if (!hit) return;',
       '    ev.preventDefault(); ev.stopPropagation();',
       '    document.title = "__DSH_TOGGLE__" + Date.now();',
       '  };',
