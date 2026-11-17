@@ -46,7 +46,9 @@
   const MM = root.MM = root.MM || {};
 
   /** 上界（**常量单源**：判据读这里，不许在别处再写一遍数字） */
-  const LIMITS = { maxDiagrams: 5, maxSrcBytes: 20 * 1024, loadTimeoutMs: 15000 };
+  /* 【卡 tmwkih4lu】loadTimeoutMs 15s → 40s：冷读实测 350ms，但主线程被大树/多块占住时
+   * script.onload 会被推迟到 20s 以上（实测 20234ms）⇒ 15s 会把「其实已经加载好」判成超时。 */
+  const LIMITS = { maxDiagrams: 5, maxSrcBytes: 20 * 1024, loadTimeoutMs: 40000, loadRetry: 1 };
   /** vendored 库的**相对页面**地址（`renderer/vendor/mermaid/mermaid.min.js`） */
   const VENDOR_URL = 'vendor/mermaid/mermaid.min.js';
   /** 探测：围栏语言显式标注，或首行是 mermaid 的图类型关键字 */
@@ -78,10 +80,21 @@
     if (state.loader) return state.loader;
     const have = mermaidGlobal();
     if (have) { state.loaderSrc = 'cache'; state.loader = Promise.resolve(have); return state.loader; }
+    /* 【卡 tmwkih4lu】attempt 从 0 开始：每次失败**清掉 state.loader**，下一次调用（下一个块）
+     * 会重新走这条路径，而不是永远拿那个已经 reject 的 Promise（原来一次抖动 = 全块皆坏）。 */
     state.loader = new Promise(function (resolve, reject) {
       let done = false;
       const timer = setTimeout(function () {
-        if (done) return; done = true; state.loaderSrc = 'fail';
+        if (done) return;
+        /* ① 计时器到点先复核：文件其实已经加载完（只是 onload 回调被主线程推迟）⇒ 当成功 */
+        const late = mermaidGlobal();
+        if (late) {
+          done = true; state.loaderSrc = 'script';
+          try { late.initialize({ startOnLoad: false, securityLevel: 'strict' }); } catch (e) { /* 已初始化 */ }
+          resolve(late);
+          return;
+        }
+        done = true; state.loaderSrc = 'fail'; state.loader = null;
         state.loaderErr = '加载超时（' + LIMITS.loadTimeoutMs + 'ms）：' + VENDOR_URL;
         reject(new Error(state.loaderErr));
       }, LIMITS.loadTimeoutMs);
@@ -91,7 +104,7 @@
       s.onload = function () {
         if (done) return;
         const m = mermaidGlobal();
-        if (!m) { done = true; clearTimeout(timer); state.loaderSrc = 'fail';
+        if (!m) { done = true; clearTimeout(timer); state.loaderSrc = 'fail'; state.loader = null;
           state.loaderErr = '脚本已加载但全局没有 mermaid（vendor 文件不是预期的 UMD 形态？）';
           reject(new Error(state.loaderErr)); return; }
         done = true; clearTimeout(timer); state.loaderSrc = 'script';
@@ -101,14 +114,42 @@
         resolve(m);
       };
       s.onerror = function () {
-        if (done) return; done = true; clearTimeout(timer); state.loaderSrc = 'fail';
+        if (done) return; done = true; clearTimeout(timer); state.loaderSrc = 'fail'; state.loader = null;
         state.loaderErr = '取不到本地库文件：' + VENDOR_URL + '（file:// 下 script-src 里必须有 file:）';
         reject(new Error(state.loaderErr));
       };
+      /* 【卡 tmwkih4lu】失败自动重试一次：不依赖"下一个块"再来一次，本块内就补一枪。 */
+      s.addEventListener("error", function () {
+        try {
+          if (!mermaidGlobal() && !state.retried) {
+            state.retried = true;
+            state.loader = null;
+            setTimeout(function () { try { loadMermaid(); } catch (e) { /* 交给下一次调用 */ } }, 300);
+          }
+        } catch (e) { /* 重试自身不许抛 */ }
+      });
       document.head.appendChild(s);
     });
     return state.loader;
   }
+
+  /**
+   * 【卡 tmwkih4lu】空闲预加载：首屏画完后（idle）就把 5.5MB 的 mermaid 取进页面，
+   * 等用户真翻到内嵌块时 `mermaidGlobal()` 已在 ⇒ 走 "cache" 档，根本不用等。
+   * 预加载失败**静默**（不影响任何判据）；真渲染时 loadMermaid 仍会重试并如实报错。
+   */
+  function preloadMermaid() {
+    try {
+      if (mermaidGlobal() || state.loader) return false;
+      const kick = function () {
+        try { loadMermaid().catch(function () { /* 预加载失败静默 */ }); } catch (e) { /* 同上 */ }
+      };
+      if (typeof requestIdleCallback === "function") requestIdleCallback(kick, { timeout: 4000 });
+      else setTimeout(kick, 1500);
+      return true;
+    } catch (e) { return false; }
+  }
+  root.MMPreloadMermaid = preloadMermaid;
 
   /** 一个候选块是不是 mermaid 图源 */
   function isMermaidBlock(codeEl) {
@@ -135,6 +176,7 @@
   /** 把正文里的 mermaid 代码块**异步**渲染出来（首屏永不等它：打开详情框不阻塞） */
   function renderMermaids(dc) {
     const codes = Array.prototype.slice.call(dc.querySelectorAll('pre > code')).filter(isMermaidBlock);
+    preloadMermaid();   /* 卡 tmwkih4lu：先按 idle 档把库取进页面（失败静默），块渲染就不用等 5.5MB */
     const out = { candidates: codes.length, rendered: 0, degraded: 0, skipped: 0, reasons: [] };
     if (!codes.length) return Promise.resolve(out);
     let budget = LIMITS.maxDiagrams;
