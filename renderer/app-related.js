@@ -264,13 +264,17 @@
 
   /** 展示关联节点（按钮入口） */
   async function showRelated(nodeId) {
-    /* 【tmwas7mt1】进入关联模式：工具栏才出现「二级关联」相关选项（老板定的门控） */
-    try { document.body.classList.add('mm-assoc-mode'); } catch (e) { /* 无 body 不影响功能 */ }
     const st = MM.getState && MM.getState();
     const project = st && st.project ? st.project.name : null;
     const jm = st && st.jm;
-    if (!project || !jm || !nodeId) { /* 已删红字 */; return null; }
+    /* 【tmwkt9bzm】"进去退不出来"的真根因：旧版**先加 mm-assoc-mode 再判前置条件**，而两条早退
+     * 直接 `return null` 不复位 ⇒ 没有 active、没有编辑条，Esc 的守卫（!active && !barOpen）直接
+     * return，页面永远停在关联模式里（画布蒙一层、工具栏那三件一直显示）。
+     * 现在：前置条件不满足**先不进模式**；真进去之后每一步都有收尾。 */
+    if (!project || !jm || !nodeId) { /* 已删红字 */ return null; }
     if (!window.desktop || !window.desktop.app || !window.desktop.app.assoc) return null;
+    /* 【tmwas7mt1】进入关联模式：工具栏才出现「二级关联」相关选项（老板定的门控） */
+    try { document.body.classList.add('mm-assoc-mode'); } catch (e) { /* 无 body 不影响功能 */ }
     const [assocRes, relatedRes] = await Promise.all([
       window.desktop.app.assoc(project, nodeId).catch(() => ({ items: [] })),
       window.desktop.app.related ? window.desktop.app.related(project, nodeId).catch(() => ({ items: [] }))
@@ -333,7 +337,10 @@
       /* 【tmwc90rhv】旧版只认 `active`：万一 active 被别处清掉而编辑条还在，Esc 就彻底失效
        * （"退不出去"正是这么来的）。这里把"编辑条开着"也算作在视图里。 */
       const barOpen = !!document.getElementById('mm-rel-edit') || !!(bar && bar.nodeId);
-      if (!active && !barOpen) return;
+      /* 【tmwkt9bzm】把"身上还挂着 mm-assoc-mode"也算作在视图里 —— 只认 active/编辑条时，
+       * 只要 active 被别处清掉（或旧版早退留下的类），Esc 就彻底失效 = 退不出来。 */
+      const modeOn = !!(document.body && document.body.classList.contains('mm-assoc-mode'));
+      if (!active && !barOpen && !modeOn) return;
       clearRelated();
       MM.setStatus('已退出关联节点展示');
     });
@@ -358,10 +365,13 @@
         b.classList.remove('on');
       });
     });
+    /* 【tmwkt9bzm】退出还要把两个图层的 pointer 恢复干净：命中层虽然 pointer-events:none，
+     * 但留着会被"我是不是还在视图里"的排查误读 ⇒ 一并清空并复位。 */
     [LAYER_ID, HIT_LAYER_ID].forEach((id) => {
       const p = panel();
       const svg = p ? p.querySelector('#' + id) : null;
       if (!svg) return;
+      if (id === HIT_LAYER_ID) svg.style.pointerEvents = 'none';
       while (svg.firstChild) svg.removeChild(svg.firstChild);
       svg.dataset.count = '0';
     });
