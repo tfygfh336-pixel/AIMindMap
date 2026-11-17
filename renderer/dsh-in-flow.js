@@ -254,7 +254,72 @@
         }).catch(() => { /* 拿不到就按未折叠 */ });
       }
     } catch (e) { /* 忽略 */ }   // 供 CSS 覆盖：inFlow 下不许再叠加旧 margin 让位
+    installGuestToggleBridge();
     return el;
+  }
+
+  /* ============================================================
+   * 【tmwk5kjse】DSH 页内自带的那颗折叠控件 = 用户实际点的那颗
+   * ------------------------------------------------------------
+   * 实测（静默夹具，guest 页 359×836）：DSH 页头左上角有一个
+   *   `button.hHd-Xa_iconButton.hHd-Xa_toggle`（10,18 / 36×36）
+   * 点它只切换 **DSH 自己的 rail**（nav 宽 35 ↔ 256），我们外面这一列（360）纹丝不动
+   * ⇒ 老板看到的就是"点一下只折一点点"，而他点的正是这颗，不是我们注入的 `#dsh-collapse-btn`。
+   *
+   * 归一做法（不抢它的功能，只让"折叠"这一个动作落到我们的列上）：
+   *   · 在 guest 里给这颗按钮挂一个**捕获阶段**监听：preventDefault + stopPropagation，
+   *     把点击意图通过 `document.title` 打一个标记（webview 会把它转成 `page-title-updated` 事件，
+   *     这是 guest→host **事件驱动**的唯一现成通道，不用轮询、不用加 preload）；
+   *   · host 收到标记 ⇒ 调主进程 `toggleCollapse()`（与菜单/我们的按钮**同一条实现**）⇒ 列一次到 0 / 回到记忆宽。
+   * 标记用 '__DSH_TOGGLE__' 前缀，host 处理完立刻把 title 还原成原值（用户看不到闪烁）。
+   * ============================================================ */
+  let guestBridgeBound = false;     /* host 侧监听有没有挂上 */
+  let guestScriptInstalled = false; /* guest 里的按钮监听有没有装上（与上面那个分开：装不上要重试） */
+  let guestTries = 0;
+  let realTitle = 'DeepSeek Harness';
+  function installGuestToggleBridge() {
+    if (!el) return;
+    if (!guestBridgeBound) {
+      try {
+        el.addEventListener('page-title-updated', (e) => {
+          const title = String((e && e.title) || '');
+          const K = '__DSH_TOGGLE__';
+          try { window.__dshTitleSeen = title; } catch (e3) { /* 诊断留痕 */ }
+          if (title.indexOf(K) !== 0) { if (title) realTitle = title; return; }
+          const d = window.desktop;
+          if (!(d && d.dsh && typeof d.dsh.toggleCollapse === 'function')) return;
+          Promise.resolve(d.dsh.toggleCollapse()).then((r) => {
+            applyCollapsed(!!(r && r.collapsed));
+            if (r && typeof r.width === 'number' && r.width > 0) info.width = r.width;
+            try { el.executeJavaScript('try{document.title=' + JSON.stringify(realTitle) + '}catch(e){}'); } catch (e2) { /* 忽略 */ }
+          }).catch(() => { /* 单次失败不改变界面 */ });
+        });
+        guestBridgeBound = true;
+      } catch (e) { /* 通道没接也不影响挂载 */ }
+    }
+    if (guestScriptInstalled) return;
+    /* 装进 guest：捕获阶段拦这颗按钮，标记意图后交回 host */
+    const js = [
+      '(function(){',
+      '  if (window.__dshToggleBridged) return "already";',
+      '  var btn = document.querySelector("button.hHd-Xa_toggle, button[class*=\\"_toggle\\"]");',
+      '  if (!btn) return "no-toggle";',
+      '  window.__realTitle = document.title;',
+      '  btn.addEventListener("click", function(ev){',
+      '    ev.preventDefault(); ev.stopPropagation();',
+      '    document.title = "__DSH_TOGGLE__" + Date.now();',
+      '  }, true);',
+      '  window.__dshToggleBridged = true;',
+      '  return "ok";',
+      '})()'
+    ].join('');
+    const retry = () => { if (guestTries++ < 40) setTimeout(installGuestToggleBridge, 1500); };
+    try {
+      Promise.resolve(el.executeJavaScript(js)).then((r) => {
+        try { window.__dshBridgeState = String(r); } catch (e4) { /* 诊断 */ }
+        if (r === 'ok' || r === 'already') guestScriptInstalled = true; else retry();
+      }).catch(retry);
+    } catch (e) { retry(); }
   }
 
   function onGuestMessage(e) {

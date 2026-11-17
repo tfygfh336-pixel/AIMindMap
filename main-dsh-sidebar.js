@@ -2280,6 +2280,8 @@ function reattach(win) {
 function show() {
   if (!state.win) return;
   ensureView();
+  /* 【tmwk5mf6g】进侧栏时页面常还在导航 ⇒ 排三次补偿注入 */
+  try { scheduleThemeEnsure(); } catch (e) { }
   ensureRail();
   if (state.win.contentView) {
     // 顺序即 z 序：两个按钮最后挂 → 盖在 DSH 页面上（右上角恒可点）
@@ -2843,8 +2845,49 @@ function currentTheme() {
   return { skin: t.skin || 'paper', theme: t.theme === 'dark' ? 'dark' : 'light' };
 }
 
+/**
+ * 【tmwk5mf6g】让"注入生效"变成**确定性**的，而不是"有时生效"。
+ *
+ * 为什么之前会白底：注入只发生在"渲染层推来主题"那一刻。侧栏页是 <webview> 的 guest，
+ * 它自己还有一次导航（about:blank → http://127.0.0.1:port），而 insertCSS **不跨导航保留**：
+ *   · 推主题时 guest 还没导航到目标页（打空 / 命中 about:blank）；
+ *   · guest 之后又导航（DSH 重连、刷新、分区复用后的重载）；
+ *   · 侧栏"关→开"之间 webview 重新 attach ⇒ 新 guest。
+ * 任一情况下页面就停在 DSH 自己的白底，且没有任何东西会再补一次。
+ * 修法两层：
+ *   ① 事件兜底：URL 命中 127.0.0.1 的 webContents，在 dom-ready / did-finish-load /
+ *      did-navigate / did-navigate-in-page 上都重新注入一次（幂等）；
+ *   ② 有限次重试：进侧栏 / 切皮肤后各排 800ms、2.5s、6s 三次（覆盖"页面比推送慢"那段），
+ *      3 次之后停，不做常驻轮询。
+ */
+var themeEnsureHooked = false;
+function hookThemeEnsureOnce() {
+  if (themeEnsureHooked) return;
+  themeEnsureHooked = true;
+  try {
+    app.on("web-contents-created", function (_e, wc) {
+      if (!wc) return;
+      var hit = function (url) { return String(url || "").indexOf("http://127.0.0.1:") === 0; };
+      var again = function () { try { if (hit(wc.getURL())) applyThemeNow(); } catch (e) { } };
+      wc.on("dom-ready", again);
+      wc.on("did-finish-load", again);
+      wc.on("did-navigate", again);
+      wc.on("did-navigate-in-page", again);
+    });
+  } catch (e) { log("[dsh-theme] 事件钩子没挂上：" + ((e && e.message) || e)); }
+}
+var ensureTimers = [];
+function scheduleThemeEnsure() {
+  ensureTimers.forEach(function (x) { clearTimeout(x); });
+  ensureTimers = [];
+  [800, 2500, 6000].forEach(function (ms) {
+    ensureTimers.push(setTimeout(function () { try { applyThemeNow(); } catch (e) { } }, ms));
+  });
+}
+
 /** **唯一入口**：把主题注入到所有该注入的 webContents（view + inFlow 的 guest） */
 function applyThemeNow(skin, theme) {
+  hookThemeEnsureOnce();
   var cur = currentTheme();
   var s2 = skin || cur.skin;
   var t2 = theme || cur.theme;
@@ -2865,7 +2908,10 @@ function setThemeState(patch) {
   var p = patch || {};
   if (typeof p.skin === 'string') state.themeState.skin = p.skin;
   if (p.theme === 'dark' || p.theme === 'light') state.themeState.theme = p.theme;
-  return applyThemeNow();
+  /* 【tmwk5mf6g】切皮肤：先立刻注入（"不重载也立刻变"），再排三次补偿（页面若正在重载，前一次会打空） */
+  var r = applyThemeNow();
+  try { scheduleThemeEnsure(); } catch (e) { }
+  return r;
 }
 const NARROW_CSS = [
   "/* 应用侧窄宽适配（③）：允许收缩 + 防横向溢出；宽屏不生效 */",
