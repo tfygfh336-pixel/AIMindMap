@@ -72,8 +72,11 @@
       base.push("right:6px", "top:50%", "transform:translateY(-50%)");
       if (foldBtn.parentNode !== document.body) document.body.appendChild(foldBtn);
     } else {
-      /* 展开：贴侧栏列左缘、垂直居中（悬浮在画布上，不占列宽） */
-      base.push("left:-9px", "top:50%", "transform:translateY(-50%)");
+      /* 展开：**盖住 DSH 页内自带折叠控件那一格**（guest 里实测 x=10,y=18,36×36）。
+       * 【tmwk5kjse】老板点的就是那个角落那颗 —— 以前我们的按钮竖着居中在列左缘，
+       * 他点的是 DSH 自带的 `button.hHd-Xa_toggle`（只切它自己的 rail ⇒ "折一点点"）。
+       * 现在我们的按钮与它**同尺寸同位置**并压在 webview 之上 ⇒ 点下去就是一次到位。 */
+      base.push("left:10px", "top:18px", "width:36px", "height:36px");
       if (col && foldBtn.parentNode !== col) col.appendChild(foldBtn);
     }
     foldBtn.style.cssText = base.join(";");
@@ -298,17 +301,22 @@
       } catch (e) { /* 通道没接也不影响挂载 */ }
     }
     if (guestScriptInstalled) return;
-    /* 装进 guest：捕获阶段拦这颗按钮，标记意图后交回 host */
+    /* 装进 guest：在**document 捕获阶段**拦这颗按钮（实测：把监听挂在按钮上收不到真鼠标点击 ——
+     * DSH 自己的 document 级捕获处理器会把事件在到达按钮前停掉；挂在 document 捕获阶段才拿得到）。 */
     const js = [
       '(function(){',
       '  if (window.__dshToggleBridged) return "already";',
-      '  var btn = document.querySelector("button.hHd-Xa_toggle, button[class*=\\"_toggle\\"]");',
-      '  if (!btn) return "no-toggle";',
+      '  var SEL = "button.hHd-Xa_toggle, button[class*=\\"_toggle\\"]";',
+      '  if (!document.querySelector(SEL)) return "no-toggle";',
       '  window.__realTitle = document.title;',
-      '  btn.addEventListener("click", function(ev){',
+      '  window.__dshToggleMatch = function(el){ try { return !!(el && el.closest && el.closest(SEL)); } catch (e) { return false; } };',
+      '  window.__dshToggleFire = function(ev){',
+      '    if (!window.__dshToggleMatch(ev.target)) return;',
       '    ev.preventDefault(); ev.stopPropagation();',
       '    document.title = "__DSH_TOGGLE__" + Date.now();',
-      '  }, true);',
+      '  };',
+      '  document.addEventListener("pointerdown", window.__dshToggleFire, true);',
+      '  document.addEventListener("click", window.__dshToggleFire, true);',
       '  window.__dshToggleBridged = true;',
       '  return "ok";',
       '})()'
