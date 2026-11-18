@@ -2794,10 +2794,22 @@ module.exports = {
           try { listRes = docImport.listBindingFiles(path.resolve(b.dir), b); }
           catch (e) { out.push({ id: b.id, dir: b.dir, active: true, unreadable: String((e && e.message) || e) }); continue; }
           const diff = docImport.bindingFileDiff(snap, listRes);
+          /* 【tmwlvlmwh】分类：数组本身**保持完整**（AI 要能查到素材），额外给一份 byKind，
+           * 让"值得提示的"与"素材"各走各的（判据只有 `classifyBindingFileKind` 一处）。 */
+          const cls = { note: { added: [], modified: [], deleted: [] }, log: { added: [], modified: [], deleted: [] },
+            doc: { added: [], modified: [], deleted: [] }, asset: { added: [], modified: [], deleted: [] },
+            other: { added: [], modified: [], deleted: [] } };
+          ['added', 'modified', 'deleted'].forEach((k) => {
+            (diff[k] || []).forEach((rel) => {
+              const c = docImport.classifyBindingFileKind(rel);
+              if (cls[c.kind]) cls[c.kind][k].push(rel);
+            });
+          });
           out.push({
             id: b.id, dir: b.dir, active: true,
             added: diff.added, modified: diff.modified, deleted: diff.deleted,
             unchanged: diff.unchanged, total: (listRes.files || []).length,
+            byKind: cls,                       // 分类读数（完整数组在上面的 added/modified/deleted 里）
             truncated: !!(listRes.truncated)
           });
         }
@@ -2807,12 +2819,18 @@ module.exports = {
       if (!targets.length || !targets[0]) ctx.error("--check 需要项目名（或 --all 扫全部）");
       const projects = targets.map((name) => ({ project: name, bindings: one(name) }));
       const sum = { added: 0, modified: 0, deleted: 0 };
+      const byKind = { note: 0, log: 0, doc: 0, asset: 0, other: 0 };
+      projects.forEach((p) => p.bindings.forEach((b) => {
+        if (b && b.byKind) {
+          Object.keys(byKind).forEach((k) => { byKind[k] += (b.byKind[k].added.length + b.byKind[k].modified.length + b.byKind[k].deleted.length); });
+        }
+      }));
       projects.forEach((p) => p.bindings.forEach((b) => {
         sum.added += (b.added || []).length;
         sum.modified += (b.modified || []).length;
         sum.deleted += (b.deleted || []).length;
       }));
-      if (json) { ctx.outJson({ ok: true, at: now, summary: sum, projects: projects }); return; }
+      if (json) { ctx.outJson({ ok: true, at: now, summary: Object.assign({}, sum, { byKind: byKind }), projects: projects }); return; }
       if (!sum.added && !sum.modified && !sum.deleted) { ctx.out("没有更新：绑定目录与上次快照一致"); return; }
       projects.forEach((p) => p.bindings.forEach((b) => {
         if (!b.active) return;

@@ -786,6 +786,48 @@ const IMPORT_EXT_DEFAULT = ['.md', '.txt', '.docx', '.pdf', '.m3u8'];
  *  = `detectFormat` 认识的那几个（`.md/.markdown/.txt/.text/.docx/.pdf`）**∪** 视频入口（`.m3u8`）。
  *  ⚠️ `.m3u8` **不走** `docToOutline`（它不是文档，是播放列表）：它在 `buildDirImportTree` 里
  *  走**视频入口**那一支（节点 + `localPath` + 一句"大概的详情"），见 ⓪⁹。 */
+/* ================= 【tmwlvlmwh】跟踪目录里的文件"算哪一类" =================
+ * 为什么需要：`--check` 的读数必须**完整**（AI 要知道磁盘上有什么），但左下角提示只能报
+ * **人真的会想看的**那些 —— 把一个目录"绑定"进来时，里面往往混着大量图片/PDF/串口日志，
+ * 把 671 个"新增"直接弹给用户，这个功能一天内就会被关掉。
+ *
+ * 判据（**不是拍脑袋的白名单**，逐条给依据）：
+ *   · `note` —— 扩展名在 `NOTE_EXT`（`.md` / `.markdown`）：人**手写笔记**的格式，值得提示；
+ *   · `log`  —— `.txt` / `.text`：能导入，但在工作目录里绝大多数是**导出/串口日志**（老板原话里的"串口日志"），
+ *                所以算"素材"侧：读数里有、不弹提示；
+ *   · `doc`  —— `.docx` / `.pdf` / `.m3u8`：别人给的文档 / 视频入口（老板把 PDF 明确归为素材），同上；
+ *   · `asset`—— 图片与其它附件扩展名：若绑定用 `--ext` 把它们收进来了，也归素材侧。
+ * 判据**与导入链同一份常量**：`note/log/doc` 三类合起来正好是 `IMPORTABLE_EXT`（导入得进来的那些），
+ * 所以"能进树"与"值得提示"是两个不同的问题，这里分开回答，不做"能不能导入"的第二份判断。
+ * 想改分类只改这一处（`BINDING_KINDS` + 各扩展名表），CLI 与提示都跟着变。
+ */
+const NOTE_EXT = ['.md', '.markdown'];
+const LOG_EXT = ['.txt', '.text'];
+const DOC_EXT = ['.docx', '.pdf', '.m3u8'];
+const ASSET_EXT = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif', '.ico',
+  '.mp4', '.mov', '.mkv', '.webm', '.mp3', '.wav', '.m4a', '.zip', '.7z', '.rar'];
+/** 名字与判据的对应（读数里直接带 `kind`，人不用再猜） */
+const BINDING_KINDS = Object.freeze({ note: '笔记（值得提示）', log: '日志/文本（素材侧）', doc: '文档/视频（素材侧）', asset: '图片与附件（素材侧）' });
+/** 哪些 kind 值得弹左下角提示（**只认 note**：老板要的是"笔记类的新增/修改/删除"） */
+const BINDING_NOTIFY_KINDS = Object.freeze(['note']);
+
+/**
+ * 一个跟踪文件属于哪一类。纯函数：只看路径（扩展名），不读盘。
+ * @param {string} rel 相对绑定目录的路径（斜杠或反斜杠都行）
+ * @returns {{kind:('note'|'log'|'doc'|'asset'|'other'), ext:string, why:string}}
+ */
+function classifyBindingFileKind(rel) {
+  const p = String(rel || "").replace(/\\/g, "/");
+  const base = p.slice(p.lastIndexOf("/") + 1);
+  const dot = base.lastIndexOf(".");
+  const ext = (dot > 0) ? base.slice(dot).toLowerCase() : "";
+  if (NOTE_EXT.indexOf(ext) >= 0) return { kind: 'note', ext: ext, why: '手写笔记格式' };
+  if (LOG_EXT.indexOf(ext) >= 0) return { kind: 'log', ext: ext, why: '纯文本：工作目录里多为日志/导出' };
+  if (DOC_EXT.indexOf(ext) >= 0) return { kind: 'doc', ext: ext, why: '文档/视频入口（素材侧）' };
+  if (ASSET_EXT.indexOf(ext) >= 0) return { kind: 'asset', ext: ext, why: '图片/附件（素材侧）' };
+  return { kind: 'other', ext: ext, why: '既不是笔记也不是已知素材' };
+}
+
 const IMPORTABLE_EXT = ['.md', '.markdown', '.txt', '.text', '.docx', '.pdf', '.m3u8'];
 /** 一律跳过的目录名：依赖/构建缓存目录（里面几乎不可能是笔记）。
  *  隐藏目录（`.git`/`.svn`/`.obsidian`…）由"名字以 `.` 开头"那条规则统一覆盖，不在这里列 ✓ */
@@ -3157,6 +3199,8 @@ return {
   // ⓪⁵ 绑定工作区文件夹（R4）：盯哪些文件 / 比 / 建计划 / 套 / 快照（**转换一律走上一条链**，本段不解析格式）
   BINDING_STATE_VERSION, BINDING_STATE_FILE, BINDING_EXT_DEFAULT, BINDING_IGNORE_DEFAULTS,
   toRelSlash, relBaseName, bindingIncludeHit, bindingIgnoreHit, listBindingFiles,
+  /* 【tmwlvlmwh】文件类别（note/log/doc/asset）—— CLI 读数与左下角提示共用这一份判据 */
+  NOTE_EXT, LOG_EXT, DOC_EXT, ASSET_EXT, BINDING_KINDS, BINDING_NOTIFY_KINDS, classifyBindingFileKind,
   emptyBindingSnapshot, normalizeBindingSnapshot, bindingSnapshotOf, bindingFileDiff,
   // 【20261059】内容基线（"建树吃进去的那份文本"的指纹）：判"内容有没有变"的唯一实现，判据要能直接核它
   bindingContentDigest,

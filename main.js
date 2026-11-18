@@ -7307,33 +7307,38 @@ function fileWatchTick() {
   runFileWatchOnce((err, res) => {
     if (err || !res || !res.ok) return;                       // 探测失败静默（下一轮再来）
     const sum = res.summary || { added: 0, modified: 0, deleted: 0 };
-    const total = (sum.added || 0) + (sum.modified || 0) + (sum.deleted || 0);
-    if (!total) return;
-    /* 首次没有快照：整个目录都会被算成新增 ⇒ 不当更新（见纪律③） */
+    /* 【tmwlvlmwh】**只报值得人看的**：`byKind.note`（手写笔记 .md）才算"更新"；
+     * 日志/文档/图片这些素材仍然在 `--check` 的读数里（AI 查得到），只是不弹提示。
+     * 判据只有一处：`doc-import.js` 的 `classifyBindingFileKind` + `BINDING_NOTIFY_KINDS`。 */
+    const byKind = (sum && sum.byKind) || null;
+    const noteTotal = byKind ? (byKind.note || 0) : ((sum.added || 0) + (sum.modified || 0) + (sum.deleted || 0));
+    if (!noteTotal) {
+      const other = byKind ? ((byKind.log || 0) + (byKind.doc || 0) + (byKind.asset || 0) + (byKind.other || 0)) : 0;
+      if (other) console.log("[file-watch] 只有素材类变化（" + other + " 个），不提示");
+      return;
+    }
+    /* 首次没有快照：整份目录都会算成新增 ⇒ 不当更新（见纪律③） */
     const firstRun = (res.projects || []).every((p) => (p.bindings || []).every((b) => (b.unchanged || 0) === 0));
     if (firstRun) return;
     const names = [];
     (res.projects || []).forEach((p) => (p.bindings || []).forEach((b) => {
-      (b.added || []).slice(0, 3).forEach((n) => names.push(n));
-      (b.modified || []).slice(0, 3).forEach((n) => names.push(n));
+      if (!b || !b.byKind || !b.byKind.note) return;
+      ["added", "modified"].forEach((k) => {
+        (b.byKind.note[k] || []).slice(0, 3).forEach((n) => names.push(n));
+      });
     }));
-    const sig = JSON.stringify([sum.added, sum.modified, sum.deleted, names.slice(0, 6)]);
+    const sig = JSON.stringify([byKind.note, names.slice(0, 6)]);
     if (sig === fileWatchSig) return;                          // 同一份变化不重复提示
     fileWatchSig = sig;
     fileWatchLastAt = Date.now();
     const parts = [];
-    if (sum.added) parts.push("新增 " + sum.added);
-    if (sum.modified) parts.push("改动 " + sum.modified);
-    if (sum.deleted) parts.push("删除 " + sum.deleted);
-    const msg = "跟踪的文件夹有更新（" + parts.join(" · ") + "）"
+    const nAdd = noteAdd(res), nMod = noteMod(res), nDel = noteDel(res);
+    if (nAdd) parts.push("新增 " + nAdd + " 篇笔记");
+    if (nMod) parts.push("修改 " + nMod + " 篇笔记");
+    if (nDel) parts.push("删除 " + nDel + " 篇笔记");
+    const msg = "跟踪的文件夹有笔记更新（" + parts.join(" · ") + "）"
       + (names.length ? "：" + names.slice(0, 3).join("、") + (names.length > 3 ? " 等" : "") : "")
-      + " —— 打开导图页执行一次 bind-sync 即可同步";
-    try {
-      require("electron").BrowserWindow.getAllWindows().forEach((w) => {
-        if (w && !w.isDestroyed()) w.webContents.send("app:files-updated", { message: msg, summary: sum, at: new Date().toISOString() });
-      });
-    } catch (e) { /* 没有窗口就跳过 */ }
-    console.log("[file-watch] " + msg);
+      + " —— 打开导图页执行一次 bind-sync 即可同步";    console.log("[file-watch] " + msg);
   });
 }
 
@@ -7346,6 +7351,18 @@ function restartFileWatch() {
   if (fileWatchTimer.unref) fileWatchTimer.unref();
   console.log("[file-watch] 每 " + Math.round(interval / 60000) + " 分钟探测一次");
 }
+
+/* 【tmwlvlmwh】按类别的计数：`--check` 的 `byKind` 是权威；老版本输出没有它就退回总量 */
+function kindCount(res, kind, field) {
+  let n = 0;
+  (res.projects || []).forEach((p) => (p.bindings || []).forEach((b) => {
+    if (b && b.byKind && b.byKind[kind]) n += (b.byKind[kind][field] || []).length;
+  }));
+  return n;
+}
+function noteAdd(res) { return kindCount(res, "note", "added"); }
+function noteMod(res) { return kindCount(res, "note", "modified"); }
+function noteDel(res) { return kindCount(res, "note", "deleted"); }
 
 function startFileWatch() {
   /* 启动后 30s 先跑一次（让"已经变过的文件"在开机不久就能看到，而不是等满一小时） */
