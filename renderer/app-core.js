@@ -2036,6 +2036,8 @@
        * 不在这里改 `meta.view` 的值：下一次 `scheduleViewStateSave` 会把修正后的视野写回（自愈）。 */
       try {
         if (MM.centerOnNode) MM.centerOnNode('root', { always: false });
+        /* 【tmwlzt7j0】首屏兜底：分片此刻只材料化了少数节点，若存档视野落在空地 ⇒ 摆回根。 */
+        try { ensureViewportHasContent(); } catch (e) { /* 兜底失败不影响打开 */ }
       } catch (e) { /* 复查失败不阻断打开（下一拍仍会走延迟居中的兜底） */ }
     } else {
       setTimeout(() => { if (state.jm === jm) { neutralizeScroll(); centerOnRoot(); } }, 80);
@@ -4080,5 +4082,32 @@
     } catch (e) { out.err = String(e).slice(0, 120); }
     return out;
   };
+  /** 【tmwlzt7j0】视野里有没有节点？没有就把根摆进来（**只在空视口时动视野**）。
+   *  为什么需要：分片首屏只材料化 3 个节点，而存档视野可能落在"还没有节点"的位置
+   *  ⇒ 打开即白屏。这里只数"已挂载且可见且与视口相交"的节点，0 个才兜底。
+   *  @returns {{seen:number, moved:boolean}} */
+  function ensureViewportHasContent() {
+    const out = { seen: 0, moved: false };
+    try {
+      const jm = state.jm;
+      const host = document.getElementById('mindmap-container');
+      if (!jm || !jm.mind || !jm.view || !jm.view.layout || !host) return out;
+      const hr = host.getBoundingClientRect();
+      if (!hr || !hr.width || !hr.height) return out;
+      Object.keys(jm.mind.nodes).forEach((id) => {
+        const n = jm.mind.nodes[id];
+        const v = n && n._data && n._data.view;
+        if (!v || !v.element) return;
+        try { if (!jm.view.layout.is_visible(n)) return; } catch (e) { return; }
+        const r = v.element.getBoundingClientRect();
+        if (r.width > 0 && r.right > hr.left && r.left < hr.right && r.bottom > hr.top && r.top < hr.bottom) out.seen += 1;
+      });
+      if (out.seen === 0 && MM.centerOnNode) {
+        try { MM.centerOnNode('root', { always: true }); out.moved = true; } catch (e) { /* 居中失败就保持原样 */ }
+      }
+    } catch (e) { /* 数不出来就当有内容，不动视野 */ }
+    return out;
+  }
+  MM.ensureViewportHasContent = ensureViewportHasContent;
   MM.bindDshSidebar = bindDshSidebar;
 })();

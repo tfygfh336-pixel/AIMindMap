@@ -510,6 +510,60 @@ const importReading = require('./scripts/smoke/import-reading.js');
  *   扫描本身按 mtime/大小**增量**（没变的文件一个字节都不读）⇒ 巡检几乎不花 CPU ✓。
  *   为什么选择"同一个入口再跑一次"而不是"另写一套巡检"：巡检若自己判"变没变"，就有了第二份增量口径 ✗。
  */
+/* ================= 【tmwlzw3a4】绑定同步的"不许把主进程拖死"三件套 =================
+ * 现场（2026-11-18 18:5x，老板："打开的窗口卡死了，什么都点不了"）：
+ *   · comnet 的绑定目录 `E:\markdown`（671 文件，磁盘慢），实测**一次** `bind-sync <项目> --json`
+ *     要跑 **3 分 45 秒**，而且会以"快照里的节点在盘上不存在"失败；
+ *   · 每次 `fs.watch` 事件（防抖 800ms）都起一次同步，**没有"上一轮还在跑就跳过"**的闸；
+ *   · 每轮失败都打一长段错误 —— 事件一密就是"4 分钟级子进程排队 + 日志刷屏"⇒ 界面失去响应。
+ *
+ * 三条修法（都不关功能）：
+ *   ① **单飞**：同一项目同一时刻只允许一轮同步（后来的跳过，不排队）；
+ *   ② **退避 + 去重**：连续失败按 30s→1m→2m→…→10m 退避，同一条错误 60s 内只打一次；
+ *   ③ **熔断**：连续失败 5 次 ⇒ 停掉该项目的自动同步并**响亮说出来**（不是静默关功能），
+ *      修好后重启应用 / 重新打开项目会自动重试。
+ * ====================================================================== */
+const bindSyncInFlight = new Set();          // 正在跑同步的项目名
+const bindFailState = new Map();             // 项目名 → { count, lastLogAt, lastLine, nextAt }
+const bindCircuitOpen = new Map();           // 项目名 → 熔断打开时间
+const bindWatchDirsInFlight = new Set();     // `--watch-dirs` 异步查询的单飞闸
+const BIND_FAIL_BACKOFF_BASE = 30 * 1000;
+const BIND_FAIL_BACKOFF_MAX = 10 * 60 * 1000;
+const BIND_FAIL_LOG_GAP = 60 * 1000;
+const BIND_FAIL_CIRCUIT = 5;
+
+function bindFailOf(project) {
+  let st = bindFailState.get(project);
+  if (!st) { st = { count: 0, lastLogAt: 0, lastLine: "", nextAt: 0 }; bindFailState.set(project, st); }
+  return st;
+}
+
+/** 记一次失败：同一条 60s 内不重复打，并按次数退避；到阈值就熔断（响亮） */
+function noteBindFailure(project, line) {
+  const st = bindFailOf(project);
+  st.count += 1;
+  const now = Date.now();
+  const same = st.lastLine === line;
+  if (!same || now - st.lastLogAt >= BIND_FAIL_LOG_GAP) {
+    console.error("[bind-sync] 项目 " + project + " 同步失败（第 " + st.count + " 次）：" + line);
+    st.lastLogAt = now;
+  }
+  st.lastLine = line;
+  st.nextAt = now + Math.min(BIND_FAIL_BACKOFF_BASE * Math.pow(2, Math.max(0, st.count - 1)), BIND_FAIL_BACKOFF_MAX);
+  if (st.count >= BIND_FAIL_CIRCUIT && !bindCircuitOpen.has(project)) {
+    bindCircuitOpen.set(project, now);
+    console.error("[bind-sync] 项目 " + project + " 连续失败 " + st.count + " 次 ⇒ **已自动停用该项目的自动同步**"
+      + "（功能没关：手动 `bind-sync " + project + "` 仍可用；修好后重启应用或重新打开项目会自动重试）");
+  }
+  return st;
+}
+
+function noteBindSuccess(project) {
+  const st = bindFailState.get(project);
+  if (st) { st.count = 0; st.lastLine = ""; st.nextAt = 0; }
+  bindCircuitOpen.delete(project);
+}
+
 const BINDING_SWEEP_MS = 10 * 60 * 1000;       // 兜底巡检周期（设计文档 §二：低频扫 mtime，同样零 token）
 const bindingWatchers = new Map();             // `${项目}::${绑定id}` → { watcher, timer, debounceMs, dir }
 const bindingSweep = { timer: null, running: false };
@@ -655,13 +709,26 @@ function allNodeKeysOf(tree) {
  *  于是：主进程转发 CLI 报的那一份结构，界面只负责显示（判定仍然只有 CLI 一处 ✓）。 */
 function runBindSyncFor(project, why, onDone) {
   if (!project) return;
+  /* 【tmwlzw3a4】① 单飞：上一轮还在跑（大目录实测 3–4 分钟）⇒ 这一拍跳过，不排队 */
+  if (bindSyncInFlight.has(project)) {
+    if (process.env.MM_BINDINGS_DEBUG === "1") console.error("[bind-sync] " + project + " 上一轮还没跑完 ⇒ 跳过（" + why + "）");
+    return;
+  }
+  /* ③ 熔断 */
+  if (bindCircuitOpen.has(project)) return;
+  /* ② 退避 */
+  const st0 = bindFailState.get(project);
+  if (st0 && st0.nextAt && Date.now() < st0.nextAt) return;
+  bindSyncInFlight.add(project);
   runBindSyncCli(['bind-sync', project, '--json'], project)
     .then((r) => {
+      bindSyncInFlight.delete(project);
       const bad = !!r.code || /^error:/m.test(r.out) || !!(r.report && r.report.ok === false);
       if (bad) {
         const last = String(r.err || r.out || '').trim().split('\n').filter(Boolean).pop() || ('CLI 退出码 ' + r.code);
-        console.error('[bind-sync] 项目 ' + project + ' 同步失败（' + why + '）：' + last);
+        noteBindFailure(project, last + "（" + why + "）");   /* 【tmwlzw3a4】去重 + 退避 + 熔断 */
       }
+      if (!bad) noteBindSuccess(project);          /* 【tmwlzw3a4】成功即清零退避/熔断 */
       try {
         if (typeof onDone === 'function') {
           onDone({
@@ -672,7 +739,7 @@ function runBindSyncFor(project, why, onDone) {
         }
       } catch (e) { console.error('[bind-sync] 回调失败：' + ((e && e.message) || e)); }
     })
-    .catch((e) => { console.error('[bind-sync] 起 CLI 失败：' + ((e && e.message) || e)); });
+    .catch((e) => { bindSyncInFlight.delete(project); console.error('[bind-sync] 起 CLI 失败：' + ((e && e.message) || e)); });
 }
 
 /** 把某个项目的绑定**全量重挂**：先全停，再按 CLI 报的"该盯哪些目录"重新挂。
@@ -729,13 +796,24 @@ function bindWatchersFor(project, onSync) {
   closeMine();
   let out = '';
   try {
-    out = runCli(['bind-sync', project, '--watch-dirs']);
+    /* 【tmwlzw3a4】`--watch-dirs` 原来是 **spawnSync** —— 它挂在 `project:read` 上，而同步完会让界面
+     * 重读项目 ⇒ 每次卡主线程几百毫秒，叠起来就是"点什么都没反应"。改异步 + 单飞。 */
+    if (bindWatchDirsInFlight.has(project)) return;
+    bindWatchDirsInFlight.add(project);
+    runCliAsync(["bind-sync", project, "--watch-dirs"]).then((rr) => {
+      bindWatchDirsInFlight.delete(project);
+      if (rr && rr.code === 0 && rr.out) { try { wireWatchers(project, String(rr.out), onSync); } catch (e) { /* 挂不上不影响别的 */ } }
+    }).catch(() => { bindWatchDirsInFlight.delete(project); });
+    return;
   } catch (e) {
     // 没有绑定 / 项目读不了 / 命令行不通 ⇒ 一个都不挂（**这不是错误**：绝大多数项目根本没绑定）
     if (process.env.MM_BINDINGS_DEBUG === '1') console.error('[bind-sync] 取绑定目录失败：' + ((e && e.message) || e));
     return;
   }
-  const rows = String(out).split('\n').map((l) => l.trim()).filter(Boolean);
+  function wireWatchers(proj, rawOut, onSyncCb) {
+  const rows = String(rawOut).split("\n").map((l) => l.trim()).filter(Boolean);
+  const project = proj;
+  const onSync = onSyncCb;
   if (!rows.length) return;
   rows.forEach((line) => {
     const parts = line.split('\t');
@@ -790,6 +868,7 @@ function bindWatchersFor(project, onSync) {
   if (process.env.MM_BINDINGS_DEBUG === '1') {
     console.error('[bind-sync] 项目 ' + project + ' 挂了 ' + rows.length + ' 个目录监听');
   }
+  }   /* ← wireWatchers 结束 */
 }
 
 /** 兜底巡检（**同一个入口再跑一次**，不另写一套判定）：每 BINDING_SWEEP_MS 把有绑定的项目各同步一次 */
