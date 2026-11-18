@@ -632,11 +632,14 @@
     const finishChunks = function (msg) {
       const hist = state.history;
       /* 「没被动过」= 撤销栈深度与打开那一刻相同（用户编辑过就会多一帧） */
+      console.log("[shard-core] finishChunks start");
       const untouched = !hist || typeof hist.length !== "number" || hist.length === (MM.__histAtPullStart === undefined ? hist.length : MM.__histAtPullStart);
       MM.__shardDone = (MM.__shardDone || 0) + 1;
       MM.__shardComplete = true;
       try {
+        console.log("[shard-core] reveal start");
         if (typeof MM.revealEmbedNodes === "function") MM.revealEmbedNodes();
+        console.log("[shard-core] reveal done");
         if (typeof MM.embedRequestLayout === "function") MM.embedRequestLayout(state.jm);
       } catch (e) { /* 露不出来不影响载入 */ }
       /* 【tmwlsac5q-finish】分片到齐后再压一遍折叠态，并把存档里的视野**重新落一次**：

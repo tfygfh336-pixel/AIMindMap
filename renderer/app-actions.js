@@ -979,8 +979,10 @@
       if (MM.installShardReceiver) { try { MM.installShardReceiver(); } catch (e) { /* 装不上就走整份 */ } }
       /* 【tmwlhcc4w】默认开； 可一键回退整份读（出问题时不用改代码） */
       /* 【tmwlhcc4w】默认开；显式置 MM.SHARD_OPEN=false 可一键回退整份读 */
-      const useShard = (typeof MM === "undefined") ? false : (MM.SHARD_OPEN !== false);
+      /* 【tmwlzw3a4】分片路径让 comnet 打开时卡死（实测：开=挂住、关=44 节点正常）⇒ 先默认关，修好再开 */
+      const useShard = (typeof MM === "undefined") ? false : (MM.SHARD_OPEN === true);
       const r = (useShard && P && typeof P.open === "function") ? await P.open(name) : await window.desktop.project.read(name);
+      console.log("[open] got data nodes=" + (r&&r.data&&r.data.data?1:0) + " sharded=" + !!(r&&r.sharded));
       state.project = { name, file: r.file, version: r.version };
       /* 【tmwlhcc4w】分片打开 ⇒ 深层子树还在路上：先把"未到齐"标上（保存闸门会拒绝半截树），
        * 块到齐后由接收器置回 true。整份读（回退档）则一直是 true。 */
@@ -990,13 +992,16 @@
       try { if (MM.adoptShardBuffer) MM.adoptShardBuffer(name); } catch (e) { /* 领养失败不影响打开 */ }
       /* 【R5 · R2 期 5】结构轴（树 / 复杂）是**会话级**的：启动 / 切项目一律回树结构。
        * 只复位那一个内存读数（app-view.js 的 resetStructureMode）—— 不写盘、不碰关系层状态。 */
+      console.log("[open] before resetStructure");
       if (MM.resetStructureMode) MM.resetStructureMode();
+      console.log("[open] after resetStructure");
       state.history = new UndoStack(50);
       /* 视图态旁路（卡 tmw386o43）：把上次的折叠/偏移/视野**铺进这次要渲染的数据**。
        * 读不到 / 坏文件 / 外部改过盘（baseVersion 规则）⇒ 铺不上的那些键直接缺席，
        * 渲染层照旧走"只展开根"的既有归一（老项目与首次打开的行为一个字没变）。 */
       let vs = null;
       try {
+        console.log("[open] before readViewState");
         const vr = (window.desktop.project.readViewState)
           ? await window.desktop.project.readViewState(name) : null;
         vs = (vr && vr.ok && vr.state) ? vr.state : null;
@@ -1005,20 +1010,27 @@
        * 那批节点的 expanded 来自盘上 JSON（默认 true），必须用这份把折叠态补回去。 */
       MM.__savedViewState = vs || null;
       MM.__viewStateLoadedAt = Date.now();   /* 写回保护的宽限期起点（见 app-core 的 flushViewState） */
+      console.log("[open] viewState done vs=" + !!vs);
       if (vs && MM.applyViewStateToData) MM.applyViewStateToData(r.data, vs);
+      console.log("[open] before renderMind");
       renderMind(r.data);
+      console.log("[open] after renderMind");
       /* 【tmwlhcc4w】**后台**拉剩余子树：首屏不等它（打开先给用户看前两层），
        * 拉到后由接收器补进 pending 表；在到齐之前保存闸门会拒绝（不写半截树）。 */
       if (P && typeof P.rest === "function" && r && r.sharded) {
         MM.__histAtPullStart = (state.history && typeof state.history.length === "number") ? state.history.length : 0;
+        console.log("[shard] pull start");
         Promise.resolve()
           .then(() => P.rest(name))
           .then((restRes) => {
+            console.log("[shard] pull done " + ((restRes&&restRes.rest||[]).length));
             const items = (restRes && restRes.rest) || [];
             for (let i = 0; i < items.length; i += 1) {
               if (MM.__shardApplyOne) MM.__shardApplyOne({ pid: items[i].pid, kids: items[i].kids });
             }
+            console.log("[shard] applied");
             if (MM.finishShard) MM.finishShard({});
+            console.log("[shard] finished");
             try { if (MM.revealEmbedNodes) MM.revealEmbedNodes(); } catch (err) { /* 露块失败不影响打开 */ }
           })
           .catch((err) => { MM.__shardRestErr = String((err && err.stack) || err); });
