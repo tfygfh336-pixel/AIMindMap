@@ -144,12 +144,28 @@
    * ⚠️ **数据一个字节都不动**：`graph.edges` 原样 1544 条，只是"画不画"由这里决定；
    * 关联视图走的是另一条路（`app-related.js` + `src/related-model.js`，读 assoc/related IPC，
    * 不读 `graph.edges`）⇒ 画布不画**不会**让关联视图变空。 */
-  const CANVAS_HIDDEN_KINDS = ['relate', 'support'];
+  /* 【tmwlu7uim】**白名单**：画布上默认一条边都不画（老板：这些线只该在关联视图里出现）。
+   *  之前是"黑名单"（只藏 relate/support）⇒ refute / custom 漏在画布上，截图里那两条带字蓝线就是它们。
+   *  要显示某类就显式加：`MM.setCanvasEdgeKinds(['custom'])`（默认 []）。
+   *  ⚠️ **数据不动**：`graph.edges` 原样保留；关联视图走 assoc/related 那条链，与此无关。 */
+  let canvasEdgeKinds = [];
+  const ALL_EDGE_KINDS = ['relate', 'support', 'refute', 'custom'];
   function canvasVisibleEdge(e) {
-    const k = String((e && e.kind) || '').toLowerCase();
-    return CANVAS_HIDDEN_KINDS.indexOf(k) < 0;
+    const k = String((e && e.kind) || 'none').toLowerCase();
+    return canvasEdgeKinds.indexOf(k) >= 0;
   }
-  MM.edgeCanvasPolicy = { hiddenKinds: CANVAS_HIDDEN_KINDS.slice(), visible: canvasVisibleEdge };
+  MM.setCanvasEdgeKinds = function (list) {
+    canvasEdgeKinds = (Array.isArray(list) ? list : []).map(function (x) { return String(x || '').toLowerCase(); });
+    try { if (MM.edgeScheduleRoute) MM.edgeScheduleRoute(0, 'canvas-edge-kinds'); } catch (e) { }
+    return canvasEdgeKinds.slice();
+  };
+  MM.canvasEdgeKinds = function () { return canvasEdgeKinds.slice(); };
+  MM.edgeCanvasPolicy = {
+    hiddenKinds: ALL_EDGE_KINDS.slice(),
+    shownKinds: canvasEdgeKinds.slice(),
+    visible: canvasVisibleEdge,
+    setKinds: MM.setCanvasEdgeKinds
+  };
   function edgesOf(graph) {
     if (!MM.listEdges) return [];
     return MM.listEdges(graph).map((x, i) => {

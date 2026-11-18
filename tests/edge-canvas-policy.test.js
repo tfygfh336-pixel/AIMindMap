@@ -38,13 +38,22 @@ describe('① relate / support 不画到画布上', () => {
   });
 });
 
-describe('② 其它 kind 照画（用户自建 / 无 kind / 未知）', () => {
-  it('custom、缺 kind、未知 kind 都是 true', () => {
+describe('② 白名单：默认一条都不画（含 refute / custom / 未知）', () => {
+  it('默认所有 kind 都是 false', () => {
     const MM = boot();
+    ['custom', 'refute', 'none', 'whatever'].forEach((k) => {
+      expect(MM.edgeCanvasPolicy.visible({ kind: k })).toBe(false);
+    });
+    expect(MM.edgeCanvasPolicy.visible({})).toBe(false);
+    expect(MM.edgeCanvasPolicy.visible(null)).toBe(false);
+  });
+  it('显式加入后才画（setCanvasEdgeKinds 是唯一开关）', () => {
+    const MM = boot();
+    MM.setCanvasEdgeKinds(['custom']);
     expect(MM.edgeCanvasPolicy.visible({ kind: 'custom' })).toBe(true);
-    expect(MM.edgeCanvasPolicy.visible({})).toBe(true);
-    expect(MM.edgeCanvasPolicy.visible({ kind: 'whatever' })).toBe(true);
-    expect(MM.edgeCanvasPolicy.visible(null)).toBe(true);
+    expect(MM.edgeCanvasPolicy.visible({ kind: 'relate' })).toBe(false);
+    MM.setCanvasEdgeKinds([]);
+    expect(MM.edgeCanvasPolicy.visible({ kind: 'custom' })).toBe(false);
   });
 });
 
@@ -59,6 +68,7 @@ describe('③ 大小写不敏感、不抛异常', () => {
 describe('④ 策略表可读（给读数/文档用）', () => {
   it('hiddenKinds 就是 relate + support 两项', () => {
     const MM = boot();
-    expect(MM.edgeCanvasPolicy.hiddenKinds.slice().sort()).toEqual(['relate', 'support']);
+    expect(MM.edgeCanvasPolicy.hiddenKinds.slice().sort()).toEqual(['custom', 'refute', 'relate', 'support']);
+    expect(MM.canvasEdgeKinds()).toEqual([]);
   });
 });
