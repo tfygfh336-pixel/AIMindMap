@@ -48,6 +48,22 @@
   /** 变换作用对象：jsMind 的连线 canvas 与节点层（两者同变换，线与节点永不错位）
    *  ＋ 关联节点可视化层（app-related.js 的 SVG，`#mm-rel-layer`，按需创建）——
    *  挂进来它就跟着同一个 translate+scale 走 ⇒ 平移/缩放**零重算**（functional 2 的核心便利 ✓） */
+  /** 【tmwloz0n6】缩放的锚点坐标系 = **被变换那一层**的原点（不是外层容器）。
+   *  两者差一个常量偏移（工具栏/内边距/滚动），用错参考系会让锚点随缩放漂移 ——
+   *  表现就是"滚轮缩放时画面突然跳一下"。依次尝试：变换层 → 面板 → 容器。 */
+  let wheelAnchorMode = 'panel';   /* 【tmwloz0n6】'panel'（修后）|'container'（修前，对照用） */
+  function anchorRefRect() {
+    /* ⚠️ 必须用**未变换**的那层（面板）做参考：被变换的层  已经含
+     * x/y/s，拿它换算等于把平移再算一遍（实测反而让锚点每格漂 ~20px）。 */
+    if (wheelAnchorMode === 'container') {
+      const c0 = document.getElementById('mindmap-container');
+      if (c0 && c0.getBoundingClientRect) return c0.getBoundingClientRect();
+    }
+    const pn = fdPanel();
+    if (pn && pn.getBoundingClientRect) return pn.getBoundingClientRect();
+    const c = document.getElementById('mindmap-container');
+    return c && c.getBoundingClientRect ? c.getBoundingClientRect() : null;
+  }
   function fdViewEls() {
     const p = fdPanel();
     if (!p) return [];
@@ -119,6 +135,52 @@
     };
   }
 
+  /* 【tmwloz0n6】缩放手势中**推迟平移夹取**：夹取会把光标锚点算好的 x/y 直接按到边界，
+   * 表现就是"用滚轮缩放时画面突然跳一下"。手势结束后再夹一次即可。 */
+  let zoomClampDeferred = true;
+  let zoomGestureTimer = 0;
+  function zoomGestureMark() {
+    if (!zoomClampDeferred) return;
+    fdView.__zooming = true;
+    if (zoomGestureTimer) clearTimeout(zoomGestureTimer);
+    zoomGestureTimer = setTimeout(function () {
+      zoomGestureTimer = 0;
+      fdView.__zooming = false;
+      try { fdApplyView(); } catch (e) { /* 收尾夹取失败不影响画面 */ }
+    }, 260);
+  }
+  MM.setZoomClampDeferred = function (on) { zoomClampDeferred = !!on; if (!on) { fdView.__zooming = false; MM.zoomGestureOn = function () { return false; }; } return zoomClampDeferred; };
+  MM.zoomGestureOn = function () { return !!fdView.__zooming; };
+  /* 【tmwloz0n6】缩放取证：**只记录**，不改任何行为 */
+  let zoomTrace = null;
+  MM.zoomTraceStart = function () { zoomTrace = []; return true; };
+  MM.zoomTraceStop = function () { const out = zoomTrace || []; zoomTrace = null; return out; };
+  MM.zoomTraceOn = function () { return !!zoomTrace; };
+  function zoomTracePush(tag) {
+    if (!zoomTrace) return;
+    try {
+      const st = (typeof getPanState === 'function') ? getPanState() : null;
+      const last = zoomTrace[zoomTrace.length - 1] || null;
+      const now = Date.now();
+      const row = { tag: tag, s: st ? Math.round(st.s * 10000) / 10000 : null,
+        x: st ? Math.round(st.x * 10) / 10 : null, y: st ? Math.round(st.y * 10) / 10 : null,
+        dt: last ? now - last.at : 0, at: now };
+      row.dx = last && row.x !== null && last.x !== null ? Math.round(row.x - last.x) : 0;
+      row.dy = last && row.y !== null && last.y !== null ? Math.round(row.y - last.y) : 0;
+      const prev = zoomTrace.slice(-5).map(function (r) { return Math.abs(r.dx) + Math.abs(r.dy); });
+      if (prev.length >= 3) {
+        const sorted = prev.slice().sort(function (a, b) { return a - b; });
+        const med = sorted[Math.floor(sorted.length / 2)] || 0;
+        const mag = Math.abs(row.dx) + Math.abs(row.dy);
+        row.jump = mag > Math.max(8, med * 2.5);
+      } else { row.jump = false; }
+      zoomTrace.push(row);
+      if (zoomTrace.length > 200) zoomTrace.shift();
+    } catch (e) { /* 取证失败不影响缩放 */ }
+  }
+  MM.zoomTracePush = zoomTracePush;
+  MM.setWheelAnchorMode = function (m) { wheelAnchorMode = (m === 'container') ? 'container' : 'panel'; return wheelAnchorMode; };
+
   function fdApplyView() {
     /* 【tmwbjbkuk】视图变换（拖/缩放/复位）之后，按 rAF 把 ➕➖ 再摆一遍 ——
      * 这类路径不会走 `show_nodes()`，圆钮本来会留在旧坐标。一帧最多一次，5k 节点也扛得住。 */
@@ -129,7 +191,7 @@
     }
     /* 【tmw58opkh】平移边界：内容至少保留 50% 在视口内（数学在 renderer/view-bounds.js，纯函数）。
      * 放在"唯一出口"这里 ⇒ 拖拽/缩放/复位/外部 API 走的都是同一道夹取。 */
-    if (MM.viewBounds && MM.exportTreeBounds) {
+    if (!fdView.__zooming && MM.viewBounds && MM.exportTreeBounds) {   /* 【tmwloz0n6】手势中不夹，见 zoomGestureMark */
       try {
         const p = fdPanel();
         const r = (p && p.getBoundingClientRect) ? p.getBoundingClientRect() : null;
@@ -363,7 +425,9 @@
     const jm = state.jm;
     if (jm && jm.view) jm.view.zoom_current = s2; // 仅用于读数
     neutralizeScroll();
+    zoomGestureMark();                /* 【tmwloz0n6】先标手势：这一拍的 fdApplyView 不夹取 */
     fdApplyView();
+    try { zoomTracePush('zoomViewAt'); } catch (e) { /* 取证失败不影响缩放 */ }
   }
 
   /** 直接设置缩放（围绕面板中心），供外部/自检使用 */
@@ -1851,7 +1915,8 @@
       if (MM.diagramActive && MM.diagramActive()) return;
       e.preventDefault();
       e.stopPropagation();
-      const cr = cont.getBoundingClientRect();
+      /* 【tmwloz0n6】锚点用**变换层**的 rect 换算（原来用外层容器 ⇒ 常量偏移 ⇒ 缩放时走位） */
+      const cr = anchorRefRect() || cont.getBoundingClientRect();
       const px = e.clientX - cr.left, py = e.clientY - cr.top;
       // 步长 0.1（与 jsMind 语义一致），但锚点/位置全由统一 transform 承担
       const target = MM.viewBounds ? MM.viewBounds.clampScale(fdView.s + (e.deltaY < 0 ? 0.1 : -0.1)) : Math.max(0.1, Math.min(4, fdView.s + (e.deltaY < 0 ? 0.1 : -0.1)));

@@ -209,6 +209,8 @@
   }
 
   var pending = null;
+  /** 【tmwloz0n6】缩放期间是否推迟重排（默认开；A/B 对照用 setZoomGuard 关掉） */
+  var zoomGuardOn = true;
   var paused = false;   /* 测试/批量造节点时临时暂停（避免每加一个节点就全量分离一次） */
   function pause(on) { paused = !!on; if (paused && pending) { clearTimeout(pending); pending = null; } }
   function schedule(jm, why) {
@@ -216,6 +218,15 @@
     if (pending) clearTimeout(pending);
     pending = setTimeout(function () {
       pending = null;
+      /* 【tmwloz0n6】缩放手势进行中就**不要动布局**：`run()` 会 `layout.layout() + view.show(false)`
+       * 并逐对分离节点 —— 那是在用户滚轮缩放的中途改几何、重画 canvas 线，DOM 已经先走了一帧 ⇒
+       * 观感"画面突然跳一下"。推迟到手势结束（尾随 320ms）再跑。 */
+      try {
+        if (zoomGuardOn && MM.zoomGestureOn && MM.zoomGestureOn()) {
+          pending = setTimeout(function () { schedule(jm, (why || '') + '+zoom-settled'); }, 320);
+          return;
+        }
+      } catch (e0) { /* 读数坏了就照旧跑 */ }
       var r = run(jm);
       try { window.__mmDeoverlapLast = { why: why, at: Date.now(), r: r }; } catch (e) { /* 诊断留痕 */ }
     }, 30);
@@ -252,5 +263,7 @@
   }
 
   window.MM = window.MM || {};
+  window.MM.setDeoverlapZoomGuard = function (on) { zoomGuardOn = !!on; return zoomGuardOn; };
+  window.MM.deoverlapZoomGuardOn = function () { return zoomGuardOn; };
   window.MM.deoverlap = { run: run, runAsync: runAsync, bind: bind, schedule: schedule, pause: pause, GAP: GAP };
 })();
