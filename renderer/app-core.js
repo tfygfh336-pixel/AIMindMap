@@ -573,16 +573,15 @@
     const P = (typeof window !== "undefined" && window.desktop && window.desktop.project) || null;
     if (!P || typeof P.onChunk !== "function" || MM.__shardInstalled) return;
     MM.__shardInstalled = true;
+
     const fillParents = function (pid, kids) {
+      if (!state.__parentOf) state.__parentOf = Object.create(null);
       const walk = function (n) {
         if (!n || typeof n !== "object") return;
         const ks = Array.isArray(n.children) ? n.children : [];
         for (let i = 0; i < ks.length; i += 1) {
           const c = ks[i];
-          if (c && c.id !== undefined) {
-            if (!state.__parentOf) state.__parentOf = Object.create(null);
-            state.__parentOf[String(c.id)] = String(n.id);
-          }
+          if (c && c.id !== undefined) state.__parentOf[String(c.id)] = String(n.id);
           walk(c);
         }
       };
@@ -592,54 +591,85 @@
         walk(k);
       }
     };
-    /* 块到齐：把"已与盘上一致"的基线**重算一次** —— 打开那一刻树还只有前两层，
-     * 基线若按那时的快照算，界面会立刻被判脏（实测 dirty=true）⇒ 一旦保存就把 8MB 的
-     * 深层子树写成不存在。只有"确实没被用户改过"（撤销栈仍只有初始那一帧）才重设。 */
+
+    /* 一块到底怎么落地（实时与"领养缓冲"共用这一份，别写两遍） */
+    const applyChunk = function (msg) {
+      const pid = String((msg && msg.pid) || "");
+      const kids = (msg && Array.isArray(msg.kids)) ? msg.kids : [];
+      if (!pid) return 0;
+      if (!state.pendingSubtrees) state.pendingSubtrees = Object.create(null);
+      if (!state.pendingSubtrees[pid] || !state.pendingSubtrees[pid].length) state.pendingSubtrees[pid] = kids;
+      fillParents(pid, kids);
+      MM.__shardStats = MM.__shardStats || { chunks: 0, nodes: 0 };
+      MM.__shardStats.chunks += 1;
+      MM.__shardStats.nodes += kids.length;
+      const jm = state.jm;
+      const pn = jm && jm.get_node ? jm.get_node(pid) : null;
+      if (pn && pn.expanded !== false) {
+        if (typeof MM.lazyMaterializeOne === "function") MM.lazyMaterializeOne(pid);
+        if (typeof MM.embedRequestLayout === "function") MM.embedRequestLayout(jm);
+      }
+      return 1;
+    };
+    MM.__shardApplyOne = applyChunk;
+
+    /* 到齐收尾：重设"已与盘上一致"的基线 + 重新露出内嵌块 + 放行保存 */
+    const finishChunks = function (msg) {
+      const hist = state.history;
+      /* 「没被动过」= 撤销栈深度与打开那一刻相同（用户编辑过就会多一帧） */
+      const untouched = !hist || typeof hist.length !== "number" || hist.length === (MM.__histAtPullStart === undefined ? hist.length : MM.__histAtPullStart);
+      MM.__shardDone = (MM.__shardDone || 0) + 1;
+      MM.__shardComplete = true;
+      try {
+        if (typeof MM.revealEmbedNodes === "function") MM.revealEmbedNodes();
+        if (typeof MM.embedRequestLayout === "function") MM.embedRequestLayout(state.jm);
+      } catch (e) { /* 露不出来不影响载入 */ }
+      if (untouched && typeof MM.markAlignedBaseline === "function") MM.markAlignedBaseline();
+    };
+
+    MM.finishShard = finishChunks;
+    /* 项目名对不上 ⇒ 先缓冲（块往往比 `state.project` 到得早，主进程回包后立刻推） */
+    const stash = function (msg) {
+      MM.__shardBuf = MM.__shardBuf || Object.create(null);
+      (MM.__shardBuf[String(msg.name)] = MM.__shardBuf[String(msg.name)] || []).push(msg);
+    };
+    const isMine = function (msg) {
+      const cur = (state.project && state.project.name) || null;
+      return !cur || !msg || !msg.name || String(msg.name) === String(cur);
+    };
+
+    P.onChunk(function (msg) {
+      try {
+        if (!isMine(msg)) { stash(msg); return; }
+        applyChunk(msg);
+      } catch (e) { MM.__shardErr = String((e && e.stack) || e); }
+    });
+
     if (typeof P.onChunksDone === "function") {
       P.onChunksDone(function (msg) {
         try {
-          const cur = (state.project && state.project.name) || null;
-          if (cur && msg && msg.name && String(msg.name) !== String(cur)) return;
-          const hist = state.history;
-          const untouched = !hist || typeof hist.length !== "number" || hist.length <= 1;
-          if (untouched && typeof MM.markAlignedBaseline === "function") MM.markAlignedBaseline();
-          MM.__shardDone = (MM.__shardDone || 0) + 1;
-          MM.__shardComplete = true;
-          /* 【tmwlhcc4w】深层节点到齐 ⇒ 重新跑一次"露出内嵌块"（打开那一刻它们还在路上，
-           * 实测分片路径下 blocks=0，而整份读是 15）。 */
-          try {
-            if (typeof MM.revealEmbedNodes === "function") MM.revealEmbedNodes();
-            if (typeof MM.embedRequestLayout === "function") MM.embedRequestLayout(state.jm);
-          } catch (e) { /* 露不出来不影响载入 */ }
+          if (!isMine(msg)) { stash(Object.assign({}, msg, { __done: true })); return; }
+          finishChunks(msg);
         } catch (e) { MM.__shardDoneErr = String((e && e.stack) || e); }
       });
     }
-    P.onChunk(function (msg) {
-      try {
-        const pid = String((msg && msg.pid) || "");
-        const kids = (msg && Array.isArray(msg.kids)) ? msg.kids : [];
-        if (!pid) return;
-        /* 只收**当前项目**的块：切项目时在途的旧块若混进来，会把 A 的子树塞进 B 的 pending 表
-         * （实测症状：切换后展开串到别的项目、甚至打开流程不 settle）。 */
-        const cur = (state.project && state.project.name) || null;
-        if (cur && msg.name && String(msg.name) !== String(cur)) return;
-        if (!state.pendingSubtrees) state.pendingSubtrees = Object.create(null);
-        if (!state.__parentOf) state.__parentOf = Object.create(null);
-        if (!state.pendingSubtrees[pid] || !state.pendingSubtrees[pid].length) state.pendingSubtrees[pid] = kids;
-        fillParents(pid, kids);
-        MM.__shardStats = MM.__shardStats || { chunks: 0, nodes: 0 };
-        MM.__shardStats.chunks += 1;
-        MM.__shardStats.nodes += kids.length;
-        const jm = state.jm;
-        const pn = jm && jm.get_node ? jm.get_node(pid) : null;
-        if (pn && pn.expanded !== false) {
-          if (typeof MM.lazyMaterializeOne === "function") MM.lazyMaterializeOne(pid);
-          if (typeof MM.embedRequestLayout === "function") MM.embedRequestLayout(jm);
-        }
-      } catch (e) { MM.__shardErr = String((e && e.stack) || e); }
-    });
+
+    /* 领养：打开流程设好 state.project 之后，把早到的块按顺序补进来 */
+    MM.adoptShardBuffer = function (name) {
+      const key = String(name || "");
+      const buf = MM.__shardBuf && MM.__shardBuf[key];
+      if (!buf || !buf.length) return 0;
+      let n = 0;
+      while (buf.length) {
+        const msg = buf.shift();
+        try { if (msg.__done) finishChunks(msg); else { applyChunk(msg); n += 1; } } catch (e) { /* 单块失败不影响其余 */ }
+      }
+      return n;
+    };
   }
   MM.installShardReceiver = installShardReceiver;
+  /* 【tmwlhcc4w】分片是否到齐（保存闸门用它挡"半截树写盘"）；打开时置 false、块到齐置 true */
+  MM.__shardComplete = true;
   /* 【tmwlhcc4w】分片是否到齐（保存闸门用它挡"半截树写盘"）；打开时置 false、块到齐置 true */
   MM.__shardComplete = true;
   MM.lazyPendingOf = lazyPendingOf;

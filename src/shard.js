@@ -44,7 +44,10 @@ function splitTree(root, depth) {
       bare.expanded = false;      // 与 lazyPrune 同一口径：没传下去的子树 = 折叠
       return bare;
     }
-    return Object.assign({}, node, { children: kids.map((c) => cut(c, level + 1)) });
+    const out = Object.assign({}, node);
+    if (kids.length) out.children = kids.map((c) => cut(c, level + 1));
+    else delete out.children;
+    return out;
   }
 
   const shownData = cut(wrapper.data, 0);

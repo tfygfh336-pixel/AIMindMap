@@ -3659,6 +3659,15 @@ function registerIpc() {
    * 语义不变：整份数据仍然在 `store.read()` 里读出、`versionAtRead`/`baseAtRead` 仍按整份记，
    *   保存闸门与三方合并一行都没动；渲染层只是「先拿到前两层，其余稍后到」。
    * 失败响亮：读失败直接抛（不吞）；切分异常也抛 —— 绝不给一份残缺的树。 */
+  /* 【tmwlhcc4w】拉通道：把「前两层之后」的全部子树一次交给渲染层（打开流程设好项目名之后调）。
+   * 为什么除了推送还要有它：推送与「渲染层此刻认为自己在哪个项目」存在时序竞争（块比 state.project 到得早），
+   * 拉就没有这个问题 —— 谁要、什么时候要，由渲染层决定。数据仍来自整份 `store.read()`（同一份真值）。 */
+  ipcMain.handle('project:rest', (e, name) => {
+    const r = store.read(name);
+    const split = require('./src/shard.js').splitTree(r.data, 2);
+    return { file: r.file, version: r.version, rest: split.rest, totalNodes: split.restNodes + split.shownNodes };
+  });
+
   ipcMain.handle('project:open', (e, name) => {
     const t0 = Date.now();
     const r = store.read(name);                 // 整份（含版本指纹）
@@ -3679,19 +3688,9 @@ function registerIpc() {
     const total = split.restNodes + split.shownNodes;
     console.log('[perf] project:open ' + name + ' read=' + (t1 - t0) + 'ms split=' + (t2 - t1) + 'ms'
       + ' shown=' + split.shownNodes + '/' + total + ' chunks=' + split.rest.length);
-    /* 后台分块：一次一条消息（每条 = 一个边界父节点的直接子节点数组），让渲染层边收边能展开 */
-    if (sender && !sender.isDestroyed() && split.rest.length) {
-      let i = 0;
-      (function pushChunk() {
-        if (i >= split.rest.length) {
-          try { sender.send('project:chunks-done', { name: name, chunks: split.rest.length }); } catch (err) { /* 忽略 */ }
-          return;
-        }
-        const item = split.rest[i++];
-        try { sender.send('project:chunk', { name: name, pid: item.pid, kids: item.kids }); } catch (err) { /* 窗口没了就停 */ return; }
-        setImmediate(pushChunk);
-      })();
-    }
+    /* 【tmwlhcc4w】不再「推」整份剩余子树：渲染层设好项目名之后用 `project:rest` 主动拉，
+     * 既没有时序竞争（块比 state.project 到得早），也不会把 8MB 传两遍。 */
+
     return {
       file: r.file, version: r.version, data: split.shown,
       sharded: true, shownNodes: split.shownNodes, totalNodes: total, chunks: split.rest.length

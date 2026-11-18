@@ -978,12 +978,16 @@
       const P = window.desktop && window.desktop.project;
       if (MM.installShardReceiver) { try { MM.installShardReceiver(); } catch (e) { /* 装不上就走整份 */ } }
       /* 【tmwlhcc4w】默认开； 可一键回退整份读（出问题时不用改代码） */
+      /* 【tmwlhcc4w】默认开；显式置 MM.SHARD_OPEN=false 可一键回退整份读 */
       const useShard = (typeof MM === "undefined") ? false : (MM.SHARD_OPEN !== false);
       const r = (useShard && P && typeof P.open === "function") ? await P.open(name) : await window.desktop.project.read(name);
       state.project = { name, file: r.file, version: r.version };
       /* 【tmwlhcc4w】分片打开 ⇒ 深层子树还在路上：先把"未到齐"标上（保存闸门会拒绝半截树），
        * 块到齐后由接收器置回 true。整份读（回退档）则一直是 true。 */
       if (typeof MM !== "undefined") MM.__shardComplete = !(r && r.sharded);
+      /* 记下打开那一刻的撤销栈深度：块到齐后只有"深度没变"才允许重设基线（防抹掉用户刚做的编辑） */
+      MM.__shardHistAtOpen = (state.history && typeof state.history.length === "number") ? state.history.length : 0;
+      try { if (MM.adoptShardBuffer) MM.adoptShardBuffer(name); } catch (e) { /* 领养失败不影响打开 */ }
       /* 【R5 · R2 期 5】结构轴（树 / 复杂）是**会话级**的：启动 / 切项目一律回树结构。
        * 只复位那一个内存读数（app-view.js 的 resetStructureMode）—— 不写盘、不碰关系层状态。 */
       if (MM.resetStructureMode) MM.resetStructureMode();
@@ -999,6 +1003,22 @@
       } catch (e) { vs = null; }
       if (vs && MM.applyViewStateToData) MM.applyViewStateToData(r.data, vs);
       renderMind(r.data);
+      /* 【tmwlhcc4w】**后台**拉剩余子树：首屏不等它（打开先给用户看前两层），
+       * 拉到后由接收器补进 pending 表；在到齐之前保存闸门会拒绝（不写半截树）。 */
+      if (P && typeof P.rest === "function" && r && r.sharded) {
+        MM.__histAtPullStart = (state.history && typeof state.history.length === "number") ? state.history.length : 0;
+        Promise.resolve()
+          .then(() => P.rest(name))
+          .then((restRes) => {
+            const items = (restRes && restRes.rest) || [];
+            for (let i = 0; i < items.length; i += 1) {
+              if (MM.__shardApplyOne) MM.__shardApplyOne({ pid: items[i].pid, kids: items[i].kids });
+            }
+            if (MM.finishShard) MM.finishShard({});
+            try { if (MM.revealEmbedNodes) MM.revealEmbedNodes(); } catch (err) { /* 露块失败不影响打开 */ }
+          })
+          .catch((err) => { MM.__shardRestErr = String((err && err.stack) || err); });
+      }
       /* 【tmwa1j57y】渲染后再按存档**强制收一遍**：`applyViewStateToData` 只把 `expanded` 铺进数据，
        * 但渲染路径（懒建树的 materialize / 建树时的 `add_node`）会把父节点重新撑开 ⇒
        * 存档里的 false 到不了界面（实测：收起到 111 → 重开又回 121）。这里按存档逐条压实。 */
