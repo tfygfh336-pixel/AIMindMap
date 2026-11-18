@@ -75,6 +75,8 @@ contextBridge.exposeInMainWorld('desktop', {
     rest: (name) => ipcRenderer.invoke('project:rest', name),
     onChunk: (cb) => { ipcRenderer.on('project:chunk', (_e, p) => { try { cb(p); } catch (err) { /* 回调自身异常不外溢 */ } }); },
     onChunksDone: (cb) => { ipcRenderer.on('project:chunks-done', (_e, p) => { try { cb(p); } catch (err) { /* 同上 */ } }); },
+    /* 【tmwlutd5e】跟踪目录有更新（主进程定时探测）⇒ 渲染层用既有的左下角提示条显示 */
+    onFilesUpdated: (cb) => { ipcRenderer.on('app:files-updated', (_e, p) => { try { cb(p); } catch (err) { /* 忽略 */ } }); },
     save: (file, data, opts) => ipcRenderer.invoke('project:save', file, data, opts),
     watch: (absDir) => ipcRenderer.invoke('project:watch', absDir),
     /* 只读探视（v0.20）：在**有未保存编辑**时看看盘上现在是什么样（给「外部改动预览」取数据）。

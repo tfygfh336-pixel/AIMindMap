@@ -2332,6 +2332,17 @@
   }
 
   /** 收起持久错误条（用户点 ✕）。报错原文仍留在状态栏 —— 收起的只是这条浮层。 */
+  /* 【tmwlutd5e】跟踪目录有更新：**复用**同一条左下角提示（不新造组件、不弹模态、不抢焦点）。
+   * 内容由主进程给（它已经按同一份签名只推一次去过重），这里只负责显示。 */
+  (function bindFilesUpdated() {
+    const P = (typeof window !== undefined && window.desktop && window.desktop.project) || null;
+    if (!P || typeof P.onFilesUpdated !== "function") return;
+    P.onFilesUpdated(function (p) {
+      const msg = (p && p.message) || 跟踪的文件夹有更新;
+      try { showErrToast(msg); } catch (e) { /* 显示不了不影响别的 */ }
+    });
+  })();
+
   function hideErrToast() {
     const box = $('#err-toast');
     if (box) box.hidden = true;

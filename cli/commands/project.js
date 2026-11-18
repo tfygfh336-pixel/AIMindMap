@@ -1964,7 +1964,8 @@ module.exports = {
 
   init(ctx) {
     const name = ctx.projectName;
-    if (!name) ctx.error('缺少项目名');
+    /*  不需要项目名（扫全部）；其余形态仍必须有 */
+    if (!name && !(ctx.args.check && ctx.args.all)) ctx.error('缺少项目名');
     if (fs.existsSync(path.join(ctx.PROJECTS_DIR, name, name + '.json'))) ctx.error('项目已存在: ' + name);
     const title = ctx.args.title || name;
     const data = {
@@ -2756,10 +2757,73 @@ module.exports = {
    */
   bindSync(ctx) {
     const name = ctx.projectName;
-    if (!name) ctx.error('缺少项目名');
+    /* 【tmwlutd5e】`--check --all` 不需要项目名（扫全部）；其余形态仍必须有。 */
+    if (!name && !(ctx.args.check && ctx.args.all)) ctx.error('缺少项目名');
     const args = ctx.args;
     const json = !!args.json;
     const now = new Date().toISOString();
+
+    /* ---- 0′) `--check`：**只读探测**（一个字节都不写）----
+     * 回答一个问题："绑定目录里，相对上次快照有没有 新增 / 改动 / 删除？"
+     * 用途：① 主进程的定时探测（默认每小时）拿它决定要不要弹左下角提示；
+     *       ② AI 直接问"我改过的文件被跟踪到了吗"。
+     * 判据全部复用同步链路：`listBindingFiles`（哪些该盯）+ `bindingFileDiff`（怎么算变）+ 旁路快照
+     * ⇒ 与真正同步时的判断**是同一份实现**，不会出现"探测说没变、同步却改了"。
+     * `--all` ⇒ 扫所有项目（主进程用它，不必自己列举项目）。
+     */
+    if (args.check) {
+      const one = (projName) => {
+        const r = { data: ctx.store.read(projName).data };
+        const list = Array.isArray(r.data.bindings) ? r.data.bindings : [];
+        const out = [];
+        for (const b of list) {
+          if (!b || !b.dir) continue;
+          if (!schema.isBindingActive(b)) { out.push({ id: b.id, dir: b.dir, active: false }); continue; }
+          const stateFile = path.join(ctx.PROJECTS_DIR, projName, docImport.BINDING_STATE_FILE);
+          let snap = docImport.emptyBindingSnapshot(b.id, b.dir);
+          try {
+            if (fs.existsSync(stateFile)) {
+              const raw = docImport.parseBindingSnapshot(fs.readFileSync(stateFile, "utf8"));
+              snap = docImport.normalizeBindingSnapshot(raw, b.id, b.dir).snap;
+            }
+          } catch (e) {
+            out.push({ id: b.id, dir: b.dir, active: true, unreadable: String((e && e.message) || e) });
+            continue;
+          }
+          let listRes;
+          try { listRes = docImport.listBindingFiles(path.resolve(b.dir), b); }
+          catch (e) { out.push({ id: b.id, dir: b.dir, active: true, unreadable: String((e && e.message) || e) }); continue; }
+          const diff = docImport.bindingFileDiff(snap, listRes);
+          out.push({
+            id: b.id, dir: b.dir, active: true,
+            added: diff.added, modified: diff.modified, deleted: diff.deleted,
+            unchanged: diff.unchanged, total: (listRes.files || []).length,
+            truncated: !!(listRes.truncated)
+          });
+        }
+        return out;
+      };
+      const targets = args.all ? ctx.store.list().map((p) => p.name) : [ctx.projectName];
+      if (!targets.length || !targets[0]) ctx.error("--check 需要项目名（或 --all 扫全部）");
+      const projects = targets.map((name) => ({ project: name, bindings: one(name) }));
+      const sum = { added: 0, modified: 0, deleted: 0 };
+      projects.forEach((p) => p.bindings.forEach((b) => {
+        sum.added += (b.added || []).length;
+        sum.modified += (b.modified || []).length;
+        sum.deleted += (b.deleted || []).length;
+      }));
+      if (json) { ctx.outJson({ ok: true, at: now, summary: sum, projects: projects }); return; }
+      if (!sum.added && !sum.modified && !sum.deleted) { ctx.out("没有更新：绑定目录与上次快照一致"); return; }
+      projects.forEach((p) => p.bindings.forEach((b) => {
+        if (!b.active) return;
+        const bits = [];
+        if ((b.added || []).length) bits.push("新增 " + b.added.length + "：" + b.added.slice(0, 5).join(", "));
+        if ((b.modified || []).length) bits.push("改动 " + b.modified.length + "：" + b.modified.slice(0, 5).join(", "));
+        if ((b.deleted || []).length) bits.push("删除 " + b.deleted.length + "：" + b.deleted.slice(0, 5).join(", "));
+        if (bits.length) ctx.out("[" + p.project + "] " + b.dir + " —— " + bits.join("；"));
+      }));
+      return;
+    }
 
     /* ---- 0) `--watch-dirs`：**只读**：报出"该盯哪些目录"（主进程的守护用它，不自己解析项目 JSON）----
      * 为什么不让主进程直接读 `projects/<名>/<名>.json` 里的 `bindings`：那等于在主进程里再实现一份

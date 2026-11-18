@@ -2637,6 +2637,18 @@ function buildMenu(win) {
         { id: 'map-menu-palette', label: '命令面板…', accelerator: 'CmdOrCtrl+P', click: () => send('menu:palette') },
         { id: 'map-menu-audit', label: '关系审计…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('menu:audit') }
       ]},
+      { label: '文件更新提醒', submenu: [
+        /* 【tmwlutd5e】间隔设置入口放在这里（视图菜单）的理由：它和「显示小地图 / 侧栏布局」一样是
+         * **全局的显示/通知开关**，不是某个项目的数据属性；放项目菜单会让人以为「按项目生效」。
+         * 四个档位够用，选完立刻生效（写偏好 + 重排定时器），不用重启。 */
+        ...[0, 15, 30, 60, 240].map((min) => ({
+          id: 'menu-file-watch-' + (min || 'off'),
+          label: min ? (min === 60 ? '每小时' : ('每 ' + min + ' 分钟')) : '关闭',
+          type: 'radio',
+          checked: readFileWatchInterval() === min * 60 * 1000,
+          click: () => { writeFileWatchInterval(min * 60 * 1000); restartFileWatch(); }
+        }))
+      ]},
       { label: '画布', submenu: [
         { label: '显示小地图', type: 'checkbox', checked: true,
           click: (item) => {
@@ -7242,6 +7254,105 @@ async function runExportWindow(win, { out }) {
  *   的东西（菜单 `menu:*` 那一批）⇒ 那个由菜单项的启用状态挡住（见 setMapPageMenuEnabled）。
  *   （README 那句"界面每 400ms 轮询一次"说的就是本函数 —— "界面"= 应用主进程，不是渲染层 ✓）
  */
+/* ================= 【tmwlutd5e】跟踪目录的文件更新探测 =====================
+ * 老板原话：「给 AI 一个接口探测有没有文件更新，然后本身 aimindmap 也要每隔一个小时探测，
+ *            并且弹出左下角提示（复用已经有的那个报错提示），间隔要给一个设置入口」。
+ *
+ * 三件能力共用**同一条判定**（`bind-sync --check`，CLI 与主进程都调它）：
+ *   · AI 接口：`node cli/mm-cli.js bind-sync <项目|--all> --check --json`
+ *   · 应用定时：本函数按偏好间隔起子进程跑同一条命令（**不阻塞界面**，也不在主进程里重写一份扫描）
+ *   · 提示：结果推给渲染层，由 `#err-toast`（既有的左下角报错条）显示 —— 不新造组件
+ *
+ * 三条纪律：
+ *   ① **不抢屏、不弹模态**：只推一条 IPC，界面愿意显示就显示；
+ *   ② **不刷屏**：同一份"变化签名"只提示一次（签名 = 项目 + 各类计数 + 前几个文件名）；
+ *   ③ **首次没有快照不算更新**：`--check` 的 added 会把整棵目录报成新增 ⇒ 那种情况静默（否则第一次开机就炸屏）。
+ * ====================================================================== */
+const FILE_WATCH_PREFS = () => path.join(app.getPath("userData"), "file-watch-prefs.json");
+const FILE_WATCH_DEFAULT_MS = 60 * 60 * 1000;            // 默认每小时
+let fileWatchTimer = null;
+let fileWatchSig = "";
+let fileWatchLastAt = 0;
+
+/** 读间隔偏好（毫秒；0 = 关闭）。文件坏了 ⇒ 用默认值，不抛。 */
+function readFileWatchInterval() {
+  try {
+    const p = JSON.parse(fs.readFileSync(FILE_WATCH_PREFS(), "utf8"));
+    if (typeof p.intervalMs === "number" && p.intervalMs >= 0) return p.intervalMs;
+  } catch (e) { /* 没有/坏了都用默认 */ }
+  return FILE_WATCH_DEFAULT_MS;
+}
+
+function writeFileWatchInterval(ms) {
+  try { fs.writeFileSync(FILE_WATCH_PREFS(), JSON.stringify({ intervalMs: ms }, null, 2) + "\n", "utf8"); } catch (e) { /* 存不住不影响本次会话 */ }
+}
+
+function runFileWatchOnce(cb) {
+  const cliPath = path.join(ROOT, "cli", "mm-cli.js");
+  const cp = require("child_process");
+  try {
+    cp.execFile(process.execPath, [cliPath, "bind-sync", "--all", "--check", "--json"],
+      { env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: "1" }), timeout: 60 * 1000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout) => {
+        if (err) { cb(err, null); return; }
+        try { cb(null, JSON.parse(String(stdout))); } catch (e) { cb(e, null); }
+      });
+  } catch (e) { cb(e, null); }
+}
+
+/** 一次探测：发现变化 ⇒ 推给渲染层（同一份签名只推一次） */
+function fileWatchTick() {
+  const interval = readFileWatchInterval();
+  if (!interval) return;
+  runFileWatchOnce((err, res) => {
+    if (err || !res || !res.ok) return;                       // 探测失败静默（下一轮再来）
+    const sum = res.summary || { added: 0, modified: 0, deleted: 0 };
+    const total = (sum.added || 0) + (sum.modified || 0) + (sum.deleted || 0);
+    if (!total) return;
+    /* 首次没有快照：整个目录都会被算成新增 ⇒ 不当更新（见纪律③） */
+    const firstRun = (res.projects || []).every((p) => (p.bindings || []).every((b) => (b.unchanged || 0) === 0));
+    if (firstRun) return;
+    const names = [];
+    (res.projects || []).forEach((p) => (p.bindings || []).forEach((b) => {
+      (b.added || []).slice(0, 3).forEach((n) => names.push(n));
+      (b.modified || []).slice(0, 3).forEach((n) => names.push(n));
+    }));
+    const sig = JSON.stringify([sum.added, sum.modified, sum.deleted, names.slice(0, 6)]);
+    if (sig === fileWatchSig) return;                          // 同一份变化不重复提示
+    fileWatchSig = sig;
+    fileWatchLastAt = Date.now();
+    const parts = [];
+    if (sum.added) parts.push("新增 " + sum.added);
+    if (sum.modified) parts.push("改动 " + sum.modified);
+    if (sum.deleted) parts.push("删除 " + sum.deleted);
+    const msg = "跟踪的文件夹有更新（" + parts.join(" · ") + "）"
+      + (names.length ? "：" + names.slice(0, 3).join("、") + (names.length > 3 ? " 等" : "") : "")
+      + " —— 打开导图页执行一次 bind-sync 即可同步";
+    try {
+      require("electron").BrowserWindow.getAllWindows().forEach((w) => {
+        if (w && !w.isDestroyed()) w.webContents.send("app:files-updated", { message: msg, summary: sum, at: new Date().toISOString() });
+      });
+    } catch (e) { /* 没有窗口就跳过 */ }
+    console.log("[file-watch] " + msg);
+  });
+}
+
+/** 启/停定时器（间隔改了、或菜单切换时调它） */
+function restartFileWatch() {
+  if (fileWatchTimer) { clearInterval(fileWatchTimer); fileWatchTimer = null; }
+  const interval = readFileWatchInterval();
+  if (!interval) { console.log("[file-watch] 已关闭"); return; }
+  fileWatchTimer = setInterval(fileWatchTick, interval);
+  if (fileWatchTimer.unref) fileWatchTimer.unref();
+  console.log("[file-watch] 每 " + Math.round(interval / 60000) + " 分钟探测一次");
+}
+
+function startFileWatch() {
+  /* 启动后 30s 先跑一次（让"已经变过的文件"在开机不久就能看到，而不是等满一小时） */
+  setTimeout(() => { try { fileWatchTick(); } catch (e) { /* 忽略 */ } }, 30 * 1000);
+  restartFileWatch();
+}
+
 function startControlChannel() {
   const control = require('./src/control.js');
   // `point` 那条"要在渲染层跑什么"的规划器：**故意不在 control.js 里**（那个文件在 CLI 的
@@ -7519,7 +7630,8 @@ app.whenReady().then(() => {
     const win = createWindow(isSmoke
       ? { show: false, width: SMOKE_VIEW.width, height: SMOKE_VIEW.height }
       : (headlessControl ? { show: false, width: 1680, height: 1050 } : undefined));
-    console.log('[main] window created'); __mmBootMark('window-created');
+    console.log('[main] window created');
+    try { startFileWatch(); } catch (e) { console.log("[file-watch] 启动失败: " + ((e && e.message) || e)); } __mmBootMark('window-created');
   try { win.once('ready-to-show', function () { __mmBootMark('ready-to-show'); }); } catch (e) { }
     /* 【tmwksvp2q】启动预热：窗口出来之后的空闲档，把**上次打开的项目**读进解析缓存。
      * 目的：用户真正点开时命中缓存（10MB 项目实测省掉 ~360ms：读 198 + 指纹 109 + 解析 52）。

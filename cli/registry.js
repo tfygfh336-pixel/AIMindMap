@@ -533,9 +533,9 @@ function init() {
     name: 'bind-sync',
     usage: 'bind-sync <项目> [--bind --dir <目录> --mode flat|mirror --include <模式,…> --ignore <模式,…> '
       + '--ext <扩展名,…> --debounce <毫秒> --id <绑定id>] [--binding <绑定id>] [--pause|--resume|--unbind|--list] '
-      + '[--watch-dirs] [--forget-snapshot] [--confirm-deletions] [--json] [--dry-run]',
+      + '[--watch-dirs] [--forget-snapshot] [--confirm-deletions] [--check] [--all] [--json] [--dry-run]',
     options: ['bind', 'dir', 'mode', 'include', 'ignore', 'ext', 'debounce', 'id',
-      'binding', 'pause', 'resume', 'unbind', 'list', 'watchDirs', 'forgetSnapshot', 'confirmDeletions', 'json'],
+      'binding', 'pause', 'resume', 'unbind', 'list', 'watchDirs', 'forgetSnapshot', 'confirmDeletions', 'check', 'all', 'json'],
     desc: '【R4】**绑定工作区文件夹 → 定时/有变化就同步进思维导图**（零 token：纯本地文件事件 + 字符串处理，'
       + '**不经 LLM**）。形态：不带开关 ⇒ **同步一次**（增量：按 mtime/大小只处理变过的文件）；`--bind --dir <目录>` '
       + '新建一条绑定；`--pause` / `--resume` / `--unbind` 暂停/继续/解绑（**都只影响"要不要同步"，已导入的节点一个都不动**）；'
