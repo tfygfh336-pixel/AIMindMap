@@ -1973,6 +1973,13 @@
     /* ⑥ Ctrl/Cmd+点击节点 = 加选/减选。**必须在捕获阶段**：
      * jsMind 对节点（尤其**根节点**）的 mousedown 会 stopPropagation ✗ ⇒ 冒泡阶段收不到，
      * 表现为"Ctrl 点根节点没反应"（实测踩到 ✓）。捕获阶段先于 jsMind ✓ */
+    /* 【tmwksdzq7】右键在画布节点上**只出菜单**，不许被 jsMind 当左键（选中/进入编辑/开始拖拽）。
+     * 捕获阶段拦住 jmnode 上的右键 mousedown 并阻止冒泡：jsMind 收不到 ⇒ 不会选中；contextmenu 照常。 */
+    document.addEventListener('mousedown', (e) => {
+      if (e.button === 2 && e.target && e.target.closest && e.target.closest('jmnode[nodeid]')) {
+        e.stopPropagation();
+      }
+    }, true);
     document.addEventListener('mousedown', (e) => {
       const additive = !!(e.ctrlKey || e.metaKey);
       if (!additive || e.button !== 0 || fdDragMode) return;

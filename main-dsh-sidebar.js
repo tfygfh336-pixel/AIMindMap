@@ -237,7 +237,13 @@ function log(msg) { console.log('[dsh-sidebar] ' + msg); }
  * 现在即使忘了带：启动时会在侧栏显示「正在初始化内置 DSH 数据目录 + 路径」，失败则显示原因 +
  *   数据目录路径 + 服务日志路径（<userData>/dsh-service.log），不再留白。
  * ============================================================================== */
-function userDataPath() { return app.getPath('userData'); }
+function userDataPath() {
+  /* 【卡 tmwlcqfrd】纯 Node 环境（vitest 里 require 本模块）拿到的  是二进制路径字符串，
+   * 解构出来的  是 undefined ⇒ 旧写法在这里直接抛 "Cannot read properties of undefined"，
+   * 把 getStatus() 整个打挂（连带 6 条侧栏判定用例假红）。真机里 app 一定在，兜底只影响测试/脚本。 */
+  try { return app.getPath("userData"); }
+  catch (e) { return path.join(process.env.APPDATA || require("node:os").tmpdir(), "AI MindMap"); }
+}
 /* 【tmwkfd3qc】内置 DSH 的数据源 = **项目根 `.appdata/dsh-home`**（老板 2026-11-17 定的）。
  * 规则（只加一条分支，其余语义不变）：
  *   · dev（未打包）且 `<工程>/.appdata/dsh-home` 存在 ⇒ 用它；
@@ -252,7 +258,7 @@ function dshHome() {
     if (o && String(o).trim()) return path.resolve(String(o).trim());
   } catch (e) { /* 忽略 */ }
   try {
-    if (!app.isPackaged && fs.existsSync(PROJECT_DSH_HOME)) return PROJECT_DSH_HOME;
+    if (app && !app.isPackaged && fs.existsSync(PROJECT_DSH_HOME)) return PROJECT_DSH_HOME;
   } catch (e) { /* 忽略 */ }
   return path.join(userDataPath(), 'dsh-home');
 }

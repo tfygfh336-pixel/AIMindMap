@@ -1258,7 +1258,10 @@ const WRITE_OUTLET_DEBT = [
       { sig: 'feedbackFile()', n: 1,
         what: '`<userData>/mm-feedback.jsonl`（正式档）或沙箱里的 `mm-feedback.jsonl`（冒烟档）⇒ 两支都在仓库外。'
           + '求值器追不进去的真因：`feedbackFile()` 有**两个** `return`，而 `collectZeroArgReturns` 只取第一个' },
-      { sig: 'p', n: 1,
+      /* 【卡 tmwlcqfrd】原登记：`p = SMOKE_PROJECTS_DIR/rel`（心跳候选 / 冒烟沙箱还原）n=1。
+       * 现况：这两处**都已改走** `writeFileAtomic`（唯一写盘出口）⇒ 不再算裸写调用点，
+       * 故本条撤销。撤销理由不是"放宽判据"：出口调用本来就不计入受管裸写。 */
+      { sig: 'p', n: 0,
         what: '`p = path.join(SMOKE_PROJECTS_DIR, rel)` —— 冒烟"沙箱副本还原"写回；`SMOKE_PROJECTS_DIR` = '
           + '`fs.mkdtempSync(path.join(os.tmpdir(), …))` ⇒ 仓库外' },
       { sig: 'dumpTo', n: 1,

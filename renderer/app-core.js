@@ -3794,5 +3794,23 @@
     configurable: true,
     get: function () { return edgeRoutes; }
   });
+  /* 【tmwkr5y9t】**mermaid 预热**：冷开大项目时"15 个块出齐"实测 116s，大头是 mermaid 首次
+   * 加载 5MB 包 + 首次编译 —— 这笔钱不该由"用户点开项目"那一刻付。
+   * 口径：空闲时（requestIdleCallback，最长等 4s）先调一次 `MM.mdLoadMermaid()`；
+   * 它是**幂等**的（`app-md.js` 里 `state.loader` 缓存，已加载直接 resolve）⇒ 不会重复下载/编译。
+   * 失败也不影响任何东西（真正渲染时会再走同一条链并给出可见失败）。 */
+  function preloadMermaidWhenIdle() {
+    var run = function () {
+      try { if (MM.mdLoadMermaid) MM.mdLoadMermaid(); } catch (e) { /* 预热失败不提示：真渲染时还会报 */ }
+    };
+    try {
+      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(run, { timeout: 4000 });
+        return;
+      }
+    } catch (e) { /* 没有 idle 回调就退到定时器 */ }
+    setTimeout(run, 3000);
+  }
+  preloadMermaidWhenIdle();
   MM.bindDshSidebar = bindDshSidebar;
 })();

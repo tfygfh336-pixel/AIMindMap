@@ -57,8 +57,12 @@ describe('节点画法：主窗与草稿窗共用同一份 CSS', () => {
     expect(visual).toMatch(/jmnode\.mm-shape-round\s*\{/);
     expect(visual).toMatch(/jmnode\.mm-shape-diamond\s*\{/);
     // 块那组选择器一条都不许留在形状表里（"不许留两份"）
-    expect(stripComments(visual)).not.toMatch(/\.mm-embed-block/);
-    expect(stripComments(visual)).not.toMatch(/mm-embed-host/);
+    /* 【卡 tmwlcqfrd】允许 「jmnode:not(.mm-embed-host)」这种**排除**写法（形状表要把块宿主排除在外），
+     * 但不许出现"给块上样式"的规则：不出现 .mm-embed-block 选择器、不出现以块宿主为主体的规则。 */
+    const bare = stripComments(visual);
+    expect(bare).not.toMatch(/\.mm-embed-block/);
+    expect(bare).not.toMatch(/(^|\n)\s*jmnode\.mm-embed-host\b/);
+    expect(bare).not.toMatch(/(^|\n)\s*\.mm-embed-host\s*\{/);
   });
 
   it('`renderer/embed-block.css` 里是块那组：定位 / 居中 / 标题 / 摘要 / 展开 / 选中描边', () => {

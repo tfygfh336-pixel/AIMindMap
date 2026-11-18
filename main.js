@@ -9,6 +9,9 @@
  *   4) --smoke 模式：headless 冒烟自检（不依赖键盘鼠标）
  * ============================================================ */
 'use strict';
+/* 【tmwksvtur】启动计时锚点：所有 [boot] 行都是『距进程启动多少 ms』，用于启动优化的读数对比。 */
+const __MM_BOOT_T0 = Date.now();
+const __mmBootMark = (tag) => { try { console.log('[boot] ' + tag + ' +' + (Date.now() - __MM_BOOT_T0) + 'ms'); } catch (e) {} };
 
 /* 参数层要用 path ⇒ 这一个 require 必须在它之前（本文件其余部分仍用下面这一份 `path`）。 */
 const path = require('path');
@@ -1010,7 +1013,7 @@ function readInstanceBeat() {
 function writeInstanceBeat(extra) {
   const payload = JSON.stringify(Object.assign({ pid: process.pid, at: Date.now() }, extra || {}));
   for (const p of beatCandidates()) {
-    try { fs.writeFileSync(p, payload, 'utf8'); return p; } catch (e) { /* 下一个候选 */ }
+    try { require('./src/data-store.js').writeFileAtomic(p, payload); return p; } catch (e) { /* 下一个候选 */ }
   }
   console.log('[main] 心跳写不进去（userData 与临时目录都不允许写）—— 本次只能靠"没有心跳"判僵尸');
   return null;
@@ -1342,6 +1345,7 @@ function createWindow(opts) {
       paintWhenInitiallyHidden: true
     }
   });
+  __mmBootMark('before-loadFile');
   win.loadFile(path.join(ROOT, 'renderer', 'index.html'));
   /* 【tmw8uqjii】原生菜单条藏起来：菜单模型仍由 setApplicationMenu 持有（快捷键照旧），
    * 顶部改由页面自绘一行（renderer/app-menubar.js），➖/❌ 放那一行最右。 */
@@ -4834,7 +4838,8 @@ function registerIpc() {
       let cur = [];
       if (fs.existsSync(f)) { try { const d = JSON.parse(fs.readFileSync(f, 'utf8')); cur = Array.isArray(d.ignored) ? d.ignored : []; } catch (e2) { cur = []; } }
       if (pairKey && cur.indexOf(pairKey) < 0) cur.push(pairKey);
-      fs.writeFileSync(f, JSON.stringify({ project: projectName, ignored: cur, at: new Date().toISOString() }, null, 1), 'utf8');
+      /* 【卡 tmwlcqfrd】这是台账类小文件，但**裸写就是裸写**：统一走唯一出口（fsync + 换名重试）。 */
+      require('./src/data-store.js').writeFileAtomic(f, JSON.stringify({ project: projectName, ignored: cur, at: new Date().toISOString() }, null, 1));
       return { ok: true, ignored: cur };
     } catch (err) { return { ok: false, ignored: [], error: String(err && err.message || err) }; }
   });
@@ -6670,7 +6675,7 @@ async function runSmoke(win) {
       try {
         const p = path.join(SMOKE_PROJECTS_DIR, rel);
         let cur = null; try { cur = fs.readFileSync(p); } catch (e2) { cur = null; }
-        if (!cur || !cur.equals(buf)) { fs.writeFileSync(p, buf); n++; }
+        if (!cur || !cur.equals(buf)) { require("./src/data-store.js").writeFileAtomic(p, buf); n++; }
       } catch (e2) { /* 单个文件失败不阻断 ✓ */ }
     }
     // 光恢复磁盘不够 ✗：应用内存里那份还是旧的 ⇒ 让它自己重新加载当前项目 ✓
@@ -7441,7 +7446,7 @@ app.whenReady().then(() => {
     if (!gotSingleLock && !zombieLocked) return;   // 已有实例：本次进程只负责把它调回前台（见上面的单实例说明）
     registerIpc();
     try { miniTool.init(); } catch (e) { console.log('[mini-tool] init 失败: ' + ((e && e.message) || e)); }
-    console.log('[main] registerIpc ok');
+    console.log('[main] registerIpc ok'); __mmBootMark('register-ipc');
     // 第 4 面板的消息桥（第 2 批 a76bab32）：面板页发来"要读数"时由本文件的 pushChangeLogToPanel 回它。
     // 放在这里而不是窗口创建之后：它只登记一个处理函数（不依赖窗口，也不采任何样）。
     installDockPanelBridge();
@@ -7471,7 +7476,8 @@ app.whenReady().then(() => {
     const win = createWindow(isSmoke
       ? { show: false, width: SMOKE_VIEW.width, height: SMOKE_VIEW.height }
       : (headlessControl ? { show: false, width: 1680, height: 1050 } : undefined));
-    console.log('[main] window created');
+    console.log('[main] window created'); __mmBootMark('window-created');
+  try { win.once('ready-to-show', function () { __mmBootMark('ready-to-show'); }); } catch (e) { }
     /* 【tmwksvp2q】启动预热：窗口出来之后的空闲档，把**上次打开的项目**读进解析缓存。
      * 目的：用户真正点开时命中缓存（10MB 项目实测省掉 ~360ms：读 198 + 指纹 109 + 解析 52）。
      * 只读、只在 idle 跑一次；失败静默（预热不是功能）。 */
@@ -7487,14 +7493,16 @@ app.whenReady().then(() => {
     /* 【tmwepl3it】迁移改到 did-finish-load 之后（见下面那个 handler）：窗口先活，再拷数据 */
     DRAFT.mainWin = win;        // 草稿窗要问主窗口"当前项目 / 落点候选"（它不是主窗的 child，见 DRAFT 注释）
     buildMenu(win);
-    console.log('[main] menu ok');
+    console.log('[main] menu ok'); __mmBootMark('menu');
     // DSH 侧边栏：默认打开 + 偏好恢复 + 驻留服务接管（--smoke / --export-image 不孵化）
     if (!isSmoke && !exportImageArgs) {
       /* 【tmwetnw52】**闸门必须早于 init**：init 里就会 show()/startService()，而 DSH 一启动
        * 就自建 profiles/ 与 storages/ 骨架 —— 迁移再来就判"目标已初始化"⇒ 跳过一个空壳。
        * 实测（全新 profile）：先 init 后设闸 ⇒ 侧栏空白；闸门提到 init 之前 ⇒ 迁移先跑完、服务才起。 */
       try { const p0 = startLegacyHomeMigration(); if (dshSidebar && typeof dshSidebar.setMigrationGate === 'function') dshSidebar.setMigrationGate(p0); } catch (e) { /* 忽略 */ }
+      __mmBootMark('dsh-init-start');
       dshSidebar.init(win);
+      __mmBootMark('dsh-init-done');
       startControlChannel();     // 外部 AI / 内置 DSH 的界面控制接口（协议见 src/control.js）
     } else if (isSmoke) {
       // 冒烟：侧栏 view 照建（几何断言要它），但**不碰服务** —— 既不孵化也不接管：
@@ -7504,7 +7512,7 @@ app.whenReady().then(() => {
       dshSidebar.init(win);
     }
     win.webContents.once('did-finish-load', () => {
-      console.log('[main] did-finish-load, isSmoke=' + isSmoke);
+      __mmBootMark('did-finish-load'); console.log('[main] did-finish-load, isSmoke=' + isSmoke);
       /* 【tmwetnsgc】活实例心跳：每 3s 一次；退出时删掉（万一被杀，过期 10s 也算无主） */
       if (!isSmoke) {
         try {

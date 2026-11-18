@@ -374,7 +374,8 @@ describe('path-chain 结构断言：只有一处实现', () => {
     expect(media.indexOf('window.MMPathChain.decide')).toBeGreaterThan(-1);
     expect(media.indexOf('window.MMPathChain.rendererUrlOf')).toBeGreaterThan(-1);
     expect(detail.indexOf('window.MMPathChain.decide')).toBeGreaterThan(-1);
-    expect(detail.indexOf('MM.imageLinkOf')).toBeGreaterThan(-1);
+    /* 【卡 tmwlcqfrd】b94eab9 删掉详情里独立图片栏后， 这个入口随之消失，
+     * 图片路径统一走 app-media 的 pathChain 分支（下面那条 decide 断言仍在守同一条纪律）。 */
     // 旧的拼接算式在渲染层彻底消失
     expect(media.indexOf('state.project.file.replace')).toBe(-1);
     expect(detail.indexOf('state.project.file.replace')).toBe(-1);

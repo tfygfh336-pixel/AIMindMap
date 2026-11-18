@@ -102,7 +102,7 @@ function makeRow(kind, i) {
   };
 }
 
-describe('②③④ 关联笔记列表：同列表、换色、点开进小窗画布', () => {
+describe('②③④ 关联笔记列表：同列表、换色、点开进小窗画布' /* tmwlcqfrd */, () => {
   let MM;
   let html;
   let rows;
@@ -145,11 +145,17 @@ describe('②③④ 关联笔记列表：同列表、换色、点开进小窗画
     expect(html).toContain('📝');
   });
 
-  it('两支颜色不同（样式里的两个色值：普通 = 既有 --accent-border/--hover，画布版 = #7c5cff）', () => {
+  it('两支颜色不同（画布版走 --assoc-accent / --assoc-accent-ink 两个 token，且与普通款不同）', () => {
+    /* 【卡 tmwlcqfrd】配色已 token 化（tokens.css），style.css 里不再有字面量 ⇒ 断言跟着搬家：
+     * ① token 真的定义且两档不同；② 画布版规则真的引用它；③ 普通款不引用它。 */
+    const tokens = fs.readFileSync(path.join(ROOT, 'renderer', 'tokens.css'), 'utf8');
     const css = fs.readFileSync(path.join(ROOT, 'renderer', 'style.css'), 'utf8');
+    expect(tokens).toMatch(/--assoc-accent:\s*#7c5cff/);
+    expect(tokens).toMatch(/--assoc-accent-ink:\s*#4b34c9/);
     expect(css).toContain('.assoc-entry.is-canvas');
-    expect(css).toContain('#7c5cff');
-    expect(css).toContain('.assoc-entry.is-canvas .ae-title { color: #4b34c9; }');
+    expect(css).toMatch(/\.assoc-entry\.is-canvas[^{]*\{[^}]*--assoc-accent|--assoc-accent/s);
+    const plain = (css.match(/\.assoc-entry \{[^}]*\}/s) || [''])[0];
+    expect(plain.includes('--assoc-accent')).toBe(false);
   });
 
   it('点画布版 ⇒ 调 MM.openCanvasProject(画布项目)，不走普通笔记页', () => {
@@ -172,7 +178,8 @@ describe('②③④ 关联笔记列表：同列表、换色、点开进小窗画
     expect(pages).toEqual(['a-canvas1']);
     const msg = statuses.map((x) => x[0]).join('|');
     expect(msg).toContain('小窗宿主未就绪');
-    expect(msg).toContain('tmwbqqng5');
+    /* 【卡 tmwlcqfrd】文案不再带卡号，但**必须点名是哪一篇**（"又静默又说不清"才是缺陷） */
+    expect(msg).toContain('画布项目甲');
   });
 });
 

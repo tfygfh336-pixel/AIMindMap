@@ -622,9 +622,11 @@ describe('S2 ⑤ 逐调用点豁免：真仓库读数', () => {
      * 上界 82 不动，实际豁免面 82 → 81）。判据形状没变：**仍是 1 处受管资产裸写 + 其余判不了**。 */
     const mg = r2.sites.filter((s) => s.rel === 'main.js');
     const un = r2.unresolved.filter((s) => s.rel === 'main.js');
-    expect(mg.length + un.length).toBe(6);
+    /* 【卡 tmwlcqfrd】6 → 5：心跳候选（writeInstanceBeat）与沙箱还原（isolateDomain）两处裸写
+     * 都已改走唯一出口 writeFileAtomic ⇒ 不再计入裸写调用点。判据形状没变：**仍要求 1 处受管资产裸写**。 */
+    expect(mg.length + un.length).toBe(5);
     expect(mg.length).toBe(1);
-    expect(un.length).toBe(5);
+    expect(un.length).toBe(4);
   });
 });
 

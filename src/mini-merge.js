@@ -91,9 +91,10 @@ function mergeInto(o) {
   }
 
   ledger.push({ fp: fp, source: o.sourceProject, target: o.targetProject, topId: built.topId, ops: built.ops.length, at: new Date().toISOString() });
-  const tmp = ledgerPath + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(ledger, null, 2), 'utf8');
-  fs.renameSync(tmp, ledgerPath);
+  /* 【卡 tmwlcqfrd】台账写盘**走唯一出口**：原来自己 "tmp + rename" 是自造一份原子写
+   * （门禁判的就是这个：出口本体之外的裸写不许降级成裸 fs 调用）。
+   * writeFileAtomic 自带 fsync + 换名重试 + 失败清理，本文件的语义不变（还更强）。 */
+  require("./data-store.js").writeFileAtomic(ledgerPath, JSON.stringify(ledger, null, 2));
   return { ok: true, topId: built.topId, ops: built.ops.length, rev: (parsed && parsed.rev) || null, ledger: ledgerPath, receipt: String(r.stdout || '').split('\n').filter(Boolean).slice(-1)[0] || '' };
 }
 
