@@ -175,7 +175,23 @@
       line.setAttribute('data-rel-a', e.a);
       line.setAttribute('data-rel-b', e.b);
       line.setAttribute('data-role', ROLE + '-line');
+      /* 【tmwluhlag】graph 边要能看出"为什么"和"方向"：带 label 的写一行字，正向的加箭头 */
+      if (e.src === 'graph') {
+        line.setAttribute('data-rel-kind', String(e.kind || ''));
+        line.setAttribute('data-rel-graph', '1');
+        if (e.dir && e.dir !== 'none') line.setAttribute('marker-end', 'url(#mm-rel-arrow)');
+      }
       svg.appendChild(line);
+      if (e.src === 'graph' && e.label) {
+        const t = document.createElementNS(SVG_NS, 'text');
+        t.setAttribute('class', 'mm-rel-label mm-rel-label--' + e.kind);
+        t.setAttribute('data-role', ROLE + '-label');
+        const mid = midPointOf(ra, rb);
+        t.setAttribute('x', String(Math.round(mid.x)));
+        t.setAttribute('y', String(Math.round(mid.y)));
+        t.textContent = String(e.label).slice(0, 40);
+        svg.appendChild(t);
+      }
       // 命中热区：透明加粗 + pointer-events:stroke，放在**上层**才真的点得到 ✓
       if (hitSvg) {
         const hit = document.createElementNS(SVG_NS, 'path');
@@ -284,8 +300,13 @@
     // 供"点线开笔记"复用（同一份数据，不再多打一次 IPC）
     window.__mmAssocItems = assocItems;
     const relationOf = model();      // src/related-model.js 的纯函数（唯一真源）
+    /* 【tmwluhlag】把 graph 边也喂给模型（画布不画了 ⇒ 这里是它们唯一的去处） */
+    let graphEdges = [];
+    try { const g = MM.getEdgeGraph ? MM.getEdgeGraph() : null; graphEdges = (g && Array.isArray(g.edges)) ? g.edges : []; }
+    catch (e) { graphEdges = []; }
     const rel = relationOf({
-      nodeId, project, assocItems, relatedItems: (relatedRes && relatedRes.items) || []
+      nodeId, project, assocItems, relatedItems: (relatedRes && relatedRes.items) || [],
+      graphEdges: graphEdges
     });
     // ★ 先把祖先展开：关联节点**常常在被收起的子树里**，而收起的节点没有几何
     // （实测：冒烟里 5 个目标节点全是 0×0 矩形 ⇒ 缩放算成"退化框"、线端点全错 ✗）。

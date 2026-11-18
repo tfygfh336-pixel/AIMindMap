@@ -134,3 +134,41 @@ describe('毛线球上限与空数据', () => {
     expect(m2.members.map((x) => x.id)).toEqual(['ok']);
   });
 });
+
+/* ── 【tmwluhlag】graph 边（relate/support/refute/custom）必须进关联视图模型 ──
+ * 背景：画布侧已改成"白名单默认空"（一条 graph 边都不画）⇒ 关联视图是它们唯一的去处。
+ * 判据：① 与中心节点相连的边进 edges（带 kind/label/dir）；
+ *      ② 对端登记成 member（否则端点不在集合里、线画不出来）；
+ *      ③ 与中心无关的边不进。
+ */
+describe('graph 边并入关联视图模型（tmwluhlag）', () => {
+  const nidOf = (x) => (x && typeof x === 'object') ? (x.node || x.id) : x;
+
+  it('相连的边进 edges，带 kind/label/dir，且对端进 members', () => {
+    const graphEdges = [
+      { id: 'g1', from: { node: 'A' }, to: { node: 'B' }, kind: 'custom', label: '自定义：互为参照', dir: 'forward' },
+      { id: 'g2', from: 'A', to: 'C', kind: 'refute', label: '反驳：布局由库决定', dir: 'both' },
+      { id: 'g3', from: 'X', to: 'Y', kind: 'relate', label: '与中心无关' }
+    ];
+    const rel = buildRelationModel({ nodeId: 'A', project: 'p', assocItems: [], relatedItems: [], graphEdges });
+    const ids = rel.members.map((m) => m.id).sort();
+    expect(ids).toEqual(['B', 'C']);
+    const graph = rel.edges.filter((e) => e.src === 'graph');
+    expect(graph.length).toBe(2);
+    const g1 = graph.find((e) => e.id === 'g1');
+    expect(g1).toMatchObject({ a: 'A', b: 'B', kind: 'custom', dir: 'forward' });
+    expect(g1.label).toContain('互为参照');
+    const g2 = graph.find((e) => e.id === 'g2');
+    expect(g2).toMatchObject({ kind: 'refute', dir: 'both' });
+  });
+
+  it('端点对象/字符串两种写法都能解析；无关边不进', () => {
+    const graphEdges = [{ from: { node: 'Z' }, to: { node: 'A' }, kind: 'support' }];
+    const rel = buildRelationModel({ nodeId: 'A', project: 'p', assocItems: [], relatedItems: [], graphEdges });
+    const graph = rel.edges.filter((e) => e.src === 'graph');
+    expect(graph.length).toBe(1);
+    expect(graph[0]).toMatchObject({ a: 'Z', b: 'A', kind: 'support' });
+    expect(rel.graphCount).toBe(1);
+    expect(nidOf(graphEdges[0].from)).toBe('Z');
+  });
+});

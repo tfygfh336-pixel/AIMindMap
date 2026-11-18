@@ -29,6 +29,9 @@
     const project = (input && input.project) || '';
     const assocItems = (input && input.assocItems) || [];
     const relatedItems = (input && input.relatedItems) || [];
+    /* 【tmwluhlag】画布不再画 graph 边 ⇒ 关联视图必须把它们画出来（老板："哪儿都看不到、不可用"）。
+     * `graphEdges` 是 `graph.edges` 原样数组；端点可能是字符串或 `{node}`，这里统一成 id。 */
+    const graphEdges = (input && input.graphEdges) || [];
     const byId = new Map();
     let crossProject = 0;
 
@@ -54,6 +57,20 @@
       add(x.node, x.topic, { link: true });
     }
 
+    /* 【tmwluhlag-order】先把 graph 边的对端登记成 member —— 必须在算 members **之前**，
+     * 否则端点不在集合里，关联视图会把它跳过 ⇒ 线画不出来。 */
+    const __nidOf = (x) => (x && typeof x === 'object') ? (x.node || x.id) : x;
+    const __graphPairs = [];
+    (graphEdges || []).forEach((ge, i) => {
+      if (!ge) return;
+      const a = __nidOf(ge.from), b = __nidOf(ge.to);
+      if (!a || !b) return;
+      if (a !== nodeId && b !== nodeId) return;
+      const other = (a === nodeId) ? b : a;
+      if (!other || other === nodeId) return;
+      add(other, null, {});
+      __graphPairs.push({ a: a, b: b, ge: ge, i: i });
+    });
     const members = Array.from(byId.values());
     const inSet = new Set(members.map((m) => m.id));
     const edges = [];
@@ -75,7 +92,20 @@
         }
       }
     }
-    return { nodeId, project, members, edges, crossProject, assocCount: assocItems.length };
+    /* 【tmwluhlag】与当前节点相连的 graph 边：带 kind / label / dir，供上色、写"为什么"、画箭头 */
+    let graphCount = 0;
+    __graphPairs.forEach((p) => {
+      edges.push({
+        a: p.a, b: p.b,
+        kind: String(p.ge.kind || 'relate').toLowerCase(),
+        label: p.ge.label || '',
+        dir: p.ge.dir || 'forward',
+        src: 'graph',
+        id: p.ge.id || ('ge' + p.i)
+      });
+      graphCount += 1;
+    });
+    return { nodeId, project, members, edges, crossProject, assocCount: assocItems.length, graphCount };
   }
 
   return { buildRelationModel, CLIQUE_MAX };
