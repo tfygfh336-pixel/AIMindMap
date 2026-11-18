@@ -2424,6 +2424,129 @@
     return rec;
   }
   MM.invalidateNodeSizes = function () { nodeSizeEpoch += 1; };
+  /* ================= 【tmwlhih7p】布局漂移看门狗 =================
+   * 背景：树线画在 canvas 上，坐标来自 `_data.view`（布局时刻的 x/y/w/h）。
+   *      **没有任何东西**保证"DOM 实际尺寸 == _data.view"：字体晚落定、图片/块撑高、
+   *      元素重建……都会让两者偏离，而 canvas 不会自己重画 ⇒ 线头偏/连在空处。
+   * 做法：观察已挂载节点元素的尺寸变化，**只比大小**（不比位置：位置由布局决定），
+   *      真的偏离 > 1px 才重排一次；重排本身会写回 `_data.view`，所以下一轮就不再触发。
+   * 护栏：重排期间不响应、3 秒内最多 5 次、超限自停（`MM.layoutDriftState()` 可读）。 */
+  const driftStat = { on: false, stopped: false, checks: 0, relayouts: 0, lastMs: 0,
+    strikes: 0, windowStart: 0, watched: 0, lastDrift: 0 };
+  let driftObs = null;
+  let driftTimer = 0;
+  let driftInLayout = false;
+
+  /** 量一遍：已挂载节点里"DOM 尺寸与 _data.view 不一致"的个数（只读，判据也用它） */
+  function layoutDriftCount(jmArg) {
+    const jm = jmArg || state.jm;
+    if (!jm || !jm.view || !jm.mind) return 0;
+    const nodes = jm.mind.nodes || {};
+    let bad = 0;
+    for (const id in nodes) {
+      const n = nodes[id];
+      const v = n && n._data && n._data.view;
+      if (!v || !v.element) continue;
+      const el = v.element;
+      if (!el.isConnected) continue;              /* 被裁剪摘掉的不算 */
+      const w = el.offsetWidth || 0, h = el.offsetHeight || 0;
+      if (!w || !h) continue;
+      if (Math.abs(w - (v.width || 0)) > 1 || Math.abs(h - (v.height || 0)) > 1) bad += 1;
+    }
+    return bad;
+  }
+
+  /** 合并调度一次"查 + 需要就重排" */
+  function driftSchedule() {
+    if (!driftStat.on || driftStat.stopped) return;
+    if (driftTimer) return;
+    driftTimer = setTimeout(function () {
+      driftTimer = 0;
+      if (!driftStat.on || driftStat.stopped) return;
+      if (driftInLayout) return;                     /* ① 重排中不响应 */
+      const jm = state.jm;
+      if (!jm) return;
+      driftStat.checks += 1;
+      const bad = layoutDriftCount(jm);
+      driftStat.lastDrift = bad;
+      if (!bad) return;
+      /* ② 熔断：3 秒窗口内最多 5 次 */
+      const now = Date.now();
+      if (!driftStat.windowStart || now - driftStat.windowStart > 5000) {
+        driftStat.windowStart = now; driftStat.strikes = 0;
+      }
+      if (driftStat.strikes >= 2) {
+        /* 冷却 10 秒再放开：宁可短暂错位，也不能把主线程卡死 */
+        driftStat.stopped = true;
+        setTimeout(function () { driftStat.stopped = false; driftStat.strikes = 0; driftStat.windowStart = 0; }, 10000);
+        return;
+      }
+      driftStat.strikes += 1;
+      driftStat.relayouts += 1;
+      driftInLayout = true;
+      try {
+        if (MM.invalidateNodeSizes) MM.invalidateNodeSizes();
+        if (MM.adapter && MM.adapter.relayout) MM.adapter.relayout(jm);
+      } catch (e) { /* 重排失败就等下一次机会 */ } finally {
+        driftInLayout = false;
+        driftStat.lastMs = Date.now() - now;
+      }
+    }, 400);
+  }
+
+  /** 观察/取消观察一个节点元素（幂等） */
+  function driftWatchEl(el) {
+    if (!driftObs || !el) return;
+    try { driftObs.observe(el); driftStat.watched += 1; } catch (e) { }
+  }
+
+  /** 开/关看门狗；开的时候把当前已挂载节点全部纳入观察 */
+  function layoutDriftWatch(on) {
+    const want = (on === undefined) ? !driftStat.on : !!on;
+    /* 【tmwlhih7p】幂等：**已经开着就不要再"重新开"** ——
+     * 重开会把 stopped/strikes 清空，而重排又会调用本函数（钩子里每次都调）⇒
+     * 熔断被反复重置 ⇒ 自激成死循环（实测把打开 comnet 卡到 CDP 超时）。 */
+    const wasOn = driftStat.on;
+    if (want && wasOn && !driftStat.stopped) {
+      const jm0 = state.jm;
+      const nodes0 = (jm0 && jm0.mind && jm0.mind.nodes) || {};
+      for (const id0 in nodes0) {
+        const v0 = nodes0[id0] && nodes0[id0]._data && nodes0[id0]._data.view;
+        if (v0 && v0.element) driftWatchEl(v0.element);
+      }
+      return driftStat.on;
+    }
+    driftStat.on = want;
+    if (!want) { driftStat.stopped = false; }
+    else if (!wasOn) { driftStat.stopped = false; }
+    driftStat.strikes = 0;
+    driftStat.windowStart = 0;
+    if (!want) {
+      if (driftObs) { try { driftObs.disconnect(); } catch (e) { } driftObs = null; }
+      if (driftTimer) { clearTimeout(driftTimer); driftTimer = 0; }
+      driftStat.watched = 0;
+      return driftStat.on;
+    }
+    if (!driftObs && typeof ResizeObserver === 'function') {
+      driftObs = new ResizeObserver(function () { driftSchedule(); });
+    }
+    const jm = state.jm;
+    const nodes = (jm && jm.mind && jm.mind.nodes) || {};
+    for (const id in nodes) {
+      const v = nodes[id] && nodes[id]._data && nodes[id]._data.view;
+      if (v && v.element) driftWatchEl(v.element);
+    }
+    return driftStat.on;
+  }
+
+  MM.layoutDriftCount = layoutDriftCount;
+  MM.layoutDriftWatch = layoutDriftWatch;
+  MM.layoutDriftState = function () {
+    return { on: driftStat.on, stopped: driftStat.stopped, checks: driftStat.checks,
+      relayouts: driftStat.relayouts, lastMs: driftStat.lastMs, strikes: driftStat.strikes,
+      watched: driftStat.watched, lastDrift: driftStat.lastDrift };
+  };
+
   function nodeBorderRect(el, treeId) {
     const to = treeOffsetFor(treeId);
     const tx = to ? to.x : 0, ty = to ? to.y : 0;

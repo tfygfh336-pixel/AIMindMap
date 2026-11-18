@@ -363,6 +363,31 @@
       const v = node._data && node._data.view;
       const el = v && v.element;
       const ex = v && v.expander;
+      /* 【tmwlgpv9n】边界节点（子节点还在 pending 里）库**没有给它的 expander** ⇒ 右边没有 +，
+       * 用户看到的是"折叠着却没入口"，双击第一次只是把折叠落实、第二次才展开。
+       * 这里给这类节点补一个库同款 expander 元素（同一个 jmexpander 标签/定位公式），
+       * 点它走 lazyMaterializeOne 只补这一层。 */
+      if (el && !ex) {
+        const ex2 = document.createElement('jmexpander');
+        ex2.className = 'jmexpander';
+        ex2.textContent = '+';
+        ex2.style.position = 'absolute';
+        el.appendChild(ex2);
+        if (v) v.expander = ex2;
+        /* 【tmwlgpv9n ②】自造的圆钮**必须自己去补这一层**（库的 expander 自带 expand_node，这个没有）——
+         * 否则就是老板说的"点了无效"：既不展开也不收起。 */
+        ex2.addEventListener('click', function (ev) {
+          ev.stopPropagation(); ev.preventDefault();
+          try {
+            var nn = jm.get_node(pid);
+            if (nn && nn.children && nn.children.length) { jm.expand_node(pid); }
+            else { try { MM.lazyMaterializeOne && MM.lazyMaterializeOne(pid); } catch (e2) {}
+                   try { jm.expand_node(pid); } catch (e3) {} }
+            jm.layout.cache_valid = false; jm.layout.layout(); jm.view.show(false);
+            try { lazyDrawPlaceholders(jm); } catch (e4) {}
+          } catch (e5) { /* 点不动也不该把整轮拖垮 */ }
+        });
+      }
       if (!el || !ex) return;                                   // 没有自己的 expander 就不画（不另造）
       /* 【tmwkr5y9t】可见性只看**内联** display： 会强制一次样式重算，
        * 这段对 94 个 pending 节点 × 每轮 relayout 都跑 ⇒ trace 里 UpdateLayoutTree 9116 次的重要来源。
@@ -539,6 +564,84 @@
   MM.lazyMaterialize = () => lazyMaterialize(state.jm);
   /* 【tmwah5e2w】只补一层（双击展开用）；见 lazyMaterializeOne 的头注释 */
   MM.lazyMaterializeOne = (pid) => lazyMaterializeOne(state.jm, pid);
+
+  /* 【tmwlhcc4w】分片接收：主进程把"前两层之后"的子树按父 id 一块块推过来，这里塞进
+   * `state.pendingSubtrees`（渲染层原本就按这个表做懒物化），并补全 `__parentOf`（跳转要用）。
+   * 为什么不改同步 API：块到之前，展开该父节点就是"暂时没孩子"（最多晚几十毫秒），
+   * 到了之后如果那个节点已被展开，就地补挂一层。 */
+  function installShardReceiver() {
+    const P = (typeof window !== "undefined" && window.desktop && window.desktop.project) || null;
+    if (!P || typeof P.onChunk !== "function" || MM.__shardInstalled) return;
+    MM.__shardInstalled = true;
+    const fillParents = function (pid, kids) {
+      const walk = function (n) {
+        if (!n || typeof n !== "object") return;
+        const ks = Array.isArray(n.children) ? n.children : [];
+        for (let i = 0; i < ks.length; i += 1) {
+          const c = ks[i];
+          if (c && c.id !== undefined) {
+            if (!state.__parentOf) state.__parentOf = Object.create(null);
+            state.__parentOf[String(c.id)] = String(n.id);
+          }
+          walk(c);
+        }
+      };
+      for (let i = 0; i < (kids || []).length; i += 1) {
+        const k = kids[i];
+        if (k && k.id !== undefined) state.__parentOf[String(k.id)] = String(pid);
+        walk(k);
+      }
+    };
+    /* 块到齐：把"已与盘上一致"的基线**重算一次** —— 打开那一刻树还只有前两层，
+     * 基线若按那时的快照算，界面会立刻被判脏（实测 dirty=true）⇒ 一旦保存就把 8MB 的
+     * 深层子树写成不存在。只有"确实没被用户改过"（撤销栈仍只有初始那一帧）才重设。 */
+    if (typeof P.onChunksDone === "function") {
+      P.onChunksDone(function (msg) {
+        try {
+          const cur = (state.project && state.project.name) || null;
+          if (cur && msg && msg.name && String(msg.name) !== String(cur)) return;
+          const hist = state.history;
+          const untouched = !hist || typeof hist.length !== "number" || hist.length <= 1;
+          if (untouched && typeof MM.markAlignedBaseline === "function") MM.markAlignedBaseline();
+          MM.__shardDone = (MM.__shardDone || 0) + 1;
+          MM.__shardComplete = true;
+          /* 【tmwlhcc4w】深层节点到齐 ⇒ 重新跑一次"露出内嵌块"（打开那一刻它们还在路上，
+           * 实测分片路径下 blocks=0，而整份读是 15）。 */
+          try {
+            if (typeof MM.revealEmbedNodes === "function") MM.revealEmbedNodes();
+            if (typeof MM.embedRequestLayout === "function") MM.embedRequestLayout(state.jm);
+          } catch (e) { /* 露不出来不影响载入 */ }
+        } catch (e) { MM.__shardDoneErr = String((e && e.stack) || e); }
+      });
+    }
+    P.onChunk(function (msg) {
+      try {
+        const pid = String((msg && msg.pid) || "");
+        const kids = (msg && Array.isArray(msg.kids)) ? msg.kids : [];
+        if (!pid) return;
+        /* 只收**当前项目**的块：切项目时在途的旧块若混进来，会把 A 的子树塞进 B 的 pending 表
+         * （实测症状：切换后展开串到别的项目、甚至打开流程不 settle）。 */
+        const cur = (state.project && state.project.name) || null;
+        if (cur && msg.name && String(msg.name) !== String(cur)) return;
+        if (!state.pendingSubtrees) state.pendingSubtrees = Object.create(null);
+        if (!state.__parentOf) state.__parentOf = Object.create(null);
+        if (!state.pendingSubtrees[pid] || !state.pendingSubtrees[pid].length) state.pendingSubtrees[pid] = kids;
+        fillParents(pid, kids);
+        MM.__shardStats = MM.__shardStats || { chunks: 0, nodes: 0 };
+        MM.__shardStats.chunks += 1;
+        MM.__shardStats.nodes += kids.length;
+        const jm = state.jm;
+        const pn = jm && jm.get_node ? jm.get_node(pid) : null;
+        if (pn && pn.expanded !== false) {
+          if (typeof MM.lazyMaterializeOne === "function") MM.lazyMaterializeOne(pid);
+          if (typeof MM.embedRequestLayout === "function") MM.embedRequestLayout(jm);
+        }
+      } catch (e) { MM.__shardErr = String((e && e.stack) || e); }
+    });
+  }
+  MM.installShardReceiver = installShardReceiver;
+  /* 【tmwlhcc4w】分片是否到齐（保存闸门用它挡"半截树写盘"）；打开时置 false、块到齐置 true */
+  MM.__shardComplete = true;
   MM.lazyPendingOf = lazyPendingOf;
   MM.lazyInstallHooks = lazyInstallHooks;
   MM.lazyDrawPlaceholders = () => lazyDrawPlaceholders(state.jm);
@@ -1752,6 +1855,10 @@
     /* 节点形状贴到新 DOM 上（`data.shape` → 类 + `data-mm-shape`）。必须在节点 DOM 建好之后、
      * 且在 `installEdgeLayer()` 之前 —— 那条路会**量节点**，量的时候读的就是 `data-mm-shape`。 */
     MM.applyNodeShapes(jm);
+    /* 【tmwlhih7p】渲染完成后**一次性**装"布局漂移"看门狗：任何让节点 DOM 尺寸偏离 _data.view 的事
+     * （字体落定 / 块撑大 / 元素重建）都会让它补一次重排，树线跟着重画。
+     * ⚠️ 只在渲染入口装一次；重排钩子里**不再调用**（否则熔断被反复重置 ⇒ 自激，实测启动卡到 33s）。 */
+    if (MM.layoutDriftWatch) { try { MM.layoutDriftWatch(true); } catch (e) { /* 装不上不影响渲染 */ } }
     /* 内嵌块贴到新 DOM 上（`data.embed` → 宿主节点里一个绝对定位的块元素）。
      * 同样必须在 `installEdgeLayer()` 之前 —— 带 embed 的节点，`measureNodes` 量的是**块的盒子**，
      * 于是边的端点（四条边中点=锚点）与收据里的 overlap/edgesCrossNodes 自动按块算。 */
@@ -3812,5 +3919,41 @@
     setTimeout(run, 3000);
   }
   preloadMermaidWhenIdle();
+  /* 【tmwlgpqxk】运行期不变量读数：**每个带内嵌块的节点**
+   *   ① 树线端点偏差 dx/dy（`get_node_point_in + viewOffset` 与盒子左边中点之差，判 ≤2px）；
+   *   ② 块盒相对节点盒的外溢（>0 表示块伸到节点盒外 ⇒ 会盖住连线，这就是老板说的"块遮挡连线"）。
+   * 只读、零写入；给判据与人工复核共用（`node .review/tools/block-line-align.js` 走同一套式子）。 */
+  MM.blockLineAlignState = function (jmArg) {
+    var out = { blocks: 0, badAlign: 0, badOverflow: 0, rows: [] };
+    try {
+      var jm = jmArg || state.jm;
+      if (!jm || !jm.view) return out;
+      var off = jm.view.get_view_offset ? jm.view.get_view_offset() : { x: 0, y: 0 };
+      var nodes = (jm.mind && jm.mind.nodes) || {};
+      Object.keys(nodes).forEach(function (id) {
+        var n = nodes[id], v = n && n._data && n._data.view;
+        var dd = n && n.data, emb = dd && (dd.embed || (dd.data && dd.data.embed));
+        if (!emb || !v || !v.element) return;
+        out.blocks += 1;
+        var el = v.element;
+        var blk = el.querySelector ? el.querySelector('.mm-embed-block') : null;
+        var nr = el.getBoundingClientRect();
+        var br = blk ? blk.getBoundingClientRect() : null;
+        var p = null;
+        try { p = jm.layout.get_node_point_in(n); } catch (e) { p = null; }
+        var dx = p ? Math.round((p.x + off.x) - v.abs_x) : null;
+        var dy = p ? Math.round((p.y + off.y) - (v.abs_y + v.height / 2)) : null;
+        var overflow = 0;
+        if (br) overflow = Math.max(0, Math.round(nr.left - br.left), Math.round(nr.top - br.top),
+          Math.round(br.right - nr.right), Math.round(br.bottom - nr.bottom));
+        var alignBad = (dx !== null && Math.abs(dx) > 2) || (dy !== null && Math.abs(dy) > 2);
+        if (alignBad) out.badAlign += 1;
+        if (overflow > 2) out.badOverflow += 1;
+        out.rows.push({ id: id, kind: emb.kind, dx: dx, dy: dy, overflow: overflow,
+          ok: !alignBad && overflow <= 2 });
+      });
+    } catch (e) { out.err = String(e).slice(0, 120); }
+    return out;
+  };
   MM.bindDshSidebar = bindDshSidebar;
 })();

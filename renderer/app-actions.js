@@ -484,6 +484,12 @@
    * （实测踩过：`SMOKE GUARD TIMEOUT — force exit`）。所以主进程会回一个 `headless` 标志。
    */
   async function save(opts) {
+    /* 【tmwlhcc4w】分片保护：深层子树还没推完时，内存里只有前两层 —— 此时序列化会把
+     * 8MB 的深层节点写成不存在（数据安全问题）。宁可拒绝一次，也不写半截树。 */
+    if (typeof MM !== "undefined" && MM.__shardComplete === false) {
+      try { if (MM.hint) MM.hint("项目还在载入（深层节点未就绪），稍等一下再保存", "warn"); } catch (e) { /* 提示失败不影响拒绝 */ }
+      return false;
+    }
     const epoch0 = projectEpoch;   // 保存期间项目被切走 ⇒ 合并回来的那份数据不再用于重建内存
     const data = serializeTree();
     if (!data) return false;
@@ -968,8 +974,16 @@
     try { if (MM.clearRelated) MM.clearRelated(); } catch (e) { /* 退出失败不阻断切换 */ }
     try {
       projectEpoch++;   // 切换开始 ⇒ 在途的旧读盘结果一律作废（见 projectEpoch 说明）
-      const r = await window.desktop.project.read(name);
+      /* 【tmwlhcc4w】优先走分片打开（先回前两层，其余用 push 补）；宿主没有这条通道就回退整份读 */
+      const P = window.desktop && window.desktop.project;
+      if (MM.installShardReceiver) { try { MM.installShardReceiver(); } catch (e) { /* 装不上就走整份 */ } }
+      /* 【tmwlhcc4w】默认开； 可一键回退整份读（出问题时不用改代码） */
+      const useShard = (typeof MM === "undefined") ? false : (MM.SHARD_OPEN !== false);
+      const r = (useShard && P && typeof P.open === "function") ? await P.open(name) : await window.desktop.project.read(name);
       state.project = { name, file: r.file, version: r.version };
+      /* 【tmwlhcc4w】分片打开 ⇒ 深层子树还在路上：先把"未到齐"标上（保存闸门会拒绝半截树），
+       * 块到齐后由接收器置回 true。整份读（回退档）则一直是 true。 */
+      if (typeof MM !== "undefined") MM.__shardComplete = !(r && r.sharded);
       /* 【R5 · R2 期 5】结构轴（树 / 复杂）是**会话级**的：启动 / 切项目一律回树结构。
        * 只复位那一个内存读数（app-view.js 的 resetStructureMode）—— 不写盘、不碰关系层状态。 */
       if (MM.resetStructureMode) MM.resetStructureMode();

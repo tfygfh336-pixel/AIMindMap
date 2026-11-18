@@ -1093,6 +1093,50 @@
    * 停在**旧的小盒子**上（老板："连线和它本体不匹配，连在了空处"）。
    * 这里用同一 tick 合并：多个块在同一帧完成也只重排一次。 */
   let embedRelayoutTimer = null;
+  /* 【tmwlgpqxk】块尺寸的"兜底观察"：任何让块变大变小的事（异步渲染完成、主题重渲染、
+   * 字体/图片落定、用户拖拽把手）都会触发 ⇒ 作废尺寸缓存 + 合并重排一次，树线跟着重画。
+   * 用 ResizeObserver 而不是再撒一堆显式调用：块变尺寸的入口太多，漏一个就是一个"线连在空处"。 */
+  let blockResizeObserver = null;
+  /** 【tmwlgpqxk】把所有"块比节点盒大"的节点盒撑到块尺寸（绝对定位的块不会被 expand_size 量进父盒） */
+  function syncHostToBlocks() {
+    var jm = (MM.state && MM.state.jm) || null;
+    if (!jm) return 0;
+    var host = (jm.view && jm.view.e_panel) || document.getElementById('jsmind_container');
+    if (!host || !host.querySelectorAll) return 0;
+    var fixed = 0;
+    var nodes = host.querySelectorAll('jmnode[nodeid]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var blk = el.querySelector ? el.querySelector('.mm-embed-block') : null;
+      if (!blk) continue;
+      var id = el.getAttribute('nodeid');
+      var node = MM.adapter && MM.adapter.getNode ? MM.adapter.getNode(jm, id) : null;
+      var v = node && node._data && node._data.view;
+      if (!v) continue;
+      var bw = blk.offsetWidth || 0, bh = blk.offsetHeight || 0;
+      if (!bw || !bh) continue;
+      var grew = false;
+      if (bw > (v.width || 0) + 1) { v.width = bw; grew = true; }
+      if (bh > (v.height || 0) + 1) { v.height = bh; grew = true; }
+      if (grew) fixed += 1;
+    }
+    return fixed;
+  }
+  MM.syncHostToBlocks = syncHostToBlocks;
+  function observeBlockSize(el) {
+    if (!el || typeof ResizeObserver !== 'function') return;
+    try {
+      if (!blockResizeObserver) {
+        blockResizeObserver = new ResizeObserver(function () {
+          /* 回调里**只**作废缓存 + 合并重排：改尺寸会再触发 ResizeObserver ⇒ 自激（实测把 open 卡到 41s）。
+           * 尺寸对齐统一由 embedSyncBlocks 末尾那次 syncHostToBlocks 收口。 */
+          try { if (MM.invalidateNodeSizes) MM.invalidateNodeSizes(); } catch (e) { }
+          scheduleEmbedRelayout();
+        });
+      }
+      blockResizeObserver.observe(el);
+    } catch (e) { /* 观察不上就退回既有显式路径 */ }
+  }
   function scheduleEmbedRelayout() {
     if (embedRelayoutTimer) return;
     const run = function () {
@@ -2229,6 +2273,8 @@
       el.setAttribute('data-embed-stripped', String(p.stripped || 0));
     }
     el.appendChild(body);
+    /* 【tmwlgpqxk】观察这个块元素的尺寸变化（见 observeBlockSize 的说明） */
+    observeBlockSize(el);
     /* ---- 【2026-11-24】右下角改尺寸把手（**收纳态不建**：44px 横条上改了看不见）----
      * 为什么位置/光标/外观全用 **inline style**（这工程里少见的写法）：
      * 本批边界不允许改 `renderer/style.css`，而块的几何口径只认"画出来的盒子" ——
@@ -3674,7 +3720,14 @@
   MM.embedLayeredOf = layeredOf;          // 校验 + 归一（`{ok, reason, layers, warnings, counts}`）
   MM.embedLayeredLayout = layeredLayout;  // 版式（纯计算：band 的 y/h/perRow/itemW + 画布 VW/VH）
   MM.embedBuildLayeredSvg = buildLayeredSvg;   // 元素树（桩测也走这一个，见 .review/20261108-块内分层）
-  MM.embedSyncBlocks = syncBlocks;
+  /* 【tmwlgpqxk】对外入口套一层：块挂完**之后**收口一次尺寸对齐（见 syncHostToBlocks 的说明）。
+   * 为什么包在导出点而不是改 syncBlocks 内部：syncBlocks 有多处 early return，包一层才保证
+   * "每次同步结束后都收口"，且不动既有分支。 */
+  MM.embedSyncBlocks = function (jmArg) {
+    var rec = syncBlocks(jmArg);
+    try { syncHostToBlocks(); } catch (e) { /* 收口失败不影响同步结果 */ }
+    return rec;
+  };
   /** 【tmw54bxps】**强制重建全部块**：清掉每个块的 `data-embed-sig` 再 sync 一次。
    *  用途：冷启动（尤其离屏导出窗口）里，首次建块可能早于数据/图表模块就绪，留下"渲染失败"的错帧；
    *  之后的 sync 因为签名相同/缺失会跳过重建 ⇒ 错帧永远留在图上。导出 capture 前调本函数即可刷掉。

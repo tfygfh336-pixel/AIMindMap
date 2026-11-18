@@ -135,6 +135,14 @@
   function relayout(jm) {
     if (!jm) return false;
     let ok = false;
+    /* 【tmwlgpqxk】**顺序很关键**：块（mermaid/layered）异步撑大之后，
+     * `layout.layout()` 用的是 `_data.view.width/height` 里的**旧尺寸** ⇒ 算出来的坐标
+     * 仍按旧盒子，而 DOM 里块已经是新的 ⇒ 块伸出节点盒（实测 imp-04 溢出 212px）⇒ 盖住连线。
+     * 正确顺序：`view.expand_size()`（把 DOM 实测尺寸写回 _data.view）→ `layout.layout()`（按新尺寸算坐标）
+     * → `view.relayout()`（重摆）。缺第一步时"重排"只是把旧尺寸又摆了一遍。 */
+    if (jm.view && typeof jm.view.expand_size === 'function') {
+      try { jm.view.expand_size(); ok = true; } catch (e) { /* 量不到就退回旧行为 */ }
+    }
     if (jm.layout && typeof jm.layout.layout === 'function') {
       try { jm.layout.layout(); ok = true; } catch (e) { /* 重算失败 ⇒ 至少还能重摆 */ }
     }

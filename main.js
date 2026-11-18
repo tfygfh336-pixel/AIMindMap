@@ -3654,6 +3654,50 @@ function registerIpc() {
     return { ok: true };
   });
 
+  /* 【tmwlhcc4w】分片打开：**只把前两层交给渲染层**，其余子树在主进程里切成块、随后推过去。
+   * 为什么：comnet（10.8MB）端到端 390ms 里约 360ms 是 IPC 克隆整棵树（实测）。
+   * 语义不变：整份数据仍然在 `store.read()` 里读出、`versionAtRead`/`baseAtRead` 仍按整份记，
+   *   保存闸门与三方合并一行都没动；渲染层只是「先拿到前两层，其余稍后到」。
+   * 失败响亮：读失败直接抛（不吞）；切分异常也抛 —— 绝不给一份残缺的树。 */
+  ipcMain.handle('project:open', (e, name) => {
+    const t0 = Date.now();
+    const r = store.read(name);                 // 整份（含版本指纹）
+    const t1 = Date.now();
+    let split;
+    try {
+      split = require('./src/shard.js').splitTree(r.data, 2);
+    } catch (err) {
+      throw new Error('项目「' + name + '」切分失败（' + ((err && err.message) || err) + '）—— 不返回残缺的树');
+    }
+    const t2 = Date.now();
+    /* 与 project:read 完全相同的副作用（少一条都不行：保存闸门、绑定守护、上次项目） */
+    try { versionAtRead.set(name, r.version); } catch (err) { /* 忽略 */ }
+    try { baseAtRead.set(name, r.data); } catch (err) { /* 忽略 */ }
+    try { bindWatchersFor(name, onBindingsSynced); startBindingSweep(onBindingsSynced); } catch (err) { /* 守护起不来不影响打开 */ }
+    try { dshSidebar.setCurrentProject(name); } catch (err) { /* 忽略 */ }
+    const sender = e && e.sender;
+    const total = split.restNodes + split.shownNodes;
+    console.log('[perf] project:open ' + name + ' read=' + (t1 - t0) + 'ms split=' + (t2 - t1) + 'ms'
+      + ' shown=' + split.shownNodes + '/' + total + ' chunks=' + split.rest.length);
+    /* 后台分块：一次一条消息（每条 = 一个边界父节点的直接子节点数组），让渲染层边收边能展开 */
+    if (sender && !sender.isDestroyed() && split.rest.length) {
+      let i = 0;
+      (function pushChunk() {
+        if (i >= split.rest.length) {
+          try { sender.send('project:chunks-done', { name: name, chunks: split.rest.length }); } catch (err) { /* 忽略 */ }
+          return;
+        }
+        const item = split.rest[i++];
+        try { sender.send('project:chunk', { name: name, pid: item.pid, kids: item.kids }); } catch (err) { /* 窗口没了就停 */ return; }
+        setImmediate(pushChunk);
+      })();
+    }
+    return {
+      file: r.file, version: r.version, data: split.shown,
+      sharded: true, shownNodes: split.shownNodes, totalNodes: total, chunks: split.rest.length
+    };
+  });
+
   ipcMain.handle('project:read', (e, name) => {
     const __t0 = Date.now();
     // 走 store.read()：BOM 容错 + 路径校验 + 项目不存在时给出明确错误

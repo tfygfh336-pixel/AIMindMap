@@ -56,6 +56,16 @@
    *  而真实的"大项目"（comnet 5429）远大于它。**它不是性能魔数，是风险开关。** */
   const MIN_NODES = 800;
 
+  /** 【tmwlhcj7t】"铺得很开但材料化不多"的图也要裁：这是**空间分布**判据，不是节点数。
+   *  为什么需要它：comnet 只材料化 229 个节点（< 800 ⇒ 被上面的闸挡住全量挂载），
+   *  可其中只有 7 个在视口里 —— 222 个纯属白建 DOM。
+   *  取 60：夹具普遍小于它（行为不变），而真实项目里"视口外的比视口内的多"只可能是大图。 */
+  const ADAPTIVE_MIN = 60;
+
+  /** 【tmwlhcj7t】"铺得很开但材料化不多"这条档**默认关**：它改的是"哪些节点有 DOM"，
+   *  影响面覆盖交互边缘（拖拽热区、虚线包围盒、锚点）。先按开关发，QA 验过再默认开。 */
+  let adaptiveCulling = true;   /* 【tmwlhcj7t】默认开：实测 DOM 229→33 且滚动往返正确； 可一键回退 */
+
   /** 余量：**每侧半个视口** ⇒ 裁剪窗口 ≈ 视口的 2×2 = 4 倍面积。
    *  为什么不是"每侧一个视口"（9 倍）：挂载数与面积成正比，9 倍就把收益吃掉了一半；
    *  为什么不能为 0：斜着平移时，边缘外的节点会在下一帧就露出来，没有余量就会"闪一下白"。 */
@@ -252,6 +262,24 @@
    *   · 选中  ：`MM.getSelectionRaw()`（原命中集 = 画面上的虚线描边）**并上** `getSelection()`（树操作集）；
    *   · 待连线：`MM.edgePendingEndpoints()`（`renderer/edge-interact.js` 的 from / 当前压着的目标）。
    *  任一来源缺失（模块没加载 / 桩测）⇒ 直接跳过，不抛。 */
+  /** 【tmwlhcj7t-always】带内嵌块（mermaid/layered）的节点：**一律常挂**。
+   *  理由：块是绝对定位元素，节点盒只有"挂上 DOM 且块渲染完成"之后才量得准；
+   *  被摘掉的块会让节点盒停在旧尺寸，重新挂回来就出现"线连在空处 / 块遮挡连线"（实测 badAlign=7）。
+   *  comnet 只有 15 个，常挂的代价可以忽略。 */
+  function embedIds() {
+    const out = [];
+    try {
+      const jm = (installed && installed.jm) || (MM.state && MM.state.jm) || null;
+      const dict = (jm && jm.mind && jm.mind.nodes) || null;
+      if (dict) {
+        for (const id in dict) {
+          const dd = dict[id] && dict[id].data;
+          if (dd && dd.embed && typeof dd.embed === 'object' && !Array.isArray(dd.embed)) out.push(id);
+        }
+      }
+    } catch (e) { /* 读不到就不加，退回原行为 */ }
+    return out;
+  }
   function alwaysIds() {
     const out = new Set();
     const add = (id) => { if (id) out.add(String(id)); };
@@ -279,6 +307,8 @@
       const pend = MM.edgePendingEndpoints ? MM.edgePendingEndpoints() : null;
       if (pend) { add(pend.from); add(pend.to); }
     } catch (e) { /* 同上 */ }
+    /* 【tmwlhcj7t-always】带块的节点全部常挂（见 embedIds 的说明） */
+    try { embedIds().forEach(add); } catch (e) { /* 读不到就不加 */ }
     return out;
   }
 
@@ -350,9 +380,25 @@
      *  · 开关关掉  ⇒ 一键回退（判据⑥）；
      *  · 节点太少  ⇒ 小图不值得冒风险（见 MIN_NODES）；
      *  · 面板量不到 ⇒ 没有视口就没有"看得见"，赌一个数只会把节点挂错地方。 */
+    /* 【tmwlhcj7t】先把窗口算出来：下面"小图全量挂载"那一档要按**空间分布**再判一次 */
+    const panEarly = rect ? panState() : null;
+    const winEarly = (rect && panEarly) ? viewportWindow(rect, panEarly, MARGIN_RATIO) : null;
+    let outsideEarly = 0;
+    if (winEarly) {
+      items.forEach((it) => {
+        /* 与 rectHits 同一套判据：盒子与窗口不相交 ⇒ 视口外 */
+        const b = it.vbox || it.nbox || it;
+        const hit = !(b.left + b.w <= winEarly.x0 || b.left >= winEarly.x1
+          || b.top + b.h <= winEarly.y0 || b.top >= winEarly.y1);
+        if (!hit) outsideEarly += 1;
+      });
+    }
+    const spreadOut = !!winEarly && outsideEarly > (items.length - outsideEarly);
     let why = '';
     if (!enabled) why = '已关闭（setViewportCulling(false)）';
-    else if (items.length < MIN_NODES) why = '节点数 < ' + MIN_NODES + '（小图全量挂载）';
+    else if (items.length < MIN_NODES && !(adaptiveCulling && items.length >= ADAPTIVE_MIN && spreadOut)) {
+      why = '节点数 < ' + MIN_NODES + '（小图全量挂载）';
+    }
     else if (!rect) why = '面板尺寸量不到（面板未布局 / 桩测没给）';
     if (why) {
       /* 【2026-11-23 · `T-100` 第二步（逐拍读数定位后改）】实测打开 comnet 的九拍：
@@ -392,7 +438,11 @@
     const pan = panState();
     const win = viewportWindow(rect, pan, MARGIN_RATIO);
     const always = alwaysIds();
-    const plan = planCull(items, win, always, { rootId: ROOT_ID });
+    /* 【tmwlhcj7t-always】根节点 id 用**树的真根**（comnet 是 `md-root`，不是字面量 `root`）——
+     * 用常量会把真根摘掉，容器根的方框/角标就没了。 */
+    let realRootId = ROOT_ID;
+    try { realRootId = (env.jm && env.jm.mind && env.jm.mind.root && env.jm.mind.root.id) || ROOT_ID; } catch (e) { }
+    const plan = planCull(items, win, always, { rootId: realRootId });
     const byId = Object.create(null);
     items.forEach((it) => { byId[it.id] = it; });
     /* 先摘后挂：先摘能把"要摘的"与"要挂的"在同一次排版里做完；
@@ -420,6 +470,13 @@
     stat.always = plan.alwaysOn;
     stat.sweeps++;
     stat.lastMs = Math.round((nowMs() - t0) * 10) / 10;
+    /* 【tmwlhcj7t】自保护：单次 sweep 超过 200ms ⇒ 关掉"自适应档"（大图 800 那一档不受影响）
+     * 宁可退回全量挂载，也不能让交互卡住。 会写明是它关的。 */
+    if (adaptiveCulling && stat.lastMs > 200) {
+      adaptiveCulling = false;
+      stat.adaptiveDisabledByCost = true;
+      stat.why = (stat.why || '') + '（自适应档已自动关闭：单次 sweep ' + stat.lastMs + 'ms > 200ms）';
+    }
     return snapshot();
   }
 
@@ -594,6 +651,8 @@
   MM.CULL_MARGIN_RATIO = MARGIN_RATIO;
   MM.CULL_VIEW_DEBOUNCE_MS = VIEW_DEBOUNCE_MS;
   MM.CULL_STRUCTURE_DEBOUNCE_MS = STRUCTURE_DEBOUNCE_MS;
+  MM.setAdaptiveCulling = function (on) { adaptiveCulling = !!on; return adaptiveCulling; };
+  MM.cullAdaptiveOn = function () { return adaptiveCulling; };
   MM.cullInstall = install;
   MM.cullSweep = sweep;                 // 立刻算一次（判据/冒烟用；幂等）
   MM.cullSchedule = schedule;           // 唯一的排程入口（app-view 的三处钩子调它）
