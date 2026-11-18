@@ -597,6 +597,21 @@
       const pid = String((msg && msg.pid) || "");
       const kids = (msg && Array.isArray(msg.kids)) ? msg.kids : [];
       if (!pid) return 0;
+      /* 【tmwlsac5q-apply】把这批子树的 `expanded` 按**打开时读到的视图态**改回来：
+       * 分片补进来的 kids 来自盘上 JSON（默认 true），不套用就会把用户上次的折叠覆盖掉。 */
+      try {
+        const __vs = MM.__savedViewState;
+        const __exp = (__vs && __vs.expanded) || null;
+        if (__exp) {
+          (function walkVs(list) {
+            (list || []).forEach((c) => {
+              if (!c || !c.id) return;
+              if (Object.prototype.hasOwnProperty.call(__exp, c.id)) c.expanded = __exp[c.id] !== false;
+              if (Array.isArray(c.children) && c.children.length) walkVs(c.children);
+            });
+          })(kids);
+        }
+      } catch (e) { /* 套不上就退回盘上值 */ }
       if (!state.pendingSubtrees) state.pendingSubtrees = Object.create(null);
       if (!state.pendingSubtrees[pid] || !state.pendingSubtrees[pid].length) state.pendingSubtrees[pid] = kids;
       fillParents(pid, kids);
@@ -624,6 +639,57 @@
         if (typeof MM.revealEmbedNodes === "function") MM.revealEmbedNodes();
         if (typeof MM.embedRequestLayout === "function") MM.embedRequestLayout(state.jm);
       } catch (e) { /* 露不出来不影响载入 */ }
+      /* 【tmwlsac5q-finish】分片到齐后再压一遍折叠态，并把存档里的视野**重新落一次**：
+       * 到这一步树才是最终形状；否则打开那一刻的"根可见复查/避让浮栏"会把存档视野带偏。 */
+      try {
+        const __vs2 = MM.__savedViewState;
+        const __jm2 = state.jm;
+        /* tmwlsac5q-materialize：分片到齐后，把存档里 expanded=true 的那批子树真正建出来
+         * （否则只有前两层可见：实测存档 686 个 true，界面只剩 7 个节点）。 */
+        try { if (__vs2 && __vs2.expanded && MM.lazyMaterialize) MM.lazyMaterialize(); } catch (e) { }
+        /* tmwlsac5q-guard ①：压完收起态之后**再**露出内嵌块 —— 顺序反了会出现
+         * "块祖先被压成收起 ⇒ 块永远不建"，老板看到的就是"块又坏了"。 */
+        try { if (MM.revealEmbedNodes) MM.revealEmbedNodes(); } catch (e) { }
+        try { if (MM.embedRequestLayout && state.jm) MM.embedRequestLayout(state.jm); } catch (e) { }
+        if (__vs2 && __vs2.expanded && __jm2) {
+          Object.keys(__vs2.expanded).forEach((id) => {
+            const n = __jm2.get_node ? __jm2.get_node(id) : null;
+            if (!n || n.isroot) return;
+            if (__vs2.expanded[id] === false && n.expanded !== false) {
+              try { __jm2.collapse_node(id); } catch (e) { /* 单个失败不影响其它 */ }
+            }
+          });
+          if (typeof MM.__syncNodeDisplay === "function") MM.__syncNodeDisplay();
+          if (__jm2.view && typeof __jm2.view.relayout === "function") __jm2.view.relayout();
+        }
+        if (__vs2 && __vs2.view && MM.setViewTransform) {
+          MM.setViewTransform({ x: Number(__vs2.view.x) || 0, y: Number(__vs2.view.y) || 0, s: Number(__vs2.view.s) || 1 });
+        }
+        /* 【tmwlsac5q-visibility】树形状到这一刻才定稿 ⇒ 复查视野里有没有内容。
+         * 实测 comnet：存档视野下视口里只有 1 个节点、根还被挤出边界 ⇒ 用户看到"空画布"。
+         * 用唯一那处实现把根摆进视口：always:false ⇒ 根已可见时一个像素都不动。 */
+        /* tmwlsac5q-fallback：存档视野若落在空地（视口里少于 2 个节点），退回归中。
+         * 宁可没记住视野，也不能让用户打开后面对一张空画布。 */
+        var __seen = 0;
+        try {
+          var __live = state.jm;
+          var __host = document.getElementById('mindmap-container');
+          var __hr = __host ? __host.getBoundingClientRect() : null;
+          if (__live && __hr && __live.view && __live.view.layout) {
+            Object.keys(__live.mind.nodes).forEach(function (nid) {
+              var __n = __live.mind.nodes[nid];
+              var __v = __n && __n._data && __n._data.view;
+              if (!__v || !__v.element) return;
+              if (!__live.view.layout.is_visible(__n)) return;
+              var __r = __v.element.getBoundingClientRect();
+              if (__r.width > 0 && __r.right > __hr.left && __r.left < __hr.right && __r.bottom > __hr.top && __r.top < __hr.bottom) __seen += 1;
+            });
+          }
+        } catch (e) { /* 数不出来就按旧行为 */ }
+        if (MM.centerOnNode) {
+          try { MM.centerOnNode('root', { always: __seen < 2 }); } catch (e) { /* 居中失败就保持原视野 */ }
+        }
+      } catch (e) { /* 收尾失败不阻断载入 */ }
       if (untouched && typeof MM.markAlignedBaseline === "function") MM.markAlignedBaseline();
     };
 
@@ -1567,6 +1633,24 @@
     if (!api || !api.writeViewState) return false;
     const vs = viewStateNow();
     if (!vs.project || !vs.project.length) return false;
+    /* tmwlsac5q-guard ②：**防止把不完整状态写回去**。
+     * 判据：打开后 OPEN_GRACE_MS 内，若这次统计到的 expanded=true 数量比"打开时读到的那份"
+     * 缩水一半以上，就认为"还没恢复完/被分片覆盖了"，这次不写盘（下一拍自然还会再来）。
+     * 为什么必须有：view-state 每次打开都会被重写，一次不完整的恢复会被永久固化。 */
+    try {
+      const __saved = MM.__savedViewState;
+      const __t0 = MM.__viewStateLoadedAt || 0;
+      const __inGrace = __t0 && (Date.now() - __t0) < 6000;
+      if (__inGrace && __saved && __saved.expanded) {
+        let savedTrue = 0, nowTrue = 0;
+        Object.keys(__saved.expanded).forEach((id) => { if (__saved.expanded[id] === true) savedTrue += 1; });
+        Object.keys(vs.expanded || {}).forEach((id) => { if (vs.expanded[id] === true) nowTrue += 1; });
+        if (savedTrue >= 20 && nowTrue < savedTrue * 0.5) {
+          MM.__viewSaveSkipped = { at: Date.now(), savedTrue: savedTrue, nowTrue: nowTrue };
+          return false;
+        }
+      }
+    } catch (e) { /* 判不出来就按原逻辑写 */ }
     let sig;
     try { sig = JSON.stringify(vs); } catch (e) { return false; }
     if (sig === viewSaveInFlight) return false;   // 逐字节相同 ⇒ 不重复写盘

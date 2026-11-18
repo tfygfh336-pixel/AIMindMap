@@ -1001,6 +1001,10 @@
           ? await window.desktop.project.readViewState(name) : null;
         vs = (vr && vr.ok && vr.state) ? vr.state : null;
       } catch (e) { vs = null; }
+      /* 【tmwlsac5q】把这次读到的视图态留一份：分片是**后台**补子树的，
+       * 那批节点的 expanded 来自盘上 JSON（默认 true），必须用这份把折叠态补回去。 */
+      MM.__savedViewState = vs || null;
+      MM.__viewStateLoadedAt = Date.now();   /* 写回保护的宽限期起点（见 app-core 的 flushViewState） */
       if (vs && MM.applyViewStateToData) MM.applyViewStateToData(r.data, vs);
       renderMind(r.data);
       /* 【tmwlhcc4w】**后台**拉剩余子树：首屏不等它（打开先给用户看前两层），

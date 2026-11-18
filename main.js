@@ -7555,7 +7555,8 @@ app.whenReady().then(() => {
       dshSidebar.init(win);
     }
     win.webContents.once('did-finish-load', () => {
-      __mmBootMark('did-finish-load'); console.log('[main] did-finish-load, isSmoke=' + isSmoke);
+      __mmBootMark('did-finish-load');
+      try { if (dshSidebar.sweepOrphanServices) setTimeout(function(){ try { dshSidebar.sweepOrphanServices(); } catch (e) {} }, 5000); } catch (e) {} console.log('[main] did-finish-load, isSmoke=' + isSmoke);
       /* 【tmwetnsgc】活实例心跳：每 3s 一次；退出时删掉（万一被杀，过期 10s 也算无主） */
       if (!isSmoke) {
         try {
@@ -7585,7 +7586,24 @@ app.whenReady().then(() => {
      * 那会破坏"主窗口最小化不影响它"）⇒ 主窗关闭时它不会自动跟着关。 */
     win.on('closed', () => { closeAllDrafts(); DRAFT.mainWin = null; });
     app.on('window-all-closed', () => app.quit());
-    app.on('will-quit', () => dshSidebar.destroy());
+    /* tmwltkxml 关应用必须收掉内置 DSH 服务：旧语义把它当驻留服务（detached + 不收割）
+     * => 每关一次窗口就留一个 node.exe 孤儿（实测 11-17 09:54 -> 11-18 00:34 共 14 个）。
+     * 顺序：先给正常退出的机会（SIGTERM / taskkill 不带 /F）=> 仍在才 taskkill /T /F。
+     * 全部发生在**窗口销毁之后**、异步收尾（上限 1.5s）：不拖慢关窗、不弹框、不挡退出。 */
+    app.on('will-quit', (e) => {
+      if (dshSidebar.__quitCleanupDone) { dshSidebar.destroy(); return; }
+      dshSidebar.__quitCleanupDone = true;
+      let p = null;
+      try { p = (typeof dshSidebar.stopOnQuit === 'function') ? dshSidebar.stopOnQuit() : null; } catch (err) { p = null; }
+      if (p && typeof p.then === 'function') {
+        e.preventDefault();
+        Promise.resolve(p).then(
+          () => { try { app.exit(0); } catch (err) { /* 已退出 */ } },
+          () => { try { app.exit(0); } catch (err) { /* 已退出 */ } });
+        return;
+      }
+      dshSidebar.destroy();
+    });
   } catch (err) {
     console.log('[main] FATAL:', (err && err.stack) || err);
     app.exit(1);

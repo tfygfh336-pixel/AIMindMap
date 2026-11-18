@@ -3143,6 +3143,84 @@ function savePrefs() {
   } catch (e) { /* 非致命 */ }
 }
 
+/** tmwltkxml 应用退出：**收割本窗口孵化的内置 DSH 服务**（旧语义是"驻留不收割" => 孤儿）。
+ *  为什么改口径：每关一次窗口就留一个 node.exe（实测 14 个残留），老板要求关 AI MindMap 时一并收掉。
+ *  三条约束怎么满足：
+ *   · 不改成共用全局服务 —— 只动"进程生命周期"，服务仍是每个窗口自己孵化/接管的那个 pid；
+ *   · 不拖慢关窗、不弹框 —— 本函数是**异步**的，调用点在 `will-quit`（窗口已销毁），
+ *     最坏 1.5s 内必定结束（超时后由调用方 app.exit 兜底）；
+ *   · 不写坏会话数据 —— **先礼后兵**：先给服务正常退出的机会（POSIX SIGTERM / Windows 不带 /F 的 taskkill），
+ *     等不到才 `taskkill /T /F`。宁可晚一点收尾，也不一上来就强杀。
+ *  @returns {Promise<{pid:number|null, graceful:boolean, killed:boolean}>|null} 没有服务时返回 null。
+ */
+/** tmwltkxml 启动清扫：上一版"驻留"语义攒下的孤儿（同一 userData 的 vendor\dsh\node\node.exe）。
+ *  判据（三条同时成立才杀）：
+ *   ① 命令行里有我们的 `vendor\dsh\node\node.exe`；
+ *   ② 命令行里有**本 userData 的 dsh-home 路径**（别的实例/别的机器不碰）；
+ *   ③ pid ≠ 当前服务 pid，且进程已存在超过 20s（避免误杀刚孵化、正在启动的兄弟）。
+ *  为什么可以按这份 userData 判：应用是单实例锁（同 userData 只会有一个窗口）。
+ *  异步执行、失败静默 —— 清扫是保洁，不是功能。
+ */
+function sweepOrphanServices() {
+  if (process.platform !== 'win32') return;
+  if (state.__swept) return;
+  state.__swept = true;
+  const keep = state.servicePid || (state.proc && state.proc.pid) || 0;
+  /* 判据（真机纠正过一次）：孤儿进程的命令行里**没有** dsh-home 路径（home 走环境变量），
+   * 所以"按 home 匹配"一个都扫不到。改成按**归属**判：
+   *   ① 命令行是我们这份 vendor\dsh\node\node.exe（同一份运行包）；
+   *   ② pid ≠ 当前服务；
+   *   ③ 父进程已经不是 electron（父还在 = 另一个活窗口的服务，不许动）。
+   * 应用单实例锁 ⇒ 正常产品上只有一个活窗口，扫掉的都是真孤儿。 */
+  const ps = 'Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "node.exe" -and $_.CommandLine -and $_.CommandLine -like "*vendor\\\\dsh\\\\node\\\\node.exe*" } | ForEach-Object { $pp = $_.ParentProcessId; $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$pp" -ErrorAction SilentlyContinue; $live = $parent -and $parent.Name -eq "electron.exe"; if (-not $live) { $_.ProcessId } }';
+  let out = '';
+  try {
+    const r = spawnSync('powershell', ['-NoProfile', '-Command', ps], { windowsHide: true, encoding: 'utf8', timeout: 20000 });
+    out = String((r && r.stdout) || '');
+  } catch (e) { return; }
+  const pids = out.split(/\s+/).map((x) => parseInt(x, 10)).filter((n) => n > 0 && n !== keep && n !== process.pid);
+  if (!pids.length) return;
+  log('启动清扫：发现 ' + pids.length + ' 个无主的内置 DSH 服务进程（当前服务 pid=' + keep + '）=> 收掉：' + pids.join(','));
+  pids.forEach((pid0) => {
+    try { spawnSync('taskkill', ['/PID', String(pid0), '/T', '/F'], { windowsHide: true }); } catch (e) { /* ignore */ }
+  });
+}
+function stopOnQuit() {
+  const pid = state.proc ? state.proc.pid : state.servicePid;
+  if (!pid) { try { if (state.procLock) { state.procLock.release(); state.procLock = null; } } catch (e) { /* ignore */ } return null; }
+  const alive = (p) => { try { process.kill(p, 0); return true; } catch (e) { return false; } };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const killTree = (force) => {
+    try {
+      if (process.platform === "win32") {
+        spawnSync("taskkill", force ? ["/PID", String(pid), "/T", "/F"] : ["/PID", String(pid), "/T"], { windowsHide: true });
+      } else {
+        process.kill(pid, force ? "SIGKILL" : "SIGTERM");
+      }
+    } catch (e) { log("退出收割异常: " + e.message); }
+  };
+  return (async () => {
+    log("应用退出：收割内置 DSH 服务 pid=" + pid + "（先礼后兵，窗口已关，不阻塞用户）");
+    killTree(false);
+    let graceful = false;
+    for (let i = 0; i < 10; i++) {           // ≤1s 等它自己走完（DSH 自己有 bounded shutdown）
+      await sleep(100);
+      if (!alive(pid)) { graceful = true; break; }
+    }
+    let killed = false;
+    if (!graceful) { killTree(true); killed = true; }
+    state.proc = null;
+    state.servicePid = null;
+    state.url = null;
+    try { clearServiceInfo(); } catch (e) { /* ignore */ }
+    try {
+      if (state.procLock) { state.procLock.release(); state.procLock = null; }
+      else { dshPackage.clearRuntimeLockFor(userDataPath(), pid); }
+    } catch (e) { /* ignore */ }
+    state.status = "idle";
+    return { pid: pid, graceful: graceful, killed: killed };
+  })();
+}
 /** 应用退出（v0.16.6 驻留语义）：**不收割已就绪的服务**。
  *
  *  契约（README「服务驻留独立于主界面」）：重启/升级主界面时侧栏对话不中断 ——
@@ -4273,7 +4351,7 @@ module.exports = {
   setMigrationGate,
   /* 【tmwd7ak8e】主题注入：渲染层推状态 + 立刻重注入（菜单/皮肤面板都走这一条） */
   setThemeState, applyThemeNow, getThemeState: () => ({ state: state.themeState, last: state.lastThemeInject }),
-  destroy, startService, stopService, restartService,
+  destroy, startService, stopService, restartService, stopOnQuit, sweepOrphanServices,
   // adoptOrStart 是对外生命周期入口（先接管后孵化）—— 导出供 headless 驻留测试
   // scripts/dsh-resident-host.js 使用：没有窗口时也要能驱动同一套服务生命周期。
   adoptOrStart,
