@@ -13,6 +13,12 @@ contextBridge.exposeInMainWorld('mini', {
   state: () => ipcRenderer.invoke('mini:state'),
   /* 【tmwn5kziy】模型/推理等级：取自内置 DSH 自己的配置（agent-default-model） */
   dshModel: (force) => ipcRenderer.invoke('mini:dsh-model', !!force),
+  /* 【tmwnczk25】快捷指令与内置面板同一份 */
+  /* 【tmwn8agbk·主题】小窗跟着主窗的明暗/皮肤（值只有一份，主进程给） */
+  theme: () => ipcRenderer.invoke('app:mini-theme'),
+  onTheme: (cb) => { ipcRenderer.on('mini:theme', (_e, p) => { try { cb(p || {}); } catch (e) { } }); },
+  quickPrompts: () => ipcRenderer.invoke('app:quick-prompts'),
+  setQuickPrompts: (items) => ipcRenderer.invoke('app:quick-prompts-set', items),
   collapse: (next) => ipcRenderer.invoke('mini:toggle-collapse', next),
   hide: () => ipcRenderer.invoke('mini:hide'),
   /* 当前项目名（用于让检索落在正确的项目上）：复用既有只读 IPC */

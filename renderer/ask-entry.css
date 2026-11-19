@@ -1,0 +1,90 @@
+/* renderer/ask-entry.css —— 「一条问答记录」的样式（卡 tmwn8agbk 阶段 2）
+ * ------------------------------------------------------------
+ * 为什么单独一个文件：同一条记录要在两个宿主里长得**一模一样** ——
+ *   · 内置问答弹窗（页面里有 style.css）
+ *   · 全局悬浮小窗（独立页面，**不引** style.css）
+ * ⇒ 这段规则只写在这里，两边都 `<link>` 这一份；style.css 里原来那段已挪走（不保留副本）。
+ * 颜色/字号全部走 tokens.css 的变量（小窗也引那份，见 mini-tool.html 顶部）。
+ */
+.ask-item { font-size: var(--fs-control); line-height: 1.65; margin: 4px 0; }
+.ask-item .ask-who {
+  display: inline-block; min-width: 22px; margin-right: 4px; font-weight: 600; color: var(--accent);
+}
+.ask-q { color: var(--ink); }
+.ask-a { color: var(--ink); }
+.ask-pending { color: var(--ink-3); }
+.ask-err { color: var(--danger-ink); }
+.ask-stub { font-size: var(--fs-meta); color: var(--warn-ink); margin: -4px 0 4px 28px; }
+/* 「依据」回执（F-028 展示侧，`MM.askTraceHtml`）：一行摘要 + 可展开的命中清单。
+   缩进 28px 与回答正文同一条竖线 ⇒ 一眼看出"这是那条回答的依据"✓ */
+.ask-trace { font-size: var(--fs-meta); color: var(--ink-3); margin: 4px 0 4px 28px; }
+.ask-trace-tag {
+  display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: var(--r-chip);
+  background: var(--sunken); color: var(--ink-2); font-weight: 600;
+}
+.ask-trace-more { font-size: var(--fs-meta); color: var(--ink-3); margin: 4px 0 4px 28px; }
+.ask-trace-more summary { cursor: pointer; color: var(--ink-2); }
+.ask-trace-more ul { margin: 4px 0 0 16px; padding: 0; }
+.ask-trace-more li { list-style: disc; margin: 0; }
+/* AI 问答记录（`src/qa.js appendHtml`）：问句是引用块（淡底 + 左竖线），回答就是正文。
+   旧版是"问：/答："两张标签行各占一段，读起来像填表单 ⇒ 已改成这个形态。 */
+.fd-detail-content blockquote.qa-q { margin: 8px 0; padding: 4px 0 4px 12px; border-left: 3px solid var(--border); color: var(--ink-2); }
+.fd-detail-content blockquote.qa-q > p { margin: 4px 0; }
+.fd-detail-content blockquote.qa-q > p:first-child { margin-top: 0; }
+.fd-detail-content blockquote.qa-q > p:last-child { margin-bottom: 0; }
+/* A：每条回答下面的两个落盘动作（写入本节点详情 / 新建子节点）。
+   缩进 28px 与上面 `ask-who` 的徽标同一条竖线 ⇒ 一眼看出"这两个动作属于这条回答"✓ */
+/* 【2026-10-27 UI 优化】`flex-wrap: wrap` 是**必须**的：本批把每颗星抬到 `--hit-min`(32×32) 之后，
+ * 5 颗星 = 176px，加上同一行里那两个「落盘动作」按钮就超过详情框内宽（380px 框 − 24 padding − 28 缩进）
+ * ⇒ 不换行时第 4/5 颗会被 `.fd-scroll` 裁到框外，`elementFromPoint` 命中不到自己
+ * （域 50 实测：第 4 颗星「elementFromPoint 命中自身=false」）。
+ * 换行后每颗星仍在框内、仍点得到，命中区也没缩小 —— **判据一个字没动，改的是布局**。 */
+.ask-acts { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 8px 28px; }
+.ask-acts .ask-act {
+  flex: 0 0 auto; font-size: var(--fs-meta); padding: 4px 8px; border-radius: var(--r-control); cursor: pointer;
+  border: 1px solid var(--accent-border); background: var(--accent-bg); color: var(--accent-ink); white-space: nowrap;
+  min-height: var(--hit-min);
+}
+.ask-acts .ask-act:hover { background: var(--hover); border-color: var(--accent); }
+.ask-acts .ask-act:active { background: var(--accent-bg); }
+/* 落盘结果留痕：成功/失败都留在框里（状态栏那句会被下一条动作覆盖 ⇒ 不能只靠它 ✗） */
+.ask-write-note {
+  font-size: var(--fs-meta); color: var(--positive-ink); background: var(--positive-bg); border: 1px solid var(--positive-border);
+  border-radius: var(--r-control); padding: 4px 8px; margin: 0 0 4px 0;
+}
+.ask-write-note.ask-write-err { color: var(--danger-ink); background: var(--danger-bg); border-color: var(--danger-border); }
+/* 输入行：贴在正文底部（`.fd-scroll` 会滚动 ⇒ sticky 让输入框始终可达 ✓） */
+.ask-inputrow { display: flex; gap: 4px; position: sticky; bottom: 0; padding: 4px 0 4px; background: var(--surface); }
+.ask-input {
+  flex: 1 1 auto; min-width: 0; font-size: var(--fs-control); padding: 4px 8px;
+  border: 1px solid var(--accent-border); border-radius: var(--r-control); outline: none;
+}
+.ask-input:focus { border-color: var(--accent); }
+.ask-inputrow .ask-send {
+  flex: 0 0 auto; border: 1px solid var(--accent); background: var(--accent); color: var(--surface);
+  font-size: var(--fs-control); padding: 4px 12px; border-radius: var(--r-control); cursor: pointer;
+}
+.ask-inputrow .ask-send:hover { background: var(--accent-ink); }
+/* ⑩「侧边栏」按钮：窄一点，别抢输入框的地方 ✓ */
+.ask-inputrow .ask-to-sidebar {
+  flex: 0 0 auto; font-size: var(--fs-meta); padding: 4px 8px; border-radius: var(--r-control);
+  border: 1px solid var(--control); background: var(--surface); color: var(--accent); cursor: pointer; white-space: nowrap;
+}
+.ask-inputrow .ask-to-sidebar:hover { background: var(--hover); border-color: var(--accent); }
+.ask-inputrow .ask-to-sidebar:disabled { opacity: .55; cursor: default; }
+/* 思考强度下拉（用户反馈③）：窄一点，别抢输入框的地方 ✓ */
+.ask-inputrow .ask-effort {
+  flex: 0 0 auto; font-size: var(--fs-meta); padding: 4px 4px; border-radius: var(--r-control);
+  border: 1px solid var(--control); background: var(--surface); color: var(--ink-2); cursor: pointer;
+}
+/* ---------------- R6 五星评价 + 反馈闭环（app-ask.js，会话级最小档） ----------------
+   复用既有动作行/输入行的视觉一族（不新造 ✗）；星的金色是评分的通用语义色（与 ask-stub 的琥珀一族同源）。 */
+/* 星标行：长在既有 .ask-acts 动作行的末尾（只在有真回答的条目出现 ✓） */
+.ask-stars { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: 4px; }
+.ask-stars .ask-star {
+  border: none; background: transparent; cursor: pointer; font-size: var(--fs-title); line-height: 1;
+  color: var(--ink-3); padding: 4px 4px;
+  min-width: var(--hit-min); min-height: var(--hit-min);   /* 可点区：星标是孤立的手势目标 */
+}
+.ask-stars .ask-star:hover { color: var(--warn-ink); }
+.ask-stars .ask-star.on { color: var(--warn-ink); }

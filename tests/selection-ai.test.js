@@ -63,6 +63,11 @@ function makeEnv(opts) {
   };
   sb.window.document = sb.document;
   vm.createContext(sb);
+  /* 【tmwncza51】定位现在由  提供（生产里 index.html 先加载它）
+   * ⇒ 桩环境也要先装载它，否则测的是"模块缺失时的退化路径"，不是真实行为。 */
+  try {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/float-place.js'), 'utf8'), sb, { filename: 'float-place.js' });
+  } catch (e) { /* 装不上就落回退化路径（下面仍会断言位置） */ }
   vm.runInContext(fs.readFileSync(FILE, 'utf8'), sb, { filename: 'selection-ai.js' });
   return { MM: sb.window.MM, calls, getBar: () => barEl };
 }

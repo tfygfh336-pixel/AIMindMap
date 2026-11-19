@@ -201,7 +201,11 @@ function createMiniTool() {
     width: WIDTH,
     height: HEIGHT_EXPANDED,
     frame: false,
-    transparent: false,
+    /* 【tmwnebw71】老板：圆角外面露出一块矩形背景 ⇒ 窗口必须**透明**，
+     * 否则体那圈 border-radius 外面的部分会被窗口底色填成方块。
+     * 代价与补偿：Windows 上透明窗口不做系统阴影，所以下面显式给 Windows 的阴影留位置
+     * （hasShadow 仍置 true：能画就画，不能画也不影响圆角） */
+    transparent: true,
     resizable: false,
     movable: true,
     minimizable: false,
@@ -210,7 +214,10 @@ function createMiniTool() {
     skipTaskbar: true,
     show: false,
     alwaysOnTop: true,
-    backgroundColor: '#ffffff',
+    /* 【tmwnebw71】透明窗**不要**再设 backgroundColor：实测 transparent:true + 颜色会把窗口退回不透明，
+     * 圆角外又变回一块矩形（正是老板看到的那块）。不设 = 完全交给页面画。 */
+    hasShadow: true,                /* 失焦阴影：能保留就保留 */
+    roundedCorners: true
     webPreferences: {
       preload: path.join(__dirname, 'preload-mini.js'),
       contextIsolation: true,
@@ -457,6 +464,7 @@ function wireIpc() {
     ok: true,
     visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()),
     winCreated: !!(miniWin && !miniWin.isDestroyed()),   /* 【tmwnbk4pu】自检：独立小窗到底有没有被造出来 */
+    windowBg: (miniWin && !miniWin.isDestroyed() && miniWin.getBackgroundColor) ? miniWin.getBackgroundColor() : null,   /* 【tmwnebw71】自检：窗口底色是不是全透明 */
     alwaysOnTop: miniWin && !miniWin.isDestroyed() ? miniWin.isAlwaysOnTop() : false,
     bounds: miniWin && !miniWin.isDestroyed() ? miniWin.getBounds() : null,
     collapsed: collapsed,

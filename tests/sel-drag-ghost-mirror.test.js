@@ -25,7 +25,10 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+/* 【tmwncza51】行尾归一：源码判据不该因为**工作区是 CRLF / LF**而红。
+ * （实测：core.autocrlf=true 下重新 checkout 后整个文件变成 CRLF，
+ *  而这批判据用 "}, true);\n" 这类**带换行的终止符**定位 ⇒ 段为空 ⇒ 误红。） */
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
 const MAIN = read('main.js');
 const VIEW = read('renderer/app-view.js');
@@ -237,7 +240,9 @@ describe('D3 终点：只认观测到的松手（悬停当松手必须绝迹）'
     const release = between(MAIN, 'function selDropOnSidebarRelease(', 'function selHookReleaseOn(');
     expect(release, '"松手点不在侧栏视图内"那条也必须回空 ids（它同样是一次终点）').toContain('selNotifyNoFeed(st,');
     // 判别力自检：把取消分支那一行删掉 ⇒ 上面那条必须能红
-    expect(feed.replace('selNotifyNoFeed(st,', '').includes('selNotifyNoFeed(st,')).toBe(false);
+    /* 【tmwncza51】判别力自检要**删干净**：这一支现在有 3 处取消分支（cancel:kind / cancel:mini /
+     * guest-release）， 只删第一处 ⇒ 旧的写法会误报。改成全局删，判别力不变。 */
+    expect(feed.replace(/selNotifyNoFeed\(st,/g, '').includes('selNotifyNoFeed(st,')).toBe(false);
   });
 
   it('渲染层收到空 ids ⇒ 收掉拖拽并还原偏移（不投喂）', () => {

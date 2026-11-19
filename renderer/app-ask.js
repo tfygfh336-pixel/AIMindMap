@@ -912,6 +912,8 @@
     box.nodes = nodes.slice();
     box.node = (nodes.length === 1 && state().jm) ? MM.adapter.getNode(state().jm, nodes[0]) : null;
     box.ask = { kind: kind, log: (box.ask && box.ask.log) || [] };
+    /* 【tmwnczk25】划词进来时把那段文本挂到**引用条**上（不再塞进输入框） */
+    if (typeof o.quote === 'string' && o.quote.trim()) box.ask.quote = o.quote.trim();
     box.el.style.display = 'flex';
     MM.bringFdBoxToFront(box);
     // R6⑤「下次会话展示」：这次**打开**只读一次本机反馈库（摘要条长在框顶）。
@@ -1003,57 +1005,33 @@
     //   没有反馈记录 ⇒ 返回空串 ⇒ 这一段对最终 HTML 零贡献（默认档逐字节同从前 ✓）。
     let html = feedbackSummaryHtml(box.__fbSummary)
       /* 【tmwn84d5c】文案跟上会话语义（老板 2026-11-19）：**会话一直保留**，要换才点「＋」新建 */
-      /* 【tmwn8agbk】文案取自**面板那一份**（window.MMAskPanel.COPY）：两处永远同一句 */
-      + '<div class="ask-hint">'
-      + esc((window.MMAskPanel && window.MMAskPanel.COPY && window.MMAskPanel.COPY.hint)
-        || '这个会话会一直保留，接着问就行；点 ＋ 才开新会话。') + '</div>'
+      /* 【tmwndm2a0】整坨说明文案删掉（老板 2026-11-19 18:0x）：不换措辞重写，就是没有。 */
       + (writeNote
         ? '<div class="ask-write-note' + (writeNote.ok ? '' : ' ask-write-err') + '">'
           + esc(writeNote.text) + '</div>'
         : '');
     // ⚠️ 空框**不能**显示"正在生成…"：那看着像"AI 已经先开口了"（用户实测反馈 ✗）。
     //    只有真的发出去了（有 pending 条目）才显示；空框给一句"请你先问" ✓
-    if (!st.log.length) {
-      html += st.kind === 'explain'
-        ? '<div class="ask-item ask-pending"><span class="ask-who">AI</span>正在生成…</div>'
-        : '<div class="ask-item ask-empty">在下面输入你的问题，按 Enter 发送（我只会回答你问的 ✓）。</div>';
+    /* 【tmwndm2a0】空态那句指导语也删（"在下面输入你的问题…"）；只有**解释中**才显示状态行，
+     * 那是在报告进行中的事实，不是指导语，留着。 */
+    if (!st.log.length && st.kind === 'explain') {
+      html += '<div class="ask-item ask-pending"><span class="ask-who">AI</span>正在生成…</div>';
     }
     const raw = null;   // （占位已弃用，见下）
     /* 【tmwn8agbk·阶段2】消息流改由**面板**统筹渲染；这里只提供"一条的富 HTML"
      * （Markdown / 依据回执 / 星评 / 写入按钮都是内置宿主的展示细节，不是另一套消息流）。 */
     function entryHtml(e, i) {
-      var one = '';
-
-      if (e.q) one += '<div class="ask-item ask-q"><span class="ask-who">你</span>' + md(e.q) + '</div>';
-      if (e.pending) one += '<div class="ask-item ask-a ask-pending"><span class="ask-who">AI</span>正在生成…</div>';
-      // AI 的回答按 **Markdown 整段**渲染（加粗/列表/代码都出来）—— 用户反馈"全局 ** 不渲染"的根因就在这 ✓
-      else if (e.a) one += '<div class="ask-item ask-a"><span class="ask-who">AI</span>' + md(e.a) + '</div>';
-      if (e.err) one += '<div class="ask-item ask-err"><span class="ask-who">!</span>' + esc(e.err) + '</div>';
-      // 「依据」回执：**只在这条回答真有 trace 时出现**（老回包/桩/失败 ⇒ 空串，版面不变）
-      if (e.a && !e.pending && !e.err && e.trace) one += traceHtml(e.trace);
-      if (e.stub) one += '<div class="ask-stub">（冒烟桩：未调用模型，仅验证链路）</div>';
-      // ★ A（用户要求）：**AI 产出直接落到节点与详情** —— 每条回答下面两个动作。
-      //   只对有回答、没出错的条目出现（"正在生成"时不该给按钮 = 不许把没生成完的东西写进数据 ✗）。
-      //   两个动作都**只发意图**，真正的写盘在 `app:ask-apply` ⇒ CLI `ask-apply`（渲染层不直接改盘 ✓）。
-      if (e.a && !e.pending && !e.err) {
-        /* 【C 类改禁用】没有明确节点目标（项目级/多节点提问）时，两个落盘按钮**直接禁用**
-         * 并把原因写在 title 里 —— 用户点不到，就不需要一串红字解释。 */
-        var __noNode = !(box && box.node && box.node.id);
-        var __dis = __noNode ? ' disabled' : '';
-        var __why = __noNode ? ' title="先选一个节点再问"' : '';
-        one += '<div class="ask-acts" data-act-index="' + i + '">'
-          + '<button type="button" class="ask-act ask-act-detail" data-act="detail"' + __dis
-          + ' title="把这条回答追加到本节点详情末尾（带来源标记与时间；写盘走 CLI，写后回读）">'
-          + '📥 写入本节点详情</button>'
-          + '<button type="button" class="ask-act ask-act-child" data-act="child"' + __dis + __why
-          + ' title="用这条回答在本节点下新建一个子节点（标题取首行，详情放全文）">'
-          + '🌱 新建子节点</button>'
-          // R6①：五星评价（星 = 抽象的满意/不满意评价 ✗ 不是"多少详细"的旋钮）。
-          //   只在有真回答的条目出现 ✓；点星即刻落库，随后弹反馈框（可关 = 这次不反馈 ✗ 不强制）。
-          + askStarsHtml(e, i)
-          + '</div>';
+      /* 【tmwn8agbk·阶段2】一条记录长什么样 = **MMAskEntry.entryHtml**（与全局小窗同一份实现）；
+       * 这里只告诉它"能不能落盘"（有没有明确节点目标）。 */
+      if (window.MMAskEntry && window.MMAskEntry.entryHtml) {
+        return window.MMAskEntry.entryHtml(e, i, {
+          canApply: !!(box && box.node && box.node.id),
+          disableWhy: '先选一个节点再问',
+          topicOf: topicOf,
+          esc: esc
+        });
       }
-      return one;
+      return '';
     }
     st.log.forEach((e, i) => { html += entryHtml(e, i); });
     /* 星评/写入按钮的绑定：**在 innerHTML 之后**跑一次（抽成 bindActs 以便复用） */
@@ -1145,6 +1123,10 @@
     if (panelSlot && window.MMAskPanel && window.MMAskPanel.mount) {
       box.askPanel = window.MMAskPanel.mount(panelSlot, {
         kind: 'inline', bare: true,
+        /* 【tmwnczk25】引用条：划词文本从这里进面板（渲染与全局小窗同一份） */
+        initialAttached: st.quote
+          ? { brief: st.quote, label: String(st.quote).replace(/\s+/g, ' ').slice(0, 60) }
+          : null,
 
         /* 宿主差异①：怎么把问题送出去 = 本文件既有的 send()（它负责落盘/回写/消息流） */
         ask: (opts) => send(box, opts.question, opts.kind),

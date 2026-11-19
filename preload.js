@@ -230,6 +230,9 @@ contextBridge.exposeInMainWorld('desktop', {
     version: () => ipcRenderer.invoke('app:version'),
     /* 【tmwnbvfj4】内部开发开关（默认关；只读布尔） */
     devFlags: () => ipcRenderer.invoke('app:dev-flags'),
+    /* 【tmwnczk25】划词快捷指令（两个宿主共用这一份） */
+    quickPrompts: () => ipcRenderer.invoke('app:quick-prompts'),
+    setQuickPrompts: (items) => ipcRenderer.invoke('app:quick-prompts-set', items),
     /* 【tmwn84d5c】模型/档位：取自内置 DSH（主进程读其配置文件），问答控件用 */
     dshModel: (force) => ipcRenderer.invoke('app:dsh-model', !!force),
     /* 【20261070】剖面 → 原生菜单的**唯一上报口**（IPC 面多出来的 key 就是这一个：`app:capProfile`）。

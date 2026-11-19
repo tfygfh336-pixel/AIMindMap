@@ -1038,6 +1038,9 @@ ipcMain.handle('app:dsh-model', (e, force) => {
 ipcMain.handle('mini:show', () => { try { miniTool.showMiniTool(); return miniTool.state(); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
 ipcMain.handle('mini:hotkey-check', () => ({ hotkey: miniTool.HOTKEY, registered: miniTool.state().registered }));
 
+  /* 【tmwn8agbk·主题】小窗 ready 时补推一次（新建窗口拿不到之前那次广播） */
+  ipcMain.handle('app:mini-theme', () => ({ theme: titleThemeResolved, skin: currentSkin }));
+
   ipcMain.handle('app:menu-checked', () => {
     try {
       const menu = require('electron').Menu.getApplicationMenu();
@@ -2980,6 +2983,28 @@ function buildMenu(win) {
    * 只读一个布尔，不暴露其它内部状态。 */
   ipcMain.handle('app:dev-flags', () => ({ devDock: process.env.AIM_DEV_DOCK === '1' }));
 
+  /* 【tmwnczk25】划词问 AI 的**快捷指令**：存 <userData>/quick-prompts.json（一个数组，默认两条）。
+   * 两个宿主（内置面板 / 全局小窗）都读这一份 ⇒ 加一条两处都出现，不会各存一份。 */
+  const QUICK_FILE = () => require('path').join(app.getPath('userData'), 'quick-prompts.json');
+  const QUICK_DEFAULT = ['解释一下', '详细展开'];
+  ipcMain.handle('app:quick-prompts', () => {
+    try {
+      const raw = JSON.parse(require('fs').readFileSync(QUICK_FILE(), 'utf8'));
+      const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.items) ? raw.items : null);
+      if (list) return { ok: true, items: list.map(String).filter(Boolean) };
+    } catch (e) { /* 没有/坏了 ⇒ 用默认，不静默丢功能 */ }
+    return { ok: true, items: QUICK_DEFAULT.slice(), isDefault: true };
+  });
+  ipcMain.handle('app:quick-prompts-set', (e, items) => {
+    try {
+      const arr = (Array.isArray(items) ? items : []).map((x) => String(x || '').trim()).filter(Boolean).slice(0, 20);
+      const f = QUICK_FILE();
+      require('fs').mkdirSync(require('path').dirname(f), { recursive: true });
+      require('fs').writeFileSync(f, JSON.stringify(arr, null, 2), 'utf8');
+      return { ok: true, items: arr };
+    } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
+  });
+
   ipcMain.handle('app:menu-model', () => {
     const m = Menu.getApplicationMenu();
     return (m ? m.items : []).map((it, i) => ({ index: i, label: it.label, enabled: it.enabled !== false }));
@@ -4696,6 +4721,18 @@ function registerIpc() {
   /* 【tmw90mtv8】主题模式回写：把「视图」菜单三档的 checked 与真实模式对齐（radiogroup 只会有一个选中）。 */
   /* 【tmwmxrtd8】只读自检：读"实际在用的菜单"里三组 radio 的勾选态（渲染层/自检用）。
    * 注意：读的是 Menu.getApplicationMenu()，不是我们手里那份 built ⇒ 能验"到底有没有落地"。 */
+  /* 【tmwn8agbk·主题】把小窗也接进同一套主题：**值只有一份**（currentSkin + titleThemeResolved），
+   * 小窗那边只是"拿到值 → 设 html[data-theme][data-skin]"，不再自带写死的颜色。 */
+  function pushThemeToMini() {
+    try {
+      const mt = require('./main-mini-tool.js');
+      const w = mt.win && mt.win();
+      if (!w || w.isDestroyed()) return false;
+      w.webContents.send('mini:theme', { theme: titleThemeResolved, skin: currentSkin });
+      return true;
+    } catch (e) { return false; }
+  }
+
   ipcMain.handle('app:theme-sync', (e, mode) => {
     /* 【tmwdeo32p】明暗也影响标题栏两色：auto 按系统解析，再写一次 overlay */
     try {
@@ -4706,6 +4743,7 @@ function registerIpc() {
       require('electron').BrowserWindow.getAllWindows().forEach(function (w) {
         if (w && !w.isDestroyed()) applyTitleBarOverlay(w, currentSkin, titleThemeResolved);
       });
+      pushThemeToMini();   /* 【tmwn8agbk·主题】小窗跟同一套明暗（值就是这里的 titleThemeResolved） */
     } catch (e) { /* 改色失败不影响菜单同步 */ }
     try {
       const want = (mode === 'light' || mode === 'dark') ? mode : 'auto';
@@ -4755,6 +4793,7 @@ function registerIpc() {
     try {
       const want = (skin === 'blueprint' || skin === 'modern') ? skin : 'paper';
       currentSkin = want;
+      pushThemeToMini();   /* 【tmwn8agbk·主题】小窗跟同一套皮肤 */
       /* ⚠️ 不能在这里调 buildMenu(w)：它内部**同时注册 IPC 处理器** ⇒ 二次注册直接抛
        *      "Attempted to register a second handler for 'app:menu-model'"（实测踩到）。
        *      所以这里只写 currentSkin + 逐项写 checked（重建菜单那条路要先把 buildMenu

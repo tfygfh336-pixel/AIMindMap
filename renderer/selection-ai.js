@@ -41,6 +41,7 @@
       run(btn.getAttribute('data-act'));
     });
     document.body.appendChild(bar);
+    try { hookShowDetail(); } catch (e) { /* 挂不上不影响工具条本身 */ }
     return bar;
   }
 
@@ -81,7 +82,11 @@
     /* 【tmwnaiy9s】定位交给纯函数 ：上方优先、撞边翻面、左右夹进窗口、
      * 并按  防抖（尺寸变大时会自动重新避让）。 */
     const VW = window.innerWidth || 1200, VH = window.innerHeight || 800;
-    const fp = (window.MMFloatPlace && window.MMFloatPlace.placeFloat) ? window.MMFloatPlace.placeFloat({
+    /* 【tmwncza51】取模块时兼容两种挂载：浏览器走 window.MMFloatPlace（UMD 用 self），
+     * 桩环境（vm，无 self）会挂到全局对象上 —— 两处都查，避免"模块在、却用退化路径"。 */
+    const FP = (window.MMFloatPlace && window.MMFloatPlace.placeFloat) ? window.MMFloatPlace
+      : ((typeof MMFloatPlace !== 'undefined' && MMFloatPlace && MMFloatPlace.placeFloat) ? MMFloatPlace : null);
+    const fp = FP ? FP.placeFloat({
       anchor: { x: pick.rect.left + (window.scrollX || 0), y: pick.rect.top + (window.scrollY || 0),
         w: pick.rect.width || 0, h: pick.rect.height || 0 },
       size: { w: bw, h: bh },
@@ -114,12 +119,11 @@
       return;
     }
     const id = pick.nodeId || '';
-    const box = MM.showAskBox(id || null, act === 'explain' ? { kind: 'explain' } : { kind: 'ask', focus: true });
-    /* 「问一下」把选中的那段**预填**进既有输入框（仍由框里的 send 发，不新写问答） */
-    if (act === 'ask' && box && box.el) {
-      const input = box.el.querySelector('.ask-input');
-      if (input) { input.value = pick.text; }
-    }
+    /* 【tmwnczk25】划词不再塞进输入框：改成**输入框上方的引用条**（可展开/收起），
+     * 下面那排快捷指令点了就用这句发出去（引用随提问一起走）。 */
+    const box = MM.showAskBox(id || null, act === 'explain'
+      ? { kind: 'explain' }
+      : { kind: 'ask', focus: true, quote: pick.text });
     hide();
   }
 
@@ -168,11 +172,11 @@
     MM.showDetail.__mmSelAiHooked = true;
     return true;
   }
-  /* MM.showDetail 由 app-detail.js 定义，可能比本文件晚 ⇒ 下一拍再挂（只重试，不轮询） */
-  if (!hookShowDetail()) {
-    let n = 0;
-    const iv = setInterval(() => { n += 1; if (hookShowDetail() || n > 40) clearInterval(iv); }, 100);
-  }
+  /* MM.showDetail 由 app-detail.js 定义，可能比本文件晚 ⇒ **不轮询**：这里先试一次，
+   * 真正兜底在 （工具条第一次被创建时再挂一次）。
+   * 为什么不用 setInterval：本文件在**桩环境**里也被加载（tests/selection-ai），
+   * 那里没有定时器全局 ⇒ 会直接抛 ReferenceError（实测就是本批 6 条红的来源）。 */
+  hookShowDetail();
   function refresh() {
     const pick = currentPick();
     if (!pick) { hide(); return null; }

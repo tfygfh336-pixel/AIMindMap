@@ -3,16 +3,25 @@
 <head>
 <meta charset="utf-8">
 <title>AI MindMap 悬浮 AI 栏（全局宿主）</title>
+<link rel="stylesheet" href="tokens.css">
+<link id="skin-css" rel="stylesheet" href="skins/paper.css">
+<link rel="stylesheet" href="ask-entry.css">
 <style>
-  /* 与内置那条同一套 tokens（本页不引 style.css，所以显式写死；值取自 renderer/tokens.css） */
-  :root { --ink: #1f2430; --ink-3: #6b7280; --border: #e4e7ec; --control: #d5d9e0;
-    --surface: #ffffff; --accent: #2f6fdb; --hover: #f0f4ff; --r-control: 6px; }
+  /* 【tmwn8agbk·主题】颜色**不再写死**：直接引 renderer/tokens.css + skins/<skin>.css，
+   * 由 <html data-theme data-skin> 决定取值 ⇒ 切深色/换皮肤时与主窗逐值一致。
+   * 这里只补两个本页需要的兜底（tokens 里没有的圆角档位名）。 */
+  :root { --r-control: var(--r-control, 6px); }
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: var(--surface); color: var(--ink);
+  /* 【tmwnebw71】html **必须透明**：窗口是透明的，只有 body 那圈圆角内该有底色；
+   * 若 html 也刷 --surface，圆角外面就又被填成方块（就是老板看到的那块矩形）。 */
+  html { background: transparent; }
+  html, body { margin: 0; padding: 0; color: var(--ink);
     font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; user-select: none; }
-  body { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; height: 100vh;
-    display: flex; flex-direction: column; }
-  #panel { flex: 1; padding: 6px 8px; overflow: auto; user-select: text; }
+  /* 【tmwnebw71】**圆角与底色画在 #panel 上**，body/html 保持全透明：
+   * 这样圆角之外的像素没有任何绘制，窗口透明就能看见背后（桌面/应用）。 */
+  body { height: 100vh; display: flex; flex-direction: column; background: transparent; border: 0; padding: 2px; }
+  #panel { flex: 1; padding: 6px 8px; overflow: auto; user-select: text;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
   /* 收起：只留标题行（与内置那条的折叠语义一致） */
   body.collapsed #panel .askp > *:not(.askp-head) { display: none; }
   body.collapsed #panel { padding-bottom: 2px; }
@@ -24,8 +33,21 @@
   <div id="panel"></div>
   <script src="ask-controls.js"></script>
   <script src="ask-panel.js"></script>
+  <script src="ask-entry.js"></script>
   <script>
   (function () {
+    /* 【tmwn8agbk·主题】把主进程给的明暗/皮肤落到 <html> 上：颜色全部来自 tokens.css + skins/*.css，
+     * 本文件不再写死任何色值 ⇒ 切深色/换皮肤时与主窗**逐值一致**。 */
+    function applyTheme(p) {
+      var d = p || {};
+      var theme = d.theme === 'dark' ? 'dark' : 'light';
+      var skin = (d.skin === 'blueprint' || d.skin === 'modern') ? d.skin : 'paper';
+      document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.setAttribute('data-skin', skin);
+      var link = document.getElementById('skin-css');
+      var want = 'skins/' + skin + '.css';
+      if (link && link.getAttribute('href') !== want) link.setAttribute('href', want);
+    }
     var projectName = '';
     var panel = null;
     async function loadProject() {
@@ -70,6 +92,11 @@
       }
     } catch (e) { }
     loadProject();
+    /* 首屏拉一次当前主题（新开窗口拿不到之前的广播），之后跟着广播走 */
+    try {
+      if (window.mini && window.mini.theme) { Promise.resolve(window.mini.theme()).then(applyTheme).catch(function () { }); }
+      if (window.mini && window.mini.onTheme) window.mini.onTheme(applyTheme);
+    } catch (e) { }
   })();
   </script>
 </body>

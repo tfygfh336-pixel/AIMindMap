@@ -27,6 +27,9 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const TOKENS_CSS = read('renderer/tokens.css');
 const STYLE_CSS = read('renderer/style.css');
+/* 【tmwn8agbk·阶段2】「一条问答记录」的规则从 style.css 挪到 ask-entry.css（两个宿主共用一份）
+ * ⇒ 判据要把这份也算进"规则表"，否则它会报"这些可点控件没写尺寸下限"（规则只是搬家了）。 */
+const ASK_ENTRY_CSS = read('renderer/ask-entry.css');
 const DRAFT_HTML = read('renderer/draft-map.html');
 const INDEX_HTML = read('renderer/index.html');
 const APP_CORE = read('renderer/app-core.js');
@@ -41,6 +44,7 @@ const DRAFT_CSS = inlineStyle(DRAFT_HTML);
 /** 所有"规则表"（token 定义表除外） */
 const RULE_SHEETS = [
   { rel: 'renderer/style.css', css: STYLE_CSS },
+  { rel: 'renderer/ask-entry.css', css: ASK_ENTRY_CSS },
   { rel: 'renderer/draft-map.html#style', css: DRAFT_CSS },
 ];
 
