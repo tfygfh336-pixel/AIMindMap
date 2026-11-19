@@ -107,12 +107,27 @@
   function jmOf() { try { return (MM.state && MM.state.jm) || null; } catch (e) { return null; } }
 
   /** 读一次全树：返回 {minX,minY,maxX,maxY,nodes:[{x,y,w,h}]}（只读既有布局）。 */
+  /** 【tmwmx6fii】主画布此刻是否把根藏起来了？
+   *  `visibility:hidden` 仍然有布局盒 ⇒ `getClientRects().length` 不为 0，
+   *  所以只能按"那个类在不在场"来判（O(1) 查询，不改数据）。 */
+  function rootHiddenNow() {
+    try {
+      const el = document.querySelector('jmnode.mm-container-root');
+      if (!el) return false;
+      /* 双重确认：真的不可见（class 在、但被别的规则改回可见时不算隐藏） */
+      const cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (cs && cs.visibility !== 'hidden' && cs.display !== 'none') return false;
+      return true;
+    } catch (e) { return false; }
+  }
   function treeOf(jm) {
     const out = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, nodes: [] };
     const map = (jm && jm.mind && jm.mind.nodes) || null;
     if (!map) return out;
+    const __hideRoot = rootHiddenNow();    /* 【tmwmx6fii】主画布藏了根 ⇒ 缩略图也不画它 */
     for (const id in map) {
       const n = map[id];
+      if (__hideRoot && n && n.isroot) continue;
       const v = n && n._data && n._data.view;
       if (!v || v.abs_x === undefined) continue;
       /* 【tmweupaxv】折叠/收起的节点在 DOM 里 display:none（getClientRects=0）⇒ 缩略图不该再画。
@@ -211,8 +226,11 @@
     const jm = jmOf();
     const all = (jm && jm.mind && jm.mind.nodes) ? jm.mind.nodes : {};
     const out = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, n: 0 };
+    const __hideRoot2 = rootHiddenNow();   /* 【tmwmx6fii】取景框也不许被隐藏的根撑大 */
     Object.keys(all).forEach((id) => {
-      const v = all[id] && all[id]._data && all[id]._data.view;
+      const __n = all[id];
+      if (__hideRoot2 && __n && __n.isroot) return;
+      const v = __n && __n._data && __n._data.view;
       if (!v || v.abs_x === undefined) return;
       out.n += 1;
       const x = v.abs_x, y = v.abs_y, ww = v.width || 1, hh = v.height || 1;
@@ -892,6 +910,9 @@
     return { painted: list.length > 0, count: list.length };
   }
 
+  /* 【tmwmx6fii】只读出口：判据用它数"小地图要画哪些节点"（含/不含隐藏的根） */
+  MM.minimapTreeOf = function (jmArg) { return treeOf(jmArg || (MM.state && MM.state.jm)); };
+  MM.minimapRootHidden = rootHiddenNow;
   MM.minimap = {
     KEY: KEY,
     mount: mount,
