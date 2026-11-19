@@ -1786,7 +1786,8 @@
     try {
       if (window.desktop && desktop.dsh && desktop.dsh.selDragStart) {
         desktop.dsh.selDragStart(s.ids.slice(), {
-          kind: s.kind, count: s.count, label: s.label, toDsh: canDropToDsh(s), look: s.look
+          kind: s.kind, count: s.count, label: s.label, toDsh: canDropToDsh(s), look: s.look,
+          noGhost: true   /* 【tmwn8n1cj】不跟虚影：改由画布右缘提示区表达可投放 */
         });
       }
     } catch (err) {

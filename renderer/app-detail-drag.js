@@ -157,7 +157,8 @@
       desktop.dsh.selDragStart([synthetic], {
         kind: 'single', count: 1,
         label: (box.kind === 'assoc' ? '关联笔记' : ((box.node && box.node.topic) || '节点详情')),
-        toDsh: true, look: fdDragLook(box)   /* 【tmwc913b9】虚影尺寸 = 详情框尺寸（原来是 null ⇒ 兜底 240×40 的小块） */
+        toDsh: true, look: fdDragLook(box),
+        noGhost: true   /* 【tmwn8n1cj】不跟虚影（画布右缘提示区代替） */   /* 【tmwc913b9】虚影尺寸 = 详情框尺寸（原来是 null ⇒ 兜底 240×40 的小块） */
       });
     } catch (e) { /* 没有通道 ⇒ 退化：框照旧能拖（不静默报成功） */ }
     return synthetic;
