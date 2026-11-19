@@ -132,7 +132,10 @@
       });
       const w = Math.round(r.width), h = Math.round(r.height);
       /* text 传空：虚影要的是"整块框"的形状与尺寸，不是把正文再画一遍（正文会溢出） */
-      return { w: w, h: h, cards: [{ x: 0, y: 0, w: w, h: h, text: "", css: css }] };
+      /* tmwmxjhv8 虚影要跟原框对齐，所以把源矩形在屏幕上的左上角一起带上。 */
+      const sx = Math.round((window.screenX || 0) + r.left);
+      const sy = Math.round((window.screenY || 0) + r.top);
+      return { w: w, h: h, sx: sx, sy: sy, cards: [{ x: 0, y: 0, w: w, h: h, text: "", css: css }] };
     } catch (e) { return null; }
   }
 

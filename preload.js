@@ -267,6 +267,8 @@ contextBridge.exposeInMainWorld('desktop', {
   onOpenDetailEditor: (cb) => { ipcRenderer.on('app:open-detail-editor', () => { try { cb(); } catch (e) {} }); },
   menu: {
     model: () => ipcRenderer.invoke('app:menu-model'),
+    /* 【tmwmxrtd8】只读自检：当前**实际在用**的应用菜单里三组 radio 的勾选态 */
+    checked: () => ipcRenderer.invoke('app:menu-checked'),
     popup: (index, x, y) => ipcRenderer.invoke('app:menu-popup', index, x, y),
     /* 【tmwc31odl】快捷键速查页的数据（从主进程那份菜单模板导出，页面不手抄表） */
     accelerators: () => ipcRenderer.invoke('app:accelerators'),

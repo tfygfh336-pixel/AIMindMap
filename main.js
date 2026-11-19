@@ -212,7 +212,8 @@ const os = require('os');
 const { pathToFileURL } = require('url');
 const { spawnSync, spawn } = require('child_process');
 const dshSidebar = require('./main-dsh-sidebar.js');
-const miniTool = require('./main-mini-tool.js');   // 【tmwbhtoqr】全局悬浮工具栏（新窗口，只增不改既有逻辑）
+const miniTool = require('./main-mini-tool.js');
+const miniDropMod = require('./src/mini-drop.js');   // tmwmxjltg 投放判定（纯函数，可单测）   // 【tmwbhtoqr】全局悬浮工具栏（新窗口，只增不改既有逻辑）
 /* 【tmw4pc14x】应用数据目录的唯一判定 + 首次迁移（纯函数，可单测） */
 const userDataDir = require('./src/user-data-dir.js');
 const userDataMigrate = require('./src/userdata-migrate.js');
@@ -726,7 +727,8 @@ function runBindSyncFor(project, why, onDone) {
       const bad = !!r.code || /^error:/m.test(r.out) || !!(r.report && r.report.ok === false);
       if (bad) {
         const last = String(r.err || r.out || '').trim().split('\n').filter(Boolean).pop() || ('CLI 退出码 ' + r.code);
-        noteBindFailure(project, last + "（" + why + "）");   /* 【tmwlzw3a4】去重 + 退避 + 熔断 */
+        /* 【tmwmxdh9m】日志只留**人能读的一句**（原来把 CLI 几百字的开发者话术整段打出来，还会刷屏） */
+        noteBindFailure(project, String(last).slice(0, 160) + "…（" + why + "，详见 bind-sync --json 的 report）");
       }
       if (!bad) noteBindSuccess(project);          /* 【tmwlzw3a4】成功即清零退避/熔断 */
       try {
@@ -894,7 +896,7 @@ function startBindingSweep(onSync) {
           const ok = r && r.code === 0 && !/^error:/m.test(out) && !(report && report.ok === false);
           if (!ok) {
             console.error('[bind-sync] 兜底巡检失败（项目 ' + projects[i] + '）：'
-              + String((r && (r.err || r.out)) || ''));
+              + String((r && (r.err || r.out)) || '').slice(0, 160) + '…（详见 bind-sync 的 report）');
             return;
           }
           // 巡检也是"自动同步"⇒ 同样要把报告交出去（第④步的变更播报与状态区都吃它）
@@ -2589,6 +2591,21 @@ let menuTemplateCache = null;
 
 /* 【tmwmxrpnz】悬浮 AI 工具栏作用域：菜单读当前值 + 选档后**重建菜单**同步勾选
  * （本机原生菜单的勾选只有重建才落地，同 app:theme-sync 那条实测）。 */
+/* 【tmwmxrtd8】把菜单**真的挂到每个窗口**上（不只 setApplicationMenu）。
+ * 实测：Windows 上 setApplicationMenu 之后，原生菜单的勾选在部分窗口尺寸/多窗口场景下仍显示旧值
+ * —— 逐窗口 setMenu 一次才稳定。三处同步（明暗 / 皮肤 / 悬浮工具栏作用域）都走这一条。 */
+function applyMenuToWindows(menu) {
+  try { require('electron').Menu.setApplicationMenu(menu); } catch (e) { }
+  try {
+    require('electron').BrowserWindow.getAllWindows().forEach(function (w) {
+      if (!w || w.isDestroyed()) return;
+      try { w.setMenu(menu); } catch (e) { }
+      if (w.getMenuBarVisibility && !w.isMenuBarVisible()) { try { w.setMenuBarVisibility(true); } catch (e) { } }
+    });
+  } catch (e) { }
+  return menu;
+}
+
 function miniScopeNow() {
   try { return require('./main-mini-tool.js').getScope(); } catch (e) { return 'global'; }
 }
@@ -2601,12 +2618,14 @@ function pickMiniScope(v) {
     if (menuTemplateCache) {
       const walk = (items) => (items || []).forEach((it) => {
         if (!it) return;
-        if (typeof it.id === 'string' && /^mini-scope-/.test(it.id)) it.checked = (it.id === map[want]);
+        if (typeof it.id === 'string' && /^mini-scope-/.test(it.id)) {
+          if (it.id === map[want]) it.checked = true; else delete it.checked;
+        }
         if (it.submenu) walk(it.submenu);
       });
       walk(menuTemplateCache);
       const Menu = require('electron').Menu;
-      Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplateCache));
+      applyMenuToWindows(Menu.buildFromTemplate(menuTemplateCache));
     }
   } catch (e) { /* 菜单同步失败不影响已经生效的作用域 */ }
   return want;
@@ -4563,6 +4582,21 @@ function registerIpc() {
   /* 【tmw7kl96u】关键帧**只读**接口：列帧 / 取某一帧（或当前项目 json）。
    * 与 app:changes 同一纪律：只读、不写、不伪造（没有帧就回空列表）。 */
   /* 【tmw90mtv8】主题模式回写：把「视图」菜单三档的 checked 与真实模式对齐（radiogroup 只会有一个选中）。 */
+  /* 【tmwmxrtd8】只读自检：读"实际在用的菜单"里三组 radio 的勾选态（渲染层/自检用）。
+   * 注意：读的是 Menu.getApplicationMenu()，不是我们手里那份 built ⇒ 能验"到底有没有落地"。 */
+  ipcMain.handle('app:menu-checked', () => {
+    try {
+      const menu = require('electron').Menu.getApplicationMenu();
+      if (!menu) return { ok: false, reason: 'no-menu' };
+      const ids = ['menu-theme-auto', 'menu-theme-light', 'menu-theme-dark',
+        'menu-skin-paper', 'menu-skin-blueprint', 'menu-skin-modern',
+        'mini-scope-global', 'mini-scope-app', 'mini-scope-off'];
+      const out = {};
+      ids.forEach(function (id) { const it = menu.getMenuItemById(id); out[id] = it ? !!it.checked : null; });
+      return { ok: true, checked: out };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  });
+
   ipcMain.handle('app:theme-sync', (e, mode) => {
     /* 【tmwdeo32p】明暗也影响标题栏两色：auto 按系统解析，再写一次 overlay */
     try {
@@ -4586,13 +4620,17 @@ function registerIpc() {
       if (menuTemplateCache) {
         const walk = (items) => (items || []).forEach((it) => {
           if (!it) return;
-          if (typeof it.id === 'string' && /^menu-theme-/.test(it.id)) it.checked = (it.id === map[want]);
+          /* 【tmwmxrtd8】radio 组里**显式写 false 不生效**（实测：桌面上读回来是"最后一个被选中"）。
+           * 唯一起作用的写法：选中的写 true，其余 **删掉 checked 键**。 */
+          if (typeof it.id === 'string' && /^menu-theme-/.test(it.id)) {
+            if (it.id === map[want]) it.checked = true; else delete it.checked;
+          }
           if (it.submenu) walk(it.submenu);
         });
         walk(menuTemplateCache);
         const Menu = require('electron').Menu;
         const built = Menu.buildFromTemplate(menuTemplateCache);
-        Menu.setApplicationMenu(built);
+        applyMenuToWindows(built);
         const checked = {};
         Object.keys(map).forEach(function (k) {
           const it = built.getMenuItemById(map[k]);
@@ -4626,7 +4664,9 @@ function registerIpc() {
       /* ① 改缓存模板里那三项的 checked（模板里 checked 是构建时算的，必须同步改） */
       const walk = (items) => (items || []).forEach((it) => {
         if (!it) return;
-        if (typeof it.id === 'string' && /^menu-skin-/.test(it.id)) it.checked = (it.id === map[want]);
+        if (typeof it.id === 'string' && /^menu-skin-/.test(it.id)) {
+          if (it.id === map[want]) it.checked = true; else delete it.checked;   /* 同上：false 不生效 */
+        }
         if (it.submenu) walk(it.submenu);
       });
       if (menuTemplateCache) walk(menuTemplateCache);
@@ -4635,14 +4675,12 @@ function registerIpc() {
       if (menuTemplateCache) {
         const Menu = require('electron').Menu;
         builtMenu = Menu.buildFromTemplate(menuTemplateCache);
-        Menu.setApplicationMenu(builtMenu);
+        applyMenuToWindows(builtMenu);
       }
       const menu = builtMenu || require('electron').Menu.getApplicationMenu();
       if (!menu) return { ok: false };
-      Object.keys(map).forEach(function (k) {
-        const it = menu.getMenuItemById(map[k]);
-        if (it) it.checked = (k === want);
-      });
+      /* 【tmwmxrtd8】这里原来还会对**已挂上的菜单项**再写一遍 checked —— 正是这一遍把 radio 组
+       * 搅成"组里最后一项被选中"（实测：切蓝图后读回来 modern=true）。落地只靠上面那次"重建 + 挂窗口"。 */
       /* 回执里带一份**实际写进去的勾选状态**（只读读数用：菜单在主进程，渲染层看不到 checked） */
       /* 【tmwkq9v7r】回读口径改成**模板**：实测本机（Windows / Electron 44）对刚 setApplicationMenu
        * 的菜单用 getMenuItemById 读**嵌套两层的 radio**，三项会一起返回同一个值（恒为最后一项 true），
@@ -6086,12 +6124,20 @@ function registerIpc() {
   function selGhostTargetRect(st) {
     const cb = selDragWinBox(st);
     if (!cb) return null;
-    /* ① 原生侧栏（DSH 内容视图）：唯一"渲染不了真实节点"的目标。 */
+    /* ① 停靠模式：原生侧栏 WebContentsView 的矩形。 */
     try {
       const vb = (typeof dshSidebar !== 'undefined' && dshSidebar && typeof dshSidebar.viewBounds === 'function')
         ? dshSidebar.viewBounds() : null;
       if (vb && vb.width > 0 && vb.height > 0) return { x: vb.x, y: vb.y, width: vb.width, height: vb.height };
-    } catch (e) { /* 侧栏没起 ⇒ 没有目标 */ }
+    } catch (e) { /* 侧栏没起 ⇒ 试 ② */ }
+    /* ② inFlow 模式：侧栏是页面里的 <webview>（不是原生 view）⇒ 没有 viewBounds，
+     *    但它在窗口右侧一列占宽 w。按客户区右边 - w 算出矩形，虚影才有个真实落点可对齐。 */
+    try {
+      const st2 = (typeof dshSidebar !== 'undefined' && dshSidebar && typeof dshSidebar.status === 'function')
+        ? dshSidebar.status() : null;
+      const w0 = st2 && Number(st2.width) > 0 ? Math.round(Number(st2.width)) : 0;
+      if (w0 > 0 && !st2.collapsed) return { x: Math.round(cb.width) - w0, y: 0, width: w0, height: Math.round(cb.height) };
+    } catch (e) { /* 没有就没有 */ }
     return null;
   }
 
@@ -6103,6 +6149,13 @@ function registerIpc() {
     if (!st.win || (st.win.isDestroyed && st.win.isDestroyed())) { hideGhost('no-window'); return; }
     /* ★ tmwmxjhv8 第一道：**不在投放目标上 ⇒ 不显示虚影**（画布拖动零虚影）。
      *  这就是老板要的"画布上不用显示这个虚影"——不是把虚影隐藏成透明，而是根本不摆。 */
+    /* tmwmxjltg 第三个投放目标：全局悬浮 AI 工具栏（另一个窗口）。 */
+    try {
+      const mb = miniTool && miniTool.bounds ? miniTool.bounds() : null;
+      st.overMini = !!(mb && st.pt
+        && st.pt.x >= mb.x && st.pt.x <= mb.x + mb.width
+        && st.pt.y >= mb.y && st.pt.y <= mb.y + mb.height);
+    } catch (e) { st.overMini = false; }
     const target = selGhostTargetRect(st);
     const ptC0 = { x: st.pt.x - cb.x, y: st.pt.y - cb.y };
     const inTarget = !!(target
@@ -6195,6 +6248,51 @@ function registerIpc() {
     return true;
   }
 
+  /* tmwmxjltg 松手落在**悬浮 AI 工具栏**上：小窗页面报上来（主窗收不到那一刻的 mouseup）。
+   *  结算顺序：先确认"确实有一次活动拖拽、且指针真的在小窗上"，再把被拖的内容取成文字推给小窗。
+   *  为什么不自己读盘取内容：渲染层手里的树是**当前视图**（展开状态、未保存改动都在），
+   *  主进程读盘会拿到旧版；这里让渲染层按 id 拼「标题 + 正文纯文本」回传，一次 IPC 就够。 */
+  ipcMain.handle('mini:drop-release', async () => {
+    const st = selDrag;
+    if (!st || st.ended) return { ok: false, reason: 'no-active-drag' };
+    let mb = null;
+    try { mb = miniTool && miniTool.bounds ? miniTool.bounds() : null; } catch (e) { mb = null; }
+    const verdict = miniDropMod.decideMiniDrop({
+      pt: st.pt, miniBounds: mb, ids: st.ids, droppable: selDragDroppable(st)
+    });
+    selDragFinish(st, 'mini-tool');
+    if (verdict.action === 'none') return { ok: false, reason: verdict.reason };
+    if (verdict.action === 'cancel') {
+      selNotifyNoFeed(st, 'cancel:mini');
+      return { ok: false, reason: verdict.reason };
+    }
+    const nodeId = verdict.nodeId;
+    let label = (st.subject && st.subject.label) || nodeId;
+    let brief = '';
+    try {
+      /* 让渲染层按 id 拼「标题 + 正文纯文本」：主进程不读盘（盘上可能落后于界面未保存的改动）。 */
+      const js = [
+        '(function () {',
+        '  var id = ' + JSON.stringify(nodeId) + ';',
+        '  var jm = (window.jsMind && jsMind.current) || (MM.state && MM.state.jm);',
+        '  var n = jm && jm.mind && jm.mind.nodes ? jm.mind.nodes[id] : null;',
+        '  if (!n) return null;',
+        '  return JSON.stringify({ topic: String(n.topic || id), detail: String((n.data && n.data.detail) || n.detail || "") });',
+        '})()'
+      ].join('\n');
+      const got = await st.win.webContents.executeJavaScript(js);
+      if (got) {
+        const node = JSON.parse(got);
+        const b = miniDropMod.briefFromNode(node);
+        if (b.label) label = b.label;
+        if (b.brief) brief = b.brief;
+      }
+    } catch (err) { /* 取不到就用 label 兜底：投放至少有反馈 */ }
+    const payload = { label: label, brief: brief || ('【引用】' + label), nodeId: nodeId, at: Date.now() };
+    const r = miniTool && miniTool.attach ? miniTool.attach(payload) : { ok: false, reason: 'no-mini' };
+    console.log('[mini] 拖放投放 ⇒ ' + JSON.stringify({ nodeId: nodeId, label: label, briefLen: payload.brief.length, ok: !!(r && r.ok) }));
+    return { ok: !!(r && r.ok), nodeId: nodeId, label: label, reason: (r && r.reason) || null };
+  });
   ipcMain.handle('dsh-sidebar:sel-drag-end', (_e, atPoint) => {
     const st = selDrag;
     if (!st) {
@@ -6264,7 +6362,8 @@ function registerIpc() {
     };
   };
   SEL_DRAG_PROBE.inject = (o) => {
-    if (!isSmoke) return { ok: false, reason: 'smoke-only' };   // ① 生产路径拿不到这条路
+    /* tmwmxjhv8 拓宽一格：--headless-control 也是测试口（静默夹具用它），生产路径仍拿不到这条。 */
+    if (!isSmoke && !headlessControl) return { ok: false, reason: 'smoke-only' };   // ① 生产路径拿不到这条路
     const st = selDrag;
     if (!st) return { ok: false, reason: 'no-active-drag' };
     const x = Number(o && o.x), y = Number(o && o.y);

@@ -1645,7 +1645,10 @@
         const v = cs[k];
         if (v && typeof v === 'string') css[k] = v;
       });
-      return { w: Math.round(r.width), h: Math.round(r.height), text: String(el.textContent || '').trim(), css: css };
+      /* tmwmxjhv8 虚影对齐用：源元素在屏幕上的左上角 */
+      return { w: Math.round(r.width), h: Math.round(r.height),
+        sx: Math.round((window.screenX || 0) + r.left), sy: Math.round((window.screenY || 0) + r.top),
+        text: String(el.textContent || '').trim(), css: css };
     } catch (err) { return null; }
   }
 
@@ -1680,7 +1683,7 @@
       y += c.h + 4;
       if (c.w > w) w = c.w;
     });
-    return { w: w, h: Math.max(1, y - 4), cards: out };
+    return { w: w, h: Math.max(1, y - 4), sx: cards[0] ? cards[0].sx : undefined, sy: cards[0] ? cards[0].sy : undefined, cards: out };
   }
 
   /** 偏移变化后的一次性重绘（推着走 / 恢复 / 落定**共用**这一份 —— 三处各写一遍必漂）。

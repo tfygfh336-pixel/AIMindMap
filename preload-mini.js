@@ -15,4 +15,11 @@ contextBridge.exposeInMainWorld('mini', {
   hide: () => ipcRenderer.invoke('mini:hide'),
   /* 当前项目名（用于让检索落在正确的项目上）：复用既有只读 IPC */
   projects: () => ipcRenderer.invoke('project:list'),
+  /* tmwmxjltg 拖放投放：主进程把「拖进来的节点/详情框」推给本窗，本窗只负责显示与并入提问。 */
+  onAttach: (cb) => {
+    if (typeof cb !== 'function') return;
+    ipcRenderer.on('mini:attach', (_e, payload) => { try { cb(payload || {}); } catch (err) { /* 页面自己的错不炸主进程 */ } });
+  },
+  /* tmwmxjltg 松手上报：指针在小窗上松手时，主窗收不到 mouseup ⇒ 由本窗把「我这儿松手了」告诉主进程。 */
+  reportRelease: () => ipcRenderer.send('mini:drop-release')
 });

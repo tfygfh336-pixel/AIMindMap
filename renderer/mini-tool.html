@@ -45,6 +45,11 @@
     <button id="btn-collapse" type="button" title="收起 / 展开">▾</button>
   </div>
   <div id="body">
+    <!-- tmwmxjltg 拖放投放：拖进来的节点/详情框显示成一条附件，并**并进提问** -->
+    <div id="attach" hidden>
+      <span id="attach-label"></span>
+      <button id="attach-clear" type="button" title="取消引用">✕</button>
+    </div>
     <input id="q" type="text" placeholder="问点什么…">
     <div id="answer"></div>
     <div id="meta"></div>
@@ -54,6 +59,30 @@
     const $ = (id) => document.getElementById(id);
     const answerEl = $('answer'), metaEl = $('meta'), qEl = $('q');
     let projectName = '';
+    /* tmwmxjltg 拖放投放：payload = { label, brief, nodeId } */
+    let attached = null;
+    function paintAttach() {
+      const box = $('attach');
+      if (!box) return;
+      if (attached) {
+        box.hidden = false;
+        $('attach-label').textContent = '📎 ' + (attached.label || attached.nodeId || '已引用内容');
+        box.title = String(attached.brief || '').slice(0, 300);
+      } else {
+        box.hidden = true;
+        $('attach-label').textContent = '';
+      }
+    }
+    try {
+      if (window.mini && window.mini.onAttach) {
+        window.mini.onAttach(function (p) {
+          attached = { label: p.label || '', brief: p.brief || '', nodeId: p.nodeId || '' };
+          paintAttach();
+          if (!qEl.value) qEl.value = '解释一下这个：' + (attached.label || '');
+          show('已引用：' + (attached.label || attached.nodeId) + '（点「解释」或「问一下」把它一起发出去）', '来源=拖入');
+        });
+      }
+    } catch (e) { /* 没有桥就只少这一条投放路 */ }
 
     async function loadProject() {
       try {
@@ -74,7 +103,11 @@
       const typed = (qEl.value || '').trim();
       let sel = '';
       try { const r = await window.mini.selection(); sel = (r && r.text ? String(r.text) : '').trim(); } catch (e) { sel = ''; }
-      const question = typed || sel;
+      /* tmwmxjltg 引用的内容**并进提问**（投放要产生明确效果：AI 真的拿到这段内容） */
+      const base = typed || sel;
+      const question = attached
+        ? (attached.brief + (base ? ('\n\n问题：' + base) : ''))
+        : base;
       if (!question) { show('', '先选中/复制一段文字，或在上面输入问题。'); return; }
       if (!projectName) await loadProject();
       show('思考中…（与内置对话同一条通道：cli ask → dsh headless）', kind === 'explain' ? '解释中' : '问答中');
@@ -94,6 +127,11 @@
       }
     }
 
+    $('attach-clear').addEventListener('click', () => { attached = null; paintAttach(); });
+    /* tmwmxjltg 松手上报：指针在本窗上松手时主窗收不到 mouseup ⇒ 告诉主进程去结算这次拖拽 */
+    document.addEventListener('mouseup', () => {
+      try { if (window.mini && window.mini.reportRelease) window.mini.reportRelease(); } catch (e) { /* 忽略 */ }
+    });
     $('btn-explain').addEventListener('click', () => run('explain'));
     $('btn-ask').addEventListener('click', () => run('ask'));
     $('btn-collapse').addEventListener('click', async () => {

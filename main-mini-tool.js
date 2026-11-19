@@ -145,6 +145,27 @@ function createMiniTool() {
   return miniWin;
 }
 
+/** tmwmxjltg 拖放投放用：窗口矩形（屏幕坐标）与"把内容推进来"。
+ *  投放判定放在主进程（`main.js` 的拖拽轮询里），本模块只提供两件事：
+ *    · `bounds()` —— 当前小窗在哪（隐藏/已销毁返回 null ⇒ 不构成投放目标）；
+ *    · `attach(payload)` —— 亮出小窗并把内容推给它（小窗页面负责显示与并入提问）。
+ */
+function bounds() {
+  try {
+    if (!miniWin || (miniWin.isDestroyed && miniWin.isDestroyed())) return null;
+    if (!miniWin.isVisible()) return null;
+    return miniWin.getBounds();
+  } catch (e) { return null; }
+}
+
+function attach(payload) {
+  try {
+    if (!miniWin || (miniWin.isDestroyed && miniWin.isDestroyed())) return { ok: false, reason: "no-window" };
+    if (!miniWin.isVisible()) miniWin.show();
+    miniWin.webContents.send("mini:attach", payload || {});
+    return { ok: true };
+  } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+}
 function showMiniTool() {
   /* 【tmwmxrpnz】off 档：热键也不弹（否则"关闭"形同虚设） */
   if (scope === 'off') { log('作用域=off：不显示（可在「视图 ▸ 悬浮 AI 工具栏」改回）'); return null; }
@@ -295,7 +316,7 @@ function init() {
   return { hotkey: HOTKEY, registered: registered };
 }
 
-module.exports = {
+module.exports = { bounds, attach,
   init, createMiniTool, showMiniTool, toggleMiniTool, registerHotkey, unregisterHotkey, openCanvasMini,
   setCollapsed, HOTKEY,
   setScope, getScope, applyScope, readScope, SCOPES,
