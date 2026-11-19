@@ -13,7 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { pushVisible, computeContentBounds, computeScale, viewportBoxRatio } = require('../src/minimap-bounds.js');
+const { panelZIndex, pushVisible, computeContentBounds, computeScale, viewportBoxRatio } = require('../src/minimap-bounds.js');
 
 /* 视口世界尺寸：面板 1049×876（comnet/学习链路 探针实测），zoom=1 ⇒ 世界尺寸相同 */
 const VW = 1049, VH = 876;
@@ -120,5 +120,22 @@ describe('pushVisible：折叠/裁剪/未建 的三态判据（tmwn4eko1）', ()
   });
   it('有盒子但测量为 0（visibility/零尺寸）⇒ 不推', () => {
     expect(pushVisible({ hasEl: true, display: '', attached: true, rectCount: 0 })).toBe(false);
+  });
+});
+
+/* ── 【tmwn4ijml】压到侧栏上方时用哪档 z-index（决定"看得见 / 看不见"） ──
+ * 事实：inFlow 模式下侧栏是页面里的 webview（DOM 抬 z-index 能盖住）；
+ *       overlay 模式是原生 WebContentsView（抬多高都盖不住）。
+ */
+describe('panelZIndex：inFlow / overlay 两档（tmwn4ijml）', () => {
+  it('inFlow + 压到侧栏带上 ⇒ 99999（盖住页面内 webview）', () => {
+    expect(panelZIndex({ inFlow: true, overSidebar: true })).toBe('99999');
+  });
+  it('inFlow 但仍在画布内 ⇒ 800（不跟别的浮层抢）', () => {
+    expect(panelZIndex({ inFlow: true, overSidebar: false })).toBe('800');
+  });
+  it('overlay（原生视图）⇒ 永远普通档 20，抬也没用', () => {
+    expect(panelZIndex({ inFlow: false, overSidebar: true })).toBe('20');
+    expect(panelZIndex({ inFlow: false, overSidebar: false })).toBe('20');
   });
 });

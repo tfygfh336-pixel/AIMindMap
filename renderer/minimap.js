@@ -505,6 +505,19 @@
     /* 【tmwd99ixg 改向】面板拖动的**唯一实现**：标题条与右下角把手都调它（不许两套）。
      * 老板口径：把手拖的是**小地图面板的位置**（不是拖动地图内容），画布 pan/zoom 一动都不动。
      * 夹取用 MM.pageRect() 的可用宽（右侧是 DSH 侧栏，不能用 innerWidth）。 */
+    /* 【tmwn4ijml】面板能拖到哪：window = 整个应用窗口（默认，含侧栏上方）；canvas = 旧行为 */
+    let dragBoundsMode = 'window';
+    function panelBounds() {
+      /* TMWN4IJML_Z：inFlow 才能压到侧栏上方（DOM 能盖住 webview）；overlay 原生层永远在上。 */
+      const pw = MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0);
+      const ph = root.innerHeight || 0;
+      if (dragBoundsMode === 'canvas' || !inFlowOn()) {
+        const pane = document.getElementById('mindmap-container');
+        const pr = pane ? pane.getBoundingClientRect() : null;
+        return pr ? { l: pr.left, t: pr.top, r: pr.right, b: pr.bottom } : { l: 0, t: 0, r: pw, b: ph };
+      }
+      return { l: 0, t: 0, r: pw, b: ph };
+    }
     function startPanelDrag(e) {
       if (e.button !== 0) return;
       if (e.target && e.target.closest && e.target.closest('.mm-minimap-toggle')) return;
@@ -515,9 +528,9 @@
        * 整体偏移一个 offsetParent.left（实测 284px=侧栏宽，直接越界到侧栏）。夹取也用画布可用区。 */
       const opBox = () => { var op = wrap.offsetParent || document.body; var r = op.getBoundingClientRect();
         return { x: r.left + (op.clientLeft || 0), y: r.top + (op.clientTop || 0) }; };
-      const paneLocal = () => { var o = opBox(); var pane = document.getElementById('mindmap-container');
-        var pr = pane ? pane.getBoundingClientRect() : { left: 0, top: 0, right: (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), bottom: (root.innerHeight || 0) };
-        return { l: pr.left - o.x, t: pr.top - o.y, r: pr.right - o.x, b: pr.bottom - o.y }; };
+      /* 【tmwn4ijml】夹取范围 = 窗口（默认）⇒ 可以拖到侧栏上方；仍不许拖出窗口外。 */
+      const paneLocal = () => { var o = opBox(); var b = panelBounds();
+        return { l: b.l - o.x, t: b.t - o.y, r: b.r - o.x, b: b.b - o.y }; };
       const move = (ev) => {
         var w = wrap.offsetWidth || PANEL_W, h = wrap.offsetHeight || PANEL_H;
         var o = opBox(), bd = paneLocal();
@@ -526,9 +539,22 @@
         wrap.style.left = x + 'px'; wrap.style.top = y + 'px';
         wrap.style.right = 'auto'; wrap.style.bottom = 'auto';
       };
+      /* TMWN4IJML_Z：放下时按"有没有压到侧栏带"调层级（inFlow 才抬；overlay 不抬）。 */
+      const zByPosition = () => {
+        try {
+          const pr = paneRect();
+          const r = wrap.getBoundingClientRect();
+          const overSidebar = !!(pr && r.left > pr.right - 1);
+          wrap.style.zIndex = (window.MMMinimapBounds && window.MMMinimapBounds.panelZIndex)
+            ? window.MMMinimapBounds.panelZIndex({ inFlow: inFlowOn(), overSidebar: overSidebar })
+            : (inFlowOn() ? (overSidebar ? '99999' : '800') : '20');
+        } catch (e) { /* 量不出来就不动层级 */ }
+      };
+      MM.minimap._zByPosition = zByPosition;
       const up = () => {
         document.removeEventListener('mousemove', move);
         document.removeEventListener('mouseup', up);
+        try { zByPosition(); } catch (e) { /* 层级调不动不影响位置 */ }   /* TMWN4IJML_Z */
         const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
         const w = wrap.offsetWidth || PANEL_W, h = wrap.offsetHeight || PANEL_H;
         const rr = wrap.getBoundingClientRect();
@@ -710,6 +736,14 @@
       if (pf.minimapW || pf.minimapH) { applySize(pf.minimapW || W, pf.minimapH || H, false); }
       MM.minimap = MM.minimap || {};
       MM.minimap.applySize = applySize;
+      /* 【tmwn4ijml】可拖范围开关：'window'（默认）| 'canvas'（旧行为） */
+      MM.minimap.setDragBounds = function (mode) {
+        dragBoundsMode = (mode === 'canvas') ? 'canvas' : 'window';
+        try { applySidebarOffset(); } catch (e) { /* 夹一次即可 */ }
+        return dragBoundsMode;
+      };
+      MM.minimap.dragBounds = function () { return dragBoundsMode; };
+      MM.minimap.panelBounds = function () { return panelBounds(); };
       MM.minimap.reclamp = function () { try { applySidebarOffset(); } catch (e) { return false; } return true; };
     })();
     /* 【tmwilychi】**小地图上右键出菜单**（另两块悬浮面板都有）。菜单只做三件与面板自身相关的：
@@ -799,11 +833,9 @@
         try {
           /* 【tmwk1gd8b】夹取按**画布可用区**（#mindmap-container 的 rect，天然扣掉 DSH 侧栏），不按窗口算；
            * 可用区尺寸变化时位置按相对比例跟着走（缩放前在右下角 ⇒ 最大化后仍在右下角）。 */
-          const pane = document.getElementById('mindmap-container');
-          const pr = pane ? pane.getBoundingClientRect() : null;
-          const BL = pr ? pr.left : 0, BT = pr ? pr.top : 0;
-          const BR = pr ? pr.right : (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0));
-          const BB = pr ? pr.bottom : (root.innerHeight || 0);
+/* 【tmwn4ijml】夹取范围改成窗口（原来按画布可用区 ⇒ 拖不到侧栏上方） */
+          const __pb = panelBounds();
+          const BL = __pb.l, BT = __pb.t, BR = __pb.r, BB = __pb.b;
           const r0 = wrap.getBoundingClientRect();
           let lx = r0.left, ly = r0.top;
           const availW = Math.max(1, BR - BL), availH = Math.max(1, BB - BT);

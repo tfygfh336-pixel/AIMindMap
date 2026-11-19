@@ -125,6 +125,17 @@
     if (o.attached && !(Number(o.rectCount) > 0)) return false;   /* 有盒子但不可见 */
     return true;                                                 /* 含"被裁剪摘掉"的：逻辑上还在画布上 */
   }
-  return { computeContentBounds, computeScale, viewportBoxRatio, countPendingNodes, pushVisible,
+  /** 【tmwn4ijml】面板该用哪档 z-index？
+   *  · overlay（原生 WebContentsView）：抬多高都盖不住 ⇒ 永远用普通档；
+   *  · inFlow 且压到侧栏带上：用 99999（评估稿里实测这个值能盖住页面内的 webview）；
+   *  · inFlow 但还在画布内：用 800（与既有样式一致，不跟别的浮层抢）。
+   *  @param {{inFlow:boolean, overSidebar:boolean}} s
+   *  @returns {string} 写进 style.zIndex 的字符串 */
+  function panelZIndex(s) {
+    const o = s || {};
+    if (!o.inFlow) return '20';
+    return o.overSidebar ? '99999' : '800';
+  }
+  return { computeContentBounds, computeScale, viewportBoxRatio, countPendingNodes, pushVisible, panelZIndex,
     EST_NODE_W, EST_NODE_H, EST_COLS };
 });
