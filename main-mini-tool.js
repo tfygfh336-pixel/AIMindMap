@@ -217,7 +217,7 @@ function createMiniTool() {
     /* 【tmwnebw71】透明窗**不要**再设 backgroundColor：实测 transparent:true + 颜色会把窗口退回不透明，
      * 圆角外又变回一块矩形（正是老板看到的那块）。不设 = 完全交给页面画。 */
     hasShadow: true,                /* 失焦阴影：能保留就保留 */
-    roundedCorners: true
+    roundedCorners: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload-mini.js'),
       contextIsolation: true,

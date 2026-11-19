@@ -21,11 +21,17 @@
    * 这样圆角之外的像素没有任何绘制，窗口透明就能看见背后（桌面/应用）。 */
   body { height: 100vh; display: flex; flex-direction: column; background: transparent; border: 0; padding: 2px; }
   #panel { flex: 1; padding: 6px 8px; overflow: auto; user-select: text;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--r-card, 10px); }   /* 【tmwnebw71】与内置那条同一个圆角 token（--r-card） */
   /* 收起：只留标题行（与内置那条的折叠语义一致） */
   body.collapsed #panel .askp > *:not(.askp-head) { display: none; }
   body.collapsed #panel { padding-bottom: 2px; }
   body.collapsed .askp-head .askp-title { font-size: 12px; }
+  /* 【tmwnebw71·回归】拖动区：标题行整条可拖，里面的按钮/输入必须 no-drag（否则点不动）。
+   * 之前 #bar 带 app-region；宿主改成面板渲染后丢了 ⇒ 小窗拖不动，这里补回。 */
+  #panel .askp-head { -webkit-app-region: drag; }
+  #panel .askp-head button, #panel .askp-input, #panel .askp-qbtn, #panel .askp-qadd,
+  #panel .askp-qeditor input, #panel .askctl select, #panel .askctl button { -webkit-app-region: no-drag; }
 </style>
 </head>
 <body>
