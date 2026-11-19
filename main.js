@@ -1027,6 +1027,14 @@ if (exportImageArgs) app.disableHardwareAcceleration();
 let quitting = false;
 
 /* 【tmwbhtoqr】全局小窗的控制面（只读状态 + 唤出/收起；供冒烟与人工自测用） */
+/* 【tmwn84d5c】应用级：问答控件读 DSH 的模型/档位（与悬浮小窗**同一份实现** main-mini-tool.dshModelInfo，不另写一份） */
+ipcMain.handle('app:dsh-model', (e, force) => {
+  try {
+    const mt = require('./main-mini-tool.js');
+    return { ok: true, info: mt.dshModelInfo ? mt.dshModelInfo(!!force) : null };
+  } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
+});
+
 ipcMain.handle('mini:show', () => { try { miniTool.showMiniTool(); return miniTool.state(); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
 ipcMain.handle('mini:hotkey-check', () => ({ hotkey: miniTool.HOTKEY, registered: miniTool.state().registered }));
 

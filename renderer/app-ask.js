@@ -1002,8 +1002,8 @@
     // R6⑤：摘要条的内容 = 打开这个会话时从反馈库读到的那一份（box.__fbSummary，见 loadFeedbackSummary）。
     //   没有反馈记录 ⇒ 返回空串 ⇒ 这一段对最终 HTML 零贡献（默认档逐字节同从前 ✓）。
     let html = feedbackSummaryHtml(box.__fbSummary)
-      + '<div class="ask-hint">每问一次都是一次独立会话（答完即止，不延续上下文）。'
-      + '想接着聊，就在下面再问一句。</div>'
+      /* 【tmwn84d5c】文案跟上会话语义（老板 2026-11-19）：**会话一直保留**，要换才点「＋」新建 */
+      + '<div class="ask-hint">这个会话会一直保留，接着问就行；点右上角的 ＋ 才开新会话。</div>'
       + (writeNote
         ? '<div class="ask-write-note' + (writeNote.ok ? '' : ' ask-write-err') + '">'
           + esc(writeNote.text) + '</div>'
@@ -1047,12 +1047,11 @@
           + '</div>';
       }
     });
+    /* 【tmwn84d5c】模型 / 推理档位 / 新建会话：**共享控件**（renderer/ask-controls.js），
+     * 与全局悬浮小窗是同一份实现 —— 以后改一处两处都变，不会再"一处跟上一处没跟上"。 */
+    html += '<div class="ask-controls-slot"></div>';
     html += '<div class="ask-inputrow">'
       + '<input class="ask-input" type="text" placeholder="问一句…（Enter 发送）" />'
-      // 思考强度（用户反馈③："对话栏里要可以手动设置"）：解释默认low、问答默认medium；改了就影响**下一次**提问 ✓
-      + '<select class="ask-effort" title="思考强度：越高越慢但更细致；改完对下一次提问生效">'
-      + '<option value="low">思考：低（快）</option><option value="medium">思考：中</option>'
-      + '<option value="high">思考：高</option><option value="xhigh">思考：很高</option></select>'
       + '<button type="button" class="ask-send">发送</button>'
       // ⑩「在侧边栏打开」：把这段对话（含 AI 的回答）预填进侧栏输入框，之后由你在侧栏按发送 ✓
       //    ⇒ 那段对话就落进侧栏那个会话的工作区历史里 ✓（这里**不代替你发送** ✗）
@@ -1125,10 +1124,14 @@
         });
       });
     }
-    const effortSel = dc.querySelector('.ask-effort');
-    if (effortSel) {
-      effortSel.value = st.effort || MM.DEFAULT_ASK_EFFORT || 'low';
-      effortSel.addEventListener('change', () => { st.effort = effortSel.value; });
+    const ctlSlot = dc.querySelector('.ask-controls-slot');
+    if (ctlSlot && window.MMAskControls && window.MMAskControls.mount) {
+      box.askCtl = window.MMAskControls.mount(ctlSlot, {
+        onNewSession: () => { st.sessionId = ''; MM.setStatus('已新建会话：下一条提问会开一个新会话'); },
+        onEffort: (v) => { st.effort = v; }
+      });
+      box.askCtl.setSession(st.sessionId || '');
+      if (st.effort) box.askCtl.state.effort = st.effort;
     }
     const fire = () => { const q = input.value.trim(); if (!q) return; input.value = ''; send(box, q, 'ask'); };
     sendBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fire(); });
@@ -1158,12 +1161,18 @@
     if (!api) { entry.pending = false; entry.err = '没有 desktop.app.ask（preload 没接上）'; renderAskPage(box); return Promise.resolve(null); }
     return Promise.resolve(api(project, nodeId, {
       kind: kind, question: question || undefined, effort: st.effort,
+      session: st.sessionId || (box.askCtl && box.askCtl.state && box.askCtl.state.sessionId) || undefined,
       nodes: ids.length > 1 ? ids : undefined          // ④ 多节点：整批交给 AI ✓
     }))
       .then((r) => {
         entry.pending = false;
         if (r && r.ok) {
           entry.a = r.text; entry.stub = !!r.stub; entry.ms = r.ms;
+          /* 【tmwn84d5c】把 dsh 生成的会话 id 记住 ⇒ 下一次提问沿用（真的延续上下文） */
+          if (r.sessionId) {
+            st.sessionId = String(r.sessionId);
+            if (box.askCtl) { try { box.askCtl.setSession(st.sessionId); } catch (e) { } }
+          }
           /* 「依据」回执（F-028）：`ask --json` 的 trace 字段原样带上，渲染在回答下面。
            * 没有就**不塞**（不是塞一个空数组 —— 那会让"没查"与"老回包"看起来一样） */
           if (r.trace && typeof r.trace === 'object') entry.trace = r.trace;

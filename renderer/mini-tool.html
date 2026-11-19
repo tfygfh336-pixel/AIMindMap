@@ -43,6 +43,7 @@
   .icon-only:hover { background: var(--hover); border-color: var(--control); }
 </style>
 </head>
+<script src="ask-controls.js"></script>
 <body>
   <div id="bar">
     <span class="grip">⠿</span>
@@ -60,13 +61,9 @@
       <button id="attach-clear" type="button" title="取消引用">✕</button>
     </div>
     <div id="session-state" class="session-state">会话：新建中（下一条提问开始）</div>
-    <!-- 【tmwn5kziy】模型/推理等级：值**来自 DSH 自己的配置**（dump-config），这里只做包装，不另造列表 -->
-    <div id="model-row" class="model-row">
-      <span id="model-name" title="取自内置 DSH 的 agent-default-model">模型：读取中…</span>
-      <label class="effort-label">推理
-        <select id="effort"></select>
-      </label>
-    </div>
+    <!-- 【tmwn84d5c】模型 / 推理档位 / 新建会话 = **共享控件**（renderer/ask-controls.js），
+         与内置「AI 问答」弹窗是同一份实现 ⇒ 不会再出现"一处改了另一处没跟上" -->
+    <div id="controls-slot"></div>
     <input id="q" type="text" placeholder="问点什么…">
     <div id="answer"></div>
     <div id="meta"></div>
@@ -122,25 +119,15 @@
      * 不是只显示同一个标题。 */
     /* 【tmwn5kziy】模型与推理等级：**值都取自 DSH**（主进程读 dump-config 的 agent-default-model），
      * 我们只负责把它包装成这一行 UI；不维护第二份模型列表。 */
-    let dshModel = { model: '', provider: '', effort: '', efforts: [] };
-    async function loadDshModel() {
-      try {
-        const r = await window.mini.dshModel();
-        const info = (r && r.info) || {};
-        dshModel = info;
-        const nm = document.getElementById('model-name');
-        /* 【tmwn78ssd】只显示模型名（providers 放 title）：360 宽下带前缀必被省略号截断 */
-        if (nm) {
-          nm.textContent = info.model || '（DSH 未就绪）';
-          nm.title = info.model ? ('模型：' + info.model + (info.provider ? '（' + info.provider + '）' : '')) : 'DSH 还没初始化：开一次侧栏后再看';
-        }
-        const sel = document.getElementById('effort');
-        if (sel) {
-          const opts = (info.efforts && info.efforts.length) ? info.efforts : ['low', 'medium', 'high', 'xhigh'];
-          sel.innerHTML = opts.map(function (v) { return '<option value="' + v + '">' + v + '</option>'; }).join('');
-          if (info.effort && opts.indexOf(info.effort) >= 0) sel.value = info.effort;
-        }
-      } catch (e) { /* 读不到就保持占位，不阻塞提问 */ }
+    /* 【tmwn84d5c】控件走共享实现；这里的变量只做"最后一次选择"的记忆 */
+    let askCtl = null;
+    function mountControls() {
+      const slot = document.getElementById('controls-slot');
+      if (!slot || !window.MMAskControls || !window.MMAskControls.mount) return;
+      askCtl = window.MMAskControls.mount(slot, {
+        onNewSession: () => { sessionId = ''; sessionTurns = 0; paintSession(); show('', '已新建会话：下一条提问会开一个新会话'); },
+        onEffort: (v) => { try { window.__miniEffort = v; } catch (e) { } }
+      });
     }
 
     let sessionId = '';
@@ -166,7 +153,7 @@
       if (!projectName) await loadProject();
       show('思考中…（与内置对话同一条通道：cli ask → dsh headless）', kind === 'explain' ? '解释中' : '问答中');
       try {
-        const res = await window.mini.ask(projectName, null, { kind: kind, question: question, session: sessionId || undefined, effort: (document.getElementById('effort') || {}).value || undefined });
+        const res = await window.mini.ask(projectName, null, { kind: kind, question: question, session: sessionId || undefined, effort: (askCtl && askCtl.state && askCtl.state.effort) || undefined });
         /* 【tmwn5kziy】第一次回答会把新会话 id 带回来 ⇒ 记住它，后面的提问就沿用（上下文接上） */
         if (res && res.sessionId) { sessionId = String(res.sessionId); sessionTurns += 1; paintSession(); }
         if (res && res.ok) {
@@ -206,7 +193,7 @@
     });
     document.body.classList.add('collapsed');   // 首屏收起（只占一行，符合"小窗常驻"）
     paintSession();
-    loadDshModel();
+    mountControls();
     loadProject();
   })();
 </script>

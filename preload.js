@@ -222,6 +222,8 @@ contextBridge.exposeInMainWorld('desktop', {
     importPreview: (projectName, plan) => ipcRenderer.invoke('app:import-preview', projectName, plan),
     importApply: (projectName, plan) => ipcRenderer.invoke('app:import-apply', projectName, plan),
     version: () => ipcRenderer.invoke('app:version'),
+    /* 【tmwn84d5c】模型/档位：取自内置 DSH（主进程读其配置文件），问答控件用 */
+    dshModel: (force) => ipcRenderer.invoke('app:dsh-model', !!force),
     /* 【20261070】剖面 → 原生菜单的**唯一上报口**（IPC 面多出来的 key 就是这一个：`app:capProfile`）。
      * 三条纪律：
      *   ① **单向下行** `send`（不是 invoke）：主进程不需要回执，渲染层也不该等它 ——
