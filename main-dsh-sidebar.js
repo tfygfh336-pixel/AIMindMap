@@ -2563,7 +2563,7 @@ function getStatus() {
     status: state.status, visible: state.visible, error: state.lastError,
     width: state.width,
     collapsed: !!state.collapsed,          // 【tmwd5gw3n】折叠不等于关闭
-    hasView: !!(state.view && !(state.view.isDestroyed && state.view.isDestroyed())),
+    hasView: !!state.view && !viewDead(state.view),
     /* 【tmwcx52u8】第 4 个停靠面板开没开（只读字段）：选项栏那颗按钮点完要回读真值来同步
      * 选中态 —— 不能只靠 `dsh-sidebar:layout` 事件（导图页"已关闭"等状态下那个事件送不到）。 */
     dockOpen: !!state.dock.open,
@@ -2966,7 +2966,7 @@ function applyThemeNow(skin, theme) {
   var s2 = skin || cur.skin;
   var t2 = theme || cur.theme;
   var targets = [];
-  try { if (state.view && !state.view.isDestroyed()) targets.push(state.view.webContents); } catch (e) { /* 忽略 */ }
+  try { if (state.view && !viewDead(state.view)) targets.push(state.view.webContents); } catch (e) { /* 忽略 */ }
   try {
     require('electron').webContents.getAllWebContents()
       .filter(function (w) { return w && !w.isDestroyed() && /127\.0\.0\.1:\d+/.test(String(w.getURL() || '')); })
@@ -4235,8 +4235,10 @@ function prefillComposerTextPath(body, chip, seqOrOpts) {
  * 认 guest 的判据：127.0.0.1 的页面里**不是** state.view 自己、且没被另一个识别成隐藏页 —
  *   这里只取「第一个不是 state.view 的 127.0.0.1 页面」，拿不到就回退到 state.view。
  */
+const { viewDead } = require('./src/view-dead.js');   // tmwmxk1yu 判定只有一处（可单测）
+
 function composerTargetWc() {
-  const own = (state.view && !state.view.isDestroyed && !state.view.isDestroyed()) ? state.view.webContents : null;
+  const own = viewDead(state.view) ? null : state.view.webContents;
   if (!state.inFlow) return own;
   try {
     const all = require('electron').webContents.getAllWebContents()
