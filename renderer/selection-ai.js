@@ -68,6 +68,9 @@
     return { text: text, rect: rect, nodeId: id };
   }
 
+  /* 【tmwnaiy9s】上一帧落在哪一侧：用于**防抖**（同一锚点反复定位不许一会儿上一会儿下） */
+  let lastSide = null;
+
   function place(pick) {
     const b = ensureBar();
     /* 先显示再量（否则量不到宽度）：只测宽，不改显示位置 */
@@ -75,8 +78,20 @@
     b.style.visibility = 'hidden';
     const bw = b.offsetWidth || 120;
     const bh = b.offsetHeight || 28;
-    const left = Math.max(8, Math.min(((MM.pageWidth ? MM.pageWidth() : window.innerWidth) || 1200) - bw - 8, pick.rect.left + pick.rect.width / 2 - bw / 2));
-    const top = Math.max(8, pick.rect.top - bh - GAP);
+    /* 【tmwnaiy9s】定位交给纯函数 ：上方优先、撞边翻面、左右夹进窗口、
+     * 并按  防抖（尺寸变大时会自动重新避让）。 */
+    const VW = window.innerWidth || 1200, VH = window.innerHeight || 800;
+    const fp = (window.MMFloatPlace && window.MMFloatPlace.placeFloat) ? window.MMFloatPlace.placeFloat({
+      anchor: { x: pick.rect.left + (window.scrollX || 0), y: pick.rect.top + (window.scrollY || 0),
+        w: pick.rect.width || 0, h: pick.rect.height || 0 },
+      size: { w: bw, h: bh },
+      viewport: { top: 0, left: 0, right: VW, bottom: VH },
+      gap: 8,
+      prevSide: lastSide
+    }) : null;
+    const left = fp ? fp.left : Math.max(8, Math.min(VW - bw - 8, Math.round(pick.rect.left)));
+    const top = fp ? fp.top : Math.max(8, pick.rect.top - bh - 8);
+    if (fp) lastSide = fp.side;
     b.style.left = Math.round(left) + 'px';
     b.style.top = Math.round(top) + 'px';
     b.style.visibility = 'visible';
@@ -108,6 +123,56 @@
     hide();
   }
 
+  /** 【tmwnaiy9s】锚到**被选中的节点**上方（老板口径："之前那个工具栏是出现在被选中节点上面的"）。
+   *  与划词条共用同一个 DOM 与同一套定位（float-place）+ 同一套动作（解释 / 问一下）。
+   *  @returns {object|null} 定位结果；节点不在画布上 ⇒ null（不弹，不报错） */
+  function showForNode(nodeId) {
+    if (!nodeId) return null;
+    const el = document.querySelector('jmnode[nodeid="' + nodeId + '"]');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!r || !r.width) return null;
+    const b = ensureBar();
+    b.style.display = 'flex';
+    b.style.visibility = 'hidden';
+    /* 锚点 = 整个节点盒（不是某段文字） */
+    return place({ text: '', nodeId: nodeId, rect: r });
+  }
+  MM.selAiShowForNode = showForNode;
+
+  /* 窗口尺寸变了 ⇒ 重新避让（展开/缩放都可能让原来的位置不再合适） */
+  window.addEventListener('resize', () => {
+    if (bar && bar.__pick && bar.style.display !== 'none') {
+      try { place(bar.__pick); } catch (e) { /* 量不到就保持原样 */ }
+    }
+  });
+  /* 【tmwnaiy9s】"点节点就弹"：**挂在  上**（用户点节点、键盘导航、AI 打开详情
+   *  都会经过它 ⇒ 一处接线覆盖全部入口，不另找 click 处理器）。
+   *  只在这两条成立时弹：①当前**没有**文字选区（有的话由划词条负责，避免两条叠在一起）；
+   *  ②同一个节点不会被重复弹（ 相同且已可见就跳过）。
+   *  收起沿用既有规则：点别处（mousedown 捕获）、Esc、选区没了。 */
+  function hookShowDetail() {
+    if (typeof MM.showDetail !== 'function' || MM.showDetail.__mmSelAiHooked) return false;
+    const orig = MM.showDetail;
+    MM.showDetail = function (node) {
+      const r = orig.apply(this, arguments);
+      try {
+        const id = node && (node.id || (node._data && node._data.id));
+        const sel = window.getSelection ? window.getSelection() : null;
+        const hasText = !!(sel && !sel.isCollapsed && String(sel.toString() || '').trim().length >= 2);
+        const already = bar && bar.__pick && bar.__pick.nodeId === id && bar.style.display !== 'none';
+        if (id && !hasText && !already) setTimeout(function () { try { showForNode(id); } catch (e) { } }, 0);
+      } catch (e) { /* 弹不出来不影响详情框 */ }
+      return r;
+    };
+    MM.showDetail.__mmSelAiHooked = true;
+    return true;
+  }
+  /* MM.showDetail 由 app-detail.js 定义，可能比本文件晚 ⇒ 下一拍再挂（只重试，不轮询） */
+  if (!hookShowDetail()) {
+    let n = 0;
+    const iv = setInterval(() => { n += 1; if (hookShowDetail() || n > 40) clearInterval(iv); }, 100);
+  }
   function refresh() {
     const pick = currentPick();
     if (!pick) { hide(); return null; }

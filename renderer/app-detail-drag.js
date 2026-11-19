@@ -215,8 +215,13 @@
     const p = isExternal ? armed.feed() : fdFeedBox(box);
     fdDropCounts.feeds++;
     if (why === 'sidebar') fdDropCounts.feedsBy.sidebar++; else fdDropCounts.feedsBy.page++;
-    setStatus('已把「' + ((isExternal ? (armed.label || '链接') : null) || (box && (box.kind === 'assoc' ? '关联笔记' : (box.node && box.node.topic))) || '详情框')
-      + '」送进侧栏输入框 —— 到右边按发送 ✓');
+    /* tmwn84kon：先等回执再报成功。旧版在投喂 promise 之前就写「已送进侧栏」⇒ 失败也显示成功，
+     * 老板看到的「详情正常、节点不行」其实是一个说谎、一个说实话。 */
+    const what = ((isExternal ? (armed.label || '链接') : null) || (box && (box.kind === 'assoc' ? '关联笔记' : (box.node && box.node.topic))) || '详情框');
+    Promise.resolve(p).then((r) => {
+      if (r && r.ok) setStatus('已把「' + what + '」送进侧栏输入框 —— 到右边按发送 ✓');
+      else setStatus('没送进侧边栏：' + ((r && r.reason) || '未知原因'), true);
+    }, (err) => { setStatus('没送进侧边栏：' + ((err && err.message) || err), true); });
     if (MM.resetCanvasMouseState) MM.resetCanvasMouseState();
     if (MM.syncFdSatellites) MM.syncFdSatellites();
     return p || true;

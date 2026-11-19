@@ -89,6 +89,23 @@
     box.el.style.zIndex = '51';
   }
 
+  /** tmwnaj2c8：把"这个框是哪个节点/哪篇关联笔记"写到元素上（划词时要读来源）。
+   *  只写两个 data-* 属性：`data-node-id` / `data-node-title`；不参与布局、不参与判定。 */
+  function tagFdBoxSource(box) {
+    try {
+      const el = box && box.el; if (!el || !el.dataset) return;
+      if (box.kind === 'assoc') {
+        el.dataset.nodeId = String((box.assoc && box.assoc.id) || '');
+        el.dataset.nodeTitle = String((box.assoc && (box.assoc.effectiveTitle || box.assoc.title)) || '关联笔记');
+        el.dataset.sourceKind = 'assoc';
+      } else {
+        el.dataset.nodeId = String((box.node && box.node.id) || '');
+        el.dataset.nodeTitle = String((box.node && box.node.topic) || '');
+        el.dataset.sourceKind = 'node';
+      }
+    } catch (e) { /* 打标失败不影响渲染 */ }
+  }
+
   function closeFdBox(box) {
     // 卫星（圆钮/工具条）与框是**同一生命周期**：框一消失，属于它的圆钮立刻收干净（不留残影 ——
     // 用户验收口径"关框 ⇒ 两者都消失"）。判据仍是 fdSatellitePlan（不在这里另判一次 ✗）。
@@ -521,6 +538,7 @@
     box.kind = 'node';
     box.assoc = null;
     box.node = node;
+    tagFdBoxSource(box);   // tmwnaj2c8
     box.el.style.display = 'flex';
     bringFdBoxToFront(box);
     syncFdBoxes();
@@ -547,6 +565,7 @@
     if (MM.fdItemsClear) MM.fdItemsClear(box);
     box.kind = 'assoc';
     box.assoc = assoc;
+    tagFdBoxSource(box);   // tmwnaj2c8
     box.node = anchorNode || box.node;      // 定位靠它；没有锚点就沿用上一个
     box.el.style.display = 'flex';
     bringFdBoxToFront(box);

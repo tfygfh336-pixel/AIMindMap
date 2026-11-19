@@ -1569,6 +1569,10 @@
   /** 位移阈值：按下后移动超过它才算"真的在拖"。
    *  为什么需要：没有它，**点一下**就会被当成"移动 0px"并走一次保存 ⇒ 用户只是想点开详情 ✗ */
   const SEL_DRAG_THRESHOLD_PX = 4;
+  /* 【tmwn84kon】最近一次按下的 pointerId：**只在真过了阈值时才拿它捕获指针**（见 selDragArm）。
+   * 为什么必须捕获：inFlow 下侧栏是页面里的 <webview>，指针一进去宿主页就收不到 mouseup
+   * ⇒ 松手没有终点（实测：主进程 probe `active:true`、松手后 `ended` 仍 null）。 */
+  let fdSelPointerId = null;
 
   /** 这一次按下要拖的是"什么"（虚影文字与"能不能投给 DSH"都看它）。
    *  · `nodeEl` 有值 ⇒ 按在节点上：多选（>1）里按其中任何一个 = 拖**那批**；
@@ -1764,6 +1768,14 @@
    *  一次点击不该长出虚影，也不该让主进程为一个点击等 30s 兜底。 */
   function selDragArm(d, e) {
     d.armed = true;
+    /* 【tmwn84kon】真的开始拖了 ⇒ 把指针捕获住：这样指针滑进侧栏 <webview> 之后，
+     * 宿主页仍然收得到 mouseup ⇒ `selDragDrop` 会跑 ⇒ 主进程按 inFlow 矩形判命中并投喂。
+     * 详情框那条路一直是这么做的（`app-detail-drag.js`）；画布节点这条路以前没有。 */
+    try {
+      if (fdSelPointerId !== null && document.documentElement.setPointerCapture) {
+        document.documentElement.setPointerCapture(fdSelPointerId);
+      }
+    } catch (err) { /* 捕获失败回到旧行为（不影响拖动本身） */ }
     hideSelOutlineForDrag();            // 【tmweupm0o】真的开始拖了 ⇒ 选区虚线框收起（松手再长回来）
     e.preventDefault();                 // 从这一刻起才是"真的在拖"：吞掉文本选择等默认动作（M2）
     const s = d.subject;
@@ -1946,6 +1958,24 @@
      *    （用户点一下节点该弹详情 ⇒ 那条路必须留着）。过了 4px 阈值才算"真的在拖"，那时才吞默认动作；
      *  · 松手点落在面板右缘 24px 内 ⇒ 投喂（**只有多选**才允许，见 canDropToDsh）；
      *  · 不搞拖动模式：那条路径是"移动树的位置"（fdDragMode）✓ 两者互不干扰 ✓ 用户明确要求分开 ✓ */
+    document.addEventListener('pointerdown', (e) => {
+      /* 【tmwn84kon】只记 pointerId，不在这里捕获（捕获放到过了阈值那一刻 —— 见 selDragArm）。
+       * 条件与下面 mousedown 逐条一致 ⇒ 正常点击/划选/块拖动都不受影响。 */
+      fdSelPointerId = null;
+      try {
+        if (e.button !== 0 || e.altKey || fdDragMode) return;
+        const cont = document.getElementById('mindmap-container');
+        if (!cont || !cont.contains(e.target)) return;
+        if (e.target.closest && (e.target.closest('.float-detail') || e.target.closest('#mm-node-toolbar'))) return;
+        if (MM.fdIsSatelliteTarget && MM.fdIsSatelliteTarget(e.target)) return;
+        if (MM.embedPressOwnsGesture && MM.embedPressOwnsGesture(e.target)) return;
+        const nodeEl = e.target.closest && e.target.closest('jmnode[nodeid]');
+        const subject = selDragSubjectAt(e.clientX, e.clientY, nodeEl);
+        if (!subject) return;
+        fdSelPointerId = (e.pointerId === undefined) ? null : e.pointerId;
+      } catch (err) { fdSelPointerId = null; }
+    }, true);
+
     document.addEventListener('mousedown', (e) => {
       if (e.button !== 0 || fdDragMode) {
         /* 别的键/拖动模式也要清一次：拖拽手势补发的那次 click 可能压根不会来（松在原生视图上），

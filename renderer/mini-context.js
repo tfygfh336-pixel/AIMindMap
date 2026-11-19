@@ -109,7 +109,38 @@
       const inDetail = !!(anchorEl && anchorEl.closest && anchorEl.closest('.float-detail, .fd-detail-content, #mindmap-container'));
       if (!inDetail) return;
       const cut = text.slice(0, MAX_TEXT);
-      send({ kind: 'text', label: cut.slice(0, 24) + (cut.length > 24 ? '…' : ''), brief: '【选中文字】' + cut });
+      /* tmwnaj2c8：**内部划词必须带来源**（老板 2026-11-19 16:3x：
+       * "内部划词不是说了要带上从哪个节点或者节点详情里划的词吗？"）。
+       * 来源三档，按 DOM 就近取，取不到就**不猜**（不硬编一个节点）：
+       *   · 详情框里划 ⇒ source=detail + 节点标题/id（框上由 app-detail.js 打了 data-node-id）；
+       *   · 画布节点上划 ⇒ source=node + 该节点 id；
+       *   · 其它就地划 ⇒ source=canvas（无节点）。 */
+      let source = 'canvas', srcNodeId = '', srcTitle = '';
+      try {
+        const boxEl = anchorEl && anchorEl.closest ? anchorEl.closest('.float-detail') : null;
+        if (boxEl && boxEl.dataset) {
+          srcNodeId = String(boxEl.dataset.nodeId || '');
+          srcTitle = String(boxEl.dataset.nodeTitle || '');
+          source = boxEl.dataset.sourceKind === 'assoc' ? 'assoc' : 'detail';
+        } else {
+          const jn = anchorEl && anchorEl.closest ? anchorEl.closest('jmnode[nodeid]') : null;
+          if (jn) { srcNodeId = String(jn.getAttribute('nodeid') || ''); source = 'node'; }
+        }
+      } catch (e) { /* 取不到就按 canvas */ }
+      if (!srcTitle && srcNodeId) {
+        const jm = jmOf();
+        const n = jm && jm.mind && jm.mind.nodes ? jm.mind.nodes[srcNodeId] : null;
+        if (n) srcTitle = String(n.topic || '');
+      }
+      const where = source === 'detail' ? ('节点《' + (srcTitle || srcNodeId) + '》的详情正文')
+        : source === 'assoc' ? ('关联笔记《' + (srcTitle || srcNodeId) + '》')
+        : source === 'node' ? ('画布节点《' + (srcTitle || srcNodeId) + '》')
+        : '画布';
+      send({
+        kind: 'text', source: source, nodeId: srcNodeId || undefined,
+        label: (srcTitle ? (srcTitle + ' · ') : '') + cut.slice(0, 20) + (cut.length > 20 ? '…' : ''),
+        brief: '【来自 AI MindMap 的' + where + '里的一段】\n' + cut
+      });
     }, 350);
   });
 

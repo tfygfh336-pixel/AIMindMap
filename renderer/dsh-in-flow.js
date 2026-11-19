@@ -297,7 +297,7 @@
       }
     } catch (e) { /* 忽略 */ }   // 供 CSS 覆盖：inFlow 下不许再叠加旧 margin 让位
     installGuestToggleBridge();
-    installGuestReleaseBridge();
+    scheduleGuestReleaseBridge("mount");
     return el;
   }
 
@@ -337,6 +337,32 @@
    *  ⇒ 节点/详情拖进去永远等不到终点（表现就是"虚影进了、松手没反应"）。
    *  做法与折叠圆钮同一套已验证的桥：guest 里挂一个 mouseup 监听 → 改 document.title →
    *  宿主收到 page-title-updated → 叫主进程结算。只报告"松手了"，判定仍只在主进程一处。 */
+  /* 【tmwn84kon】实测：inFlow 下 guest 里 `window.__dshDropBridged` 是 **false** —— 挂载那一刻
+   * `executeJavaScript` 打进去时 guest 还没就绪（或被导航清掉），而老实现**只试一次、失败不重试**
+   * ⇒ 侧栏上松手永远没有观察者（真机表现：虚影进了、松手没反应）。
+   * 现在：webview 每次 `dom-ready` / `did-finish-load` 都重装，另有退避重试兜底。 */
+  function scheduleGuestReleaseBridge(why) {
+    if (guestReleaseRetryTimer) { clearTimeout(guestReleaseRetryTimer); guestReleaseRetryTimer = null; }
+    const attempt = (n) => {
+      if (guestReleaseInstalled) return;
+    /* 就绪/导航都重装一次（webview 的 guest 是独立文档，早注入会被导航清掉） */
+    if (!guestReleaseBoundOnce) {
+      guestReleaseBoundOnce = true;
+      try {
+        el.addEventListener("dom-ready", () => scheduleGuestReleaseBridge("dom-ready"));
+        el.addEventListener("did-finish-load", () => scheduleGuestReleaseBridge("did-finish-load"));
+      } catch (e) { /* 事件挂不上不影响后面的重试 */ }
+    }
+      installGuestReleaseBridge();
+      if (guestReleaseInstalled) return;
+      if (n >= 12) return;                                  // 约 12 × 500ms ≈ 6s 后放弃（只影响这条桥）
+      guestReleaseRetryTimer = setTimeout(() => attempt(n + 1), 500);
+    };
+    attempt(0);
+  }
+
+  let guestReleaseRetryTimer = null;
+  let guestReleaseBoundOnce = false;
   function installGuestReleaseBridge() {
     if (!el) return;
     if (!guestReleaseBound) {
@@ -367,7 +393,11 @@
       "})()"
     ].join("\n");
     try {
-      Promise.resolve(el.executeJavaScript(js)).then(() => { guestReleaseInstalled = true; }).catch(() => { /* 下次再试 */ });
+      try { window.MM.__guestBridge = { calls: ((window.MM.__guestBridge||{}).calls||0)+1, at: Date.now() }; } catch(e){}
+      Promise.resolve(el.executeJavaScript(js)).then((r) => {
+        /* "already" 也算装好了（页面里已有）；只有真的执行成功才置真 */
+        guestReleaseInstalled = (r === "installed" || r === "already");
+      }).catch((e) => { guestReleaseInstalled = false; try { window.MM.__guestBridge = Object.assign(window.MM.__guestBridge||{}, { err: String((e&&e.message)||e) }); } catch(e2){} });
     } catch (e) { /* 忽略 */ }
   }
 

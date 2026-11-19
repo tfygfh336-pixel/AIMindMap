@@ -2652,6 +2652,34 @@ function applyMenuToWindows(menu) {
 function miniScopeNow() {
   try { return require('./main-mini-tool.js').getScope(); } catch (e) { return 'global'; }
 }
+/** 【tmwnbcq44】热键当前是否生效（作用域不是 global 时也如实显示为"关"） */
+function miniHotkeyNow() {
+  try { return require('./main-mini-tool.js').hotkeyShouldBeActive(); } catch (e) { return false; }
+}
+/** 点菜单：在"开/关"之间切（以**实际是否生效**为准，避免"勾着但按了没反应"） */
+function pickMiniHotkey() {
+  let on = false;
+  try {
+    const mt = require('./main-mini-tool.js');
+    on = !mt.getHotkeyEnabled();          /* 当前总开关取反 */
+    mt.setHotkeyEnabled(on);
+  } catch (e) { /* 失败下面照实报 */ }
+  try {
+    if (menuTemplateCache) {
+      const walk = (items) => (items || []).forEach((it) => {
+        if (!it) return;
+        if (it.id === 'mini-hotkey-enabled') {
+          if (miniHotkeyNow()) it.checked = true; else delete it.checked;
+        }
+        if (it.submenu) walk(it.submenu);
+      });
+      walk(menuTemplateCache);
+      scheduleMenuRebuild();
+    }
+  } catch (e) { }
+  return { ok: true, hotkeyEnabled: on, active: miniHotkeyNow() };
+}
+
 function pickMiniScope(v) {
   let r = null;
   try { r = require('./main-mini-tool.js').setScope(v); } catch (e) { /* 设置失败下面照实报 */ }
@@ -2667,6 +2695,13 @@ function pickMiniScope(v) {
         if (it.submenu) walk(it.submenu);
       });
       walk(menuTemplateCache);
+      /* 【tmwnbcq44】作用域决定热键是否生效 ⇒ 那条 checkbox 也要跟着对齐（别出现"勾着但按了没反应"） */
+      const walkHk = (items) => (items || []).forEach((it) => {
+        if (!it) return;
+        if (it.id === "mini-hotkey-enabled") { if (miniHotkeyNow()) it.checked = true; else delete it.checked; }
+        if (it.submenu) walkHk(it.submenu);
+      });
+      walkHk(menuTemplateCache);
       scheduleMenuRebuild();   /* 【tmwmzhodn】离开 click 这一拍再重建 */
     }
   } catch (e) { /* 菜单同步失败不影响已经生效的作用域 */ }
@@ -2730,6 +2765,11 @@ function buildMenu(win) {
           }, (e) => win.webContents.send('app:toast', '没有建草稿：' + ((e && e.message) || e)));
         } },
       { type: 'separator' },
+      /* 【tmwnbcxct】"绑定工作区文件夹"原来夹在"导出"后面（语义不挨着）⇒ 挪到导入之前，
+       * 与"项目从哪来"这一族相邻。 */
+      { id: 'map-menu-bind-workspace', label: '绑定工作区文件夹（AI 读写的目录）…',
+        click: () => send('menu:bind-workspace') },
+      { type: 'separator' },
       { label: '导入', submenu: [
         /* 【tmwd5a2p3】用 AI 描述导入：**只给建议**，执行永远由人点按钮（见 renderer/import-ai.js） */
         { id: 'map-menu-import-ai', label: '用 AI 描述要导入什么…', click: () => send('menu:import-ai') },
@@ -2754,9 +2794,6 @@ function buildMenu(win) {
         { id: 'map-menu-export-json', label: '导出 JSON 打包…', click: () => exportJsonDialog(win) },
         { id: 'map-menu-export-png', label: '导出当前导图为 PNG…', click: () => exportImageDialog(win) }
       ]},
-      { type: 'separator' },
-      { id: 'map-menu-bind-workspace', label: '绑定工作区文件夹…',
-        click: () => send('menu:bind-workspace') },
     ]},
     { label: '编辑', submenu: [
       { id: 'map-menu-save', label: '保存', accelerator: 'CmdOrCtrl+S', click: () => send('menu:save') },
@@ -2804,7 +2841,11 @@ function buildMenu(win) {
         { id: 'mini-scope-off', label: '关闭（不显示；热键也不弹）', type: 'radio',
           checked: (miniScopeNow() === 'off'), click: () => pickMiniScope('off') },
         { type: 'separator' },
-        { label: '唤起热键：Ctrl+Shift+Space', enabled: false }
+        /* 【tmwnbcq44】热键**设置入口 + 可关闭**（老板要的）：
+         * 勾上 = 注册；取消 = 立刻注销（按了没有任何反应，也不会偷偷开窗）。
+         * 作用域=仅应用内部/关闭时，热键本来就不生效 —— 这里如实把 checked 显成"关"。 */
+        { id: 'mini-hotkey-enabled', label: '启用唤起热键（Ctrl+Shift+Space）', type: 'checkbox',
+          checked: !!miniHotkeyNow(), click: () => pickMiniHotkey() }
       ]},
       /* 【tmwkq9qam】从「编辑」搬来的四项（都是"看"的操作，不产生内容变更） */
       { label: '显示', submenu: [
@@ -2841,22 +2882,13 @@ function buildMenu(win) {
       ]},
       { type: 'separator' },
       /* 【tmwcvll6t】剖面注记删了之后，切剖面只剩菜单这一条路（原来唯一入口是被删的那个按钮）。 */
-      { id: 'map-menu-full-profile', label: '切换到全开剖面', click: () => send('menu:full-profile') },
+      /* 【tmwnbcxct】"剖面"是内部术语（指的是能力面），用户看不懂 ⇒ 改成说结果：显示全部功能。 */
+      { id: 'map-menu-full-profile', label: '显示全部功能', click: () => send('menu:full-profile') },
       { label: '内置 DSH', submenu: [
       { label: '显示 / 隐藏侧边栏', accelerator: 'CmdOrCtrl+B', click: () => dshSidebar.toggle() },
-      /* 【tmwd4q97h】侧栏布局开关：默认就是 **进 flex 布局流**（根治路径）；
-       * 取消勾选 = **回退**到旧 WebContentsView（那条路只在偏好显式 false 时走，代码完整保留）。
-       * 点它只改偏好，**重启生效**（webview 的 src 带 token，启动时取一次）。 */
-      { id: 'map-menu-sidebar-in-flow', label: '用新版侧栏布局（取消勾选＝回到旧版，重启生效）', type: 'checkbox',
-        checked: !!(dshSidebar.isSidebarInFlow && dshSidebar.isSidebarInFlow()),
-        click: (mi) => {
-          const r = dshSidebar.setSidebarInFlow(!!(mi && mi.checked));
-          if (win && !win.isDestroyed()) {
-            win.webContents.send('app:toast', r.enabled
-              ? '已开启「侧栏放进页面布局（实验）」：重启应用后生效'
-              : '已关闭「侧栏放进页面布局（实验）」：重启应用后回到原来的侧栏');
-          }
-        } },
+      /* 【tmwnbcxct】原来这里有一条"用新版侧栏布局（取消勾选＝回到旧版，重启生效）"——
+       * 那是**迁移期开关**，默认就是新版，摆在日常菜单里像没收拾完 ⇒ 挪到
+       * 「帮助 ▸ 故障排查 ▸ 回退到旧侧栏布局（诊断用）」。能力没丢，路径照旧。 */
       /* 【tmwd5gw3n】两个真实入口（老板原话：关闭入口放进「视图」；折叠做成侧栏左上角的按钮）：
        *   折叠 = 侧栏收成只留一个按钮（view 不销毁、服务不停）；关闭 = 销毁 view + 停服务，主窗口继续跑。
        *   措辞 ≤8 字，与「停止 DSH 服务」各自独立（三个动作互不调用）。 */
@@ -2864,12 +2896,18 @@ function buildMenu(win) {
         click: () => { const r = dshSidebar.toggleCollapsed(); send('app:toast', r && r.collapsed ? '内置 DSH 已折叠（按钮在侧栏左上角）' : '内置 DSH 已展开'); } },
       { id: 'map-menu-close-dsh', label: '关闭内置 DSH',
         click: () => { dshSidebar.closeSidebar(); send('app:toast', '已关闭内置 DSH（服务已停，主窗口继续）；要再开：视图 → 切换 DSH 侧边栏'); } },
-      { label: '切换停靠面板（第 4 面板）', accelerator: 'CmdOrCtrl+Shift+D',
-        click: () => dshSidebar.toggleDockPanel() },
+      /* 【tmwnbvfj4】老板 2026-11-19：这个面板是"留给以后开发新功能的储备"，**入口不对用户暴露**。
+       * 默认**不进菜单**（连 Ctrl+Shift+D 一起消失，因为键挂在菜单项上）。
+       * 内部开关：设置环境变量 **AIM_DEV_DOCK=1** 再启动，这一项才会出现（实现一行没删）。 */
+      ...(process.env.AIM_DEV_DOCK === '1'
+        ? [{ label: '底部停靠面板（开/关 · 内部）', accelerator: 'CmdOrCtrl+Shift+D',
+            click: () => dshSidebar.toggleDockPanel() }]
+        : []),
       /* 【tmwc90lbq】导图页开关从「文件」搬到「视图」（老板：只留菜单入口，且放进这一组）。 */
       { id: MAP_PAGE_ITEM_IDS.close, label: '关闭思维导图页（只留 DSH 侧栏）',
         click: () => send('menu:close-map-page') },
-      { id: MAP_PAGE_ITEM_IDS.open, label: '重新加载思维导图页', enabled: false,
+      /* 【tmwnbcxct】与「帮助 ▸ 重新加载窗口」容易混：这条只动导图页，改成"重新打开"。 */
+      { id: MAP_PAGE_ITEM_IDS.open, label: '重新打开导图页', enabled: false,
         click: () => dshSidebar.openMapPage().catch((e) => {
           console.log('[dsh-sidebar] openMapPage 失败: ' + ((e && e.message) || e));
         }) }
@@ -2895,6 +2933,18 @@ function buildMenu(win) {
       /* 【tmwkq9qam】「使用手册」永远灰（没实现）⇒ 删；提示统一由「快捷键速查」承担。 */
       { label: '故障排查', submenu: [
         { role: 'reload', label: '重新加载窗口' },
+        /* 【tmwnbcxct】从「视图」挪来的**诊断用**开关（迁移期遗留能力，别摆在日常菜单里）：
+         * 默认新版侧栏布局；取消勾选 = 回退旧 WebContentsView（**重启生效**）。 */
+        { id: 'map-menu-sidebar-in-flow', label: '回退到旧侧栏布局（诊断用，重启生效）', type: 'checkbox',
+          checked: !!(dshSidebar.isSidebarInFlow && dshSidebar.isSidebarInFlow()),
+          click: (mi) => {
+            const r = dshSidebar.setSidebarInFlow(!!(mi && mi.checked));
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('app:toast', r.enabled
+                ? '已恢复「侧栏放进页面布局」：重启应用后生效'
+                : '已回退到旧侧栏布局：重启应用后生效');
+            }
+          } },
         { role: 'toggleDevTools', label: '开发者工具' },
         { type: 'separator' },
         { label: '重启 DSH 服务', click: () => dshSidebar.restartService() },
@@ -2926,6 +2976,10 @@ function buildMenu(win) {
   menuTemplateCache = template;
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   /* 【tmw8uqjii】自绘菜单行从**同一份 template**取标签（不手抄第二份）；弹层用原生 submenu ⇒ 快捷键/勾选态照旧。 */
+  /* 【tmwnbvfj4】内部开发开关（默认关）：AIM_DEV_DOCK=1 时才告诉渲染层"把储备功能的入口显出来"。
+   * 只读一个布尔，不暴露其它内部状态。 */
+  ipcMain.handle('app:dev-flags', () => ({ devDock: process.env.AIM_DEV_DOCK === '1' }));
+
   ipcMain.handle('app:menu-model', () => {
     const m = Menu.getApplicationMenu();
     return (m ? m.items : []).map((it, i) => ({ index: i, label: it.label, enabled: it.enabled !== false }));
@@ -3101,7 +3155,15 @@ async function prefillAfterEnsureOpen(text, opts) {
     } catch (e3) { /* 加宽失败也照样试投喂 ✓ 让它给出自己的原因 ✗ */ }
   }
 
-  return dshSidebar.prefillComposer(text, opts);
+  /* tmwn84kon wait-composer：侧栏可能停在「选择一个工作区」那一屏（没有输入框）。
+   * 这时不立刻判失败：给 ≤6s 让用户把工作区点开，输入框一出现就把内容补进去。
+   * 判定复用 prefillComposer 的 bucket（说 not-found 才算"还没到"），不另立标准。 */
+  let out = await dshSidebar.prefillComposer(text, opts);
+  for (let i = 0; i < 12 && out && out.ok === false && out.bucket === 'not-found'; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    out = await dshSidebar.prefillComposer(text, opts);
+  }
+  return out;
 }
 
 /* ----------------【R6 五星评价 · 反馈库】两个唯一的实现（路径 + 白名单） ----------------
@@ -5749,6 +5811,21 @@ function registerIpc() {
    * 全部删掉；➖/❌ 回到主窗口 `#menu-row` 右侧（见 renderer/app-menubar.js），
    * `#menu-row` 宽度随 `--dsh-sidebar-width` 收缩（见 renderer/style.css）。 */
   ipcMain.handle('dsh-sidebar:status', () => dshSidebar.getStatus());
+  /* 【tmwn84kon】临时探针：guest 页里那座松手桥到底装没装 */
+  ipcMain.handle("dsh-sidebar:probe-guest", async () => {
+    try {
+      const all = require("electron").webContents.getAllWebContents().filter((x) => x.getType && x.getType() === "webview");
+      const w = all[0] || (dshSidebar.guestWebContents ? dshSidebar.guestWebContents() : null);
+      if (!w) return { ok: false, why: "no-guest" };
+      const v = await w.executeJavaScript("!!window.__dshDropBridged");
+      const stt = dshSidebar.getStatus();
+      const wb = BrowserWindow.getAllWindows()[0].getContentBounds();
+      const vb = effectiveSidebarBounds(wb, dshSidebar.viewBounds());
+      let dom = null;
+      try { dom = await w.executeJavaScript("JSON.stringify({title: document.title, hasComposer: !!document.querySelector('textarea, [contenteditable=true], [role=textbox]'), bodyLen: document.body ? document.body.innerText.length : -1, head: (document.body ? document.body.innerText : '').slice(0, 120)})"); } catch (e) { dom = String((e && e.message) || e); }
+      return { ok: true, bridged: !!v, url: w.getURL(), statusWidth: stt.width, inFlow: !!(dshSidebar.isSidebarInFlow && dshSidebar.isSidebarInFlow()), vb: vb, wb: wb, dom: dom };
+    } catch (e) { return { ok: false, why: String((e && e.message) || e) }; }
+  });
   /* 【tmwd5gw3n】页面左上角那个折叠按钮走它（与「视图 → 折叠内置 DSH」共用 toggleCollapsed，不许两套） */
   /* 【tmwd7ak8e】渲染层切 skin / light-dark ⇒ 立刻把主题重注入内置 DSH（inFlow 的 guest 也在内） */
   ipcMain.on('dsh-sidebar:theme-changed', (_e, p) => {
@@ -6192,6 +6269,8 @@ function registerIpc() {
 
   function selDragGhostTick(st) {
     if (!st || st.ended) return;
+    /* 【tmwn8n1cj】拖进侧栏不再跟虚影：渲染层带 subject.noGhost ⇒ 一个像素都不画。 */
+    if (st.subject && st.subject.noGhost) { hideGhost('no-ghost-flag'); st.ghost = { shown: false, why: 'no-ghost-flag' }; return; }
     const cb = selDragWinBox(st);
     if (!cb || !(cb.width > 0 && cb.height > 0)) { hideGhost('no-window'); st.ghost = { shown: false, why: 'no-window' }; return; }
     if (!st.pt) return;                                  // 还没取到光标 ⇒ 这一拍不摆（下一拍再说）
@@ -6327,7 +6406,9 @@ function registerIpc() {
         label: p.label || p.nodeId || '选中内容',
         brief: p.brief || '',
         nodeId: p.nodeId || '',
-        from: 'selection:' + String(p.kind || '')
+        from: 'selection:' + String(p.kind || ''),
+        /* tmwnaj2c8：把来源一起带过去（detail / node / assoc / canvas；全局划词没有这个字段） */
+        source: p.source || '',
       });
       console.log('[mini] 选中即唤起 ⇒ ' + JSON.stringify({ kind: p.kind, label: String(p.label || '').slice(0, 24), briefLen: String(p.brief || '').length, ok: !!(r && r.ok) }));
     } catch (err) { console.log('[mini] 上下文唤起失败：' + ((err && err.message) || err)); }

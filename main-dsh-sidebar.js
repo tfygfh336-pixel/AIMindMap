@@ -4249,6 +4249,17 @@ function composerTargetWc() {
     return guest || own;
   } catch (e) { return own; }
 }
+/** tmwn84kon：把"送不进去"的内部读数翻成一句人话（真机看到的"报错"就是内部普查文案）。
+ *  @returns {string} 面向用户的原因（永不返回 null）
+ */
+function humanizePrefillReason(r) {
+  const why = (r && r.reason) || "";
+  if (r && r.bucket === "not-found") {
+    return "侧栏还没打开对话（先在右边选一个工作区/会话），这次没送进去";
+  }
+  if (/timeout/.test(why)) return "侧栏页面没响应（可能正在加载），稍后再试";
+  return why || "未知原因";
+}
 function prefillComposer(text, opts) {
   const body = String(text == null ? '' : text);
   const seq = feedSeqFor(opts);
@@ -4315,7 +4326,10 @@ function prefillComposer(text, opts) {
       state.lastPrefill = Object.assign({ at: Date.now(), len: body.length }, info);
       return info;
     }
-    return prefillComposerTextPath(body, chip, seq);
+    return prefillComposerTextPath(body, chip, seq).then((out) => {
+      if (out && out.ok === false && out.bucket === 'not-found') return Object.assign({}, out, { reason: humanizePrefillReason(out) });
+      return out;
+    });
   });
 }
 
@@ -4346,6 +4360,8 @@ module.exports = {
   /* 【tmwkfd3qc】数据源解析（main.js 的迁移目标必须与它同一份判据） */
   dshHome,
   viewBounds,
+  /* 【tmwn84kon】只读：inFlow 下侧栏是页面里的 <webview>，那块 guest 的 webContents 只有主进程拿得到 */
+  guestWebContents: () => { try { return state.view ? state.view.webContents : null; } catch (e) { return null; } },
   /* 【tmwd57aqx】把当前宽度写进偏好（inFlow 下 DOM 手柄拖完要落盘） */
   persistWidth: () => { try { savePrefs(); return state.width; } catch (e) { return state.width; } },
   /* 【tmwd5gw3n】折叠（不等于关闭）：菜单与页面按钮共用这一条实现 */

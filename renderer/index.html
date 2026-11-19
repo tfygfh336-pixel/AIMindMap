@@ -124,8 +124,10 @@
          所以按卡里的退路放在工具栏这一段的最右端 —— 与"右侧面板显隐"这一族相邻（二级关联那组之后）。
          图标自绘 SVG（与相邻按钮同一套 1.4 线宽、16px 见方，不用 emoji）；开关走既有
          `dshSidebar.toggleDockPanel()`（渲染层只经 preload 的 `dsh.toggleDock`，不新写第二套）。 -->
+    <!-- 【tmwnbvfj4】这颗是**内部储备功能**的入口：默认隐藏（CSS 里按 html[data-dev-dock] 控制），
+         只有内部开关 AIM_DEV_DOCK=1 时主进程给 html 打 data-dev-dock="1" 才显出来。实现与接线一行没删。 -->
     <button id="btn-dock-toggle" class="dock-toggle" type="button"
-            aria-pressed="false" title="停靠面板（Ctrl+Shift+D）">
+            aria-pressed="false" title="停靠面板（内部功能）">
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
         <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>
         <line x1="10.6" y1="2.7" x2="10.6" y2="13.3" stroke="currentColor" stroke-width="1.4"/>
@@ -750,6 +752,7 @@
   <script src="editor.js"></script>
   <script src="contextmenu.js"></script>  <!-- 【tmwbhcc9f】侧栏四边框：只画上/右/下（左边与画布 border-right 共用一条线） -->
   <script src="shortcuts-page.js"></script>  <!-- 【tmwc31odl】帮助 → 快捷键速查（数据从主进程菜单模板导出，页面不手抄） -->
+  <script src="../src/float-place.js"></script>
   <script src="selection-ai.js"></script>  <!-- 【tmwc90xvz】全局划词 AI 工具条（解释 / 问一下，复用 MM.showAskBox） -->
   <script src="dock-toggle.js"></script>  <!-- 【tmwcx52u8】选项栏「停靠面板」按钮接线（独立挂，不依赖 bindDshSidebar） -->
   <script src="win-controls.js"></script>  <!-- 【tmwdeo32p】frameless 自绘窗口三键 -->
