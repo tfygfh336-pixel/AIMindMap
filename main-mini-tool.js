@@ -222,12 +222,31 @@ function bounds() {
 
 function attach(payload) {
   try {
+    /* tmwn6drpf 冷启动路径：选中节点/划词时窗口往往还没建（热键才是第一次入口）。
+     * 这里按 scope 规则先唤出来；scope=off 时**不弹**（用户关掉了这个工具）。 */
+    if (!miniWin || (miniWin.isDestroyed && miniWin.isDestroyed())) {
+      if (scope === "off") return { ok: false, reason: "scope-off" };
+      const w = showMiniTool();
+      if (!w) return { ok: false, reason: "no-window" };
+    }
     if (!miniWin || (miniWin.isDestroyed && miniWin.isDestroyed())) return { ok: false, reason: "no-window" };
-    if (!miniWin.isVisible()) miniWin.show();
-    miniWin.webContents.send("mini:attach", payload || {});
-    return { ok: true };
+    if (!miniWin.isVisible()) { try { miniWin.show(); } catch (e) { /* 平台差异 */ } }
+    /* 页面还没装好 ⇒ 排队，等 did-finish-load 再发（否则 send 到空白页 = 消息丢了） */
+    const send = () => { try { miniWin.webContents.send("mini:attach", payload || {}); return true; } catch (e) { return false; } };
+    if (miniWin.webContents.isLoading && miniWin.webContents.isLoading()) {
+      pendingAttach = Object.assign({}, payload || {});
+      miniWin.webContents.once("did-finish-load", () => {
+        const p = pendingAttach; pendingAttach = null;
+        if (p) { try { miniWin.webContents.send("mini:attach", p); } catch (e) { /* 窗口没了就算了 */ } }
+      });
+      return { ok: true, queued: true };
+    }
+    return { ok: send() };
   } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
 }
+
+let pendingAttach = null;   // 页面加载完成前要补发的那一条（只留最后一条：上下文以最新选择为准）
+
 function showMiniTool() {
   /* 【tmwmxrpnz】off 档：热键也不弹（否则"关闭"形同虚设） */
   if (scope === 'off') { log('作用域=off：不显示（可在「视图 ▸ 悬浮 AI 工具栏」改回）'); return null; }

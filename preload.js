@@ -66,6 +66,8 @@ contextBridge.exposeInMainWorld('desktop', {
     scope: () => ipcRenderer.invoke('mini:scope-get'),
     setScope: (v) => ipcRenderer.invoke('mini:scope-set', v),
     openCanvas: (project) => ipcRenderer.invoke('mini:open-canvas', project || null),
+    /* tmwn6drpf 选中节点 / 划词 ⇒ 把小窗唤起来并带上上下文（只发事件，不等待） */
+    context: (payload) => ipcRenderer.send('mini:context', payload || {}),
     /* 【tmwbxri7l】并入主画布：只有画布小窗能调（主进程校验 sender） */
     mergeInto: (opts) => ipcRenderer.invoke('mini:merge-into', opts),
     /* 【tmwbxri7l】小窗切项目：主进程 openCanvasMini 复用窗口时发的就是这条（不订阅等于点了没反应） */

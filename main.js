@@ -6299,6 +6299,25 @@ function registerIpc() {
    *  结算顺序：先确认"确实有一次活动拖拽、且指针真的在小窗上"，再把被拖的内容取成文字推给小窗。
    *  为什么不自己读盘取内容：渲染层手里的树是**当前视图**（展开状态、未保存改动都在），
    *  主进程读盘会拿到旧版；这里让渲染层按 id 拼「标题 + 正文纯文本」回传，一次 IPC 就够。 */
+  /* tmwn6drpf 悬浮 AI 栏的触发：在画布里**选中节点**或**正文划词** ⇒ 带上上下文唤起小窗。
+   *  为什么由渲染层判定："选中"这件事的事实源在 app-view.js 的选区模型（jsMind 只有单选游标），
+   *  主进程拿不到；这里只做两件事：scope 不是 off 就把小窗亮出来，并把上下文推过去。
+   *  scope=off ⇒ 不弹（用户明确关掉了这个工具），但仍回执出来供诊断。 */
+  ipcMain.on('mini:context', (_e, payload) => {
+    const p = payload || {};
+    try {
+      const sc = (typeof miniTool.getScope === 'function') ? miniTool.getScope() : 'global';
+      if (sc === 'off') { console.log('[mini] 收到上下文但作用域=off ⇒ 不弹（kind=' + p.kind + '）'); return; }
+      if (!miniTool || typeof miniTool.attach !== 'function') return;
+      const r = miniTool.attach({
+        label: p.label || p.nodeId || '选中内容',
+        brief: p.brief || '',
+        nodeId: p.nodeId || '',
+        from: 'selection:' + String(p.kind || '')
+      });
+      console.log('[mini] 选中即唤起 ⇒ ' + JSON.stringify({ kind: p.kind, label: String(p.label || '').slice(0, 24), briefLen: String(p.brief || '').length, ok: !!(r && r.ok) }));
+    } catch (err) { console.log('[mini] 上下文唤起失败：' + ((err && err.message) || err)); }
+  });
   ipcMain.handle('mini:drop-release', async () => {
     const st = selDrag;
     if (!st || st.ended) return { ok: false, reason: 'no-active-drag' };
