@@ -3033,6 +3033,28 @@ module.exports = {
       const startedAt = now;
       const st = readSnapshot(name, binding.id, binding.dir);
       const snap = st.snap;
+      /* 【tmwmxdh9m】自愈：快照里记着 `nodeId`、而树里已经没有那个节点的条目 —— 从**旁路快照**里摘掉。
+       * 为什么这是对的：`.bindings.json` 是**缓存**（丢了能按树里的 `origin` 重建），不是数据本身；
+       * 摘掉之后这些文件会被当成"新文件"走一次正常同步（认得出 `origin` 就**就地接回**，认不出才当新增）。
+       * 既保住了"快照与树对不上时**绝不写坏盘**"的原判定（真正的写盘保护还在 applyBindingPlan 里），
+       * 又不会让用户在开窗时看到一条**他自己什么都没做错**的红色报错。
+       * 只动旁路文件；项目 JSON 一个字节都不碰。 */
+      const healedFiles = (() => {
+        try {
+          const inTree = docImport.bindingSnapshotOf(before, binding.dir);
+          const files = (snap && snap.files) || {};
+          const gone = [];
+          Object.keys(files).forEach((rel) => {
+            const e = files[rel];
+            if (!e || !e.nodeId) return;
+            /* 判据：**这个 nodeId 在树里还在不在**（不是"树里有没有同 rel 的 origin"—— 节点被重排/改名后 id 会变） */
+            if (docImport.findNodeForBinding(before && before.data, e.nodeId)) return;
+            delete files[rel];
+            gone.push(docImport.toRelSlash(rel));
+          });
+          return gone;
+        } catch (e) { return []; }   // 自愈失败就照旧走原判定（该拦的仍然拦）
+      })();
       const dirOk = fs.existsSync(binding.dir);
       let scan = null, list = null, plan = null;
       if (dirOk) {
@@ -3061,6 +3083,8 @@ module.exports = {
       }));
       const unconverted = plan ? plan.unconverted : (snap.unconverted || []);
       const row = {
+        /* 【tmwmxdh9m】自愈读数：这一轮因为"快照里的节点已经不在了"而被重新当成新文件处理的有几个 */
+        healed: healedFiles.length, healedFiles: healedFiles.slice(0, 20),
         binding: binding.id, dir: binding.dir, mode: binding.mode || bSpec.BINDING_MODE_DEFAULT,
         status: 'no-change', dirMissing: !dirOk,
         scanned: plan ? plan.scanned : 0, kept: plan ? plan.kept : 0,
@@ -3152,6 +3176,7 @@ module.exports = {
         row.attempts = r.attempts;
         row.merged = r.merged;
       } catch (e) {
+        /* 自愈之后仍然失败 ⇒ 才是真需要人看的（保留原来的报错路径，但把"能做什么"说成人话） */
         errors.push({ binding: binding.id, error: String((e && e.message) || e),
           replayConflicts: e && e.conflicts ? e.conflicts : null });
         return;

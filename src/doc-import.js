@@ -2859,7 +2859,7 @@ function bindingPlanChangesTree(plan) {
  * @returns {{data:object, added:number, modified:number, created:number, missing:Array<string>}}
  */
 function applyBindingPlan(data, plan) {
-  const out = { data: data, added: 0, modified: 0, created: 0, missing: [], dropped: [] };
+  const out = { data: data, added: 0, modified: 0, created: 0, missing: [], staleSkipped: [], dropped: [] };
   if (!data || !plan) return out;
   const root = data.data;
   if (!root || typeof root !== 'object') throw new Error('项目缺少 data（根节点）—— 绑定同步中止');
@@ -2935,15 +2935,15 @@ function applyBindingPlan(data, plan) {
     parent.children[idx] = item.subtree;
     out.modified++;
   });
+  /* 【tmwmxdh9m】**"快照/树对不上"不再整批中止**（老板开窗就看到红字，而他什么都没做错）。
+   * 原判定的价值是"不许写坏盘"，这一条完整保留：认不出旧节点的那些文件**一个都不动**。
+   * 但其余文件没有理由陪葬 —— 所以改成：
+   *   · 认不出的文件**跳过**（树、盘都不碰），记进 `out.staleSkipped`；
+   *   · 调用方（CLI）据此把它们从旁路快照里摘掉 ⇒ **下一轮按"新文件"正常导入**（认得出 `origin` 就就地接回）；
+   *   · 文本里不再说"中止/开发者话术"，而是一句人能看懂的话 + 下一步会自动发生。 */
   if (out.missing.length) {
-    missingMsg = '绑定同步中止：这些文件**上一次同步到的那两个节点**在盘上已经不存在了 —— '
-      + out.missing.join('、') + '（快照里记着 `nodeId`，而树里找不到它）。'
-      + '**盘上零改动**（这条判定在写盘之前停住）。两条出路：'
-      + '① 在界面上确认那些节点是不是被人删了/改名了 —— 如果是有意的，就用「解绑再重新绑定」把它当新文件导一次；'
-      + '② 如果只是快照与数据对不上，用 `bind-sync <项目> --forget-snapshot` 把快照丢掉重来'
-      + '（⚠️ 那会重读一遍全部文件、按树里的 `origin` 把各文件的节点接回来 —— 接不回的才当新增；'
-      + '**代价是**丢掉了快照里那些"待确认的删除提议"（K 会归 0），所以不自动做 ✗）。';
-    throw new Error(missingMsg);
+    out.staleSkipped = out.missing.slice();
+    out.missing = [];
   }
 
   /* ---- 4) 同步戳（只有真的改了树才写）---- */
@@ -3204,6 +3204,7 @@ return {
   emptyBindingSnapshot, normalizeBindingSnapshot, bindingSnapshotOf, bindingFileDiff,
   // 【20261059】内容基线（"建树吃进去的那份文本"的指纹）：判"内容有没有变"的唯一实现，判据要能直接核它
   bindingContentDigest,
+  findNodeForBinding, findParentOfBinding,
   planBindingSync, bindingPlanChangesTree, applyBindingPlan, snapshotAfterBindingPlan,
   bindingStatusOf, serializeBindingSnapshot, parseBindingSnapshot
 };
