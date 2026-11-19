@@ -3439,9 +3439,26 @@
           /* 【tmweupaxv】可见性**按 DOM 判**：折叠走的是 `layout.set_visible(children,false)`，
            * 实测 `layout.is_visible` 仍返 true（expanded 7 → folded 7），而 DOM 里那些 jmnode 已经没盒子了。 */
           try {
+            /* 【tmwn4eko1 · collapseTruth】判"画布上它现在是不是真看得见"：
+             *   ① 在 DOM 里（未被裁剪摘掉）⇒ 看有没有布局盒（折叠 = display:none ⇒ 0 盒）；
+             *   ② 被裁剪摘掉了 ⇒ 向裁剪模块要那个暂存元素，看它自己的 style.display（折叠时是 none）。
+             *   ⚠️ 原来"查不到就照推"会把**收起且被摘掉**的子树全推给小地图 ⇒ 缩略图永远"全部展开"。 */
             var domEl = document.querySelector('jmnode[nodeid="' + ns[k].id + '"]');
-            if (domEl && domEl.getClientRects().length === 0) continue;
-          } catch (e) { /* 查不到就照推 */ }
+            if (!domEl && MM.cullNodeEl) { try { domEl = MM.cullNodeEl(ns[k].id) || null; } catch (e) { domEl = null; } }
+            /* 【tmwn4eko1】判据走纯函数 `MMMinimapBounds.pushVisible()`（与单测同一实现）：
+             * 折叠(display:none) / 没建过 ⇒ 不推；被视口裁剪摘掉但逻辑可见 ⇒ 照推。 */
+            if (!window.MMMinimapBounds || !window.MMMinimapBounds.pushVisible) {
+              if (domEl && domEl.parentNode && domEl.getClientRects().length === 0) continue;
+            } else {
+              var __ok = window.MMMinimapBounds.pushVisible({
+                hasEl: !!domEl,
+                display: domEl && domEl.style ? String(domEl.style.display || '') : '',
+                attached: !!(domEl && domEl.parentNode),
+                rectCount: domEl && domEl.getClientRects ? domEl.getClientRects().length : 0
+              });
+              if (!__ok) continue;
+            }
+          } catch (e) { /* 判不出来就照推（宁可多画，不可白屏） */ }
           const off = treeOffsetFor(ns[k].id) || { x: 0, y: 0 };
           /* 【tmweupaxv】parent 不在这里算：`minimap.js` 的 fillParents() 统一补（一处实现）。 */
           rects.push({ id: ns[k].id, x: v.abs_x + (off.x || 0), y: v.abs_y + (off.y || 0), w: v.width || 1, h: v.height || 1,

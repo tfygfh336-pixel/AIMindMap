@@ -13,7 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { computeContentBounds, computeScale, viewportBoxRatio } = require('../src/minimap-bounds.js');
+const { pushVisible, computeContentBounds, computeScale, viewportBoxRatio } = require('../src/minimap-bounds.js');
 
 /* 视口世界尺寸：面板 1049×876（comnet/学习链路 探针实测），zoom=1 ⇒ 世界尺寸相同 */
 const VW = 1049, VH = 876;
@@ -97,5 +97,28 @@ describe('⑤ 定标口径：内容大用 fitScale、内容小用 wantScale（�
     const s = computeScale({ ...CANVAS, content: { width: 600, height: 400 } });
     expect(s.source).toContain('want');
     expect(s.scale).toBeCloseTo(s.wantScale, 10);
+  });
+});
+
+/* ── 【tmwn4eko1】小地图"要不要推这个节点"的判据（必须跟主画布真实状态走） ──
+ * 这条 bug 的现象：小地图永远显示"全部展开"，一动滚轮又变回来。
+ * 根因：判可见性时"查不到元素就照推"，而被视口裁剪摘掉（removeChild）的节点
+ *       `document.querySelector` 查不到 ⇒ 连**收起的**子树也被推给小地图。
+ */
+describe('pushVisible：折叠/裁剪/未建 的三态判据（tmwn4eko1）', () => {
+  it('折叠（display:none）⇒ 不推（哪怕元素还在 DOM 里）', () => {
+    expect(pushVisible({ hasEl: true, display: 'none', attached: true, rectCount: 0 })).toBe(false);
+  });
+  it('被视口裁剪摘掉（不在 DOM）但逻辑可见 ⇒ 照推', () => {
+    expect(pushVisible({ hasEl: true, display: '', attached: false, rectCount: 0 })).toBe(true);
+  });
+  it('压根没建过（pending）⇒ 不推', () => {
+    expect(pushVisible({ hasEl: false, display: '', attached: false, rectCount: 0 })).toBe(false);
+  });
+  it('正常可见 ⇒ 推', () => {
+    expect(pushVisible({ hasEl: true, display: 'block', attached: true, rectCount: 1 })).toBe(true);
+  });
+  it('有盒子但测量为 0（visibility/零尺寸）⇒ 不推', () => {
+    expect(pushVisible({ hasEl: true, display: '', attached: true, rectCount: 0 })).toBe(false);
   });
 });

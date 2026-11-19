@@ -115,6 +115,16 @@
     return { ratioW: boxW / cw, ratioH: boxH / ch, boxW: boxW, boxH: boxH, scale: s.scale, source: s.source };
   }
 
-  return { computeContentBounds, computeScale, viewportBoxRatio, countPendingNodes,
+  /** 【tmwn4eko1】这个节点要不要推给小地图？（判据跟着**主画布真实状态**走，不看数据里的 expanded）
+   *  @param {{hasEl:boolean, display?:string, attached?:boolean, rectCount?:number}} s
+   *  @returns {boolean} true = 画布上它此刻存在（含被视口裁剪临时摘掉的那些） */
+  function pushVisible(s) {
+    const o = s || {};
+    if (!o.hasEl) return false;                                  /* 没建过 ⇒ 不在画布上 */
+    if (String(o.display || '') === 'none') return false;         /* 折叠 ⇒ 主画布不画 */
+    if (o.attached && !(Number(o.rectCount) > 0)) return false;   /* 有盒子但不可见 */
+    return true;                                                 /* 含"被裁剪摘掉"的：逻辑上还在画布上 */
+  }
+  return { computeContentBounds, computeScale, viewportBoxRatio, countPendingNodes, pushVisible,
     EST_NODE_W, EST_NODE_H, EST_COLS };
 });
