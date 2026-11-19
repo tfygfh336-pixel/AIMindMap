@@ -1029,6 +1029,19 @@ let quitting = false;
 /* 【tmwbhtoqr】全局小窗的控制面（只读状态 + 唤出/收起；供冒烟与人工自测用） */
 ipcMain.handle('mini:show', () => { try { miniTool.showMiniTool(); return miniTool.state(); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
 ipcMain.handle('mini:hotkey-check', () => ({ hotkey: miniTool.HOTKEY, registered: miniTool.state().registered }));
+
+  ipcMain.handle('app:menu-checked', () => {
+    try {
+      const menu = require('electron').Menu.getApplicationMenu();
+      if (!menu) return { ok: false, reason: 'no-menu' };
+      const ids = ['menu-theme-auto', 'menu-theme-light', 'menu-theme-dark',
+        'menu-skin-paper', 'menu-skin-blueprint', 'menu-skin-modern',
+        'mini-scope-global', 'mini-scope-app', 'mini-scope-off'];
+      const out = {};
+      ids.forEach(function (id) { const it = menu.getMenuItemById(id); out[id] = it ? !!it.checked : null; });
+      return { ok: true, checked: out };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  });
 app.on('before-quit', () => {
   try { miniTool.unregisterHotkey(); } catch (e) { /* 退出时注销全局快捷键 */ }
   quitting = true;
@@ -2594,6 +2607,28 @@ let menuTemplateCache = null;
 /* 【tmwmxrtd8】把菜单**真的挂到每个窗口**上（不只 setApplicationMenu）。
  * 实测：Windows 上 setApplicationMenu 之后，原生菜单的勾选在部分窗口尺寸/多窗口场景下仍显示旧值
  * —— 逐窗口 setMenu 一次才稳定。三处同步（明暗 / 皮肤 / 悬浮工具栏作用域）都走这一条。 */
+/* 【tmwmzhodn】菜单重建必须**离开当前这一拍**：
+ * 病根（老板实测）：勾选不变 —— 我们的重建发生在**菜单项的 click 回调里**，那一刻 Win32 的菜单
+ * 还处于"打开/正在关闭"的状态，setApplicationMenu / win.setMenu 在这时会被忽略或延后，
+ * 于是关掉菜单再打开，看到的还是旧勾选。
+ * 做法：先改**模板**（唯一真源，下次重建的依据），再把"重建 + 挂窗口"排到 setTimeout(0)
+ * —— 这一拍结束时菜单已经关掉。仍然只发生一次，**不是**"下次打开菜单才更新"（不会慢一拍）。
+ * 另补一次 120ms 的重建（覆盖"菜单关闭动画还没走完"的极端情况），两次用同一份模板。 */
+let __menuRebuildTimer = 0;
+let __menuRebuildTimer2 = 0;
+function scheduleMenuRebuild() {
+  if (!menuTemplateCache) return;
+  const run = () => {
+    try {
+      const Menu = require('electron').Menu;
+      applyMenuToWindows(Menu.buildFromTemplate(menuTemplateCache));
+    } catch (e) { /* 重建失败不影响已经生效的主题 */ }
+  };
+  try { clearTimeout(__menuRebuildTimer); clearTimeout(__menuRebuildTimer2); } catch (e) { }
+  __menuRebuildTimer = setTimeout(run, 0);
+  __menuRebuildTimer2 = setTimeout(run, 120);
+}
+
 function applyMenuToWindows(menu) {
   try { require('electron').Menu.setApplicationMenu(menu); } catch (e) { }
   try {
@@ -2624,8 +2659,7 @@ function pickMiniScope(v) {
         if (it.submenu) walk(it.submenu);
       });
       walk(menuTemplateCache);
-      const Menu = require('electron').Menu;
-      applyMenuToWindows(Menu.buildFromTemplate(menuTemplateCache));
+      scheduleMenuRebuild();   /* 【tmwmzhodn】离开 click 这一拍再重建 */
     }
   } catch (e) { /* 菜单同步失败不影响已经生效的作用域 */ }
   return want;
@@ -4584,19 +4618,6 @@ function registerIpc() {
   /* 【tmw90mtv8】主题模式回写：把「视图」菜单三档的 checked 与真实模式对齐（radiogroup 只会有一个选中）。 */
   /* 【tmwmxrtd8】只读自检：读"实际在用的菜单"里三组 radio 的勾选态（渲染层/自检用）。
    * 注意：读的是 Menu.getApplicationMenu()，不是我们手里那份 built ⇒ 能验"到底有没有落地"。 */
-  ipcMain.handle('app:menu-checked', () => {
-    try {
-      const menu = require('electron').Menu.getApplicationMenu();
-      if (!menu) return { ok: false, reason: 'no-menu' };
-      const ids = ['menu-theme-auto', 'menu-theme-light', 'menu-theme-dark',
-        'menu-skin-paper', 'menu-skin-blueprint', 'menu-skin-modern',
-        'mini-scope-global', 'mini-scope-app', 'mini-scope-off'];
-      const out = {};
-      ids.forEach(function (id) { const it = menu.getMenuItemById(id); out[id] = it ? !!it.checked : null; });
-      return { ok: true, checked: out };
-    } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
-  });
-
   ipcMain.handle('app:theme-sync', (e, mode) => {
     /* 【tmwdeo32p】明暗也影响标题栏两色：auto 按系统解析，再写一次 overlay */
     try {
@@ -4628,15 +4649,21 @@ function registerIpc() {
           if (it.submenu) walk(it.submenu);
         });
         walk(menuTemplateCache);
-        const Menu = require('electron').Menu;
-        const built = Menu.buildFromTemplate(menuTemplateCache);
-        applyMenuToWindows(built);
+        scheduleMenuRebuild();
+        /* 回执里的 checked 取**模板**（重建排到下一拍了，这里拿不到新菜单对象）；
+         * 模板就是下次重建的依据，等价于"将要显示的值"。 */
         const checked = {};
         Object.keys(map).forEach(function (k) {
-          const it = built.getMenuItemById(map[k]);
-          checked[k] = !!(it && it.checked);
+          var v = false;
+          const walk2 = (items) => (items || []).forEach((x) => {
+            if (!x) return;
+            if (x.id === map[k]) v = !!x.checked;
+            if (x.submenu) walk2(x.submenu);
+          });
+          walk2(menuTemplateCache);
+          checked[k] = v;
         });
-        return { ok: true, mode: want, checked: checked, rebuilt: true };
+        return { ok: true, mode: want, checked: checked, deferred: true };
       }
       return { ok: false, reason: 'no-template' };
     } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
@@ -4674,8 +4701,8 @@ function registerIpc() {
       let builtMenu = null;
       if (menuTemplateCache) {
         const Menu = require('electron').Menu;
-        builtMenu = Menu.buildFromTemplate(menuTemplateCache);
-        applyMenuToWindows(builtMenu);
+        scheduleMenuRebuild();   /* 同上：离开 click 这一拍再重建 */
+        builtMenu = null;
       }
       const menu = builtMenu || require('electron').Menu.getApplicationMenu();
       if (!menu) return { ok: false };
