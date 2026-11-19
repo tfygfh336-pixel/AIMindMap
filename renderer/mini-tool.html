@@ -2,200 +2,75 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>AI MindMap 悬浮工具栏</title>
+<title>AI MindMap 悬浮 AI 栏（全局宿主）</title>
 <style>
-  /* 【tmwbhtoqr】与 aimindmap 内部工具栏**同一套 tokens**（tokens.css 的值这里显式写死，
-     因为小窗是独立页面、不引 style.css；尺寸/圆角/字号与内部悬浮工具栏一致：
-     按钮高 32px（--hit-min）、圆角 6px（--r-control）、字号 13px（--fs-control））。 */
+  /* 与内置那条同一套 tokens（本页不引 style.css，所以显式写死；值取自 renderer/tokens.css） */
   :root { --ink: #1f2430; --ink-3: #6b7280; --border: #e4e7ec; --control: #d5d9e0;
-    --surface: #ffffff; --accent: #2f6fdb; --hover: #f0f4ff; --hit-min: 32px; --r-control: 6px;
-    --fs-control: 13px; --fs-meta: 12px; }
+    --surface: #ffffff; --accent: #2f6fdb; --hover: #f0f4ff; --r-control: 6px; }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: var(--surface); color: var(--ink);
     font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; user-select: none; }
-  body { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
-  /* 拖动区：整条标题栏可拖（-webkit-app-region） */
-  /* 【tmwn78ssd】顶栏：标题可压缩（省略号），按钮固定 24×24 且 nowrap —— 360 宽下永不折行 */
-  #bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px; height: 34px;
-    -webkit-app-region: drag; border-bottom: 1px solid var(--border); flex-wrap: nowrap; }
-  #bar .grip { color: var(--ink-3); font-size: 12px; padding: 0 2px; flex: 0 0 auto; }
-  #bar .title { flex: 1 1 auto; min-width: 0; font-size: var(--fs-meta); color: var(--ink-3);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #bar button { flex: 0 0 auto; }
-  #btn-ask { border-color: var(--accent) !important; color: var(--accent); }
-  #body { flex: 1; padding: 8px 10px; overflow: auto; user-select: text; }
-  #q { width: 100%; height: 30px; border: 1px solid var(--control); border-radius: var(--r-control);
-    padding: 0 8px; font-size: var(--fs-control); outline: none; }
-  #q:focus { border-color: var(--accent); }
-  #answer { margin-top: 8px; font-size: var(--fs-meta); color: var(--ink); white-space: pre-wrap; }
-  #meta { margin-top: 6px; font-size: 11px; color: var(--ink-3); }
-  body.collapsed #body { display: none; }
-  /* 【tmwn5kziy】会话状态一行：11px、不换行、省略号 —— 不把小窗撑大 */
-  .session-state { margin: 2px 0 6px; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* 模型/推理那一行：11px、单行、不撑大小窗 */
-  /* 【tmwn78ssd】模型行：名字 flex:1 可省略，推理下拉固定 74px，两者都不贴边 */
-  .model-row { display: flex; align-items: center; gap: 6px; margin: 4px 0 6px; font-size: 11px; color: var(--ink-3); white-space: nowrap; min-width: 0; }
-  #model-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .effort-label { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
-  #effort { width: 74px; flex: 0 0 74px; font: inherit; font-size: 11px; height: 20px; padding: 0 2px;
-    border: 1px solid var(--control); border-radius: var(--r-control); background: var(--surface); color: var(--ink); }
-  .icon-only { width: 24px; min-width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; line-height: 1; border: 1px solid transparent; background: transparent; border-radius: var(--r-control); cursor: pointer; }
-  .icon-only:hover { background: var(--hover); border-color: var(--control); }
+  body { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; height: 100vh;
+    display: flex; flex-direction: column; }
+  #panel { flex: 1; padding: 6px 8px; overflow: auto; user-select: text; }
+  /* 收起：只留标题行（与内置那条的折叠语义一致） */
+  body.collapsed #panel .askp > *:not(.askp-head) { display: none; }
+  body.collapsed #panel { padding-bottom: 2px; }
+  body.collapsed .askp-head .askp-title { font-size: 12px; }
 </style>
 </head>
-<script src="ask-controls.js"></script>
 <body>
-  <div id="bar">
-    <span class="grip">⠿</span>
-    <!-- 【tmwn78ssd】顶栏只放图标按钮：窗口固定 360 宽，文字按钮必然折行（老板截图里的"解/释"就是它） -->
-    <span class="title" title="AI MindMap 悬浮 AI 栏（Ctrl+Shift+Space）">AI MindMap</span>
-    <button id="btn-explain" type="button" class="icon-only" title="解释选中的内容" aria-label="解释">💡</button>
-    <button id="btn-ask" type="button" class="icon-only" title="问一下" aria-label="问一下">💬</button>
-    <button id="btn-new-session" type="button" class="icon-only" title="新建会话" aria-label="新建会话">＋</button>
-    <button id="btn-collapse" type="button" class="icon-only" title="收起 / 展开" aria-label="收起或展开">▾</button>
-  </div>
-  <div id="body">
-    <!-- tmwmxjltg 拖放投放：拖进来的节点/详情框显示成一条附件，并**并进提问** -->
-    <div id="attach" hidden>
-      <span id="attach-label"></span>
-      <button id="attach-clear" type="button" title="取消引用">✕</button>
-    </div>
-    <div id="session-state" class="session-state">会话：新建中（下一条提问开始）</div>
-    <!-- 【tmwn84d5c】模型 / 推理档位 / 新建会话 = **共享控件**（renderer/ask-controls.js），
-         与内置「AI 问答」弹窗是同一份实现 ⇒ 不会再出现"一处改了另一处没跟上" -->
-    <div id="controls-slot"></div>
-    <input id="q" type="text" placeholder="问点什么…">
-    <div id="answer"></div>
-    <div id="meta"></div>
-  </div>
-<script>
+  <!-- 【tmwn8agbk】这个页面只负责"窗口形态"：真正的栏 = renderer/ask-panel.js（与内置那条同一份） -->
+  <div id="panel"></div>
+  <script src="ask-controls.js"></script>
+  <script src="ask-panel.js"></script>
+  <script>
   (function () {
-    const $ = (id) => document.getElementById(id);
-    const answerEl = $('answer'), metaEl = $('meta'), qEl = $('q');
-    let projectName = '';
-    /* tmwmxjltg 拖放投放：payload = { label, brief, nodeId } */
-    let attached = null;
-    function paintAttach() {
-      const box = $('attach');
-      if (!box) return;
-      if (attached) {
-        box.hidden = false;
-        $('attach-label').textContent = '📎 ' + (attached.label || attached.nodeId || '已引用内容');
-        box.title = String(attached.brief || '').slice(0, 300);
-      } else {
-        box.hidden = true;
-        $('attach-label').textContent = '';
-      }
-    }
-    try {
-      if (window.mini && window.mini.onAttach) {
-        window.mini.onAttach(function (p) {
-          attached = { label: p.label || '', brief: p.brief || '', nodeId: p.nodeId || '' };
-          paintAttach();
-          if (!qEl.value) qEl.value = '解释一下这个：' + (attached.label || '');
-          show('已引用：' + (attached.label || attached.nodeId) + '（点「解释」或「问一下」把它一起发出去）', '来源=拖入');
-        });
-      }
-    } catch (e) { /* 没有桥就只少这一条投放路 */ }
-
+    var projectName = '';
+    var panel = null;
     async function loadProject() {
       try {
-        const list = await window.mini.projects();
-        const items = (list && (list.items || list.projects)) || [];
-        const first = items[0];
+        var list = await window.mini.projects();
+        var items = (list && (list.items || list.projects)) || [];
+        var first = items[0];
         projectName = (first && (first.name || first.id)) || '';
       } catch (e) { projectName = ''; }
       return projectName;
     }
-
-    function show(text, meta) {
-      answerEl.textContent = text || '';
-      metaEl.textContent = meta || '';
-    }
-
-    /* 【tmwn5kziy】老板 2026-11-19：**不要"每问一次就是新会话"**。
-     * 一次创建之后一直沿用（会话 id 由 dsh 第一次回答时回传，存在这里；点「新建会话」才清空）。
-     * 真延续靠的是把 id 带到下一次提问（cli ask --session → dsh headless --session-id ⇒ 上下文接上），
-     * 不是只显示同一个标题。 */
-    /* 【tmwn5kziy】模型与推理等级：**值都取自 DSH**（主进程读 dump-config 的 agent-default-model），
-     * 我们只负责把它包装成这一行 UI；不维护第二份模型列表。 */
-    /* 【tmwn84d5c】控件走共享实现；这里的变量只做"最后一次选择"的记忆 */
-    let askCtl = null;
-    function mountControls() {
-      const slot = document.getElementById('controls-slot');
-      if (!slot || !window.MMAskControls || !window.MMAskControls.mount) return;
-      askCtl = window.MMAskControls.mount(slot, {
-        onNewSession: () => { sessionId = ''; sessionTurns = 0; paintSession(); show('', '已新建会话：下一条提问会开一个新会话'); },
-        onEffort: (v) => { try { window.__miniEffort = v; } catch (e) { } }
+    /* 宿主差异**只有这一层**：怎么把问题送出去 = window.mini.ask（主进程 app:ask） */
+    async function askAdapter(opts) {
+      if (!projectName) await loadProject();
+      var q = opts.question;
+      if (!q) {
+        try { var r = await window.mini.selection(); q = (r && r.text ? String(r.text) : '').trim(); } catch (e) { q = ''; }
+      }
+      if (!q) { panel.status('先选中/复制一段文字，或在上面输入问题。', true); return { ok: false, error: '没有内容' }; }
+      return window.mini.ask(projectName, null, {
+        kind: opts.kind, question: q, session: opts.session, effort: opts.effort
       });
     }
-
-    let sessionId = '';
-    let sessionTurns = 0;
-    function paintSession() {
-      const el = document.getElementById('session-state');
-      if (!el) return;
-      el.textContent = sessionId
-        ? ('会话：' + sessionId.replace(/^session-/, '').slice(0, 8) + '…（已 ' + sessionTurns + ' 问）')
-        : '会话：新建中（下一条提问开始）';
-    }
-
-    async function run(kind) {
-      const typed = (qEl.value || '').trim();
-      let sel = '';
-      try { const r = await window.mini.selection(); sel = (r && r.text ? String(r.text) : '').trim(); } catch (e) { sel = ''; }
-      /* tmwmxjltg 引用的内容**并进提问**（投放要产生明确效果：AI 真的拿到这段内容） */
-      const base = typed || sel;
-      const question = attached
-        ? (attached.brief + (base ? ('\n\n问题：' + base) : ''))
-        : base;
-      if (!question) { show('', '先选中/复制一段文字，或在上面输入问题。'); return; }
-      if (!projectName) await loadProject();
-      show('思考中…（与内置对话同一条通道：cli ask → dsh headless）', kind === 'explain' ? '解释中' : '问答中');
-      try {
-        const res = await window.mini.ask(projectName, null, { kind: kind, question: question, session: sessionId || undefined, effort: (askCtl && askCtl.state && askCtl.state.effort) || undefined });
-        /* 【tmwn5kziy】第一次回答会把新会话 id 带回来 ⇒ 记住它，后面的提问就沿用（上下文接上） */
-        if (res && res.sessionId) { sessionId = String(res.sessionId); sessionTurns += 1; paintSession(); }
-        if (res && res.ok) {
-          show(res.text || '（空回答）',
-            '来源=' + (kind === 'explain' ? '解释' : '问一下')
-            + '｜项目=' + (projectName || '（无）')
-            + '｜耗时=' + (res.ms != null ? res.ms + 'ms' : '—')
-            + (res.stub ? '｜⚠️ 桩返回（未调模型）' : ''));
-        } else {
-          show('（失败）' + ((res && (res.error || res.text)) || '未知错误'), 'kind=' + kind);
-        }
-      } catch (e) {
-        show('（异常）' + ((e && e.message) || e), '');
+    panel = window.MMAskPanel.mount(document.getElementById('panel'), {
+      kind: 'window',
+      ask: askAdapter,
+      status: function () { },
+      onCollapse: async function () {
+        var next = !document.body.classList.contains('collapsed');
+        document.body.classList.toggle('collapsed', next);
+        try { await window.mini.collapse(next); } catch (e) { }
       }
-    }
-
-    $('attach-clear').addEventListener('click', () => { attached = null; paintAttach(); });
-    /* tmwmxjltg 松手上报：指针在本窗上松手时主窗收不到 mouseup ⇒ 告诉主进程去结算这次拖拽 */
-    document.addEventListener('mouseup', () => {
-      try { if (window.mini && window.mini.reportRelease) window.mini.reportRelease(); } catch (e) { /* 忽略 */ }
-    });
-    $('btn-explain').addEventListener('click', () => run('explain'));
-    $('btn-ask').addEventListener('click', () => run('ask'));
-    $('btn-new-session').addEventListener('click', () => {
-      sessionId = ''; sessionTurns = 0; paintSession();
-      show('', '已新建会话：下一条提问会开一个新会话');
-    });
-    $('btn-collapse').addEventListener('click', async () => {
-      const next = !document.body.classList.contains('collapsed');
-      document.body.classList.toggle('collapsed', next);
-      $('btn-collapse').textContent = next ? '▸' : '▾';
-      try { await window.mini.collapse(next); } catch (e) { /* 忽略 */ }
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { window.mini.hide(); }
-      if (e.key === 'Enter' && document.activeElement === qEl) { run('ask'); }
     });
     document.body.classList.add('collapsed');   // 首屏收起（只占一行，符合"小窗常驻"）
-    paintSession();
-    mountControls();
+    /* 投放：拖进来的节点/详情框 ⇒ 变成面板上的引用（与内置那条同一套语义） */
+    try {
+      if (window.mini && window.mini.onAttach) {
+        window.mini.onAttach(function (payload) {
+          var p = payload || {};
+          panel.setAttached({ brief: p.brief || ('【引用】' + (p.label || '')), label: p.label || '' });
+        });
+      }
+    } catch (e) { }
     loadProject();
   })();
-</script>
+  </script>
 </body>
 </html>

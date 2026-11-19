@@ -36,7 +36,21 @@
     }).catch(() => false);
   }
 
+  /* 【tmwnbvfj4】内部储备功能：默认**不给用户看**（CSS 默认 display:none）。
+   * 只有主进程的 AIM_DEV_DOCK=1 时，才给 <html> 打 data-dev-dock="1" 让按钮显出来。
+   * 接线与实现照旧（不删），只是没有入口。 */
+  function applyDevFlag() {
+    try {
+      const d = window.desktop;
+      if (!(d && d.app && typeof d.app.devFlags === "function")) return;
+      Promise.resolve(d.app.devFlags()).then((f) => {
+        if (f && f.devDock) document.documentElement.setAttribute("data-dev-dock", "1");
+      }).catch(() => { });
+    } catch (e) { }
+  }
+
   function wire() {
+    applyDevFlag();
     const b = btn();
     if (!b || b.__dockWired) return false;
     b.__dockWired = true;

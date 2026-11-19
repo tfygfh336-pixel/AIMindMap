@@ -42,7 +42,11 @@ let registered = false;
 const SCOPE_FILE = () => path.join(require('electron').app.getPath('userData'), 'mini-tool-scope.json');
 const SCOPES = ['global', 'app', 'off'];
 let scope = 'global';
+let hotkeyEnabled = true;     /* 【tmwnbcq44】热键总开关（与作用域一起存盘；关掉后 globalShortcut 直接注销） */
 let hiddenByBlur = false;      /* app 档：因失焦而临时隐藏（回焦要恢复原可见性） */
+/* tmwn84hdr：这次显示是不是"选中/划词/投放"这类**显式上下文**唤起的。
+ * 显式上下文优先于"应用在前台就隐藏"那条去重规则（那条本来是为了避免两条栏并存）。 */
+let shownByContext = false;      /* tmwn84hdr：显式上下文（选中/划词/投放）唤起的窗口 */
 let hiddenForBuiltIn = false;  /* 【tmwn7319v】因为"应用在前台、内置栏可用"而隐藏 */
 
 function readScope() {
@@ -50,12 +54,16 @@ function readScope() {
     const raw = JSON.parse(fs.readFileSync(SCOPE_FILE(), 'utf8'));
     const v = raw && raw.scope;
     if (SCOPES.indexOf(v) >= 0) scope = v;
-  } catch (e) { /* 没有/坏了 ⇒ 用默认 global */ }
+    /* 【tmwnbcq44】热键开关与作用域存同一份 json（一个偏好文件，不新增） */
+    if (raw && typeof raw.hotkeyEnabled === 'boolean') hotkeyEnabled = raw.hotkeyEnabled;
+  } catch (e) { /* 没有/坏了 ⇒ 用默认 global / 热键开 */ }
   return scope;
 }
 function writeScope(v) {
-  try { fs.mkdirSync(path.dirname(SCOPE_FILE()), { recursive: true }); fs.writeFileSync(SCOPE_FILE(), JSON.stringify({ scope: v }, null, 2)); }
-  catch (e) { log('作用域写盘失败：' + ((e && e.message) || e)); }
+  try {
+    fs.mkdirSync(path.dirname(SCOPE_FILE()), { recursive: true });
+    fs.writeFileSync(SCOPE_FILE(), JSON.stringify({ scope: v, hotkeyEnabled: hotkeyEnabled }, null, 2));
+  } catch (e) { log('作用域写盘失败：' + ((e && e.message) || e)); }
 }
 /** 把"当前作用域"落到窗口上（幂等，可随时调） */
 function applyScope() {
@@ -85,10 +93,22 @@ function setScope(next) {
   scope = v;
   writeScope(v);
   applyScope();
+  syncHotkey();        /* 【tmwnbcq44】app 档 ⇒ 注销全局热键；global 档 ⇒ 按总开关恢复 */
+  syncClipboardWatch();/* 只留 global 档在轮询剪贴板（关掉热键/内部档时不许后台空转） */
   log('作用域 ⇒ ' + v);
   return { ok: true, scope: v, applied: true };
 }
 function getScope() { return scope; }
+/** 【tmwnbcq44】热键总开关（菜单/自检都走它；关掉后 globalShortcut 直接注销，按了不会有任何反应） */
+function setHotkeyEnabled(on) {
+  hotkeyEnabled = on !== false;
+  writeScope(scope);
+  syncHotkey();
+  syncClipboardWatch();     /* 关掉热键 ⇒ 剪贴板监听一起停（不许后台空转） */
+  log('热键开关 ⇒ ' + (hotkeyEnabled ? '开' : '关'));
+  return { ok: true, hotkeyEnabled: hotkeyEnabled, registered: registered, hotkey: HOTKEY };
+}
+function getHotkeyEnabled() { return hotkeyEnabled; }
 
 /* 【tmwn5kziy】模型/推理等级：**从 DSH 自己的配置读**，不另造一份列表。
  * 依据（实测）：`dsh --profile headless --dump-config` 的 `agent-default-model` 段落给出
@@ -173,6 +193,9 @@ function placeNearCursor(win) {
 }
 
 function createMiniTool() {
+  /* 【tmwnbk4pu】硬约束落在**唯一的造窗函数**上：app 档任何路径都造不出独立小窗
+   * （热键/划词/投放/上下文唤起都会经过这里；在每个调用点各写一遍必然漏一条）。 */
+  if (scope === 'app') { log('作用域=app：拒绝创建独立小窗（请用内置悬浮栏）'); return null; }
   if (miniWin && !miniWin.isDestroyed()) return miniWin;
   miniWin = new BrowserWindow({
     width: WIDTH,
@@ -231,7 +254,8 @@ function attach(payload) {
       if (!w) return { ok: false, reason: "no-window" };
     }
     if (!miniWin || (miniWin.isDestroyed && miniWin.isDestroyed())) return { ok: false, reason: "no-window" };
-    if (!miniWin.isVisible()) { try { miniWin.show(); } catch (e) { /* 平台差异 */ } }
+    shownByContext = true;   // 显式上下文（选中/划词/投放）⇒ 不许被"应用在前台就隐藏"吃掉
+    try { if (!miniWin.isVisible()) miniWin.showInactive(); } catch (e) { try { miniWin.show(); } catch (e2) { /* 平台差异 */ } }
     /* 页面还没装好 ⇒ 排队，等 did-finish-load 再发（否则 send 到空白页 = 消息丢了） */
     const send = () => { try { miniWin.webContents.send("mini:attach", payload || {}); return true; } catch (e) { return false; } };
     if (miniWin.webContents.isLoading && miniWin.webContents.isLoading()) {
@@ -257,17 +281,80 @@ function appHasFocus() {
 }
 function hideForBuiltIn() {
   if (!miniWin || miniWin.isDestroyed()) return false;
+  /* 显式上下文唤起的窗口不藏：用户刚选中的东西就得看得见 */
+  if (shownByContext) return false;
   hiddenForBuiltIn = true;
   try { if (miniWin.isVisible()) miniWin.hide(); } catch (e) { }
   return true;
 }
 function reshowForExtension() {
   if (!miniWin || miniWin.isDestroyed()) return false;
+  shownByContext = false;   // 延伸模式：回到"去重"口径
   if (scope !== 'global') return false;      /* app 档 / off 档在应用外也不露 */
   if (appHasFocus()) return false;
   hiddenForBuiltIn = false;
   try { miniWin.showInactive(); } catch (e) { try { miniWin.show(); } catch (e2) { } }   /* showInactive：不抢焦点 */
   return true;
+}
+
+/* tmwn84hdr 全局划词的落地那一半：剪贴板监听。
+ *  老板要的是"在别的应用里划词也弹"。真正的"选中"只有系统级鼠标钩子/无障碍 API 才看得见，
+ *  本工程不装那类全局钩子（那会牵扯权限与稳定性）⇒ 退一步：**剪贴板一变**（Ctrl+C / 右键复制）
+ *  且**应用不在前台**、作用域是 global 时，把这段文字作为上下文推给小窗（showInactive，不抢焦点）。
+ *  限制（如实写）：只是"划词不复制"时它看不见 —— 那需要全局钩子，是另一个决定。 */
+let clipWatchTimer = null;
+/** 读剪贴板：**这个 Electron 里 readText() 可能返回 Promise**（实测），所以两种都要吃。 */
+function readClipText() {
+  try {
+    const v = clipboard.readText();
+    return (v && typeof v.then === "function") ? v : Promise.resolve(String(v == null ? "" : v));
+  } catch (e) { return Promise.resolve(""); }
+}
+let clipLastText = "";
+let clipInited = false;   // 第一拍读到的值当基线，之后才比较变化（避免初始化竞态）
+/** 【tmwnbcq44】按作用域启停监听：只有 global 档才轮询剪贴板。
+ *  理由（老板要求）：关掉热键 / 选"仅应用内部"时，后台**不许**还在读剪贴板。 */
+function syncClipboardWatch() {
+  const want = scope === 'global' && hotkeyEnabled === true;
+  if (want) { startClipboardWatch(); return true; }
+  if (clipWatchTimer) {
+    try { clearInterval(clipWatchTimer); } catch (e) { }
+    clipWatchTimer = null;
+    clipInited = false;       /* 下次（回到 global）重新取基线，避免拿旧值当"刚变化" */
+    log('剪贴板监听已停止（作用域=' + scope + '）');
+  }
+  return false;
+}
+
+function startClipboardWatch() {
+  if (clipWatchTimer) return;
+  /* 基线由第一拍决定（不在这里抢先读：异步读会与"用户刚复制"竞态） */
+  log("剪贴板监听已启动（间隔 800ms，作用域=" + scope + "）");
+  clipWatchTimer = setInterval(function () {
+    readClipText().then(function (t) {
+      if (!clipInited) { clipLastText = t; clipInited = true; return; }
+
+
+      if (!t) return;
+      if (t === clipLastText) return;
+      clipLastText = t;
+      log("剪贴板变化: " + t.slice(0, 20) + " ｜appHasFocus=" + appHasFocus() + " ｜scope=" + scope);
+      if (scope !== "global") return;          // app/off 档：应用外不露
+      if (appHasFocus()) {
+        log("剪贴板变了但应用在前台 ⇒ 交给内置那条（不重复弹）");
+        return;
+      }
+      const text = t.replace(/\s+/g, " ").trim().slice(0, 800);
+      if (text.length < 2) return;
+      log("全局划词（剪贴板变化）⇒ 唤起延伸栏: " + text.slice(0, 24));
+      /* tmwnaj2c8：**全局划词不伪造来源**（老板 16:3x：内部要带节点，全局没有）。
+       * 这里显式写"来自其它应用、没有节点来源"，让小窗与提示词都看得出来这不是某个节点的内容。 */
+      attach({ label: "全局划词 · " + text.slice(0, 20),
+        brief: "【全局划词（来自其它应用，没有节点来源）】\n" + text,
+        from: "clipboard" });
+    }).catch(function () { /* 单次读失败不影响下一拍 */ });
+  }, 800);
+  if (clipWatchTimer.unref) clipWatchTimer.unref();
 }
 
 function showMiniTool() {
@@ -276,6 +363,7 @@ function showMiniTool() {
   /* 【tmwn7319v】应用在前台 ⇒ 用**内置那条**，不额外开窗（老板截图里"两条并存"就是这个） */
   if (appHasFocus()) { log('应用在前台：用内置悬浮栏，不显示全局小窗'); return null; }
   const win = createMiniTool();
+  if (!win) return null;      /* 【tmwnbk4pu】app 档：造不出来就不往下走（不抛异常、不静默弹别的） */
   placeNearCursor(win);
   win.show();
   win.focus();
@@ -283,23 +371,70 @@ function showMiniTool() {
   return win;
 }
 
+/* 【tmwnaj6kc】三档都要有**确定的行为**（老板 2026-11-19 问的"只开内部会怎么样"）：
+ *   global：应用外 = 全局小窗；应用内 = 内置那条（页面里的画布工具条，不是第二个窗口）
+ *   app   ：只用内置那条；全局小窗从不出现
+ *   off   ：热键不产生任何悬浮栏（画布工具条仍随选中出现，那是画布功能，不归本档管）
+ * ⇒ 应用在前台时热键**交给渲染层的内置那条**（发 mini:open-inline 通知页面），不留"按了没反应"的死角。 */
+function openInlineBar(reason) {
+  try {
+    const wins = require("electron").BrowserWindow.getAllWindows().filter(function (w) { return !w.isDestroyed(); });
+    const target = require("electron").BrowserWindow.getFocusedWindow() || wins[0];
+    if (!target) return false;
+    target.webContents.send("mini:open-inline", { reason: String(reason || "hotkey"), scope: scope });
+    return true;
+  } catch (e) { log("打开内置悬浮栏失败：" + ((e && e.message) || e)); return false; }
+}
+
 function toggleMiniTool() {
+  /* 【tmwnbk4pu】总开关关掉 ⇒ **三档下热键都不响应**（不弹、不开窗、不唤面板） */
+  if (hotkeyEnabled !== true) { log('热键总开关=关：不响应'); return false; }
+  if (scope === "off") { log("作用域=off：热键不显示（可在视图 ▸ 悬浮 AI 工具栏改回）"); return false; }
+  /* 【tmwnbk4pu】方案 B：**仅应用内部**档，热键只唤出内置面板，永不创建独立小窗 */
+  if (scope === "app") {
+    const r = openInlineBar("hotkey-app-scope");
+    log("作用域=app：只唤出内置悬浮栏 ⇒ " + r + "（不创建独立小窗）");
+    return r;
+  }
+  /* 全局档：应用在前台用内置那条（去重），切出去才用独立小窗 */
+  if (appHasFocus()) {
+    const r = openInlineBar("hotkey");
+    log("应用在前台：交给内置悬浮栏 ⇒ " + r);
+    return r;
+  }
   const win = createMiniTool();
+  if (!win) return false;
   if (win.isVisible() && win.isFocused()) { win.hide(); return false; }
   showMiniTool();
   return true;
 }
 
-function registerHotkey() {
-  if (registered) return true;
+/* 【tmwnbk4pu】老板拍板**方案 B**（2026-11-19 17:0x）：热键在 app 档**保留可用**，
+ * 只是作用变成"唤出应用内那条面板"；总开关只管响不响应，档位只管唤出谁：
+ *   global ⇒ 应用内=内置面板 / 应用外=独立小窗
+ *   app    ⇒ 一律内置面板（**永不创建小窗**）
+ *   off    ⇒ 热键不响应（不注册）
+ * （A 方案"app 档注销热键"已按老板要求改回，别再加回去。） */
+function hotkeyShouldBeActive() { return hotkeyEnabled === true && (scope === 'global' || scope === 'app'); }
+
+/** 按当前偏好对齐热键注册状态（幂等；开关/作用域变化都调它） */
+function syncHotkey() {
   try {
-    registered = globalShortcut.register(HOTKEY, () => { toggleMiniTool(); });
-    log('注册快捷键 ' + HOTKEY + ' ⇒ ' + registered);
-    return registered;
-  } catch (e) {
-    log('注册快捷键失败：' + ((e && e.message) || e));
+    if (hotkeyShouldBeActive()) {
+      if (globalShortcut.isRegistered(HOTKEY)) { registered = true; return true; }
+      registered = globalShortcut.register(HOTKEY, () => { toggleMiniTool(); });
+      log('注册快捷键 ' + HOTKEY + ' ⇒ ' + registered);
+      return registered;
+    }
+    if (globalShortcut.isRegistered(HOTKEY)) globalShortcut.unregister(HOTKEY);
+    registered = false;
+    log('快捷键已注销（' + (hotkeyEnabled ? '作用域=' + scope : '热键开关=关') + '）');
     return false;
-  }
+  } catch (e) { log('同步快捷键失败：' + ((e && e.message) || e)); registered = false; return false; }
+}
+
+function registerHotkey() {
+  return syncHotkey();
 }
 
 function unregisterHotkey() {
@@ -321,6 +456,7 @@ function wireIpc() {
   ipcMain.handle('mini:state', () => ({
     ok: true,
     visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()),
+    winCreated: !!(miniWin && !miniWin.isDestroyed()),   /* 【tmwnbk4pu】自检：独立小窗到底有没有被造出来 */
     alwaysOnTop: miniWin && !miniWin.isDestroyed() ? miniWin.isAlwaysOnTop() : false,
     bounds: miniWin && !miniWin.isDestroyed() ? miniWin.getBounds() : null,
     collapsed: collapsed,
@@ -333,6 +469,11 @@ function wireIpc() {
     hasNativeMenu: !!(miniWin && !miniWin.isDestroyed() && miniWin.getMenu && miniWin.getMenu())
   }));
   ipcMain.handle('mini:toggle-collapse', (e, next) => setCollapsed(next));
+  /* 【tmwnaj6kc】与热键**同一条实现**（自检/菜单都走这里，避免"热键一条、程序另一条"分叉） */
+  ipcMain.handle('mini:toggle', () => {
+    try { return { ok: true, shown: toggleMiniTool(), state: module.exports.state() }; }
+    catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  });
   /* 【tmwmxrpnz】作用域：读 / 设（设完立刻生效 + 落盘 + 回执带 applied） */
   ipcMain.handle('mini:scope-get', () => ({ ok: true, scope: getScope(), scopes: SCOPES.slice() }));
   /* 【tmwn5kziy】模型/推理等级（只读当前值 + 可选档位），供悬浮栏包装成自己的 UI */
@@ -347,6 +488,10 @@ function wireIpc() {
     return { ok: true, appFocused: appHasFocus() };
   });
   ipcMain.handle('mini:scope-set', (e, v) => setScope(String(v || '')));
+  /* 【tmwnbcq44】热键开关：设置入口（菜单/程序）都走这条 */
+  ipcMain.handle('mini:hotkey-set', (e, on) => setHotkeyEnabled(on !== false));
+  ipcMain.handle('mini:hotkey-get', () => ({ ok: true, hotkeyEnabled: hotkeyEnabled, registered: registered,
+    hotkey: HOTKEY, scope: scope, clipWatching: !!clipWatchTimer }));   /* clipWatching 是自检读数 */
   /* 【tmwbxri7l】并入主画布：小窗是**持久项目**（不是草稿），所以走自己的通道，不蹭 draft:merge。
    * 三条硬约束：
    *   ① 写盘出口唯一 = CLI `apply --ops-file`（一次事务：全成或全不动）⇒ 这里只**造 ops**，
@@ -374,10 +519,10 @@ function wireIpc() {
 
   ipcMain.handle('mini:open-canvas', (e, project) => { try { openCanvasMini(project); return { ok: true }; } catch (err) { return { ok: false, error: String((err && err.message) || err) }; } });
   /* 【tmwbpvxtu】原生 startDrag 方案**未采用**（老板 15:5x 拍板改成小窗内蓝色投放区）⇒ 这段已撤。 */
-  ipcMain.handle('mini:hide', () => { if (miniWin && !miniWin.isDestroyed()) miniWin.hide(); return { ok: true }; });
+  ipcMain.handle('mini:hide', () => { shownByContext = false; if (miniWin && !miniWin.isDestroyed()) miniWin.hide(); return { ok: true }; });
   /* 取词：读剪贴板（不注入进程）。老板刚复制的内容就当"选中的文字"。 */
-  ipcMain.handle('mini:selection', () => {
-    try { return { ok: true, text: clipboard.readText() || '' }; }
+  ipcMain.handle('mini:selection', async () => {
+    try { const v = clipboard.readText(); const t = (v && typeof v.then === 'function') ? await v : v; return { ok: true, text: String(t == null ? '' : t) }; }
     catch (e) { return { ok: false, text: '', error: String((e && e.message) || e) }; }
   });
 }
@@ -411,9 +556,13 @@ function openCanvasMini(project) {
 
 function init() {
   wireIpc();
-  registerHotkey();
-  /* 【tmwmxrpnz】读上次作用域；app 档要跟着"应用前台/后台"走 */
+  /* 【tmwm hk 顺序】**先读偏好，再决定注册热键与开监听**（原来先注册后读 ⇒ 存的是 app 档，
+   * 启动那一瞬热键还是注册着的、剪贴板还在轮询，与"仅应用内部"自相矛盾）。
+   * 【tmwmxrpnz】读上次作用域；app 档要跟着"应用前台/后台"走 */
   readScope();
+  registerHotkey();            /* 受 hotkeyEnabled + scope 两个条件约束 */
+  /* tmwn84hdr：全局划词（剪贴板变化）监听 —— 只在 global 档且热键开关开着时跑 */
+  try { syncClipboardWatch(); } catch (e) { /* 装不上只是少一条触发 */ }
   try {
     const { app } = require('electron');
     /* 【tmwn7319v】焦点语义（老板 2026-11-19）：
@@ -441,6 +590,7 @@ module.exports = { bounds, attach,
   init, createMiniTool, showMiniTool, toggleMiniTool, registerHotkey, unregisterHotkey, openCanvasMini,
   setCollapsed, HOTKEY,
   setScope, getScope, applyScope, readScope, SCOPES, dshModelInfo,
+  setHotkeyEnabled, getHotkeyEnabled, syncHotkey, syncClipboardWatch, hotkeyShouldBeActive,
   state() { return { hotkey: HOTKEY, registered: registered, collapsed: collapsed,
     visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()),
     hiddenForBuiltIn: hiddenForBuiltIn, appFocused: appHasFocus() }; },   /* 【tmwn7319v】自检用 */

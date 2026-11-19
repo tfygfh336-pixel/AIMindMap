@@ -17,7 +17,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
 describe('① 入口在选项栏里，图标是 SVG', () => {
-  it('#toolbar 里有 #btn-dock-toggle，自绘 SVG，标题带快捷键', () => {
+  /* 【tmwnbvfj4】入口默认隐藏 ⇒ 标题不再对外露出快捷键；这里只验"按钮与接线还在、默认不可见"。 */
+  it('#toolbar 里仍保留 #btn-dock-toggle（自绘 SVG），但默认被 CSS 藏起来', () => {
     const html = read('renderer/index.html');
     const tb = html.slice(html.indexOf('<div id="toolbar">'), html.indexOf('<div id="dsh-frame"'));
     const i = tb.indexOf('id="btn-dock-toggle"');
@@ -25,8 +26,8 @@ describe('① 入口在选项栏里，图标是 SVG', () => {
     const seg = tb.slice(i, i + 700);
     expect(seg).toContain('<svg');
     expect(seg).toContain('aria-pressed="false"');
-    expect(seg).toContain('停靠面板（Ctrl+Shift+D）');
-    expect(tb.indexOf('mm-secondary-ignored')).toBeLessThan(i);   // 紧跟二级关联那一组
+    expect(seg).not.toContain('Ctrl+Shift+D');            // 不再对用户宣传快捷键
+    expect(tb.indexOf('mm-secondary-ignored')).toBeLessThan(i);   // 位置没变
   });
 
   it('接线文件挂进了 index.html（且只挂一次）', () => {
@@ -69,13 +70,24 @@ describe('③ 选中态跟真值走', () => {
   });
 });
 
-describe('④ 菜单项与快捷键仍在', () => {
-  it('main.js 里「切换停靠面板（第 4 面板）」+ CmdOrCtrl+Shift+D + toggleDockPanel 那一行还在', () => {
-    const lines = read('main.js').split('\n');
-    const k = lines.findIndex((l) => l.includes('切换停靠面板（第 4 面板）'));
-    expect(k).toBeGreaterThan(-1);
-    const line = lines.slice(k, k + 2).join(' ');
-    expect(line).toContain('CmdOrCtrl+Shift+D');
-    expect(line).toContain('toggleDockPanel');
+describe('④ 入口隐藏但实现仍在（tmwnbvfj4）', () => {
+  /* 老板 2026-11-19：停靠面板是**留给以后开发新功能的储备**，入口不给用户看。
+   * 所以判据改成：① 菜单里默认**没有**这一项；② 实现与通道一行没删；③ 内部开关写在代码里。 */
+  it('菜单里默认**没有**停靠面板入口（只在 AIM_DEV_DOCK=1 时才出现）', () => {
+    const src = read('main.js');
+    expect(src.includes('AIM_DEV_DOCK')).toBe(true);
+    expect(/AIM_DEV_DOCK === '1'[\s\S]{0,200}底部停靠面板/.test(src) || /底部停靠面板[\s\S]{0,200}AIM_DEV_DOCK/.test(src)).toBe(true);
+    // 那条无条件菜单项必须已经不在了
+    const lines = src.split('\n');
+    const bare = lines.findIndex((l) => l.includes('底部停靠面板（开/关）') && l.includes('accelerator'));
+    expect(bare).toBe(-1);
+  });
+  it('实现与通道仍在：toggleDockPanel + dsh-sidebar:toggle-dock + preload 的 toggleDock', () => {
+    expect(read('main-dsh-sidebar.js')).toContain('function toggleDockPanel()');
+    expect(read('main.js')).toContain("dsh-sidebar:toggle-dock");
+    expect(read('preload.js')).toContain('toggleDock');
+  });
+  it('渲染层入口默认被 CSS 藏起来（html 没有 data-dev-dock 时 display:none）', () => {
+    expect(read('renderer/style.css')).toContain('html:not([data-dev-dock="1"]) #btn-dock-toggle');
   });
 });

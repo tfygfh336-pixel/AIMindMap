@@ -61,11 +61,17 @@ contextBridge.exposeInMainWorld('desktop', {
   mini: {
     state: () => ipcRenderer.invoke('mini:state'),
     show: () => ipcRenderer.invoke('mini:show'),
+    toggle: () => ipcRenderer.invoke('mini:toggle'),
     hotkey: () => ipcRenderer.invoke('mini:hotkey-check'),
     /* 【tmwmxrpnz】悬浮 AI 工具栏的作用域：三档 global / app / off（立刻生效，无需重启） */
     scope: () => ipcRenderer.invoke('mini:scope-get'),
     setScope: (v) => ipcRenderer.invoke('mini:scope-set', v),
+    /* 【tmwnbcq44】热键开关（可关；关掉后按了没有任何反应） */
+    setHotkey: (on) => ipcRenderer.invoke('mini:hotkey-set', on !== false),
+    hotkeyGet: () => ipcRenderer.invoke('mini:hotkey-get'),
     focusSelf: () => ipcRenderer.invoke('mini:focus-self'),
+    /* 【tmwnaj6kc】应用在前台按热键 ⇒ 主进程让内置那条接手（不是开第二个窗口） */
+    onOpenInline: (cb) => { ipcRenderer.on('mini:open-inline', (_e, p) => { try { cb(p || {}); } catch (e) { } }); },
     openCanvas: (project) => ipcRenderer.invoke('mini:open-canvas', project || null),
     /* tmwn6drpf 选中节点 / 划词 ⇒ 把小窗唤起来并带上上下文（只发事件，不等待） */
     context: (payload) => ipcRenderer.send('mini:context', payload || {}),
@@ -222,6 +228,8 @@ contextBridge.exposeInMainWorld('desktop', {
     importPreview: (projectName, plan) => ipcRenderer.invoke('app:import-preview', projectName, plan),
     importApply: (projectName, plan) => ipcRenderer.invoke('app:import-apply', projectName, plan),
     version: () => ipcRenderer.invoke('app:version'),
+    /* 【tmwnbvfj4】内部开发开关（默认关；只读布尔） */
+    devFlags: () => ipcRenderer.invoke('app:dev-flags'),
     /* 【tmwn84d5c】模型/档位：取自内置 DSH（主进程读其配置文件），问答控件用 */
     dshModel: (force) => ipcRenderer.invoke('app:dsh-model', !!force),
     /* 【20261070】剖面 → 原生菜单的**唯一上报口**（IPC 面多出来的 key 就是这一个：`app:capProfile`）。
@@ -324,6 +332,7 @@ contextBridge.exposeInMainWorld('desktop', {
     selDragProbe: (o) => ipcRenderer.invoke('dsh-sidebar:sel-drag-probe', o || {}),
     /* tmwn73vhq 松手桥：侧栏 webview 里松手时宿主页收不到 mouseup ⇒ 由 guest 报上来（只报事件，判定在主进程） */
     guestRelease: () => ipcRenderer.send('dsh-sidebar:guest-release'),
+    probeGuest: () => ipcRenderer.invoke('dsh-sidebar:probe-guest'),
     /* 跨视图兜底：主进程判出"光标停在侧栏上很久 ⇒ 就是在这儿松手"，把 ids 发回来 ⇒ 渲染层负责投喂 ✓ */
     onSelDrop: (cb) => {
       const wrap = (_e, ids) => cb(ids);

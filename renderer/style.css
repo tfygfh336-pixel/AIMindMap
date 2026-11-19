@@ -2014,6 +2014,8 @@ body.mm-alt-select jmnode {
 
 /* ================= 选项栏「停靠面板」按钮（卡 tmwcx52u8） =================
  * 与相邻按钮同一套尺寸/线宽；选中态沿用工程既有 `.is-on` 口径（accent 底 + surface 字）。 */
+/* 【tmwnbvfj4】储备功能的入口默认不露面（DOM 与接线都保留；内部开关 AIM_DEV_DOCK=1 时才显示） */
+html:not([data-dev-dock="1"]) #btn-dock-toggle { display: none !important; }
 #btn-dock-toggle {
   display: inline-flex; align-items: center; justify-content: center;
   width: var(--hit-min); min-height: var(--hit-min); padding: 0;
@@ -2064,3 +2066,6 @@ body.mm-alt-select jmnode {
 
 /* 【boss 2026-11-19】纯图标按钮：文字只走 title（hover 显示），不占横向空间 */
 .mm-icon-only { width: 22px; min-width: 22px; padding: 0 !important; text-align: center; }
+
+
+}

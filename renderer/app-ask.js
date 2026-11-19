@@ -1003,7 +1003,10 @@
     //   没有反馈记录 ⇒ 返回空串 ⇒ 这一段对最终 HTML 零贡献（默认档逐字节同从前 ✓）。
     let html = feedbackSummaryHtml(box.__fbSummary)
       /* 【tmwn84d5c】文案跟上会话语义（老板 2026-11-19）：**会话一直保留**，要换才点「＋」新建 */
-      + '<div class="ask-hint">这个会话会一直保留，接着问就行；点右上角的 ＋ 才开新会话。</div>'
+      /* 【tmwn8agbk】文案取自**面板那一份**（window.MMAskPanel.COPY）：两处永远同一句 */
+      + '<div class="ask-hint">'
+      + esc((window.MMAskPanel && window.MMAskPanel.COPY && window.MMAskPanel.COPY.hint)
+        || '这个会话会一直保留，接着问就行；点 ＋ 才开新会话。') + '</div>'
       + (writeNote
         ? '<div class="ask-write-note' + (writeNote.ok ? '' : ' ask-write-err') + '">'
           + esc(writeNote.text) + '</div>'
@@ -1016,15 +1019,19 @@
         : '<div class="ask-item ask-empty">在下面输入你的问题，按 Enter 发送（我只会回答你问的 ✓）。</div>';
     }
     const raw = null;   // （占位已弃用，见下）
-    st.log.forEach((e, i) => {
-      if (e.q) html += '<div class="ask-item ask-q"><span class="ask-who">你</span>' + md(e.q) + '</div>';
-      if (e.pending) html += '<div class="ask-item ask-a ask-pending"><span class="ask-who">AI</span>正在生成…</div>';
+    /* 【tmwn8agbk·阶段2】消息流改由**面板**统筹渲染；这里只提供"一条的富 HTML"
+     * （Markdown / 依据回执 / 星评 / 写入按钮都是内置宿主的展示细节，不是另一套消息流）。 */
+    function entryHtml(e, i) {
+      var one = '';
+
+      if (e.q) one += '<div class="ask-item ask-q"><span class="ask-who">你</span>' + md(e.q) + '</div>';
+      if (e.pending) one += '<div class="ask-item ask-a ask-pending"><span class="ask-who">AI</span>正在生成…</div>';
       // AI 的回答按 **Markdown 整段**渲染（加粗/列表/代码都出来）—— 用户反馈"全局 ** 不渲染"的根因就在这 ✓
-      else if (e.a) html += '<div class="ask-item ask-a"><span class="ask-who">AI</span>' + md(e.a) + '</div>';
-      if (e.err) html += '<div class="ask-item ask-err"><span class="ask-who">!</span>' + esc(e.err) + '</div>';
+      else if (e.a) one += '<div class="ask-item ask-a"><span class="ask-who">AI</span>' + md(e.a) + '</div>';
+      if (e.err) one += '<div class="ask-item ask-err"><span class="ask-who">!</span>' + esc(e.err) + '</div>';
       // 「依据」回执：**只在这条回答真有 trace 时出现**（老回包/桩/失败 ⇒ 空串，版面不变）
-      if (e.a && !e.pending && !e.err && e.trace) html += traceHtml(e.trace);
-      if (e.stub) html += '<div class="ask-stub">（冒烟桩：未调用模型，仅验证链路）</div>';
+      if (e.a && !e.pending && !e.err && e.trace) one += traceHtml(e.trace);
+      if (e.stub) one += '<div class="ask-stub">（冒烟桩：未调用模型，仅验证链路）</div>';
       // ★ A（用户要求）：**AI 产出直接落到节点与详情** —— 每条回答下面两个动作。
       //   只对有回答、没出错的条目出现（"正在生成"时不该给按钮 = 不许把没生成完的东西写进数据 ✗）。
       //   两个动作都**只发意图**，真正的写盘在 `app:ask-apply` ⇒ CLI `ask-apply`（渲染层不直接改盘 ✓）。
@@ -1034,7 +1041,7 @@
         var __noNode = !(box && box.node && box.node.id);
         var __dis = __noNode ? ' disabled' : '';
         var __why = __noNode ? ' title="先选一个节点再问"' : '';
-        html += '<div class="ask-acts" data-act-index="' + i + '">'
+        one += '<div class="ask-acts" data-act-index="' + i + '">'
           + '<button type="button" class="ask-act ask-act-detail" data-act="detail"' + __dis
           + ' title="把这条回答追加到本节点详情末尾（带来源标记与时间；写盘走 CLI，写后回读）">'
           + '📥 写入本节点详情</button>'
@@ -1046,24 +1053,25 @@
           + askStarsHtml(e, i)
           + '</div>';
       }
-    });
-    /* 【tmwn84d5c】模型 / 推理档位 / 新建会话：**共享控件**（renderer/ask-controls.js），
+      return one;
+    }
+    st.log.forEach((e, i) => { html += entryHtml(e, i); });
+    /* 星评/写入按钮的绑定：**在 innerHTML 之后**跑一次（抽成 bindActs 以便复用） */
+        /* 【tmwn84d5c】模型 / 推理档位 / 新建会话：**共享控件**（renderer/ask-controls.js），
      * 与全局悬浮小窗是同一份实现 —— 以后改一处两处都变，不会再"一处跟上一处没跟上"。 */
-    html += '<div class="ask-controls-slot"></div>';
-    html += '<div class="ask-inputrow">'
-      + '<input class="ask-input" type="text" placeholder="问一句…（Enter 发送）" />'
-      + '<button type="button" class="ask-send">发送</button>'
-      // ⑩「在侧边栏打开」：把这段对话（含 AI 的回答）预填进侧栏输入框，之后由你在侧栏按发送 ✓
-      //    ⇒ 那段对话就落进侧栏那个会话的工作区历史里 ✓（这里**不代替你发送** ✗）
-      /* 【boss 2026-11-19】语义：**跳转到侧边栏打开**（不是"送进去"）；只给图标，文字放 hover */
-      + '<button type="button" class="ask-to-sidebar mm-icon-only" title="跳转到侧边栏打开" aria-label="跳转到侧边栏打开">⇥</button>'
-      + '</div>';
+    /* 【tmwn8agbk】输入区 = **共享面板**（renderer/ask-panel.js 的 bare 模式）：
+     * 控件（模型/档位/新建会话）、输入框、发送按钮、会话状态机都在那份实现里，
+     * 与全局悬浮小窗逐字相同；本处只保留"宿主差异"（弹窗自己的消息流/侧栏跳转）。 */
+    html += '<div class="ask-panel-slot"></div>';
     dc.innerHTML = html;
+    bindActs();
     const input = dc.querySelector('.ask-input');
     const sendBtn = dc.querySelector('.ask-send');
     const sideBtn = dc.querySelector('.ask-to-sidebar');
     // ★ A：两个落盘动作的事件接线（**委托**到容器：renderAskPage 每次重渲染都会重建按钮，
     //   逐个绑监听会漏掉重建后的那些 ⇒ 只有委托是稳的 ✓）
+    /* 【tmwn8agbk·阶段2】星评/写入按钮的绑定抽成函数：面板每次重渲染后要重绑一次 */
+    function bindActs() {
     dc.querySelectorAll('.ask-acts').forEach((row) => {
       row.addEventListener('click', (e) => {
         // R6① 星标先分流（星长在同一动作行里，但它不是落盘动作 ⇒ 别落到下面 .ask-act 的分支 ✗）
@@ -1081,6 +1089,7 @@
         writeBack(box, Number(row.getAttribute('data-act-index')), btn.getAttribute('data-act'));
       });
     });
+    }
     // R6⑤ 摘要条的「✕ 收起」（可关 ✗ 不强制看；只收这一条显示，不删库里的任何记录 ✓）
     const sumClose = dc.querySelector('.ask-fb-sum-close');
     if (sumClose) {
@@ -1117,28 +1126,45 @@
             }
           } catch (e) { }
           if (r && r.ok) MM.setStatus('已跳转到侧边栏打开（' + (r.textLen || 0) + ' 字已预填）—— 在右边按发送 ✓');
-          else MM.setStatus('没送进侧边栏：' + ((r && r.reason) || '未知原因'), true);
+          else {
+        /* 【tmwn84kon】把没找到输入框说**人能干的事**：实测最常见的原因是侧栏停在
+         * 「选择一个工作区开始」那一屏（普查里只有一个「选择工作区」的框），此时根本没有对话输入框。 */
+        const why = String((r && r.reason) || "未知原因");
+        const hint = (r && r.bucket === "not-found")
+          ? "侧栏里还没有对话输入框 —— 如果它正停在「选择一个工作区」，先选一个工作区，再拖一次"
+          : why;
+        MM.setStatus("没送进侧边栏：" + hint, true);
+      }
         }).catch((err) => {
           sideBtn.disabled = false;
           MM.setStatus('没送进侧边栏：' + ((err && err.message) || err), true);
         });
       });
     }
-    const ctlSlot = dc.querySelector('.ask-controls-slot');
-    if (ctlSlot && window.MMAskControls && window.MMAskControls.mount) {
-      box.askCtl = window.MMAskControls.mount(ctlSlot, {
-        onNewSession: () => { st.sessionId = ''; MM.setStatus('已新建会话：下一条提问会开一个新会话'); },
-        onEffort: (v) => { st.effort = v; }
+    const panelSlot = dc.querySelector('.ask-panel-slot');
+    if (panelSlot && window.MMAskPanel && window.MMAskPanel.mount) {
+      box.askPanel = window.MMAskPanel.mount(panelSlot, {
+        kind: 'inline', bare: true,
+
+        /* 宿主差异①：怎么把问题送出去 = 本文件既有的 send()（它负责落盘/回写/消息流） */
+        ask: (opts) => send(box, opts.question, opts.kind),
+        status: (text, isErr) => { if (text) MM.setStatus(text, !!isErr); },
+        sidebar: { label: '跳转到侧边栏打开', onClick: () => { const b = dc.querySelector('.ask-to-sidebar'); if (b) b.click(); } }
       });
-      box.askCtl.setSession(st.sessionId || '');
-      if (st.effort) box.askCtl.state.effort = st.effort;
+      box.askPanel.sessionId = st.sessionId || '';
+      if (st.effort) box.askPanel.effort = st.effort;
+      box.askPanel.render();
     }
-    const fire = () => { const q = input.value.trim(); if (!q) return; input.value = ''; send(box, q, 'ask'); };
-    sendBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fire(); });
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); fire(); }
-      else e.stopPropagation();   // 别让导图的快捷键吃掉输入
-    });
+    /* 【tmwn8agbk】输入/发送的交互由共享面板负责（它内部已绑 Enter 与发送按钮）；
+     * 这里只在**没有面板**（面板脚本缺失）时退回旧绑定，保证降级可用。 */
+    if (!box.askPanel) {
+      const fire = () => { const q = input.value.trim(); if (!q) return; input.value = ''; send(box, q, 'ask'); };
+      sendBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fire(); });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); fire(); }
+        else e.stopPropagation();
+      });
+    }
     const rl = MM.fdQ(box, '.fd-related'); if (rl) rl.innerHTML = '';
     const al = MM.fdQ(box, '.fd-assoc'); if (al) al.innerHTML = '';
     return dc;
@@ -1650,6 +1676,14 @@
       const plain = conv.stripHtml ? String(conv.stripHtml(n.detail || '')).trim() : String(n.detail || '');
       return { topic: n.topic, tags: Array.isArray(n.tags) ? n.tags : [], detailText: plain };
     }).filter(Boolean);
+    /* tmwn84kon：节点取不到（多半在被收起的分支里 / 已删）⇒ **点名**，不要拼一段空文本进去。
+     * 真机拖进去有报错里最可能的那一档：这里静默拼出空内容，下游 prefill 再报没有可送的内容。 */
+    if (!nodes.length) {
+      console.log("[sidebar-drop] 没有可送的节点 ids=" + JSON.stringify(ids) + "（adapter.getNode 全部返回 null）");
+      MM.setStatus("没送进侧边栏：这些节点当前取不到内容（可能在被收起的分支里，展开后再试）", true);
+      return Promise.resolve({ ok: false, reason: "no-node-content", ids: ids.slice() });
+    }
+    console.log("[sidebar-drop] 送 " + nodes.length + " 个节点（ids=" + JSON.stringify(ids) + "）⇒ prefill");
     // 文本拼装在 **src/sidebar-context.js**（纯函数 ⇒ node 里能单测 ✓）—— 见那里的说明 ✓
     const body = (window.MMSidebarContext && window.MMSidebarContext.buildSidebarText)
       ? window.MMSidebarContext.buildSidebarText(project, nodes)
@@ -1723,6 +1757,26 @@
   MM.syncNodeToolbarNow = syncNodeToolbarNow;   // 薄壳：立即按唯一判据重算一次
   MM.computeBarPos = computeBarPos;          // 纯几何（单测）
   MM.showAskBox = showAskBox;
+
+  /* 【tmwnaj6kc】"应用在前台按热键" ⇒ 主进程发 mini:open-inline 过来，由**内置那条**接手：
+   *   ① 有选中节点/详情框 ⇒ 直接开这个节点的问答框（与画布工具条上的「问问AI」同一条路）；
+   *   ② 没有目标 ⇒ 用当前项目开一个项目级问答框（不是什么都不出）。
+   * 这么写是为了让三档里 scope=app 有**唯一的、确定的**承载者：内置那条。 */
+  try {
+    if (window.desktop && window.desktop.mini && window.desktop.mini.onOpenInline) {
+      window.desktop.mini.onOpenInline(function (info) {
+        try {
+          /* 目标节点的唯一来源：应用状态里的 selectedNode（没有就用项目级提问，仍会出框） */
+          var id = null;
+          try { var s2 = (MMApp && MMApp.getState) ? MMApp.getState() : null; id = (s2 && s2.selectedNode) || null; } catch (e) { }
+          showAskBox(id || null, { kind: 'ask' });
+          if (MM.setStatus) {
+            MM.setStatus('内置悬浮栏已打开（当前作用域：' + ((info && info.scope) === 'app' ? '仅应用内部' : '全局') + '）');
+          }
+        } catch (e) { /* 打不开就让状态栏说一句，别静默 */ if (MM.setStatus) MM.setStatus('内置悬浮栏打不开：' + ((e && e.message) || e), true); }
+      });
+    }
+  } catch (e) { }
   MM.renderAskPage = renderAskPage;
   MM.askBoxes = () => askBoxes.filter((b) => b.el && b.el.parentElement);
   /* 【tmw7wep5i】ESC 关闭 AI 浮窗：由 renderer/app.js 的全局 keydown 调（唯一入口，不各绑一份） */
