@@ -238,8 +238,58 @@ const ASK_PLANE = aiEntry.planeOf('one-shot').id;
  *  给了 patchFile 就在前面加 `--patch <文件>`（启动器的全局参数，在子命令之前） */
 function buildAskArgs(prompt, opts) {
   const o = opts || {};
-  const p = [ASK_PLANE, String(prompt)];
-  return o.patchFile ? ['--profile', ASK_PLANE, '--patch', String(o.patchFile)].concat(p) : p;
+  /* 【tmwn5kziy】会话延续：`dsh headless --session-id <id>` = **沿用已落盘的会话**（帮助原文：
+   * "adopt the persisted Session with this id; an unknown id is an error"）。
+   * ⇒ 首次提问用 --json 拿到新会话 id，之后每次带上它，上下文就接上了。 */
+  /* 形状与既有约定一致：patch 时**启动器全局参数在子命令之前**（--profile/--patch），
+   * 子命令之后的才是 headless 自己的选项（--json / --session-id）。 */
+  const launcher = o.patchFile ? ['--profile', ASK_PLANE, '--patch', String(o.patchFile)] : [];
+  const sub = [ASK_PLANE];
+  if (o.json) sub.push('--json');
+  if (o.presetPatch) sub.push('--patch', String(o.presetPatch));   /* 【boss】把 aimindmap 预设挂上 */
+  if (o.sessionId) sub.push('--session-id', String(o.sessionId));
+  return launcher.concat(sub, [String(prompt)]);
+}
+
+/** 从 `--json` 的事件流里取会话 id（首个事件形如 {"type":"session","sessionId":"session-…"}）。
+ *  取不到返回空串 —— 调用方据此如实报"没拿到会话 id"，不猜。 */
+function parseSessionId(stdout) {
+  const lines = String(stdout || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line || line.charAt(0) !== '{') continue;
+    try {
+      const ev = JSON.parse(line);
+      if (ev && ev.type === 'session' && ev.sessionId) return String(ev.sessionId);
+    } catch (e) { /* 不是 JSON 行就跳过 */ }
+  }
+  return '';
+}
+
+/**
+ * 【boss 2026-11-19】"悬浮 AI 栏要用内置 DSH 的 aimindmap 预设"。
+ * 事实：预设插件（`preset-aimindmap`）只装在 **web 平面**；headless 的 bundles 里没有它
+ * （`profiles/headless/package.json` 只有 dsh-base + dsh-headless）。但**可以用 --patch 把它插进去**：
+ * 实测 `dsh --profile headless --patch <从 web 的 cordis.patch.yml 摘出来的 preset 段> --dump-config`
+ * ⇒ 退出码 0、输出里**含 preset-aimindmap**（即这条插入被接受）。
+ * （同一份 patch 里若带 `agent-preset-registry` 会报 "entry not found" —— 那个插件 headless 没有，
+ *  所以**不设 default**；一次性问答本来也没有"选预设"这一步，预设随 patch 挂上即可。）
+ * @returns {string|null} patch 文本（拿不到返回 null，调用方按"没有预设"照跑，不编造）
+ */
+function buildAimindmapPresetPatch(home) {
+  try {
+    const file = path.join(String(home || ''), 'profiles', 'web', 'cordis.patch.yml');
+    const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+    let start = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].trim() === '- insert:' && lines.slice(i, i + 14).join('\n').indexOf('preset-aimindmap') >= 0) { start = i; break; }
+    }
+    if (start < 0) return null;
+    let end = lines.length;
+    for (let i = start + 1; i < lines.length; i++) { if (/^-\s/.test(lines[i])) { end = i; break; } }
+    const block = lines.slice(start, end).join('\n').trim();
+    return block.indexOf('preset-aimindmap') >= 0 ? block + '\n' : null;
+  } catch (e) { return null; }
 }
 
 /** 子进程环境：DSH_HOME 指向应用自己的数据目录（**不覆盖**其它变量，只增） */
@@ -281,6 +331,10 @@ function askOnce(opts) {
   const t0 = Date.now();
   // 思考强度：给了就落一个临时 patch 文件（用完删 ✓）。拿不到模型配置 ⇒ **放弃覆盖并如实报**（不猜 ✗）
   let patchFile = null, effortNote = '';
+  /* 【tmwn5kziy】会话：给了 sessionId 就沿用；要拿新 id 就传 json:true（事件流里第一条就是 session） */
+  const sessionId = String(o.sessionId || '');
+  /* 默认仍是纯文本（老行为/单测口径）；要"首问拿新会话 id"由调用方显式给 json:true */
+  const wantJson = o.json === true;
   if (o.effort) {
     try {
       /* 【tmw4orpwk】平面名从 aiEntry 取（ASK_PLANE 在本文件顶部已经解析过）—— 这里曾是最后一处字面量 */
@@ -297,7 +351,7 @@ function askOnce(opts) {
   }
   let r;
   try {
-    r = spawn(rt.node, [rt.dsh].concat(buildAskArgs(prompt, { patchFile: patchFile })), {
+    r = spawn(rt.node, [rt.dsh].concat(buildAskArgs(prompt, { patchFile: patchFile, sessionId: sessionId, json: wantJson })), {
       cwd: o.cwd || process.cwd(),
       env: buildAskEnv(o.env, rt.home),
       timeout: timeoutMs,
@@ -323,9 +377,17 @@ function askOnce(opts) {
     return { ok: false, text: '', ms, code,
       error: 'dsh headless 退出码 ' + code + (stderr.trim() ? '：' + stderr.trim().slice(0, 300) : ''), stdout };
   }
-  const text = stdout.trim();
-  if (!text) return { ok: false, text: '', ms, code, error: '退出码 0 但**没有任何输出**（不许当成空答案 ✓）', stdout };
-  return { ok: true, text, ms, code, effort: effortNote, stdout };
+  /* 【tmwn5kziy】要了 --json 时 stdout 是事件流：会话 id 在第一条，最终答案在 `{"type":"final","text":…}` */
+  const gotSession = wantJson ? parseSessionId(stdout) : sessionId;
+  let body = stdout.trim();
+  if (wantJson) {
+    const finals = String(stdout).split(/\r?\n/).map((l) => { try { return JSON.parse(l); } catch (e) { return null; } })
+      .filter((ev) => ev && ev.type === 'final');
+    const last = finals.length ? finals[finals.length - 1] : null;
+    body = last && typeof last.text === 'string' ? last.text.trim() : '';
+  }
+  if (!body) return { ok: false, text: '', ms, code, sessionId: gotSession, error: '退出码 0 但**没有任何输出**（不许当成空答案 ✓）', stdout };
+  return { ok: true, text: body, ms, code, effort: effortNote, sessionId: gotSession, stdout };
 }
 
 /* ⚠️ **本文件不许出现异步 API**（Promise / async / 回调式 spawn）：
@@ -336,8 +398,8 @@ function askOnce(opts) {
  * 实测教训：第一版把 `askOnceAsync` 写进了本文件 ⇒ 直接被这条不变量判红 ✗（现在它不存在）。 */
 
 return {
-  DEFAULT_TIMEOUT_MS, KINDS,
+  DEFAULT_TIMEOUT_MS, KINDS, parseSessionId,
   EFFORTS, DEFAULT_EFFORT, parseAgentModel, buildEffortPatch,
-  buildContextBlock, buildAskPrompt, buildAskArgs, ASK_PLANE, buildAskEnv, resolveAskRuntime, askOnce
+  buildContextBlock, buildAskPrompt, buildAskArgs, ASK_PLANE, buildAskEnv, resolveAskRuntime, askOnce, buildAimindmapPresetPatch
 };
 });

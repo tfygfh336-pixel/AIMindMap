@@ -4842,6 +4842,9 @@ function registerIpc() {
     if (nodeId) args.push(String(nodeId));      // 节点可选：消息栏那条入口是**项目级**提问 ✓
     args.push('--json', '--kind', kind);
     if (o.effort) args.push('--effort', String(o.effort));   // 界面上的"思考强度"下拉 ✓（用户反馈③）
+    /* 【tmwn5kziy】会话延续：给了 session 就沿用（CLI 会把它带给 dsh headless --session-id），
+     * 不给就让 CLI/dsh 新建一个并把 id 从回执里带回来（`sessionId`）⇒ 悬浮栏建一次会话后一直用它。 */
+    if (o.session) args.push('--session', String(o.session));
     // ④ 多节点：整批交给 AI（`--nodes a,b,c` ⇒ 情境里逐个列出 ✓）
     if (Array.isArray(o.nodes) && o.nodes.length) args.push('--nodes', o.nodes.map(String).join(','));
     if (o.question) args.push('--question', String(o.question));

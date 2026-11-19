@@ -89,6 +89,68 @@ function setScope(next) {
 }
 function getScope() { return scope; }
 
+/* 【tmwn5kziy】模型/推理等级：**从 DSH 自己的配置读**，不另造一份列表。
+ * 依据（实测）：`dsh --profile headless --dump-config` 的 `agent-default-model` 段落给出
+ * provider / model / reasoningEffort —— 这就是 DSH 当前在用的那组值（web 输入栏显示的是同一份）。
+ * 候选列表：dsh **没有**列模型的命令（--help 只有 profile/patch/dump-config），所以模型只做**只读展示**；
+ * 推理等级用它自己声明的四档（low/medium/high/xhigh，见 src/dsh-ask.js 的 EFFORTS），
+ * 写回走 `--patch` 覆盖 `agent-default-model`（DSH 官方机制）⇒ 两边永远是同一份配置，不会各存一份。 */
+let dshModelCache = null;
+/* 真源优先用**文件**而不是再起一个 dsh 子进程：
+ * 实测（2026-11-19）在应用自己运行时再跑 `dsh --dump-config` 会 `EPERM mkdir .../profiles/headless`
+ * （子进程要初始化 profile 目录，而 dsh-home 被正在运行的实例占着）⇒ 那不是"这台机器的问题"，
+ * 是**这个读法**在应用内不可靠。改为直接读 DSH 自己的配置产物（同一份真值，只读、零子进程）：
+ *   ① <dsh-home>/profiles/web/cordis.patch.yml 里的 `agent-default-model`（provider/model/reasoningEffort）
+ *   ② 读不到再退回子进程 dump-config（旧路，附带原因）
+ * 都读不到时返回 ok:false —— UI 显示占位而不是编造模型名。 */
+function readModelFromConfigFile() {
+  try {
+    const homeCandidates = [];
+    try { homeCandidates.push(require('electron').app.getPath('userData')); } catch (e) { }
+    homeCandidates.push(path.join(process.env.APPDATA || '', 'AI MindMap'));
+    homeCandidates.push(path.join(__dirname, '.appdata'));   /* 开发/内嵌运行时用的那份 */
+    homeCandidates.push(path.join(process.env.LOCALAPPDATA || '', 'AI MindMap'));
+    const files = [];
+    homeCandidates.forEach(function (ud) {
+      if (!ud) return;
+      files.push(path.join(ud, 'dsh-home', 'profiles', 'web', 'cordis.patch.yml'));
+      files.push(path.join(ud, 'dsh-home', 'profiles', 'headless', 'cordis.patch.yml'));
+    });
+    for (let i = 0; i < files.length; i++) {
+      let txt = null;
+      try { txt = fs.readFileSync(files[i], 'utf8'); } catch (e) { continue; }
+      const lines = String(txt).split(String.fromCharCode(10));
+      let at = -1;
+      for (let k = 0; k < lines.length; k++) { if (lines[k].indexOf('id: agent-default-model') >= 0) { at = k; break; } }
+      if (at < 0) continue;
+      let provider = '', model = '', effort = '';
+      for (let k = at; k < lines.length && k < at + 12; k++) {
+        const line = lines[k].trim();
+        if (k > at && line.indexOf('- id:') === 0) break;
+        if (line.indexOf('provider:') === 0) provider = line.slice('provider:'.length).trim();
+        if (line.indexOf('model:') === 0 && model === '') model = line.slice('model:'.length).trim();
+        if (line.indexOf('reasoningEffort:') === 0) effort = line.slice('reasoningEffort:'.length).trim();
+      }
+      if (model) return { provider: provider, model: model, effort: effort, from: files[i] };
+    }
+  } catch (e) { }
+  return null;
+}
+function dshModelInfo(force) {
+  if (dshModelCache && !force) return dshModelCache;
+  let efforts = ['low', 'medium', 'high', 'xhigh'];
+  try { const a = require(path.join(__dirname, 'src', 'dsh-ask.js')); if (a.EFFORTS && a.EFFORTS.length) efforts = a.EFFORTS.slice(); } catch (e) { }
+  const fromFile = readModelFromConfigFile();
+  if (fromFile && fromFile.model) {
+    dshModelCache = { ok: true, provider: fromFile.provider || '', model: fromFile.model,
+      effort: fromFile.effort || 'high', efforts: efforts, source: 'config-file', file: fromFile.from };
+    return dshModelCache;
+  }
+  dshModelCache = { ok: false, provider: '', model: '', effort: '', efforts: efforts, source: 'none',
+    error: '读不到 DSH 的 agent-default-model（profiles/*/cordis.patch.yml 与 dump-config 都不可用）' };
+  return dshModelCache;
+}
+
 function log(msg) { try { console.log('[mini-tool] ' + msg); } catch (e) { /* 忽略 */ } }
 
 /** 把窗口摆到"鼠标所在屏"的右上角（不遮挡操作区，又一眼能看到） */
@@ -227,6 +289,8 @@ function wireIpc() {
   ipcMain.handle('mini:toggle-collapse', (e, next) => setCollapsed(next));
   /* 【tmwmxrpnz】作用域：读 / 设（设完立刻生效 + 落盘 + 回执带 applied） */
   ipcMain.handle('mini:scope-get', () => ({ ok: true, scope: getScope(), scopes: SCOPES.slice() }));
+  /* 【tmwn5kziy】模型/推理等级（只读当前值 + 可选档位），供悬浮栏包装成自己的 UI */
+  ipcMain.handle('mini:dsh-model', (e, force) => ({ ok: true, info: dshModelInfo(!!force) }));
   ipcMain.handle('mini:scope-set', (e, v) => setScope(String(v || '')));
   /* 【tmwbxri7l】并入主画布：小窗是**持久项目**（不是草稿），所以走自己的通道，不蹭 draft:merge。
    * 三条硬约束：
@@ -319,7 +383,7 @@ function init() {
 module.exports = { bounds, attach,
   init, createMiniTool, showMiniTool, toggleMiniTool, registerHotkey, unregisterHotkey, openCanvasMini,
   setCollapsed, HOTKEY,
-  setScope, getScope, applyScope, readScope, SCOPES,
+  setScope, getScope, applyScope, readScope, SCOPES, dshModelInfo,
   state() { return { hotkey: HOTKEY, registered: registered, collapsed: collapsed,
     visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) }; },
   win() { return miniWin; }

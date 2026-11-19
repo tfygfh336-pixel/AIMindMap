@@ -546,7 +546,24 @@ function runAskThroughChannel(o) {
       fs.mkdirSync(dir, { recursive: true });
       writeFileAtomic(patchFile, String(opts.patchText));
     }
-    const args = dshAsk.buildAskArgs(String(opts.prompt || ''), { patchFile: patchFile });
+    /* 【tmwn5kziy】会话延续：给了 sessionId 就沿用；没给就让 dsh 用 --json 新建一个并把 id 带回来
+     * （首次提问 ⇒ 需要新 id；之后每次带上它 ⇒ 上下文接上，不再是"每问一次一个新会话"）。 */
+    const sessionId = String(opts.sessionId || '');
+    /* 【boss 2026-11-19】把内置 DSH 的 **aimindmap 预设**挂到这次一次性问答上：
+     * 从 <dsh-home>/profiles/web/cordis.patch.yml 摘出 preset 段 → 临时 patch → --patch 传入。
+     * 实测该插入被接受（--dump-config 输出含 preset-aimindmap）；拿不到就照旧跑（不编造）。 */
+    let presetFile = null;
+    try {
+      const presetText = dshAsk.buildAimindmapPresetPatch(rt.home);
+      if (presetText) {
+        presetFile = path.join(dir, 'mm-ask-preset-' + process.pid + '-' + Date.now() + '.yml');
+        fs.mkdirSync(dir, { recursive: true });
+        writeFileAtomic(presetFile, presetText);
+      }
+    } catch (e) { presetFile = null; }
+    const args = dshAsk.buildAskArgs(String(opts.prompt || ''), {
+      patchFile: patchFile, presetPatch: presetFile, sessionId: sessionId, json: !sessionId
+    });
     const r = require('child_process').spawnSync(rt.node, [rt.dsh].concat(args), {
       cwd: process.cwd(), env: env, encoding: 'utf8', windowsHide: true,
       timeout: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : dshAsk.DEFAULT_TIMEOUT_MS,
@@ -563,11 +580,20 @@ function runAskThroughChannel(o) {
     }
     if (code !== 0) return { ok: false, text: '', ms: ms, code: code, effort: opts.effort || '',
       error: 'dsh headless 退出码 ' + code + '：' + (stderr.trim() || stdout.trim() || '（无输出）').slice(0, 600) };
-    const text = stdout.trim();
-    if (!text) return { ok: false, text: '', ms: ms, code: code, effort: opts.effort || '', error: '退出码 0 但没有任何输出（不当成空答案）' };
-    return { ok: true, text: text, ms: ms, code: code, effort: opts.effort || '' };
+    /* 【tmwn5kziy】要了新会话的 id 时 stdout 是事件流：会话 id 在第一条，答案在 final 事件里 */
+    const gotSession = sessionId || dshAsk.parseSessionId(stdout);
+    let text = stdout.trim();
+    if (!sessionId) {
+      const finals = stdout.split(/\r?\n/).map((l) => { try { return JSON.parse(l); } catch (e) { return null; } })
+        .filter((ev) => ev && ev.type === 'final');
+      const last = finals.length ? finals[finals.length - 1] : null;
+      text = last && typeof last.text === 'string' ? last.text.trim() : '';
+    }
+    if (!text) return { ok: false, text: '', ms: ms, code: code, effort: opts.effort || '', sessionId: gotSession, error: '退出码 0 但没有任何输出（不当成空答案）' };
+    return { ok: true, text: text, ms: ms, code: code, effort: opts.effort || '', sessionId: gotSession };
   } finally {
     if (patchFile) { try { fs.unlinkSync(patchFile); } catch (e) { /* 用完就删 */ } }
+    if (presetFile) { try { fs.unlinkSync(presetFile); } catch (e) { /* 用完就删 */ } }
   }
 }
 
@@ -737,7 +763,8 @@ module.exports = {
     const r = runner({
       runtime: runtime, prompt: prompt, timeoutMs: timeoutSec ? timeoutSec * 1000 : undefined,
       patchText: channelPatchText, channel: channel, tmpRoot: tmpRoot, apiKey: apiKey, apiKeyEnv: apiKeyEnv,
-      extraEnv: { AI_MINDMAP_TRACE_FILE: traceFile }, effort: effort
+      extraEnv: { AI_MINDMAP_TRACE_FILE: traceFile }, effort: effort,
+      sessionId: String(ctx.args.session || '')   /* 【tmwn5kziy】--session <id> ⇒ 沿用该会话 */
     });
     if (!r.ok) {
       /* 四类失败 → 一句人话 + 一条可复现命令（**不甩栈**）。
@@ -758,6 +785,7 @@ module.exports = {
       ctx.error('提问失败［' + hint.layer + '］：' + hint.line);
       return;
     }
+    const sessionOut = r.sessionId || '';
     const fedIds = ((info.nodes && info.nodes.length) ? info.nodes.map((n) => n.id)
       : (info.nodeId ? [info.nodeId] : [])).concat(retrieval.map((x) => x.id));
     const trace = retrievalTrace.summarize(retrievalTrace.readAll(traceFile), { fedIds: fedIds });
@@ -777,6 +805,7 @@ module.exports = {
       ctx.outJson({ ok: r.ok, project: info.project, target: { id: info.nodeId, topic: info.topic },
         kind, effort, ms: r.ms, code: r.code, text: ctx.args.evidence ? normalizeEvidenceAnswer(r.text, evidence) : r.text, error: r.error || null,
         hint: r.hint || null, channel: channel,
+        sessionId: r.sessionId || '',   /* 【tmwn5kziy】会话 id：首次由 dsh 新建并回传，之后带着它复用 */
         trace: trace,
         presearch: { query: pre.query, hitCount: pre.hitCount, fed: retrieval.map((x) => x.id), fallback: pre.fallback || { used: false } },
         verify: verification, evidence: evidence });

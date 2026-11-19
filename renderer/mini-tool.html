@@ -34,6 +34,15 @@
   #answer { margin-top: 8px; font-size: var(--fs-meta); color: var(--ink); white-space: pre-wrap; }
   #meta { margin-top: 6px; font-size: 11px; color: var(--ink-3); }
   body.collapsed #body { display: none; }
+  /* 【tmwn5kziy】会话状态一行：11px、不换行、省略号 —— 不把小窗撑大 */
+  .session-state { margin: 4px 0 2px; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 模型/推理那一行：11px、单行、不撑大小窗 */
+  .model-row { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; }
+  #model-name { overflow: hidden; text-overflow: ellipsis; }
+  .effort-label { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+  #effort { font: inherit; font-size: 11px; height: 18px; padding: 0 2px; border: 1px solid var(--control); border-radius: var(--r-control); background: var(--surface); color: var(--ink); }
+  .icon-only { width: 24px; min-width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; line-height: 1; border: 1px solid transparent; background: transparent; border-radius: var(--r-control); cursor: pointer; }
+  .icon-only:hover { background: var(--hover); border-color: var(--control); }
 </style>
 </head>
 <body>
@@ -42,6 +51,7 @@
     <span class="title">AI MindMap · 解释 / 问一下（Ctrl+Shift+Space）</span>
     <button id="btn-explain" type="button" title="解释剪贴板里选中的内容（同一套 DSH 能力：检索 + 联网）">💡 解释</button>
     <button id="btn-ask" type="button" title="问一下">💬问一下</button>
+    <button id="btn-new-session" type="button" class="icon-only" title="新建会话" aria-label="新建会话">🆕</button>
     <button id="btn-collapse" type="button" title="收起 / 展开">▾</button>
   </div>
   <div id="body">
@@ -49,6 +59,14 @@
     <div id="attach" hidden>
       <span id="attach-label"></span>
       <button id="attach-clear" type="button" title="取消引用">✕</button>
+    </div>
+    <div id="session-state" class="session-state">会话：新建中（下一条提问开始）</div>
+    <!-- 【tmwn5kziy】模型/推理等级：值**来自 DSH 自己的配置**（dump-config），这里只做包装，不另造列表 -->
+    <div id="model-row" class="model-row">
+      <span id="model-name" title="取自内置 DSH 的 agent-default-model">模型：读取中…</span>
+      <label class="effort-label">推理
+        <select id="effort"></select>
+      </label>
     </div>
     <input id="q" type="text" placeholder="问点什么…">
     <div id="answer"></div>
@@ -99,6 +117,39 @@
       metaEl.textContent = meta || '';
     }
 
+    /* 【tmwn5kziy】老板 2026-11-19：**不要"每问一次就是新会话"**。
+     * 一次创建之后一直沿用（会话 id 由 dsh 第一次回答时回传，存在这里；点「新建会话」才清空）。
+     * 真延续靠的是把 id 带到下一次提问（cli ask --session → dsh headless --session-id ⇒ 上下文接上），
+     * 不是只显示同一个标题。 */
+    /* 【tmwn5kziy】模型与推理等级：**值都取自 DSH**（主进程读 dump-config 的 agent-default-model），
+     * 我们只负责把它包装成这一行 UI；不维护第二份模型列表。 */
+    let dshModel = { model: '', provider: '', effort: '', efforts: [] };
+    async function loadDshModel() {
+      try {
+        const r = await window.mini.dshModel();
+        const info = (r && r.info) || {};
+        dshModel = info;
+        const nm = document.getElementById('model-name');
+        if (nm) nm.textContent = '模型：' + (info.model || '（DSH 未就绪）') + (info.provider ? '（' + info.provider + '）' : '');
+        const sel = document.getElementById('effort');
+        if (sel) {
+          const opts = (info.efforts && info.efforts.length) ? info.efforts : ['low', 'medium', 'high', 'xhigh'];
+          sel.innerHTML = opts.map(function (v) { return '<option value="' + v + '">' + v + '</option>'; }).join('');
+          if (info.effort && opts.indexOf(info.effort) >= 0) sel.value = info.effort;
+        }
+      } catch (e) { /* 读不到就保持占位，不阻塞提问 */ }
+    }
+
+    let sessionId = '';
+    let sessionTurns = 0;
+    function paintSession() {
+      const el = document.getElementById('session-state');
+      if (!el) return;
+      el.textContent = sessionId
+        ? ('会话：' + sessionId.replace(/^session-/, '').slice(0, 8) + '…（已 ' + sessionTurns + ' 问）')
+        : '会话：新建中（下一条提问开始）';
+    }
+
     async function run(kind) {
       const typed = (qEl.value || '').trim();
       let sel = '';
@@ -112,7 +163,9 @@
       if (!projectName) await loadProject();
       show('思考中…（与内置对话同一条通道：cli ask → dsh headless）', kind === 'explain' ? '解释中' : '问答中');
       try {
-        const res = await window.mini.ask(projectName, null, { kind: kind, question: question });
+        const res = await window.mini.ask(projectName, null, { kind: kind, question: question, session: sessionId || undefined, effort: (document.getElementById('effort') || {}).value || undefined });
+        /* 【tmwn5kziy】第一次回答会把新会话 id 带回来 ⇒ 记住它，后面的提问就沿用（上下文接上） */
+        if (res && res.sessionId) { sessionId = String(res.sessionId); sessionTurns += 1; paintSession(); }
         if (res && res.ok) {
           show(res.text || '（空回答）',
             '来源=' + (kind === 'explain' ? '解释' : '问一下')
@@ -134,6 +187,10 @@
     });
     $('btn-explain').addEventListener('click', () => run('explain'));
     $('btn-ask').addEventListener('click', () => run('ask'));
+    $('btn-new-session').addEventListener('click', () => {
+      sessionId = ''; sessionTurns = 0; paintSession();
+      show('', '已新建会话：下一条提问会开一个新会话');
+    });
     $('btn-collapse').addEventListener('click', async () => {
       const next = !document.body.classList.contains('collapsed');
       document.body.classList.toggle('collapsed', next);
@@ -145,6 +202,8 @@
       if (e.key === 'Enter' && document.activeElement === qEl) { run('ask'); }
     });
     document.body.classList.add('collapsed');   // 首屏收起（只占一行，符合"小窗常驻"）
+    paintSession();
+    loadDshModel();
     loadProject();
   })();
 </script>

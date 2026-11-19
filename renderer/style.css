@@ -2054,3 +2054,6 @@ body.mm-alt-select jmnode {
 /* 【tmwkel0ge】兜底：折叠态侧栏列贴着视口右缘时，任何 2px 越界都会让文档横向可滚（scrollWidth 1442 > 1440）。
  * 画布的平移是 transform，不依赖滚动 ⇒ 在 #main 上禁掉横向滚动，从根上不给出滚动条。 */
 #main { overflow-x: hidden; }
+
+/* 【boss 2026-11-19】纯图标按钮：文字只走 title（hover 显示），不占横向空间 */
+.mm-icon-only { width: 22px; min-width: 22px; padding: 0 !important; text-align: center; }

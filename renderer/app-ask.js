@@ -65,10 +65,11 @@
       + ' title="让内置 AI 解释这个节点（在浮窗里给出答案）">💡 解释</button>'
       + '<button type="button" class="mm-tb-btn mm-tb-ask" data-act="ask"'
       + ' title="向内置 AI 提问（浮窗里输入问题）">💬 问问AI</button>'
-      // ⑨ 把所选节点的上下文**直接送进右侧 DSH 侧栏输入框**（不代替你发送 ✗ —— 那边按了发送才进它的会话历史 ✓）
+      // ⑨ **跳转到侧边栏打开**（boss 2026-11-19 改的语义）：把上下文预填进侧栏输入框 + 把侧栏打开；仍不代替你发送 ✗
       + '<button type="button" class="mm-tb-btn mm-tb-close" data-act="close" title="关闭工具条（ESC 同效）">✕ 关闭</button>'
-      + '<button type="button" class="mm-tb-btn mm-tb-side" data-act="side"'
-      + ' title="把所选节点的上下文送进右侧 DSH 侧栏输入框">⇥ 侧栏</button>';
+      /* 【boss 2026-11-19】语义改成"**跳转到侧边栏打开**"，并且只给一个图标按钮（文字放 hover） */
+      + '<button type="button" class="mm-tb-btn mm-tb-side mm-icon-only" data-act="side"'
+      + ' title="跳转到侧边栏打开" aria-label="跳转到侧边栏打开">⇥</button>';
     // ⚠️ 挂在**与详情框同级**的卫星浮层里（不是 document.body 的 fixed 顶层）：位置才能由框的几何
     //    推导，且拖动框时与框同一次合成 ⇒ 零滞后（"用户报过浮动"那条教训的解法 ✓）。
     //    拿不到浮层（没有打开的项目/没有面板）才退回 body —— **不静默**：data-anchor 会写出来 ✓
@@ -1055,7 +1056,8 @@
       + '<button type="button" class="ask-send">发送</button>'
       // ⑩「在侧边栏打开」：把这段对话（含 AI 的回答）预填进侧栏输入框，之后由你在侧栏按发送 ✓
       //    ⇒ 那段对话就落进侧栏那个会话的工作区历史里 ✓（这里**不代替你发送** ✗）
-      + '<button type="button" class="ask-to-sidebar" title="把这段对话送进右边的 DSH 侧栏输入框">⇥ 侧边栏</button>'
+      /* 【boss 2026-11-19】语义：**跳转到侧边栏打开**（不是"送进去"）；只给图标，文字放 hover */
+      + '<button type="button" class="ask-to-sidebar mm-icon-only" title="跳转到侧边栏打开" aria-label="跳转到侧边栏打开">⇥</button>'
       + '</div>';
     dc.innerHTML = html;
     const input = dc.querySelector('.ask-input');
@@ -1108,7 +1110,14 @@
         sideBtn.disabled = true;
         Promise.resolve(api(lines.join('\n'))).then((r) => {
           sideBtn.disabled = false;
-          if (r && r.ok) MM.setStatus('已送进侧栏输入框（' + (r.textLen || 0) + ' 字）—— 到右边按发送即可 ✓');
+          /* 【boss 2026-11-19】"跳转到侧边栏打开"：预填之后**把侧栏显出来**（用户不用自己去找） */
+          /* 侧栏没有单独的 open()：toggle 是唯一开关（已开着按一下会收起 ⇒ 先问 status 再决定） */
+          try {
+            if (window.desktop && window.desktop.dsh && window.desktop.dsh.status && window.desktop.dsh.toggle) {
+              window.desktop.dsh.status().then(function (st) { if (!(st && st.visible)) window.desktop.dsh.toggle(); }).catch(function () { });
+            }
+          } catch (e) { }
+          if (r && r.ok) MM.setStatus('已跳转到侧边栏打开（' + (r.textLen || 0) + ' 字已预填）—— 在右边按发送 ✓');
           else MM.setStatus('没送进侧边栏：' + ((r && r.reason) || '未知原因'), true);
         }).catch((err) => {
           sideBtn.disabled = false;

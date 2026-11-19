@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('mini', {
   ask: (projectName, nodeId, opts) => ipcRenderer.invoke('app:ask', projectName, nodeId, opts || {}),
   selection: () => ipcRenderer.invoke('mini:selection'),
   state: () => ipcRenderer.invoke('mini:state'),
+  /* 【tmwn5kziy】模型/推理等级：取自内置 DSH 自己的配置（agent-default-model） */
+  dshModel: (force) => ipcRenderer.invoke('mini:dsh-model', !!force),
   collapse: (next) => ipcRenderer.invoke('mini:toggle-collapse', next),
   hide: () => ipcRenderer.invoke('mini:hide'),
   /* 当前项目名（用于让检索落在正确的项目上）：复用既有只读 IPC */
