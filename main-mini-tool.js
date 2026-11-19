@@ -43,6 +43,7 @@ const SCOPE_FILE = () => path.join(require('electron').app.getPath('userData'), 
 const SCOPES = ['global', 'app', 'off'];
 let scope = 'global';
 let hiddenByBlur = false;      /* app 档：因失焦而临时隐藏（回焦要恢复原可见性） */
+let hiddenForBuiltIn = false;  /* 【tmwn7319v】因为"应用在前台、内置栏可用"而隐藏 */
 
 function readScope() {
   try {
@@ -247,9 +248,33 @@ function attach(payload) {
 
 let pendingAttach = null;   // 页面加载完成前要补发的那一条（只留最后一条：上下文以最新选择为准）
 
+/* 【tmwn7319v】老板 2026-11-19：全局栏是**内置那条的延伸**，不是第二个窗口。
+ * ⇒ 只要 AI MindMap 自己在前台，就**不显示全局小窗**（画布上那条内置栏才是本体，位置行为都不受影响）；
+ *    切到别的应用时，才把全局小窗露出来（这才是"延伸"的意义）。
+ * 判定用"有没有本应用的窗口处于 focused"—— Electron 的 BrowserWindow.getFocusedWindow() 只在本应用内有效。 */
+function appHasFocus() {
+  try { return !!require('electron').BrowserWindow.getFocusedWindow(); } catch (e) { return false; }
+}
+function hideForBuiltIn() {
+  if (!miniWin || miniWin.isDestroyed()) return false;
+  hiddenForBuiltIn = true;
+  try { if (miniWin.isVisible()) miniWin.hide(); } catch (e) { }
+  return true;
+}
+function reshowForExtension() {
+  if (!miniWin || miniWin.isDestroyed()) return false;
+  if (scope !== 'global') return false;      /* app 档 / off 档在应用外也不露 */
+  if (appHasFocus()) return false;
+  hiddenForBuiltIn = false;
+  try { miniWin.showInactive(); } catch (e) { try { miniWin.show(); } catch (e2) { } }   /* showInactive：不抢焦点 */
+  return true;
+}
+
 function showMiniTool() {
   /* 【tmwmxrpnz】off 档：热键也不弹（否则"关闭"形同虚设） */
   if (scope === 'off') { log('作用域=off：不显示（可在「视图 ▸ 悬浮 AI 工具栏」改回）'); return null; }
+  /* 【tmwn7319v】应用在前台 ⇒ 用**内置那条**，不额外开窗（老板截图里"两条并存"就是这个） */
+  if (appHasFocus()) { log('应用在前台：用内置悬浮栏，不显示全局小窗'); return null; }
   const win = createMiniTool();
   placeNearCursor(win);
   win.show();
@@ -299,7 +324,9 @@ function wireIpc() {
     alwaysOnTop: miniWin && !miniWin.isDestroyed() ? miniWin.isAlwaysOnTop() : false,
     bounds: miniWin && !miniWin.isDestroyed() ? miniWin.getBounds() : null,
     collapsed: collapsed,
-    scope: scope,                       /* 【tmwmxrpnz】当前作用域三档之一 */
+    scope: scope,
+    hiddenForBuiltIn: hiddenForBuiltIn,   /* 【tmwn7319v】因内置栏在前台而隐藏 */
+    appFocused: appHasFocus(),            /* 自检：本应用是否在前台 */                       /* 【tmwmxrpnz】当前作用域三档之一 */
     scopeFile: SCOPE_FILE(),
     hotkey: HOTKEY,
     hotkeyRegistered: registered,
@@ -310,6 +337,15 @@ function wireIpc() {
   ipcMain.handle('mini:scope-get', () => ({ ok: true, scope: getScope(), scopes: SCOPES.slice() }));
   /* 【tmwn5kziy】模型/推理等级（只读当前值 + 可选档位），供悬浮栏包装成自己的 UI */
   ipcMain.handle('mini:dsh-model', (e, force) => ({ ok: true, info: dshModelInfo(!!force) }));
+  /* 【tmwn7319v】自检用：把本应用主窗拉到前台，再回读“应用是否在前台”
+   * （全局栏的去重判据就是它：前台时不许再出现第二个窗口）。 */
+  ipcMain.handle('mini:focus-self', () => {
+    try {
+      const w = require("electron").BrowserWindow.getAllWindows().filter(function (x) { return !x.isDestroyed(); })[0];
+      if (w) { try { w.show(); } catch (e) { } w.focus(); }
+    } catch (e) { }
+    return { ok: true, appFocused: appHasFocus() };
+  });
   ipcMain.handle('mini:scope-set', (e, v) => setScope(String(v || '')));
   /* 【tmwbxri7l】并入主画布：小窗是**持久项目**（不是草稿），所以走自己的通道，不蹭 draft:merge。
    * 三条硬约束：
@@ -380,21 +416,23 @@ function init() {
   readScope();
   try {
     const { app } = require('electron');
+    /* 【tmwn7319v】焦点语义（老板 2026-11-19）：
+     *   · 任一 AI MindMap 窗口在前台 ⇒ **藏掉全局小窗**（画布上那条内置栏才是本体，不许出现两条）；
+     *   · 切到别的应用 ⇒ 按作用域决定是否露出：global 才露（showInactive，不抢焦点），app/off 不露。
+     * 这样"开不开全局"都不影响内置栏的存在与位置，全局只是它的**延伸**。 */
+    app.on('browser-window-focus', () => {
+      setTimeout(() => { try { if (appHasFocus()) hideForBuiltIn(); } catch (e) { } }, 60);
+    });
     app.on('browser-window-blur', () => {
-      if (scope !== 'app' || !miniWin || miniWin.isDestroyed()) return;
       setTimeout(() => {
-        /* 失焦后如果没有任何本应用窗口在前台 ⇒ 藏起来（等效"只在本应用内可见"） */
         try {
-          const focused = require('electron').BrowserWindow.getFocusedWindow();
-          if (!focused && miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) { miniWin.hide(); hiddenByBlur = true; }
+          if (appHasFocus()) return;            /* 只是换了本应用内另一个窗口 */
+          if (hiddenForBuiltIn) reshowForExtension();
         } catch (e) { }
       }, 120);
     });
-    app.on('browser-window-focus', () => {
-      if (scope !== 'app' || !hiddenByBlur) return;
-      hiddenByBlur = false;
-      try { if (miniWin && !miniWin.isDestroyed()) { miniWin.showInactive(); } } catch (e) { }   /* showInactive：不抢焦点 */
-    });
+    /* 启动时就按当前焦点状态对齐一次（避免"一开应用就看见两条"） */
+    setTimeout(() => { try { if (appHasFocus()) hideForBuiltIn(); } catch (e) { } }, 300);
   } catch (e) { log('焦点监听挂不上：' + ((e && e.message) || e)); }
   return { hotkey: HOTKEY, registered: registered };
 }
@@ -404,6 +442,7 @@ module.exports = { bounds, attach,
   setCollapsed, HOTKEY,
   setScope, getScope, applyScope, readScope, SCOPES, dshModelInfo,
   state() { return { hotkey: HOTKEY, registered: registered, collapsed: collapsed,
-    visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) }; },
+    visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()),
+    hiddenForBuiltIn: hiddenForBuiltIn, appFocused: appHasFocus() }; },   /* 【tmwn7319v】自检用 */
   win() { return miniWin; }
 };
