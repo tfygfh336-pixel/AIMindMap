@@ -508,9 +508,12 @@
     /* 【tmwn4ijml】面板能拖到哪：window = 整个应用窗口（默认，含侧栏上方）；canvas = 旧行为 */
     let dragBoundsMode = 'window';
     function panelBounds() {
-      /* TMWN4IJML_Z：inFlow 才能压到侧栏上方（DOM 能盖住 webview）；overlay 原生层永远在上。 */
-      const pw = MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0);
-      const ph = root.innerHeight || 0;
+      /* TMWN4IJML_Z：inFlow 才能压到侧栏上方（DOM 能盖住 webview）；overlay 原生层永远在上。
+       * WINDOW_INNER_FIX：**必须用 window.innerWidth**，不能用 MM.pageWidth() ——
+       * 后者是"画布右缘"（app-core 的 pageRect 从 #mindmap-container.right 推，见 tmwd4u32i），
+       * 拿它当整窗上限等于又把面板夹回画布，真机就永远拖不过去。 */
+      const pw = root.innerWidth || document.documentElement.clientWidth || 0;
+      const ph = root.innerHeight || document.documentElement.clientHeight || 0;
       if (dragBoundsMode === 'canvas' || !inFlowOn()) {
         const pane = document.getElementById('mindmap-container');
         const pr = pane ? pane.getBoundingClientRect() : null;
@@ -522,6 +525,10 @@
       if (e.button !== 0) return;
       if (e.target && e.target.closest && e.target.closest('.mm-minimap-toggle')) return;
       e.preventDefault();
+      /* 【tmwn84npa】拖动期间：①让侧栏 webview 不吃指针事件（否则 mousemove 断在边界）
+       *              ②把面板抬到 99999（拖动过程就要盖住侧栏，松手后再交给 zByPosition）。 */
+      try { document.body.classList.add('mm-minimap-dragging'); } catch (e) { }
+      try { wrap.style.zIndex = '99999'; } catch (e) { }
       const r0 = wrap.getBoundingClientRect();
       const dx = e.clientX - r0.left, dy = e.clientY - r0.top;
       /* 【tmwk1gd8b】拖动落点换算：style.left/top 相对 offsetParent，不是相对视口。之前直接写视口坐标 ⇒
@@ -554,6 +561,7 @@
       const up = () => {
         document.removeEventListener('mousemove', move);
         document.removeEventListener('mouseup', up);
+        try { document.body.classList.remove('mm-minimap-dragging'); } catch (e) { }   /* 【tmwn84npa】恢复侧栏的事件 */
         try { zByPosition(); } catch (e) { /* 层级调不动不影响位置 */ }   /* TMWN4IJML_Z */
         const vw = (MM.pageWidth ? MM.pageWidth() : (root.innerWidth || 0)), vh = root.innerHeight || 0;
         const w = wrap.offsetWidth || PANEL_W, h = wrap.offsetHeight || PANEL_H;

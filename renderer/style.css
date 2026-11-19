@@ -1664,6 +1664,13 @@ jmnode[data-node-id]:focus-visible {
   font-size: var(--fs-meta); color: var(--ink-2);
 }
 .mm-minimap[data-mm-minimap-collapsed="1"] .mm-minimap-stage { display: none; }
+/* 【tmwn84npa】拖动小地图期间：侧栏的 <webview> 一旦吃到指针，宿主页面的 mousemove 就断了
+ * （OOPIF guest 自己收事件）⇒ 面板停在画布边界、"拖不到侧栏上面"。拖动期间统一关掉它的指针事件。 */
+body.mm-minimap-dragging webview,
+body.mm-minimap-dragging #dsh-in-flow-col,
+body.mm-minimap-dragging #dsh-in-flow-col * { pointer-events: none !important; }
+.mm-minimap-dragging .mm-minimap { z-index: 99999 !important; }
+
 .mm-minimap-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border-bottom: 1px solid var(--rule); }
 /* 【tmwillear】小地图右下角的折叠按钮：18×18、贴面板右下内缘，压在缩略图之上但只占一角。 */
 .mm-minimap-collapse-br {
