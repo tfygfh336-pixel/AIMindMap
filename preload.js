@@ -315,6 +315,8 @@ contextBridge.exposeInMainWorld('desktop', {
      * 且旧的单参调用照旧能用（主进程侧 subject 为 null ⇒ 与从前逐项相同 ✓）。 */
     selDragStart: (ids, subject) => ipcRenderer.send('dsh-sidebar:sel-drag-start', ids, subject),
     selDragEnd: (pt) => ipcRenderer.invoke('dsh-sidebar:sel-drag-end', pt),
+    /* 测试缝（tmwn4igk0）：只在 --smoke / --headless-control 下有效，生产返回 smoke-only */
+    selDragProbe: (o) => ipcRenderer.invoke('dsh-sidebar:sel-drag-probe', o || {}),
     /* 跨视图兜底：主进程判出"光标停在侧栏上很久 ⇒ 就是在这儿松手"，把 ids 发回来 ⇒ 渲染层负责投喂 ✓ */
     onSelDrop: (cb) => {
       const wrap = (_e, ids) => cb(ids);

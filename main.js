@@ -6162,10 +6162,13 @@ function registerIpc() {
     /* ② inFlow 模式：侧栏是页面里的 <webview>（不是原生 view）⇒ 没有 viewBounds，
      *    但它在窗口右侧一列占宽 w。按客户区右边 - w 算出矩形，虚影才有个真实落点可对齐。 */
     try {
-      const st2 = (typeof dshSidebar !== 'undefined' && dshSidebar && typeof dshSidebar.status === 'function')
-        ? dshSidebar.status() : null;
+      /* 导出名是 getStatus（不是 status）；写错时这里恒为 null ⇒ 虚影一次都不显示（老板 2026-11-19 报的那条）。 */
+      const st2 = (typeof dshSidebar !== 'undefined' && dshSidebar && typeof dshSidebar.getStatus === 'function')
+        ? dshSidebar.getStatus() : null;
       const w0 = st2 && Number(st2.width) > 0 ? Math.round(Number(st2.width)) : 0;
       if (w0 > 0 && !st2.collapsed) return { x: Math.round(cb.width) - w0, y: 0, width: w0, height: Math.round(cb.height) };
+      if (!st2) console.log('[ghost] 目标矩形取不到：dshSidebar.getStatus() 不可用');
+      else if (!w0) console.log('[ghost] 目标矩形取不到：侧栏宽度=0（status=' + st2.status + '）');
     } catch (e) { /* 没有就没有 */ }
     return null;
   }
@@ -6227,6 +6230,18 @@ function registerIpc() {
         st.ghost = { shown: false, why: 'no-room' };
         return;
       }
+    }
+    /* tmwn4igk0 clamp：有投放目标时，把虚影**夹进目标矩形**。
+     * 为什么要夹：按源框位置摆时它可能停在画布那侧（用户看到的是"侧栏上没有虚影"）；
+     * 按光标摆时又可能一半压在侧栏外。夹进目标后"放进去了"这件事在目标上直接可见。 */
+    if (target) {
+      const maxX = target.x + target.width - Math.round(size.width);
+      const maxY = target.y + target.height - Math.round(size.height);
+      rect = {
+        x: Math.max(target.x, Math.min(Math.round(rect.x), Math.max(target.x, maxX))),
+        y: Math.max(target.y, Math.min(Math.round(rect.y), Math.max(target.y, maxY))),
+        width: Math.round(size.width), height: Math.round(size.height)
+      };
     }
     st.ghostRect = rect;
     if (!st.__lastGhostWhy || st.__lastGhostWhy !== 'shown') { st.__lastGhostWhy = 'shown'; console.log('[ghost] 显示 rect=' + JSON.stringify(rect) + ' look=' + JSON.stringify(look && { w: look.w, h: look.h, sx: look.sx, sy: look.sy })); }
@@ -6322,6 +6337,14 @@ function registerIpc() {
     console.log('[mini] 拖放投放 ⇒ ' + JSON.stringify({ nodeId: nodeId, label: label, briefLen: payload.brief.length, ok: !!(r && r.ok) }));
     return { ok: !!(r && r.ok), nodeId: nodeId, label: label, reason: (r && r.reason) || null };
   });
+  /* 测试缝（tmwn4igk0）：把 SEL_DRAG_PROBE 接到 IPC 上 —— 只在 --smoke / --headless-control 生效，
+   * 生产里 inject 返回 {ok:false, reason:'smoke-only'}。理由：虚影显不显示 / 摆在哪只能靠原生读数判，
+   * 而 headless 没法把真光标挪到侧栏上（上一版只核公式，才漏掉 getStatus 写错这种真 bug）。 */
+  ipcMain.handle('dsh-sidebar:sel-drag-probe', (_e, o) => {
+    const op = String((o && o.op) || 'read');
+    if (op === 'inject') return SEL_DRAG_PROBE.inject(o || {});
+    return { ok: true, read: SEL_DRAG_PROBE.read() };
+  });
   ipcMain.handle('dsh-sidebar:sel-drag-end', (_e, atPoint) => {
     const st = selDrag;
     if (!st) {
@@ -6355,6 +6378,12 @@ function registerIpc() {
       else if (!wb) reason = "no-window";
       else if (!hit) reason = "point-not-over-sidebar";
     } catch (err) { reason = "judge-error:" + ((err && err.message) || err); }
+    /* tmwn4igk0 feed：渲染层这条终点只要判到 hit=true 就**投喂**。
+     * 旧版只有侧栏页 mouseup（①-A）一处投喂 ⇒ 那一侧没有观察者时（inFlow 的 <webview>、
+     * 控制栏收起、DSH 页 hook 没装上）就是老板说的『普通节点拖不进侧边栏』。
+     * 两条路共用 `st.fired` 闸 ⇒ 仍然只投一次。 */
+    if (hit) selDragFeed(st, 'renderer-end');
+    else selNotifyNoFeed(st, 'renderer/' + (reason || 'not-hit'));
     selDragFinish(st, 'renderer');   // 渲染层说"松手了" ⇒ 这条路到此为止（dwell / 侧栏页后来者作废 ✓）
     console.log("[dsh-sidebar] 选区拖拽结束：point=" + JSON.stringify(pt) + " hit=" + hit + (reason ? (" reason=" + reason) : ""));
     return { ok: true, hit: hit, ids: st.ids, reason: reason, pt: pt, ptWin: ptWin, viewRect: viewRect };
