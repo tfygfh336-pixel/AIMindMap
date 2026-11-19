@@ -226,24 +226,85 @@ module.exports.push({
   }
 });
 
-/* 【tmw9bwcvh / A′】懒建树下"边界节点必须有 + 占位，且点开必须真的长出子节点"。
- * 判据要能红：① 占位数 = 0 ⇒ 红（说明懒建树把 + 弄丢了）② 点开后 jmnode 数没增加 ⇒ 红。
- * 这两个数都取自**画面同源**的 DOM（占位元素 jmexpander[data-lazy-plus] / jmnode），不是内部字段。 */
+/* 【tmwmx6cgg】懒建树边界节点：**同一层的每个节点都必须有可点的 ⊕，且第一次点就是展开**。
+ *
+ * 回归现场（2026-11-19）：comnet /「课程笔记」下同层的 md-m1…md-m5（子节点 16/27/46/13/6），
+ * 老板看到"有的有 ⊕、有的没有、有的点了没反应"。两条真因，各有一条判据钉住：
+ *   ① 按钮是应用层补的 DOM ⇒ 生命周期与库的 `show_nodes()`（每轮把 0 孩子的钮藏起来）打架，
+ *      "这一轮有没有走到补丁"决定有没有钮 ⇒ 判据 = **5 个节点 5 个可见钮**（不是"至少 1 个"）。
+ *   ② 挂上来时照抄数据里的 `expanded:true`，而子树还在 `pendingSubtrees` ⇒ 第一次点走的是
+ *      库 `toggle_node` 的**收起**分支、画面零变化（老板的"点了没反应"）⇒ 判据 = 逐个真点一次，
+ *      `jmnode` 数必须**增加**，且按钮文字变 `−`。
+ * 读数全部取自画面同源 DOM（`jmexpander` 的内联 display/文本、`jmnode` 计数），不看内部字段。 */
+const LAYER_IDS = ['md-m1', 'md-m2', 'md-m3', 'md-m4', 'md-m5'];
+const LAYER_TABLE_JS = `(function(){
+  var ids = ${JSON.stringify(LAYER_IDS)};
+  var jm = (window.MM && MM.state && MM.state.jm) || null;
+  var pend = (window.MM && MM.state && MM.state.pendingSubtrees) || {};
+  return JSON.stringify(ids.map(function(id){
+    var n = jm && jm.get_node ? jm.get_node(id) : null;
+    if (!n) return { id: id, mounted: false };
+    var ex = n._data && n._data.view && n._data.view.expander;
+    var r = ex ? ex.getBoundingClientRect() : null;
+    return {
+      id: id,
+      mounted: true,
+      pending: !!pend[id],
+      pendingKids: (pend[id] || []).length,
+      children: (n.children || []).length,
+      expanded: !!n.expanded,
+      exText: ex ? ex.textContent : null,
+      exDisplay: ex ? ex.style.display : null,
+      exVisible: !!(r && r.width > 0 && r.height > 0)
+    };
+  }));
+})()`;
+
 module.exports.push({
-  name: '懒建树 A′：边界节点有 + 占位，点开后 jmnode 必须增加（comnet）',
+  name: '懒建树边界节点：同层 md-m1…md-m5 个个有可点的 ⊕，且第一次点就是展开（comnet）',
   run: async (ctx) => {
-    const cnt = async () => JSON.parse(String(await ctx.exec("JSON.stringify({plus:document.querySelectorAll('jmexpander[data-lazy-plus]').length,jmnode:document.querySelectorAll('jmnode').length,pending:(window.MM&&MM.state&&MM.state.pendingSubtrees)?Object.keys(MM.state.pendingSubtrees).length:-1})")));
+    const table = async () => JSON.parse(String(await ctx.exec(LAYER_TABLE_JS)));
+    const jmnode = async () => Number(String(await ctx.exec("document.querySelectorAll('jmnode').length")));
+
     await ctx.exec("window.MM.openProject('comnet')");
     await new Promise((r) => setTimeout(r, 2500));
-    const before = await cnt();
-    const clicked = String(await ctx.exec("(function(){var p=document.querySelector('jmexpander[data-lazy-plus]');if(!p)return 'no-plus';var pid=p.getAttribute('data-lazy-plus');p.dispatchEvent(new MouseEvent('click',{bubbles:true}));return pid})()"));
-    await new Promise((r) => setTimeout(r, 1800));
-    const after = await cnt();
+    /* 展开「课程笔记」：先用产品入口把它摊开（md-root 在首屏是收起的，见 lazyPrune） */
+    await ctx.exec("(function(){var n=MM.state.jm.get_node('md-root'); if(n && n.expanded===false) MM.toggleNodeExpanded('md-root'); return true;})()");
+    await new Promise((r) => setTimeout(r, 2500));
+
+    const before = await table();
     const bad = [];
-    if (before.pending <= 0) bad.push('打开 comnet 后 pendingSubtrees 为空（懒建树没生效 ⇒ 这条判据失去意义）');
-    if (before.plus <= 0) bad.push('边界节点没有 + 占位（jmexpander[data-lazy-plus] = 0）');
-    if (clicked === 'no-plus') bad.push('点不到任何占位 +');
-    if (!(after.jmnode > before.jmnode)) bad.push('点开后 jmnode 没增加（' + before.jmnode + ' → ' + after.jmnode + '）');
-    return { ok: bad.length === 0, text: (bad.length ? '不达标：' + bad.join(' · ') + ' ｜ ' : '') + JSON.stringify({ before: before, clicked: clicked, after: after }) };
+    const missing = before.filter((x) => !x.mounted);
+    if (missing.length) bad.push('展开 md-root 后这层节点没挂上来：' + missing.map((x) => x.id).join(','));
+    const mounted = before.filter((x) => x.mounted);
+    if (!mounted.length) return { ok: false, text: '不达标：md-m1…md-m5 一个都没挂上（判据失去意义）' };
+    /* ① 每一个都要有可见的 ⊕（不是"至少一个"——上一版正是按"至少一个"判的，才漏掉了这半边） */
+    const noButton = mounted.filter((x) => !(x.exVisible && x.exText === '+'));
+    if (noButton.length) bad.push('没有可见 ⊕：' + noButton.map((x) => x.id + '(' + x.exDisplay + '/' + x.exText + ')').join(' '));
+    /* ② 挂上来时必须是"收起"（否则第一次点会落进收起分支） */
+    const wrongState = mounted.filter((x) => x.expanded || x.children !== 0 || !x.pending);
+    if (wrongState.length) bad.push('边界节点状态不对（expanded/children/pending）：' + JSON.stringify(wrongState.map((x) => ({ id: x.id, e: x.expanded, c: x.children, p: x.pending }))));
+
+    /* ③ 逐个真点一次：jmnode 必须增加、按钮必须变 − */
+    const clicks = [];
+    for (const id of LAYER_IDS) {
+      const n0 = await jmnode();
+      const r = JSON.parse(String(await ctx.exec(`(function(){var ex=document.querySelector('jmexpander[nodeid="${id}"]');if(!ex)return JSON.stringify({found:false});var rr=ex.getBoundingClientRect();return JSON.stringify({found:true,visible:!!(rr.width>0&&rr.height>0)});})()`)));
+      if (!r.found || !r.visible) { clicks.push({ id: id, ok: false, why: 'no-button' }); continue; }
+      await ctx.exec(`(function(){var ex=document.querySelector('jmexpander[nodeid="${id}"]'); ex.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true;})()`);
+      await new Promise((res) => setTimeout(res, 1200));
+      const n1 = await jmnode();
+      const st = JSON.parse(String(await ctx.exec(`(function(){var n=MM.state.jm.get_node("${id}");var ex=document.querySelector('jmexpander[nodeid="${id}"]');return JSON.stringify({expanded:!!(n&&n.expanded),children:(n&&n.children||[]).length,text:ex?ex.textContent:null});})()`)));
+      clicks.push({ id: id, ok: (n1 > n0) && st.expanded && st.text === '−', before: n0, after: n1, text: st.text });
+    }
+    const badClicks = clicks.filter((c) => !c.ok);
+    if (badClicks.length) bad.push('点了没反应/没展开：' + JSON.stringify(badClicks));
+
+    return {
+      ok: bad.length === 0,
+      text: (bad.length ? '不达标：' + bad.join(' · ') + ' ｜ ' : '') +
+        JSON.stringify({ layer: before.map((x) => ({ id: x.id, pend: x.pendingKids, kids: x.children, exp: x.expanded, btn: x.exVisible ? x.exText : 'none' })), clicks })
+    };
   }
 });
+

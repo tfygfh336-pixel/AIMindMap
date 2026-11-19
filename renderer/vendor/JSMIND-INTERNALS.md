@@ -56,6 +56,12 @@
 | `view.zoom_in` / `view.zoom_out` | `app-core.js:289-290` | 同上，改走后者的统一入口 |
 | `view.show_lines` | `app-view.js:1143`（`installRootLineOverride`）/ `:1146`（`view.show_lines =`） | 主题模式下必须**跳过"根 → 顶层主题"的连线**；并按"所属顶层主题树"的偏移移动线两端 —— 库里没有这个概念 |
 
+### 1c. 一个"包装"（调原实现，只在一种情况下补一句）
+
+| 库方法 | 我们的实现 | 为什么必须包这一层 |
+|--------|-----------|------------------|
+| `view._show_expander` | `app-core.js` 的 `installPendingExpanders`（懒建树分支才装） | 库的判据是 `node.children.length === 0 ⇒ 把圆钮藏起来`。懒建树下边界节点的子树在 `pendingSubtrees` 里、`children` 为空 ⇒ 每轮 `show_nodes()` 都把它藏起来。包装里让"有 pending"也算有孩子，位置/文字仍走库的同一套（`_get_expander_text` + `layout.get_expander_point` + 同一个 view offset）；**点击不接管**（库委托 → `jm.toggle_node` → 产品实现）。详见 `src/lazy-expander.js` |
+
 ## 2. 我们**刻意不用**的内部物（升级时不要"顺手接回去"）
 
 | 符号 | 结论 | 依据 |

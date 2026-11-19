@@ -1552,7 +1552,12 @@
      * → `expand_node(parent)`，把父节点 expanded 顺手改成 true ⇒ 补完再读 `n.expanded` 一定是 true，
      * 于是"第一次双击"永远走**收起**分支（状态栏「已收起」+ 画面零变化），第二次才真展开。
      * 老板 18:2x 报的就是这个。 */
-    const wasExpanded = !!n0.expanded;
+    /* 【tmwmx6cgg】边界节点（子树还在 `pendingSubtrees` 里、`children` 为空）在画面上**永远是收起的**：
+     * 即使某条路径（`expand_all` / 存档里的 true）把 `expanded` 写成了 true，这里也按收起算
+     * ⇒ 第一次点一定是"展开"（先补这一层再摊开），不会落进"收起一个看不见的子树"、看起来没反应。
+     * 判据与 `app-core.js` 的 `installPendingExpanders` 同一份（钮上的字也按收起画）。 */
+    const isBoundary = !(n0.children && n0.children.length) && !!(MM.lazyPendingOf && MM.lazyPendingOf(id));
+    const wasExpanded = isBoundary ? false : !!n0.expanded;
     /* 【tmwah5e2w · 回归修复】`1fb6c78` 的口径搬回来：**双击 = 收起 / 展开**（不是"只展开一层"）。
      * 与 `1fb6c78` 唯一的不同是懒建树：那时子树全在内存里，`children` 一定非空；现在边界节点的
      * 子节点在 `state.pendingSubtrees` 里 ⇒ 先把**这一层**挂上来（`lazyMaterializeOne` = 一次真重排），

@@ -14,6 +14,42 @@
 
 ## [Unreleased]
 
+### 懒建树边界节点的展开钮：回到库的同一条路（tmwmx6cgg，2026-11-19）
+
+- **病灶（老板实测）**：comnet /「课程笔记」下**同一层**的 M1–M5 五个节点，界面上"有的有 ⊕、有的没有、有的点了没反应"。
+- **真因两条（都在同一层里可复现，与数据是否缺孩子无关——五个都有 16/27/46/13/6 个子节点）**：
+  1. **钮是应用层补的 DOM**。库的 `show_nodes()` 每轮对每个可见节点调 `_show_expander()`，而它对
+     `children.length === 0` 的节点直接 `display:none`；懒建树下边界节点的子节点在 `pendingSubtrees` 里 ⇒
+     库每轮藏、补丁在 relayout 之后再点亮 ⇒ **两套逻辑抢同一个元素**，"这一轮有没有走到补丁"决定有没有钮。
+  2. **挂上来时照抄数据里的 `expanded:true`**。子树还在 pending、画面上一个孩子都没有 ⇒ 第一次点圆钮
+     走的是库 `toggle_node` 的**收起**分支 ⇒ 画面零变化。comnet 的真实差异就在这里：
+     `.view-state.json` 里 md-m1/m2/m3/m5 = `true`、**md-m4 = `false`** ⇒ 同层 5 个里只有 M4 第一次点能动。
+- **改法（不回退懒建树、不另造元素、不在补丁上打补丁）**：判据收回两处单源 —
+  · `src/lazy-expander.js`（新增，UMD 纯函数）：`defersSubtree / mountedExpanded / shouldShowExpander / expanderText`；
+  · `renderer/app-core.js`：边界节点的钮改由**包装库的 `view._show_expander`** 产出（"有 pending"也算有孩子，
+    位置/文字仍走库的 `_get_expander_text` + `layout.get_expander_point` + 同一个 view offset）；点击**不接管**，
+    走库委托 → `jm.toggle_node` → `MM.toggleNodeExpanded`（既有产品实现，含"先补这一层再展开"）。
+    删掉 `lazyDrawPlaceholders`（91 行）、`data-lazy-plus` 标记、以及挂载时照抄 `expanded` 的那一处。
+- **对照读数（两层，都可复跑）**：
+  · **库级（真 Chromium 页 + 真 `renderer/vendor/jsmind.js` + 同一份 `src/lazy-expander.js`）**：照 comnet 形状造
+    root → 课程笔记 → M1–M5（16/27/46/13/6），子树全留 pending。旧行为（无包装、挂载照抄 expanded）：
+    **可见 ⊕ = 0 个**（5 个 `jmexpander` 全是 `display:none`、文字 `-`）；修完：**可见 ⊕ = 5 个**
+    （`display:""`、文字 `+`、`expanded` 全 false），点 M1 ⇒ `jmnode` **7 → 23**（+16，正好是它的子节点数）、
+    `expanded` 转 true。同一页里另验一条：对 `jmexpander` 派发 `click`（`bubbles:true`）**真的会**送到
+    `jm.toggle_node('md-m2')` ⇒ 冒烟断言用的那条点击路径成立（不是"点了没反应"的那一半）。
+  · **数据级（真实 comnet：`.view-state.json` + 项目 JSON）**：md-root 这一层 7 个节点、其中 5 个有子节点；
+    旧口径 **4/5 第一次点击是"收起"**（m1/m2/m3/m5，画面零变化，只有 m4 展开），新口径 **5/5 都是"展开"**。
+    全树第一层 14 个节点：旧口径第一次点没反应的有 **5 个**，新口径 **0 个**。
+- **顺带钉住的一条库事实**（原先注释写反了）：本库**公开** `add_node` 只认 5 个形参，第 6 个（expanded）
+  被**静默丢弃**、新节点一律建成 `expanded:true`（实测：传 `false`，`get_node().expanded` 仍是 `true`）
+  ⇒ 挂载后必须**显式写一次** `node.expanded`，否则判据等于没接（`renderer/app-core.js` 已照此落地）。
+- **判据**：`scripts/smoke/71-mode-surface.js` 那条断言改写为"**同层 5 个节点 5 个可见 ⊕**、逐个真点一次
+  `jmnode` 必须增加、按钮必须变 `−`"（原来按"至少有 1 个占位"判 ⇒ 天生放过这半边）；新增单测
+  `tests/lazy-expander.test.js`（5 条，含本层的对照读数）。
+- **未在本机跑到的部分（如实记）**：本会话沙箱里 Electron 起不来（mojo 命名管道 `拒绝访问 0x5`）、
+  vitest 起不来（vite 要 spawn 子进程 `EPERM`）⇒ `npm run verify` / 冒烟断言 / vitest 需在宿主侧跑一次；
+  规则本身已用**同一份断言**经纯 node 跑过（`run-asserts.js`，5/5 通过）。
+
 ### 概念目录去噪：疑似代码标识符「标注 + 下沉 + 开关」（tmwcf52t3，2026-11-12）
 
 - **病灶（实测）**：`concept-candidates comnet` 582 条按提及次数降序，前 5 = `Makefile 1512 / Open 452 / IP 层 410 /

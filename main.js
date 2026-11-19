@@ -3882,6 +3882,8 @@ function registerIpc() {
 
   ipcMain.handle('project:read', (e, name) => {
     const __t0 = Date.now();
+    /* 【tmwn0o2lb】打开项目 ⇒ 延后检测**这一个项目**的绑定目录（不扫全库） */
+    try { checkOnProjectOpen(name); } catch (err) { /* 检测起不来不影响打开 */ }
     // 走 store.read()：BOM 容错 + 路径校验 + 项目不存在时给出明确错误
     const r = store.read(name);
     console.log('[perf] project:read ' + name + ' ' + (Date.now() - __t0) + 'ms cached=' + !!r.cached);
@@ -7630,6 +7632,98 @@ function fileWatchTick() {
 }
 
 /** 启/停定时器（间隔改了、或菜单切换时调它） */
+/* 【tmwn0o2lb】老板原话：「打开对应项目时才自动检测；没打开 comnet 就不检测」。
+ * 与每小时的全库探测的区别只有两点：**范围**（只查这一个项目）与**时机**（打开后 1.5s，避让首屏）。
+ * 三条纪律：
+ *   ① 不拖慢打开：延后 1.5s 起子进程，且与 `bindSyncInFlight` 互斥（同一项目正在同步就不查）；
+ *   ② 不刷屏：同一份"变化签名"只提示一次（与定时探测共用 `fileWatchSig` 的去重思路，按项目分开记）；
+ *   ③ 只报笔记类：与定时探测**同一条判据**（`summary.byKind.note`；`--check` 只读，零写盘）。
+ * 关掉提醒（间隔=关闭）时也不做：那是用户明确说过"不要打扰"。 */
+const openCheckInFlight = new Set();
+const openCheckSig = new Map();          // 项目名 → 上次提示过的签名
+
+function checkOnProjectOpen(project) {
+  /* 【tmwn0o2lb】老板实测口径：E:\markdown **17979 个文件 / 15.6GB**，`readdir + stat` 全量约 **3.1s**；
+   * 而 `bind-sync --check` 单次要 3m44s（它还要解析/转换）。所以这里**只比清单**：
+   *   · 每个项目存一份 `<项目目录>/.dir-manifest.json`（rel → [mtimeMs, size]，**旁路文件**，不进数据）；
+   *   · 打开时只扫**这一个项目绑定的目录**（子进程里扫，主线程不被 3s 的遍历占住）；
+   *   · 只有"笔记类（.md/.markdown）有增/改/删"才提示，且走既有的 `#err-toast`。
+   * 三条闸仍在：① 与同步单飞互斥；② 同一份变化只提示一次；③ 没有基线（第一次）只建基线不提示。 */
+  const name = String(project || "");
+  if (!name) return;
+  if (!readFileWatchInterval()) return;                      // 用户关了提醒
+  if (openCheckInFlight.has(name) || bindSyncInFlight.has(name)) return;
+  if (openCheckInFlight.size > 0) return;                    // 全局最多一个（切项目不叠扫描）
+  setTimeout(() => {
+    if (openCheckInFlight.has(name) || bindSyncInFlight.has(name)) return;
+    openCheckInFlight.add(name);
+    const done = () => openCheckInFlight.delete(name);
+    let rows = [];
+    try {
+      const r = store.read(name);
+      const list = Array.isArray(r.data.bindings) ? r.data.bindings : [];
+      rows = list.filter((b) => b && b.dir && (b.status === undefined || b.status === "watching"))
+        .map((b) => ({ id: String(b.id || "b"), dir: String(b.dir) }));
+    } catch (e) { done(); return; }
+    if (!rows.length) { done(); return; }                   // 这个项目没有绑定 ⇒ 不检测（老板要的正是这条）
+    const cp = require("child_process");
+    const script = path.join(ROOT, "scripts", "manifest-scan.js");
+    const projDir = path.join(PROJECTS_DIR, name);
+    let pending = rows.length;
+    const notes = { added: [], modified: [], deleted: [] };
+    let totalMs = 0;
+    let hadPrevAny = false;
+    rows.forEach((b) => {
+      const mf = path.join(projDir, ".dir-manifest.json");
+      const t0 = Date.now();
+      cp.execFile(process.execPath, [script, b.dir, mf, mf],
+        { env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: "1" }), timeout: 180 * 1000, windowsHide: true, maxBuffer: 32 * 1024 * 1024 },
+        (err, stdout) => {
+          totalMs += Date.now() - t0;
+          pending -= 1;
+          if (!err && stdout) {
+            let res = null;
+            try { res = JSON.parse(String(stdout)); } catch (e) { res = null; }
+            if (res && res.ok) {
+              hadPrevAny = hadPrevAny || !!res.hadPrev;
+              let cls = null;
+              try { cls = require("./src/doc-import.js").classifyBindingFileKind; } catch (e) { cls = null; }
+              const isNote = (rel) => {
+                if (!cls) return /\.(md|markdown)$/i.test(rel);
+                try { return cls(rel).kind === "note"; } catch (e) { return false; }
+              };
+              ["added", "modified", "deleted"].forEach((k) => {
+                (res.diff[k] || []).forEach((rel) => { if (isNote(rel)) notes[k].push(rel); });
+              });
+            }
+          }
+          if (pending > 0) return;
+          done();
+          const total = notes.added.length + notes.modified.length + notes.deleted.length;
+          if (!hadPrevAny) { console.log("[file-watch] 打开 " + name + "：首次建基线（" + totalMs + "ms，扫描 " + rows.length + " 个绑定目录）"); return; }
+          if (!total) { console.log("[file-watch] 打开 " + name + "：笔记没有变化（" + totalMs + "ms）"); return; }
+          const sig = JSON.stringify([name, notes.added.slice(0, 5), notes.modified.slice(0, 5), notes.deleted.slice(0, 5)]);
+          if (openCheckSig.get(name) === sig) return;
+          openCheckSig.set(name, sig);
+          const parts = [];
+          if (notes.added.length) parts.push("新增 " + notes.added.length + " 篇笔记");
+          if (notes.modified.length) parts.push("修改 " + notes.modified.length + " 篇笔记");
+          if (notes.deleted.length) parts.push("删除 " + notes.deleted.length + " 篇笔记");
+          const preview = notes.added.concat(notes.modified).slice(0, 3);
+          const msg = "「" + name + "」跟踪的文件夹有笔记更新（" + parts.join(" · ") + "）"
+            + (preview.length ? "：" + preview.join("、") + (preview.length >= 3 ? " 等" : "") : "")
+            + " —— 执行一次 bind-sync 即可同步";
+          try {
+            require("electron").BrowserWindow.getAllWindows().forEach((w) => {
+              if (w && !w.isDestroyed()) w.webContents.send("app:files-updated", { message: msg, project: name, at: new Date().toISOString() });
+            });
+          } catch (e) { /* 没窗口就跳过 */ }
+          console.log("[file-watch] 打开 " + name + " 检测（" + totalMs + "ms）：" + msg);
+        });
+    });
+  }, 1500);
+}
+
 function restartFileWatch() {
   if (fileWatchTimer) { clearInterval(fileWatchTimer); fileWatchTimer = null; }
   const interval = readFileWatchInterval();

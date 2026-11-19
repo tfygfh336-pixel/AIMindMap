@@ -257,12 +257,28 @@
     try {
       (kids || []).forEach((child) => {
         if (jm.get_node(child.id)) return;
+        /* 【tmwmx6cgg】**挂上来时 `expanded` 必须与画面一致**（判据单源在 `src/lazy-expander.js`）。
+         * 原先这里照抄 `child.expanded !== false`：comnet 的 M1/M2/M3/M5 在数据里是 true，
+         * 可它们的子树还留在 `pendingSubtrees` 里、画面上一个孩子都没有 ⇒ 节点成了
+         * "按钮是 +、数据说已展开"。第一次点圆钮走 `toggle_node` 的**收起**分支，画面零变化
+         * —— 老板报的"点了没反应"。同一层的 M4 恰好在视图态里是 false，所以只有它正常。
+         * 规则：子树留 pending ⇒ 挂上来就是收起的（与 `lazyPrune` 在截断层同一条，只是补到这一层）。 */
+        const hasGrand = Array.isArray(child.children) && child.children.length > 0;
+        const expanded = (typeof MMLazyExpander !== 'undefined')
+          ? MMLazyExpander.mountedExpanded(child)
+          : (hasGrand ? false : child.expanded !== false);
         try {
           jm.add_node(String(pid), child.id, child.topic, Object.assign({}, child, { children: [] }),
-            undefined, child.expanded !== false);
+            undefined, expanded);
+          /* ⚠️ 本库的**公开** `add_node` 只认 5 个形参：第 6 个（expanded）被**静默丢弃**，
+           * 新节点一律建成 `expanded:true`（实测：传 false，`get_node().expanded` 仍是 true）。
+           * 所以判据必须在挂载后**显式写一次**，否则 `mountedExpanded()` 等于没接。
+           * 判据本身只有一份（`src/lazy-expander.js`），这里只是把它落到节点上。 */
+          const nn = jm.get_node(String(child.id));
+          if (nn) nn.expanded = expanded;
           added += 1;
         } catch (e) { /* 单个挂不上不废整层 */ }
-        if (Array.isArray(child.children) && child.children.length) {
+        if (hasGrand) {
           pending[String(child.id)] = child.children;   // 孙辈留到下次展开
         }
       });
@@ -274,14 +290,6 @@
     try { if (view && typeof view.relayout === 'function') view.relayout(); } catch (e) { /* 排不上不阻断 */ }
     return added;
   }
-  /** 【tmw9bwcvh / A′】给"边界节点"（有 pending 子节点、但 `children` 为空）画一个**纯 DOM** 的 `+` 占位。
-   *
-   *  为什么需要：懒建树把第 2 层以下的子树留在 `pendingSubtrees` 里，边界节点 `children` 为空 ⇒
-   *  本库判"没有孩子"就**不画 `jmexpander`** ⇒ 界面上没有 +、也没有展开入口（老板实测"点了没反应"）。
-   *
-   *  纪律（老板定的 A′）：**只进 DOM，不进 `mind.nodes`、不写 JSON** —— 检索/导出/CLI 都看不到它；
-   *  点它 ⇒ `lazyMaterialize()` 补全子树 ⇒ `expand_node()` ⇒ 重绘后由 relayout hook 重新插回。
-   *  幂等：同一节点只插一个；pending 里没有的 pid 顺手清掉（= 已经材料化的节点）。 */
   /* 【tmwkeq9sd】"打开就能看到内嵌块"：把带 embed 的节点连同祖先链物化 + 展开。
    * 为什么需要：懒建树只喂前两层（comnet 上必须这样，否则首屏分钟级），而 notekeeper 的
    * 15 个块在更深的层 ⇒ 打开时屏幕上一个都看不到，用户以为"画的功能没做完"。
@@ -332,101 +340,67 @@
 
   /* 【tmwkeq9sd】暴露给读数/复验（不改变行为） */
   MM.revealEmbedNodes = (jm) => revealEmbedNodes(jm || state.jm, 40);
-  function lazyDrawPlaceholders(jm) {
-    const pending = state.pendingSubtrees;
-    if (!jm || !jm.mind || !document) return 0;
-    /* 清掉过期占位（pid 已不在 pending ⇒ 子树已补全）。
-     * ⚠️ 现在那个 `jmexpander` **是库自己的元素**（不再是我们 append 的）⇒ 只清标记并藏起来，
-     * **绝不 remove()**（删掉库的元素会让这个节点以后永远没有展开圆钮）。 */
-    Array.prototype.slice.call(document.querySelectorAll('jmexpander[data-lazy-plus]')).forEach((p) => {
-      const pid0 = p.getAttribute('data-lazy-plus');
-      if (!pending || !pending[pid0]) {
-        p.removeAttribute('data-lazy-plus');
-        p.style.display = 'none';
-        p.style.visibility = 'hidden';
+  /* 【tmwmx6cgg】**边界节点的圆钮回到库的同一个判定点**（取代原先"relayout 之后再补一个"的补丁）。
+   *
+   *  根因：库的 `show_nodes()` 每轮对**每个可见节点**调 `_show_expander()`，而它头一句就是
+   *   `if (0 == node.children.length) { display:none; visibility:hidden; return }`。
+   *   懒建树下边界节点的子节点在 `pendingSubtrees` 里、`children` 为空 ⇒ 库每轮都把钮藏起来；
+   *   补丁在 relayout 之后又把同一个元素点亮 ⇒ **两套逻辑抢同一个元素**，谁后跑谁赢。
+   *   于是同层节点的按钮取决于"这一轮有没有走到补丁"（`el.style.display==='none'` 早退、
+   *   `get_expander_point` 取不到就 return）—— 老板看到的"有的有、有的没有"就是这个。
+   *
+   *  现在在库判定点补一句：**子树还在 pending 里也算"有孩子"**，位置/文字仍用库的同一套
+   *  （`_get_expander_text` + `layout.get_expander_point` + 同一个 view offset）
+   *  ⇒ 与真圆钮同一个元素、同一份公式、同一个生命周期，零差异。
+   *
+   *  点击**不需要任何额外代码**：库的委托 → `jm.toggle_node` → `MM.toggleNodeExpanded`
+   *  （产品实现，app-actions.js：先 `lazyMaterializeOne` 补这一层，再按 `expanded` 展开）。
+   *  这也是"回到早期实现"的含义 —— 早期没有懒建树，钮本来就只有这一条路。
+   *
+   *  只在懒建树分支装（`lazyInstallHooks`）；非懒建树时 children 都是真的，库自己就对。 */
+  function installPendingExpanders(jm) {
+    const vw = jm && jm.view;
+    if (!vw || typeof vw._show_expander !== 'function' || vw.__mmPendingExpanders) return false;
+    vw.__mmPendingExpanders = true;
+    const orig = vw._show_expander;
+    vw._show_expander = function (node, offset) {
+      if (!node || node.isroot) return orig.apply(this, arguments);
+      /* 只要有真实孩子，就完全交回库（含 children>0 时的 +/− 文字与坐标） */
+      if (node.children && node.children.length) return orig.apply(this, arguments);
+      /* 子树还没挂上来（在 pendingSubtrees 里）⇒ 库的"0 个孩子"判据不成立，这里按"有孩子"摆 */
+      const pend = state.pendingSubtrees;
+      if (!pend || !pend[String(node.id)]) return orig.apply(this, arguments);
+      const ex = node._data && node._data.view && node._data.view.expander;
+      if (!ex) return orig.apply(this, arguments);
+      try {
+        const off = offset || this.get_view_offset();
+        const pt = this.layout.get_expander_point(node);
+        if (!pt) return orig.apply(this, arguments);
+        /* 边界节点的**画面状态永远是"收起"**：子树还没挂上来 ⇒ 显示 `+`。
+         * 即使 `expand_all` 之类把 `expanded` 改成了 true，这里也不跟着写成 `−`
+         * （点了仍然是展开 —— 见 `app-actions.js` 的 `toggleNodeExpanded` 用同一条判据）。 */
+        ex.textContent = (typeof MMLazyExpander !== 'undefined')
+          ? MMLazyExpander.expanderText(false)
+          : (typeof this._get_expander_text === 'function' ? this._get_expander_text(node) : '+');
+        ex.style.left = (off.x + pt.x) + 'px';
+        ex.style.top = (off.y + pt.y) + 'px';
+        ex.style.display = '';
+        ex.style.visibility = 'visible';
+        return undefined;
+      } catch (e) {
+        /* 取不到坐标就交回库（宁可没钮，也不许把整轮 show_nodes 抛断） */
+        return orig.apply(this, arguments);
       }
-    });
-    if (!pending) return 0;
-    let n = 0;
-    /* 【tmwahsexf】**复用库自己的 `jmexpander`，不再另造一个 DOM 圆钮**。
-     * 症状 A（圆钮移位）的真因就是"两套实现两种算法"：
-     *   · 我们以前 append 的 `data-lazy-plus` 圆钮：`left = offsetLeft + offsetWidth + 2`、`top = …-7`；
-     *   · 库自己的 `jmexpander`：`_show_expander` 用 `layout.get_expander_point(node)` + `view.get_view_offset()`。
-     * 两者差 1–2px（实测：折叠前 (-0.8,-2) → 折叠后 (-1.8,-0.7) → 再展开 (-2.3,-0.7)），
-     * 而且**边界节点一旦补出子节点就换成库那个元素** ⇒ 用户看到圆钮"跳一下"。
-     * 现在统一到库那一套：同一个元素、同一个公式 ⇒ 三时刻偏移一致（判据见 `.review/20261110-圆钮与连线回归`）。
-     * 另一个副作用一起消掉：旧实现点 `+` 走的是 `lazyMaterialize(jm)`（**整树补全**）——
-     * comnet 上点一下就 500MB 内存 + 分钟级跑飞；现在只补**这一层**。 */
-    Object.keys(pending).forEach((pid) => {
-      const node = jm.get_node(pid);
-      if (!node || (node.children && node.children.length)) return;
-      const v = node._data && node._data.view;
-      const el = v && v.element;
-      const ex = v && v.expander;
-      /* 【tmwlgpv9n】边界节点（子节点还在 pending 里）库**没有给它的 expander** ⇒ 右边没有 +，
-       * 用户看到的是"折叠着却没入口"，双击第一次只是把折叠落实、第二次才展开。
-       * 这里给这类节点补一个库同款 expander 元素（同一个 jmexpander 标签/定位公式），
-       * 点它走 lazyMaterializeOne 只补这一层。 */
-      if (el && !ex) {
-        const ex2 = document.createElement('jmexpander');
-        ex2.className = 'jmexpander';
-        ex2.textContent = '+';
-        ex2.style.position = 'absolute';
-        el.appendChild(ex2);
-        if (v) v.expander = ex2;
-        /* 【tmwlgpv9n ②】自造的圆钮**必须自己去补这一层**（库的 expander 自带 expand_node，这个没有）——
-         * 否则就是老板说的"点了无效"：既不展开也不收起。 */
-        ex2.addEventListener('click', function (ev) {
-          ev.stopPropagation(); ev.preventDefault();
-          try {
-            var nn = jm.get_node(pid);
-            if (nn && nn.children && nn.children.length) { jm.expand_node(pid); }
-            else { try { MM.lazyMaterializeOne && MM.lazyMaterializeOne(pid); } catch (e2) {}
-                   try { jm.expand_node(pid); } catch (e3) {} }
-            jm.layout.cache_valid = false; jm.layout.layout(); jm.view.show(false);
-            try { lazyDrawPlaceholders(jm); } catch (e4) {}
-          } catch (e5) { /* 点不动也不该把整轮拖垮 */ }
-        });
-      }
-      if (!el || !ex) return;                                   // 没有自己的 expander 就不画（不另造）
-      /* 【tmwkr5y9t】可见性只看**内联** display： 会强制一次样式重算，
-       * 这段对 94 个 pending 节点 × 每轮 relayout 都跑 ⇒ trace 里 UpdateLayoutTree 9116 次的重要来源。
-       * jsMind 隐藏节点就是写内联 ，所以等价且零代价。 */
-      if (el.style.display === 'none') return;                   // 节点不可见就别画
-      /* 位置：与库 `_show_expander` 逐字同一个公式（同一份 layout 缓存 + 同一个 view offset） */
-      let pt = null;
-      try { pt = jm.layout.get_expander_point(node); } catch (e) { pt = null; }
-      if (!pt) return;
-      let off = { x: 0, y: 0 };
-      try { off = jm.view.get_view_offset() || off; } catch (e) { /* 取不到就用 0 */ }
-      ex.textContent = '+';
-      /* 【tmwaiwozw】坐标统一由 placeExpanders 摆（同一份公式 ⇒ 不会在两套算法间跳） */
-      ex.style.display = '';
-      ex.style.visibility = 'visible';
-      ex.setAttribute('data-lazy-plus', pid);                    // 只是标记（供清理/读数），不参与定位
-      if (!ex.__lazyBound) {
-        ex.__lazyBound = true;
-        ex.addEventListener('click', function (e) {
-          /* 自己处理：**只补这一层**，然后显式展开；并阻止库的 click_handle 再 toggle 一次
-           * （否则同一个点击会"补一层 + 展开 + 收起"，一看就是没反应）。 */
-          e.stopPropagation();
-          e.preventDefault();
-          const cur = jm.get_node(pid);
-          if (cur && !(cur.children && cur.children.length)) {
-            try { lazyMaterializeOne(jm, pid); } catch (err) { /* 补不上不阻断 */ }
-          }
-          try { jm.expand_node(pid); } catch (err) { /* 展开失败不阻断 */ }
-          try { lazyDrawPlaceholders(jm); } catch (err) { /* 画不出不影响展开结果 */ }
-        });
-      }
-      n += 1;
-    });
-    return n;
+    };
+    return true;
   }
 
   function lazyInstallHooks(jm) {
     if (!jm || jm.__lazyHooked) return;
     jm.__lazyHooked = true;
+    /* 圆钮必须**在第一次 show_nodes 之前**就接上：否则首帧的边界节点右边是空的，
+     * 要等一次 relayout 才出现（这正是"打开时有的有、有的没有"的一半来源）。 */
+    installPendingExpanders(jm);
     /* 【tmwa1j57y】收起的节点必须**真的看不见**：`style.css` 有一条 `jmnode { display:-webkit-box !important }`，
      * 而库收起时只写内联 `display:none`（不带 !important）⇒ 被那条规则顶回 `flow-root`，
      * 于是"`expanded=false`、存档也写了 false，但画面上 121 个节点一个没少"（老板实测）。
@@ -458,8 +432,8 @@
      *   · `jm.collapse_node` 里补 `jm.view.relayout()` —— 库自己已经排过一次 ⇒ 双倍重排。
      *   · `view.relayout` 钩子里再 `syncNodeDisplay()`（全量扫所有节点改写内联 display）——
      *     把库里"不可见"的节点重新显示出来，但它们的位置还是上一次排版的坐标 ⇒ 同样造成重叠。
-     * 现在：库怎么排就是怎么排（一次 `show` 一次 `relayout`），我们只在重排后把 `+` 占位贴回去。 */
-    /* 每次重排后把占位重新贴回去（jsMind 的 show_nodes 只摆它自己创建的元素，不会动我们 append 的）。 */
+     * 现在：库怎么排就是怎么排（一次 `show` 一次 `relayout`）；边界节点的圆钮由
+     * `installPendingExpanders` 在库的 `_show_expander` 里一并摆好 ⇒ 这里不需要再"贴回去"。 */
     const vw = jm.view;
     if (vw && typeof vw.relayout === 'function' && !vw.__lazyRelayoutHooked) {
       vw.__lazyRelayoutHooked = true;
@@ -467,7 +441,6 @@
       vw.relayout = function () {
         const r = orig.apply(vw, arguments);
         try { if (MM.invalidateNodeSizes) MM.invalidateNodeSizes(); } catch (e) { /* 缓存作废失败就用旧的 */ }
-        try { lazyDrawPlaceholders(jm); } catch (e) { /* 画不出来不影响重排结果 */ }
         try { placeExpandersSoon(jm); } catch (e) { /* 圆钮摆不上不影响重排结果 */ }
         return r;
       };
@@ -484,7 +457,8 @@
    *  一旦补出子节点就换回库的位置 ⇒ 同一位置在两套公式间跳 1–2px = 老板报的**圆钮移位**。
    *  现在库的 `_show_expander` 照跑（它管 `+`/`−` 文字与显示/隐藏），我们在**重排之后统一重摆一次坐标**。
    *
-   *  不改的：不碰 `display/visibility`（那是库与 `lazyDrawPlaceholders` 的事）、
+   *  不改的：不碰 `display/visibility`（那是库的 `_show_expander` 的事：真节点看 children，
+   *  边界节点由 `installPendingExpanders` 按 pending 补同一句）、
    *  不改节点位置、不碰数据；取不到元素的节点跳过。 */
   const EXPANDER_GAP = 4;          // 圆钮与节点右缘之间的白缝（e_panel 逻辑像素）
   /* 【tmwkq1qul】placeExpanders 原来对**每个** expander 都：读 getComputedStyle → 写 2 个坐标 →
@@ -514,7 +488,7 @@
     const items = [];
     for (let i = 0; i < list.length; i++) {
       const ex = list[i];
-      const id = ex.getAttribute('nodeid') || ex.getAttribute('data-lazy-plus');
+      const id = ex.getAttribute('nodeid');
       if (!id) continue;
       const node = jm.get_node(id);
       const v = node && node._data && node._data.view;
@@ -743,7 +717,6 @@
   MM.__shardComplete = true;
   MM.lazyPendingOf = lazyPendingOf;
   MM.lazyInstallHooks = lazyInstallHooks;
-  MM.lazyDrawPlaceholders = () => lazyDrawPlaceholders(state.jm);
   MM.setLazyOpen = (on) => { MM.lazyOpen = !!on; return MM.lazyOpen; };
   /* 【tmwbjbkuk】**➕➖ 只由 `show_nodes()` 摆**（`_show_expander` 只在 show/relayout 里跑）⇒
    * 任何"没走 show_nodes 的位置变化"（拖画布、缩放、懒补层局部重排）都会让圆钮停在旧坐标。
@@ -1887,10 +1860,11 @@
      * 数据结构与文件格式一个字节都不变：serializeTree 在遍历里合并 pending（纯读）。
      * 开关 `MM.lazyOpen`；`MM.setLazyOpen(true/false)` 可随时切。
      *
-     * ⚠️【tmw9bwcvh / A′】默认**开**着，但边界节点必须画 `+` 占位：
-     *  懒建树让边界节点 `children` 为空 ⇒ 本库不画 `jmexpander` ⇒ 界面没有展开入口（老板实测）。
-     *  解法不是关懒建树（comnet 关掉后首屏 6.7–9.3s，侧栏开着时更慢），而是由
-     *  `lazyDrawPlaceholders()` 给这些节点补一个**纯 DOM** 的 `+`（不进数据）。 */
+     * ⚠️【tmwmx6cgg】默认**开**着，但边界节点必须有展开钮：
+     *  懒建树让边界节点 `children` 为空 ⇒ 库的 `_show_expander` 会把钮藏起来（`display:none`）。
+     *  解法不是关懒建树（comnet 关掉后首屏 6.7–9.3s，侧栏开着时更慢），也不是另造一个 DOM 圆钮，
+     *  而是让库的同一处判定知道"子树还在 `pendingSubtrees` 里"——由 `installPendingExpanders` 接上，
+     *  位置/文字/点击全部走库与产品原有的那一条路（见该函数的头注释）。 */
     const lazyOn = (typeof MM.lazyOpen === 'boolean') ? MM.lazyOpen : true;
     let prunedLazy = null;
     if (lazyOn && MM.lazyPrune) {
@@ -1898,8 +1872,10 @@
       if (prunedLazy && prunedLazy.pendingCount > 0) {
         state.pendingSubtrees = prunedLazy.pending;
         state.__parentOf = prunedLazy.parentOf || null;   /* 【tmwkeq9sd】给"露出内嵌块"用 */
-        MM.adapter.loadTree(jm, prunedLazy.shown);
+        /* 【tmwmx6cgg】**先装 hook 再 loadTree**：圆钮由库的 `_show_expander` 在 show_nodes 里一并摆，
+         * 装晚了首帧的边界节点右边就是空的（要等一次 relayout 才出现）。 */
         MM.lazyInstallHooks(jm);
+        MM.adapter.loadTree(jm, prunedLazy.shown);
         /* 【tmw9g7zhl】**视图态优先于懒建树**：旁路里存着 expanded=true 的节点，如果它的子树还在
          * `pendingSubtrees` 里，就永远画不出来（存档说"全展开"、界面只有 2 个节点 —— 老板实测）。
          * 这种情况直接补全（materialize），因为"用户上次看到的视野"本来就包括这些后代。 */
@@ -1922,8 +1898,8 @@
             state.pendingSubtrees = (Object.keys(__collapsed).length ? __collapsed : null);
           }
         } catch (e) { /* 补全失败不阻断打开 */ }
-        /* 【A′】装完 hook 立刻给边界节点补 `+` 占位（纯 DOM）；重排后会由 relayout hook 再补一次 */
-        try { lazyDrawPlaceholders(jm); } catch (e) { /* 占位画不出来不阻断打开 */ }
+        /* 【tmwmx6cgg】这里原先要 "补一次 + 占位"；现在圆钮由 `_show_expander` 的包装在每次
+         * show_nodes 里一并给出 ⇒ 打开这一刻就已经是对的，不需要额外补画。 */
         /* 【tmwkeq9sd】打开项目时，把**带内嵌块**的节点直接露出来（老板要"打开 comnet 就能看到画的东西"）。
          * 只露这些节点所在的祖先链，不做整树补全；上限 40 个父节点，超了就只露前 40 条并记一行。 */
         /* 【tmwkeq9sd】露出内嵌块改到 `state.jm = jm` 之后（见下面），此处不再调 */
