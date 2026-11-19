@@ -15,18 +15,14 @@
     font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; user-select: none; }
   body { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
   /* 拖动区：整条标题栏可拖（-webkit-app-region） */
-  #bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px; height: 40px;
-    -webkit-app-region: drag; border-bottom: 1px solid var(--border); }
-  #bar .grip { color: var(--ink-3); font-size: 12px; padding: 0 2px; }
-  #bar .title { flex: 1; font-size: var(--fs-meta); color: var(--ink-3); }
-  #btn-explain, #btn-ask { height: var(--hit-min); padding: 0 10px; border: 1px solid var(--control);
-    border-radius: var(--r-control); background: var(--surface); color: var(--ink);
-    font-size: var(--fs-control); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
-    -webkit-app-region: no-drag; }
-  #btn-explain:hover, #btn-ask:hover { background: var(--hover); border-color: var(--accent); }
-  #btn-ask { border-color: var(--accent); color: var(--accent); }
-  #btn-collapse { width: 24px; height: 24px; border: 0; background: transparent; color: var(--ink-3);
-    cursor: pointer; -webkit-app-region: no-drag; font-size: 14px; }
+  /* 【tmwn78ssd】顶栏：标题可压缩（省略号），按钮固定 24×24 且 nowrap —— 360 宽下永不折行 */
+  #bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px; height: 34px;
+    -webkit-app-region: drag; border-bottom: 1px solid var(--border); flex-wrap: nowrap; }
+  #bar .grip { color: var(--ink-3); font-size: 12px; padding: 0 2px; flex: 0 0 auto; }
+  #bar .title { flex: 1 1 auto; min-width: 0; font-size: var(--fs-meta); color: var(--ink-3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #bar button { flex: 0 0 auto; }
+  #btn-ask { border-color: var(--accent) !important; color: var(--accent); }
   #body { flex: 1; padding: 8px 10px; overflow: auto; user-select: text; }
   #q { width: 100%; height: 30px; border: 1px solid var(--control); border-radius: var(--r-control);
     padding: 0 8px; font-size: var(--fs-control); outline: none; }
@@ -35,12 +31,14 @@
   #meta { margin-top: 6px; font-size: 11px; color: var(--ink-3); }
   body.collapsed #body { display: none; }
   /* 【tmwn5kziy】会话状态一行：11px、不换行、省略号 —— 不把小窗撑大 */
-  .session-state { margin: 4px 0 2px; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .session-state { margin: 2px 0 6px; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* 模型/推理那一行：11px、单行、不撑大小窗 */
-  .model-row { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; }
-  #model-name { overflow: hidden; text-overflow: ellipsis; }
-  .effort-label { margin-left: auto; display: flex; align-items: center; gap: 4px; }
-  #effort { font: inherit; font-size: 11px; height: 18px; padding: 0 2px; border: 1px solid var(--control); border-radius: var(--r-control); background: var(--surface); color: var(--ink); }
+  /* 【tmwn78ssd】模型行：名字 flex:1 可省略，推理下拉固定 74px，两者都不贴边 */
+  .model-row { display: flex; align-items: center; gap: 6px; margin: 4px 0 6px; font-size: 11px; color: var(--ink-3); white-space: nowrap; min-width: 0; }
+  #model-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .effort-label { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
+  #effort { width: 74px; flex: 0 0 74px; font: inherit; font-size: 11px; height: 20px; padding: 0 2px;
+    border: 1px solid var(--control); border-radius: var(--r-control); background: var(--surface); color: var(--ink); }
   .icon-only { width: 24px; min-width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; line-height: 1; border: 1px solid transparent; background: transparent; border-radius: var(--r-control); cursor: pointer; }
   .icon-only:hover { background: var(--hover); border-color: var(--control); }
 </style>
@@ -48,11 +46,12 @@
 <body>
   <div id="bar">
     <span class="grip">⠿</span>
-    <span class="title">AI MindMap · 解释 / 问一下（Ctrl+Shift+Space）</span>
-    <button id="btn-explain" type="button" title="解释剪贴板里选中的内容（同一套 DSH 能力：检索 + 联网）">💡 解释</button>
-    <button id="btn-ask" type="button" title="问一下">💬问一下</button>
-    <button id="btn-new-session" type="button" class="icon-only" title="新建会话" aria-label="新建会话">🆕</button>
-    <button id="btn-collapse" type="button" title="收起 / 展开">▾</button>
+    <!-- 【tmwn78ssd】顶栏只放图标按钮：窗口固定 360 宽，文字按钮必然折行（老板截图里的"解/释"就是它） -->
+    <span class="title" title="AI MindMap 悬浮 AI 栏（Ctrl+Shift+Space）">AI MindMap</span>
+    <button id="btn-explain" type="button" class="icon-only" title="解释选中的内容" aria-label="解释">💡</button>
+    <button id="btn-ask" type="button" class="icon-only" title="问一下" aria-label="问一下">💬</button>
+    <button id="btn-new-session" type="button" class="icon-only" title="新建会话" aria-label="新建会话">＋</button>
+    <button id="btn-collapse" type="button" class="icon-only" title="收起 / 展开" aria-label="收起或展开">▾</button>
   </div>
   <div id="body">
     <!-- tmwmxjltg 拖放投放：拖进来的节点/详情框显示成一条附件，并**并进提问** -->
@@ -130,7 +129,11 @@
         const info = (r && r.info) || {};
         dshModel = info;
         const nm = document.getElementById('model-name');
-        if (nm) nm.textContent = '模型：' + (info.model || '（DSH 未就绪）') + (info.provider ? '（' + info.provider + '）' : '');
+        /* 【tmwn78ssd】只显示模型名（providers 放 title）：360 宽下带前缀必被省略号截断 */
+        if (nm) {
+          nm.textContent = info.model || '（DSH 未就绪）';
+          nm.title = info.model ? ('模型：' + info.model + (info.provider ? '（' + info.provider + '）' : '')) : 'DSH 还没初始化：开一次侧栏后再看';
+        }
         const sel = document.getElementById('effort');
         if (sel) {
           const opts = (info.efforts && info.efforts.length) ? info.efforts : ['low', 'medium', 'high', 'xhigh'];
