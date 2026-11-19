@@ -2562,6 +2562,8 @@ function getStatus() {
     home: dshHome(),
     status: state.status, visible: state.visible, error: state.lastError,
     width: state.width,
+    /* tmwn73vhq：投放侧要判"是不是 inFlow 模式"来决定**要不要加宽** —— 读不到就永远误判成停靠模式 */
+    inFlow: !!state.inFlow,
     collapsed: !!state.collapsed,          // 【tmwd5gw3n】折叠不等于关闭
     hasView: !!state.view && !viewDead(state.view),
     /* 【tmwcx52u8】第 4 个停靠面板开没开（只读字段）：选项栏那颗按钮点完要回读真值来同步

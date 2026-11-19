@@ -3077,12 +3077,18 @@ async function prefillAfterEnsureOpen(text, opts) {
   if (!isSmoke) {
     try {
       const st1 = dshSidebar.getStatus() || {};
+      /* tmwn73vhq ③ 投放不许改侧栏宽度（老板第二次报这条）。
+       * 旧逻辑窄于 640 就 setWidth(900)；而 inFlow 下那条原生 view 是 0x0（侧栏其实是页面里的 webview）
+       * ⇒ viewWidth 恒为 0 ⇒ 每次投喂都把它改成 900。现在 inFlow 一律不改宽。 */
+      const inFlowNow = !!st1.inFlow;
       const vw = (st1.narrow && typeof st1.narrow.viewWidth === 'number') ? st1.narrow.viewWidth : null;
       const w0 = typeof st1.width === 'number' ? st1.width : 0;
-      if ((vw !== null && vw < 640) || (vw === null && w0 < 720)) {
+      if (!inFlowNow && ((vw !== null && vw < 640) || (vw === null && w0 < 720))) {
         console.log('[dsh-sidebar] 侧栏太窄（view=' + vw + ' width=' + w0 + '）⇒ 加宽到 900 再投喂 ✓');
         dshSidebar.setWidth(900);
-        await new Promise((r) => setTimeout(r, 400));   // 等布局重排（窄→宽实测要一点时间 ✓）
+        await new Promise((r) => setTimeout(r, 400));   // 等布局重排
+      } else if (inFlowNow) {
+        console.log('[dsh-sidebar] inFlow 模式：不改宽度（view=' + vw + ' width=' + w0 + '）');
       }
     } catch (e3) { /* 加宽失败也照样试投喂 ✓ 让它给出自己的原因 ✗ */ }
   }
@@ -6362,6 +6368,23 @@ function registerIpc() {
   /* 测试缝（tmwn4igk0）：把 SEL_DRAG_PROBE 接到 IPC 上 —— 只在 --smoke / --headless-control 生效，
    * 生产里 inject 返回 {ok:false, reason:'smoke-only'}。理由：虚影显不显示 / 摆在哪只能靠原生读数判，
    * 而 headless 没法把真光标挪到侧栏上（上一版只核公式，才漏掉 getStatus 写错这种真 bug）。 */
+  /* tmwn73vhq：指针在侧栏 webview 上松手（宿主页收不到 mouseup）⇒ 按**当前指针**结算一次。
+   * 判定仍只在主进程：用与 ①-A 同一个 effectiveSidebarBounds 算 hit；命中 ⇒ 投喂，未命中 ⇒ 还原偏移。
+   * 没有活动拖拽 ⇒ 什么都不做（那不是一次投放）。 */
+  ipcMain.on('dsh-sidebar:guest-release', () => {
+    const st = selDrag;
+    if (!st || st.ended) return;
+    let hit = false;
+    try {
+      const wb = (st.win && !st.win.isDestroyed() && st.win.getContentBounds) ? st.win.getContentBounds() : null;
+      const vb = effectiveSidebarBounds(wb, dshSidebar.viewBounds());
+      hit = !!(wb && vb && st.pt && dropTarget.isPointInSidebar(st.pt, wb, vb));
+    } catch (e) { hit = false; }
+    console.log('[dsh-sidebar] 侧栏 webview 松手（guest 桥）⇒ hit=' + hit + ' ids=' + st.ids.length);
+    if (hit) selDragFeed(st, 'guest-release');
+    else selNotifyNoFeed(st, 'guest-release');
+    selDragFinish(st, 'guest-release');
+  });
   ipcMain.handle('dsh-sidebar:sel-drag-probe', (_e, o) => {
     const op = String((o && o.op) || 'read');
     if (op === 'inject') return SEL_DRAG_PROBE.inject(o || {});

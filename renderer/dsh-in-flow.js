@@ -297,6 +297,7 @@
       }
     } catch (e) { /* 忽略 */ }   // 供 CSS 覆盖：inFlow 下不许再叠加旧 margin 让位
     installGuestToggleBridge();
+    installGuestReleaseBridge();
     return el;
   }
 
@@ -315,7 +316,9 @@
    *   · host 收到标记 ⇒ 调主进程 `toggleCollapse()`（与菜单/我们的按钮**同一条实现**）⇒ 列一次到 0 / 回到记忆宽。
    * 标记用 '__DSH_TOGGLE__' 前缀，host 处理完立刻把 title 还原成原值（用户看不到闪烁）。
    * ============================================================ */
-  let guestBridgeBound = false;     /* host 侧监听有没有挂上 */
+  let guestBridgeBound = false;
+  let guestReleaseBound = false;   // tmwn73vhq：松手桥（宿主侧监听已挂）
+  let guestReleaseInstalled = false; // tmwn73vhq：guest 里的监听已装     /* host 侧监听有没有挂上 */
   let guestScriptInstalled = false; /* guest 里的按钮监听有没有装上（与上面那个分开：装不上要重试） */
   let guestTries = 0;
   let realTitle = 'DeepSeek Harness';
@@ -330,6 +333,44 @@
       return hitEl !== foldBtn;
     } catch (e) { return false; }
   }
+  /** tmwn73vhq 投放终点桥：inFlow 时侧栏是 <webview>，指针在它上面松手时**宿主页收不到 mouseup**
+   *  ⇒ 节点/详情拖进去永远等不到终点（表现就是"虚影进了、松手没反应"）。
+   *  做法与折叠圆钮同一套已验证的桥：guest 里挂一个 mouseup 监听 → 改 document.title →
+   *  宿主收到 page-title-updated → 叫主进程结算。只报告"松手了"，判定仍只在主进程一处。 */
+  function installGuestReleaseBridge() {
+    if (!el) return;
+    if (!guestReleaseBound) {
+      try {
+        el.addEventListener("page-title-updated", (e) => {
+          const title = String((e && e.title) || "");
+          const K = "__DSH_DROP__";
+          if (title.indexOf(K) !== 0) return;
+          try {
+            const d = window.desktop;
+            if (d && d.dsh && typeof d.dsh.guestRelease === "function") d.dsh.guestRelease();
+          } catch (e2) { /* 没有桥就算了 */ }
+          /* 把标题还原，免得 DSH 侧看到一串标记 */
+          try { el.executeJavaScript("try{document.title=" + JSON.stringify(realTitle || "DeepSeek Harness") + "}catch(e){}"); } catch (e3) { /* 忽略 */ }
+        });
+        guestReleaseBound = true;
+      } catch (e) { /* 通道没接不影响挂载 */ }
+    }
+    if (guestReleaseInstalled) return;
+    const js = [
+      "(function(){",
+      "  if (window.__dshDropBridged) return \"already\";",
+      "  window.__dshDropBridged = true;",
+      "  document.addEventListener(\"mouseup\", function(){",
+      "    try { document.title = \"__DSH_DROP__\" + Date.now(); } catch (e) {}",
+      "  }, true);",
+      "  return \"installed\";",
+      "})()"
+    ].join("\n");
+    try {
+      Promise.resolve(el.executeJavaScript(js)).then(() => { guestReleaseInstalled = true; }).catch(() => { /* 下次再试 */ });
+    } catch (e) { /* 忽略 */ }
+  }
+
   function installGuestToggleBridge() {
     if (!el) return;
     if (!shouldUseGuestBridge()) { guestScriptInstalled = true; return; }

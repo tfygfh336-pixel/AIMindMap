@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld('desktop', {
     /* 【tmwmxrpnz】悬浮 AI 工具栏的作用域：三档 global / app / off（立刻生效，无需重启） */
     scope: () => ipcRenderer.invoke('mini:scope-get'),
     setScope: (v) => ipcRenderer.invoke('mini:scope-set', v),
+    focusSelf: () => ipcRenderer.invoke('mini:focus-self'),
     openCanvas: (project) => ipcRenderer.invoke('mini:open-canvas', project || null),
     /* tmwn6drpf 选中节点 / 划词 ⇒ 把小窗唤起来并带上上下文（只发事件，不等待） */
     context: (payload) => ipcRenderer.send('mini:context', payload || {}),
@@ -319,6 +320,8 @@ contextBridge.exposeInMainWorld('desktop', {
     selDragEnd: (pt) => ipcRenderer.invoke('dsh-sidebar:sel-drag-end', pt),
     /* 测试缝（tmwn4igk0）：只在 --smoke / --headless-control 下有效，生产返回 smoke-only */
     selDragProbe: (o) => ipcRenderer.invoke('dsh-sidebar:sel-drag-probe', o || {}),
+    /* tmwn73vhq 松手桥：侧栏 webview 里松手时宿主页收不到 mouseup ⇒ 由 guest 报上来（只报事件，判定在主进程） */
+    guestRelease: () => ipcRenderer.send('dsh-sidebar:guest-release'),
     /* 跨视图兜底：主进程判出"光标停在侧栏上很久 ⇒ 就是在这儿松手"，把 ids 发回来 ⇒ 渲染层负责投喂 ✓ */
     onSelDrop: (cb) => {
       const wrap = (_e, ids) => cb(ids);
