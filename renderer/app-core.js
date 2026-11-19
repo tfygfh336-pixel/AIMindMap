@@ -666,6 +666,8 @@
         if (MM.centerOnNode) {
           try { MM.centerOnNode('root', { always: __seen < 2 }); } catch (e) { /* 居中失败就保持原视野 */ }
         }
+        /* 【tmwn72rnv】分片到齐时布局可能仍未算完 ⇒ 再排一次带重试的兜底 */
+        try { ensureViewportHasContentUntilVisible(); } catch (e) { }
       } catch (e) { /* 收尾失败不阻断载入 */ }
       if (untouched && typeof MM.markAlignedBaseline === "function") MM.markAlignedBaseline();
     };
@@ -2016,7 +2018,7 @@
       try {
         if (MM.centerOnNode) MM.centerOnNode('root', { always: false });
         /* 【tmwlzt7j0】首屏兜底：分片此刻只材料化了少数节点，若存档视野落在空地 ⇒ 摆回根。 */
-        try { ensureViewportHasContent(); } catch (e) { /* 兜底失败不影响打开 */ }
+        try { ensureViewportHasContentUntilVisible(); } catch (e) { /* 兜底失败不影响打开 */ }
       } catch (e) { /* 复查失败不阻断打开（下一拍仍会走延迟居中的兜底） */ }
     } else {
       setTimeout(() => { if (state.jm === jm) { neutralizeScroll(); centerOnRoot(); } }, 80);
@@ -4087,6 +4089,28 @@
     } catch (e) { /* 数不出来就当有内容，不动视野 */ }
     return out;
   }
+  /** 【tmwn72rnv】带重试的兜底：布局是**分批**完成的，打开那一刻数到 0 不代表真没内容。
+   *  立刻试一次，然后 rAF / 120ms / 320ms 再各试一次（最多 4 次），任何一次有节点就停。
+   *  只在 `seen === 0` 时才动视野 ⇒ 存档视野没被废掉。
+   *  @returns {{tries:number, seen:number, moved:boolean}} */
+  function ensureViewportHasContentUntilVisible() {
+    let tries = 0;
+    let last = { seen: 0, moved: false };
+    let done = false;
+    const attempt = () => {
+      if (done) return;
+      tries += 1;
+      try { last = ensureViewportHasContent(); } catch (e) { last = { seen: 0, moved: false }; }
+      if (last && last.seen > 0) { done = true; return; }
+    };
+    attempt();
+    const later = [0, 120, 320];
+    later.forEach((ms, i) => {
+      setTimeout(() => { try { attempt(); } catch (e) { } }, (i === 0 && typeof requestAnimationFrame === 'function') ? 0 : ms);
+    });
+    return { tries: tries, seen: last.seen, moved: last.moved };
+  }
+  MM.ensureViewportHasContentUntilVisible = ensureViewportHasContentUntilVisible;
   MM.ensureViewportHasContent = ensureViewportHasContent;
   MM.bindDshSidebar = bindDshSidebar;
 })();
