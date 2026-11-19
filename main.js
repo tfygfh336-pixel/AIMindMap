@@ -2586,6 +2586,31 @@ function setMapPageMenuEnabled(enabled) {
 let currentSkin = 'paper';
 /** 【tmwde1ahz】菜单模板缓存（只给"重建菜单"用；见 app:skin-sync 的注释） */
 let menuTemplateCache = null;
+
+/* 【tmwmxrpnz】悬浮 AI 工具栏作用域：菜单读当前值 + 选档后**重建菜单**同步勾选
+ * （本机原生菜单的勾选只有重建才落地，同 app:theme-sync 那条实测）。 */
+function miniScopeNow() {
+  try { return require('./main-mini-tool.js').getScope(); } catch (e) { return 'global'; }
+}
+function pickMiniScope(v) {
+  let r = null;
+  try { r = require('./main-mini-tool.js').setScope(v); } catch (e) { /* 设置失败下面照实报 */ }
+  const want = (r && r.scope) || 'global';
+  const map = { global: 'mini-scope-global', app: 'mini-scope-app', off: 'mini-scope-off' };
+  try {
+    if (menuTemplateCache) {
+      const walk = (items) => (items || []).forEach((it) => {
+        if (!it) return;
+        if (typeof it.id === 'string' && /^mini-scope-/.test(it.id)) it.checked = (it.id === map[want]);
+        if (it.submenu) walk(it.submenu);
+      });
+      walk(menuTemplateCache);
+      const Menu = require('electron').Menu;
+      Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplateCache));
+    }
+  } catch (e) { /* 菜单同步失败不影响已经生效的作用域 */ }
+  return want;
+}
 /* ============ 【tmwdeo32p】外层窗口标题栏主题化 ============
  * Windows 的窗口标题栏由 DWM 画，CSS 管不到；能用的是 Electron 的 `titleBarOverlay`：
  *   · `titleBarStyle: "hidden"` ⇒ 原生标题栏不画，窗口控制按钮（─ □ ✕）由系统**叠在页面右上**；
@@ -2705,6 +2730,20 @@ function buildMenu(win) {
           click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:skin', 'blueprint'); } catch (e) { } } },
         { id: 'menu-skin-modern', label: '现代', type: 'radio', checked: currentSkin === 'modern',
           click: () => { try { const w = require('electron').BrowserWindow.getAllWindows().find((x) => !x.isDestroyed()); if (w) w.webContents.send('app:skin', 'modern'); } catch (e) { } } }
+      ]},
+      /* 【tmwmxrpnz】悬浮 AI 工具栏的作用域（老板 2026-11-19 要三档）。
+       * 放这里而不是塞进工具栏自己的小窗里：那是**全局置顶**的窗口，在它上面再放一层设置会
+       * ① 占掉它本来就只有两三个按钮的位置；② 它可能是"关闭"状态 ⇒ 一旦关掉就没有入口再打开（死锁）。
+       * 放进「视图」与「内置 DSH」「皮肤」同一族：都是"这个东西要不要显示/怎么显示"的开关。 */
+      { label: '悬浮 AI 工具栏', submenu: [
+        { id: 'mini-scope-global', label: '全局（在别的应用上方也显示）', type: 'radio',
+          checked: (miniScopeNow() === 'global'), click: () => pickMiniScope('global') },
+        { id: 'mini-scope-app', label: '仅应用内部（切到别的应用就收起）', type: 'radio',
+          checked: (miniScopeNow() === 'app'), click: () => pickMiniScope('app') },
+        { id: 'mini-scope-off', label: '关闭（不显示；热键也不弹）', type: 'radio',
+          checked: (miniScopeNow() === 'off'), click: () => pickMiniScope('off') },
+        { type: 'separator' },
+        { label: '唤起热键：Ctrl+Shift+Space', enabled: false }
       ]},
       /* 【tmwkq9qam】从「编辑」搬来的四项（都是"看"的操作，不产生内容变更） */
       { label: '显示', submenu: [
@@ -6040,32 +6079,75 @@ function registerIpc() {
    *  (-8,-57) ⇒ 虚影跟着错位（同一段里出现两种基准正是 ①-B 的病根）。
    *  ⚠️ 尺寸取**被拖节点自己的矩形**（`subject.look`）而不是常量：用户要的是"外观和节点一模一样"，
    *     宽高不成比例的话，一拖就露馅（它不跟随节点实际大小）。没有 look 的旧调用用兜底尺寸。 */
+  /** 虚影的**投放目标**矩形（客户区坐标）。只有指针落在这些矩形里才显示虚影。
+   *  tmwmxjhv8：画布上拖动**不显示**虚影（老板截图里跟着鼠标走的白框就是它）；
+   *  虚影是给"那边不好渲染真实节点"的投放目标用的，所以必须先答"现在在不在目标上"。
+   *  @returns {{x:number,y:number,width:number,height:number}|null} */
+  function selGhostTargetRect(st) {
+    const cb = selDragWinBox(st);
+    if (!cb) return null;
+    /* ① 原生侧栏（DSH 内容视图）：唯一"渲染不了真实节点"的目标。 */
+    try {
+      const vb = (typeof dshSidebar !== 'undefined' && dshSidebar && typeof dshSidebar.viewBounds === 'function')
+        ? dshSidebar.viewBounds() : null;
+      if (vb && vb.width > 0 && vb.height > 0) return { x: vb.x, y: vb.y, width: vb.width, height: vb.height };
+    } catch (e) { /* 侧栏没起 ⇒ 没有目标 */ }
+    return null;
+  }
+
   function selDragGhostTick(st) {
     if (!st || st.ended) return;
     const cb = selDragWinBox(st);
     if (!cb || !(cb.width > 0 && cb.height > 0)) { hideGhost('no-window'); st.ghost = { shown: false, why: 'no-window' }; return; }
     if (!st.pt) return;                                  // 还没取到光标 ⇒ 这一拍不摆（下一拍再说）
     if (!st.win || (st.win.isDestroyed && st.win.isDestroyed())) { hideGhost('no-window'); return; }
+    /* ★ tmwmxjhv8 第一道：**不在投放目标上 ⇒ 不显示虚影**（画布拖动零虚影）。
+     *  这就是老板要的"画布上不用显示这个虚影"——不是把虚影隐藏成透明，而是根本不摆。 */
+    const target = selGhostTargetRect(st);
+    const ptC0 = { x: st.pt.x - cb.x, y: st.pt.y - cb.y };
+    const inTarget = !!(target
+      && ptC0.x >= target.x && ptC0.x <= target.x + target.width
+      && ptC0.y >= target.y && ptC0.y <= target.y + target.height);
+    if (!inTarget) {
+      if (!st.__lastGhostWhy || st.__lastGhostWhy !== 'off-target') { st.__lastGhostWhy = 'off-target'; console.log('[ghost] 不在投放目标上 => 不显示（ptC=' + Math.round(ptC0.x) + ',' + Math.round(ptC0.y) + ' target=' + JSON.stringify(target) + '）'); }
+      hideGhost('off-target');
+      st.ghostRect = null;
+      st.ghost = { shown: false, why: 'off-target' };
+      return;
+    }
     const look = (st.subject && st.subject.look) || null;
-    /* 【tmwc913b9】尺寸就用 look（= 详情框自己的矩形）。只有**客户区真装不下**时才等比收一档 ——
-     *  不这样做的话 `ghostRectFor` 四个候选全越界 ⇒ 虚影整个不显示（比"小一点"更糟）。 */
     let size = look ? { width: look.w, height: look.h } : GHOST_FALLBACK_SIZE;
     if (cb && cb.width > 0 && cb.height > 0) {
       const k = Math.min(1, cb.width / size.width, cb.height / size.height);
       if (k < 1) size = { width: Math.max(8, Math.round(size.width * k)), height: Math.max(8, Math.round(size.height * k)) };
     }
-    const ptC = { x: st.pt.x - cb.x, y: st.pt.y - cb.y };   // 屏幕 → 客户区
-    const rect = ghostRectFor(ptC, { width: cb.width, height: cb.height },
-      SEL_GHOST_OFFSET, GHOST_MIN_GAP, size);
+    /* ★ tmwmxjhv8 第二道：**位置与原节点/详情框对齐**（老板原话）。
+     *  look.sx/sy 是源框在屏幕上的左上角；换成客户区坐标就是虚影该在的位置。
+     *  只有老调用方没带 sx/sy（或它落在目标外）时才退回"跟着指针摆"。 */
+    let rect = null;
+    if (look && typeof look.sx === 'number' && typeof look.sy === 'number') {
+      const x = Math.round(look.sx - cb.x);
+      const y = Math.round(look.sy - cb.y);
+      const w = Math.round(size.width), h = Math.round(size.height);
+      /* 夹进客户区（只做"别跑出窗口"的边界保护，**不做**"避开光标"那套位移 —— 那会把对齐破坏掉） */
+      const clamped = {
+        x: Math.min(Math.max(0, x), Math.max(0, Math.round(cb.width) - w)),
+        y: Math.min(Math.max(0, y), Math.max(0, Math.round(cb.height) - h)),
+        width: w, height: h
+      };
+      rect = clamped;
+    }
     if (!rect) {
-      /* 四个候选位置全过不了不变量（指针贴着窄窗的两条边）⇒ **不显示**。
-       * 这里绝不允许"夹回来"：夹的那一步正好会把矩形推回去盖住光标 ✗ */
-      hideGhost('no-room');
-      st.ghostRect = null;
-      st.ghost = { shown: false, why: 'no-room' };
-      return;
+      rect = ghostRectFor(ptC0, { width: cb.width, height: cb.height }, SEL_GHOST_OFFSET, GHOST_MIN_GAP, size);
+      if (!rect) {
+        hideGhost('no-room');
+        st.ghostRect = null;
+        st.ghost = { shown: false, why: 'no-room' };
+        return;
+      }
     }
     st.ghostRect = rect;
+    if (!st.__lastGhostWhy || st.__lastGhostWhy !== 'shown') { st.__lastGhostWhy = 'shown'; console.log('[ghost] 显示 rect=' + JSON.stringify(rect) + ' look=' + JSON.stringify(look && { w: look.w, h: look.h, sx: look.sx, sy: look.sy })); }
     st.ghost = updateGhost(st.win, {
       x: rect.x, y: rect.y, width: rect.width, height: rect.height,
       look: look

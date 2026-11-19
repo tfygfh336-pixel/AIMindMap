@@ -62,6 +62,9 @@ contextBridge.exposeInMainWorld('desktop', {
     state: () => ipcRenderer.invoke('mini:state'),
     show: () => ipcRenderer.invoke('mini:show'),
     hotkey: () => ipcRenderer.invoke('mini:hotkey-check'),
+    /* 【tmwmxrpnz】悬浮 AI 工具栏的作用域：三档 global / app / off（立刻生效，无需重启） */
+    scope: () => ipcRenderer.invoke('mini:scope-get'),
+    setScope: (v) => ipcRenderer.invoke('mini:scope-set', v),
     openCanvas: (project) => ipcRenderer.invoke('mini:open-canvas', project || null),
     /* 【tmwbxri7l】并入主画布：只有画布小窗能调（主进程校验 sender） */
     mergeInto: (opts) => ipcRenderer.invoke('mini:merge-into', opts),

@@ -31,6 +31,64 @@ let miniWin = null;
 let collapsed = false;
 let registered = false;
 
+/* 【tmwmxrpnz】老板 2026-11-19：三档作用域 —— 全局 / 仅应用内部 / 关闭。
+ * 口径与取舍：
+ *   · global：原来的行为（`screen-saver` 档置顶，盖在别的应用之上）；
+ *   · app   ：**只在 AI MindMap 自己的窗口里可见** —— Windows 上没有"只在本应用之上"的纯窗口标志，
+ *             所以这里用"关掉置顶 + 应用失焦即隐藏、重新聚焦即恢复"，等效于"只在本应用里看得见"，
+ *             且不会压在别的应用上面（老板那条"不许挡住别的应用"是这么满足的）；
+ *   · off   ：不显示，且**热键也不弹**（否则"关闭"名不副实）。
+ * 持久化到 userData 下的一个小 json（不进项目目录、不碰 projects/）。 */
+const SCOPE_FILE = () => path.join(require('electron').app.getPath('userData'), 'mini-tool-scope.json');
+const SCOPES = ['global', 'app', 'off'];
+let scope = 'global';
+let hiddenByBlur = false;      /* app 档：因失焦而临时隐藏（回焦要恢复原可见性） */
+
+function readScope() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(SCOPE_FILE(), 'utf8'));
+    const v = raw && raw.scope;
+    if (SCOPES.indexOf(v) >= 0) scope = v;
+  } catch (e) { /* 没有/坏了 ⇒ 用默认 global */ }
+  return scope;
+}
+function writeScope(v) {
+  try { fs.mkdirSync(path.dirname(SCOPE_FILE()), { recursive: true }); fs.writeFileSync(SCOPE_FILE(), JSON.stringify({ scope: v }, null, 2)); }
+  catch (e) { log('作用域写盘失败：' + ((e && e.message) || e)); }
+}
+/** 把"当前作用域"落到窗口上（幂等，可随时调） */
+function applyScope() {
+  if (!miniWin || miniWin.isDestroyed()) return scope;
+  try {
+    if (scope === 'global') {
+      try { miniWin.setAlwaysOnTop(true, 'screen-saver'); } catch (e) { miniWin.setAlwaysOnTop(true); }
+      try { miniWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (e) { }
+      hiddenByBlur = false;
+      try { miniWin.moveTop(); } catch (e) { }
+    } else if (scope === 'app') {
+      miniWin.setAlwaysOnTop(false);
+      try { miniWin.setVisibleOnAllWorkspaces(false); } catch (e) { }
+      hiddenByBlur = false;
+      /* 只有"应用在前台"时才应该看得见 */
+      try { if (!require('electron').BrowserWindow.getFocusedWindow()) { miniWin.hide(); hiddenByBlur = true; } }
+      catch (e) { }
+    } else {
+      hiddenByBlur = false;
+      miniWin.hide();
+    }
+  } catch (e) { log('应用作用域失败：' + ((e && e.message) || e)); }
+  return scope;
+}
+function setScope(next) {
+  const v = SCOPES.indexOf(next) >= 0 ? next : 'global';
+  scope = v;
+  writeScope(v);
+  applyScope();
+  log('作用域 ⇒ ' + v);
+  return { ok: true, scope: v, applied: true };
+}
+function getScope() { return scope; }
+
 function log(msg) { try { console.log('[mini-tool] ' + msg); } catch (e) { /* 忽略 */ } }
 
 /** 把窗口摆到"鼠标所在屏"的右上角（不遮挡操作区，又一眼能看到） */
@@ -74,13 +132,13 @@ function createMiniTool() {
       sandbox: false
     }
   });
-  /* 'screen-saver' = 比普通 alwaysOnTop 更高一档：盖在别的应用窗口之上（老板口径"不被别的应用盖住"） */
+  /* 'screen-saver' 只在 global 档用；app 档不置顶（见 applyScope） */
   /* 【tmwbtzufq】与主窗一致：**隐藏原生菜单**（主窗是自绘菜单行，见 main.js:1304/1401）。
    * 只作用于本窗口，不动主窗；应用级菜单仍由 Menu.setApplicationMenu 持有 ⇒ 快捷键照旧有效。 */
   try { miniWin.setMenu(null); } catch (e) { /* 某些平台没有菜单栏 */ }
   try { miniWin.setMenuBarVisibility(false); } catch (e) { /* 同上 */ }
-  try { miniWin.setAlwaysOnTop(true, 'screen-saver'); } catch (e) { miniWin.setAlwaysOnTop(true); }
-  try { miniWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (e) { /* 平台不支持就算了 */ }
+  applyScope();   /* 【tmwmxrpnz】按已保存的作用域初始化（默认 global = 老行为） */
+  try { if (scope === 'global') miniWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (e) { /* 平台不支持就算了 */ }
   miniWin.loadFile(path.join(__dirname, 'renderer', 'mini-tool.html'));
   miniWin.on('closed', () => { miniWin = null; });
   miniWin.once('ready-to-show', () => { placeNearCursor(miniWin); });
@@ -88,6 +146,8 @@ function createMiniTool() {
 }
 
 function showMiniTool() {
+  /* 【tmwmxrpnz】off 档：热键也不弹（否则"关闭"形同虚设） */
+  if (scope === 'off') { log('作用域=off：不显示（可在「视图 ▸ 悬浮 AI 工具栏」改回）'); return null; }
   const win = createMiniTool();
   placeNearCursor(win);
   win.show();
@@ -137,11 +197,16 @@ function wireIpc() {
     alwaysOnTop: miniWin && !miniWin.isDestroyed() ? miniWin.isAlwaysOnTop() : false,
     bounds: miniWin && !miniWin.isDestroyed() ? miniWin.getBounds() : null,
     collapsed: collapsed,
+    scope: scope,                       /* 【tmwmxrpnz】当前作用域三档之一 */
+    scopeFile: SCOPE_FILE(),
     hotkey: HOTKEY,
     hotkeyRegistered: registered,
     hasNativeMenu: !!(miniWin && !miniWin.isDestroyed() && miniWin.getMenu && miniWin.getMenu())
   }));
   ipcMain.handle('mini:toggle-collapse', (e, next) => setCollapsed(next));
+  /* 【tmwmxrpnz】作用域：读 / 设（设完立刻生效 + 落盘 + 回执带 applied） */
+  ipcMain.handle('mini:scope-get', () => ({ ok: true, scope: getScope(), scopes: SCOPES.slice() }));
+  ipcMain.handle('mini:scope-set', (e, v) => setScope(String(v || '')));
   /* 【tmwbxri7l】并入主画布：小窗是**持久项目**（不是草稿），所以走自己的通道，不蹭 draft:merge。
    * 三条硬约束：
    *   ① 写盘出口唯一 = CLI `apply --ops-file`（一次事务：全成或全不动）⇒ 这里只**造 ops**，
@@ -207,12 +272,33 @@ function openCanvasMini(project) {
 function init() {
   wireIpc();
   registerHotkey();
+  /* 【tmwmxrpnz】读上次作用域；app 档要跟着"应用前台/后台"走 */
+  readScope();
+  try {
+    const { app } = require('electron');
+    app.on('browser-window-blur', () => {
+      if (scope !== 'app' || !miniWin || miniWin.isDestroyed()) return;
+      setTimeout(() => {
+        /* 失焦后如果没有任何本应用窗口在前台 ⇒ 藏起来（等效"只在本应用内可见"） */
+        try {
+          const focused = require('electron').BrowserWindow.getFocusedWindow();
+          if (!focused && miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) { miniWin.hide(); hiddenByBlur = true; }
+        } catch (e) { }
+      }, 120);
+    });
+    app.on('browser-window-focus', () => {
+      if (scope !== 'app' || !hiddenByBlur) return;
+      hiddenByBlur = false;
+      try { if (miniWin && !miniWin.isDestroyed()) { miniWin.showInactive(); } } catch (e) { }   /* showInactive：不抢焦点 */
+    });
+  } catch (e) { log('焦点监听挂不上：' + ((e && e.message) || e)); }
   return { hotkey: HOTKEY, registered: registered };
 }
 
 module.exports = {
   init, createMiniTool, showMiniTool, toggleMiniTool, registerHotkey, unregisterHotkey, openCanvasMini,
   setCollapsed, HOTKEY,
+  setScope, getScope, applyScope, readScope, SCOPES,
   state() { return { hotkey: HOTKEY, registered: registered, collapsed: collapsed,
     visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) }; },
   win() { return miniWin; }
