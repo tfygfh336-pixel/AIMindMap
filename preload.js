@@ -236,6 +236,8 @@ contextBridge.exposeInMainWorld('desktop', {
     version: () => ipcRenderer.invoke('app:version'),
     /* 【tmwnbvfj4】内部开发开关（默认关；只读布尔） */
     devFlags: () => ipcRenderer.invoke('app:dev-flags'),
+    /* 【tmwoegmu8】内置 DSH 的对话列表（只读它自己的会话索引） */
+    dshSessions: () => ipcRenderer.invoke('app:dsh-sessions'),
     /* 【tmwnczk25】划词快捷指令（两个宿主共用这一份） */
     quickPrompts: () => ipcRenderer.invoke('app:quick-prompts'),
     setQuickPrompts: (items) => ipcRenderer.invoke('app:quick-prompts-set', items),

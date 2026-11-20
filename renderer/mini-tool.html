@@ -87,6 +87,9 @@
       ask: askAdapter,
       status: function () { },
       onPin: function (on) { try { window.mini.setPin(on); } catch (e) { } },
+      /* 两级切换时让主进程调窗口高度（气泡矮、对话窗高） */
+      onStage: function (stage) { try { window.mini.setStage(stage); } catch (e) { } },
+      onSessionsHover: function (on) { try { on ? window.mini.sessionsShow() : window.mini.sessionsHide(); } catch (e) { } },
       onCollapse: async function () {
         var next = !document.body.classList.contains('collapsed');
         document.body.classList.toggle('collapsed', next);
@@ -100,6 +103,8 @@
         window.mini.onAttach(function (payload) {
           var p = payload || {};
           panel.setAttached({ brief: p.brief || ('【引用】' + (p.label || '')), label: p.label || '' });
+          /* 【tmwoegmu8】划词后**先只出两个按钮**（解释 / 问一问），点问一问才展开对话窗 */
+          panel.setStage('bubble');
         });
       }
     } catch (e) { }

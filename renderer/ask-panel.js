@@ -34,6 +34,9 @@
     quickDefault: ['解释一下', '详细展开'],
     quickAdd: '新增快捷指令',
     quickEmpty: '还没有快捷指令：点 ＋ 加一条',
+    /* 【tmwoegmu8】一级（划词气泡）：**只有这两个**按钮 */
+    bubbleExplain: '解释',
+    bubbleAsk: '问一问',
     placeholder: '问一句…（Enter 发送）',
     explainTitle: '解释选中的内容',
     askTitle: '问一下',
@@ -61,6 +64,11 @@
     + '.askp-err{color:#b42318}'
     + '.askp-attach{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-3);margin:2px 0 4px;'
     + 'white-space:nowrap;overflow:hidden}'
+    + '.askp-bubble{display:flex;align-items:center;gap:6px;padding:2px}'
+    + '.askp-bubble .askp-bbtn{height:26px;padding:0 12px;border:1px solid var(--control,#d5d9e0);'
+    + 'border-radius:999px;background:var(--surface,#fff);color:var(--ink,#1f2430);font-size:12px;cursor:pointer;white-space:nowrap}'
+    + '.askp-bubble .askp-bbtn:hover{border-color:var(--accent,#2f6fdb);color:var(--accent,#2f6fdb)}'
+    + '.askp-bubble .askp-bbtn.is-primary{border-color:var(--accent,#2f6fdb);color:var(--accent,#2f6fdb)}'
     + '.askp-quote{border:1px solid var(--control,#d5d9e0);border-left:3px solid var(--accent,#2f6fdb);'
     + 'border-radius:var(--r-control,6px);background:rgba(47,111,219,.05);padding:4px 6px;margin:0 0 4px}'
     + '.askp-quote-head{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-3);white-space:nowrap;min-width:0}'
@@ -130,6 +138,8 @@
       quoteOpen: false,        // 【tmwnczk25】引用条是否展开
       quicks: (API.COPY.quickDefault || []).slice(),   // 快捷指令（之后从主进程那一份覆盖）
       pinned: h.pinned !== false,                      // 【tmwobnow8】是否锁定在最上层（只影响置顶）
+      /* 【tmwoegmu8】两级：bubble=划词气泡（只有解释/问一问）；dialog=真正的对话窗 */
+      stage: h.initialStage === 'bubble' ? 'bubble' : 'dialog',
       /* 【tmwn8agbk】externalLog：消息流由宿主托管（内置宿主已有 st.log 与星评/写入按钮），
        * 面板只负责渲染 ⇒ 两个宿主的"输入/控件/会话"是同一份，消息流渲染也走同一段代码。 */
       entries: Array.isArray(h.initialEntries) ? h.initialEntries.slice() : [],
@@ -143,6 +153,18 @@
 
     st.render = function () {
       var parts = [];
+      /* 【tmwoegmu8】一级：划词后**只出两个按钮**，不要一上来就展开整个对话窗 */
+      if (st.stage === 'bubble') {
+        root.innerHTML = '<div class="askp-bubble">'
+          + '<button type="button" class="askp-bbtn is-primary" data-act="bubble-explain" title="直接让它解释这段内容">'
+          + esc(API.COPY.bubbleExplain) + '</button>'
+          + '<button type="button" class="askp-bbtn" data-act="bubble-ask" title="展开对话窗（引用这段内容）">'
+          + esc(API.COPY.bubbleAsk) + '</button>'
+          + '</div>';
+        wire();
+        if (typeof h.onStage === 'function') { try { h.onStage('bubble'); } catch (e) { } }
+        return;
+      }
       if (!st.bare) {
       /* ① 标题行：只有 window 宿主（内嵌宿主由它自己的窗口框架提供标题） */
       if (st.kind === 'window') {
@@ -151,6 +173,8 @@
           + '<button type="button" class="askp-icon" data-act="explain" title="' + API.COPY.explainTitle + '" aria-label="解释">💡</button>'
           + '<button type="button" class="askp-icon" data-act="ask" title="' + API.COPY.askTitle + '" aria-label="问一下">💬</button>'
           + '<button type="button" class="askp-icon" data-act="new" title="' + API.COPY.newSessionTitle + '" aria-label="新建会话">＋</button>'
+          /* 【tmwoegmu8】「显示侧栏」：**悬浮**就显示内置 DSH 的对话列表（列表在对话窗外部，另开一扇贴边小窗） */
+          + '<button type="button" class="askp-icon" data-act="sessions" title="显示侧栏（悬浮显示内置 DSH 的对话列表）" aria-label="显示侧栏">☰</button>'
           /* 【tmwobnow8】锁定 = **置顶**（不锁位置：位置仍可拖）。图标随状态变 */
           + '<button type="button" class="askp-icon" data-act="pin" data-pinned="' + (st.pinned ? '1' : '0') + '"'
           + ' title="' + (st.pinned ? '已锁定在最上层（点一下取消）' : '锁定在最上层') + '" aria-label="锁定在最上层">'
@@ -282,6 +306,22 @@
             var text = (st.quicks || [])[qi];
             if (text) st.send(text);          /* 点了就发（与"发送"同一条路，带引用一起走） */
           }
+          else if (a === 'sessions') { /* 点击也开一次（键盘/触控没有 hover） */
+            if (typeof h.onSessionsHover === 'function') { try { h.onSessionsHover(true); } catch (e) { } }
+          }
+          else if (a === 'bubble-explain') {
+            /* 一键直达：切到对话态**立刻发**，不需要再点一次；引用随提问走 */
+            st.stage = 'dialog';
+            st.render();
+            if (typeof h.onStage === 'function') { try { h.onStage('dialog'); } catch (e) { } }
+            st.explain();
+          }
+          else if (a === 'bubble-ask') {
+            st.stage = 'dialog';
+            st.render();
+            if (typeof h.onStage === 'function') { try { h.onStage('dialog'); } catch (e) { } }
+            setTimeout(function () { var i = q('.askp-input'); if (i) i.focus(); }, 30);
+          }
           else if (a === 'quick-add') { var ed = q('.askp-qeditor'); if (ed) { ed.classList.toggle('is-open'); var inp = q('.askp-qedit-input'); if (inp) inp.focus(); } }
           else if (a === 'quick-save') { st.saveQuick((q('.askp-qedit-input') || {}).value); }
           else if (a === 'quick-del') { st.removeQuick(); }
@@ -295,6 +335,16 @@
           if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); st.saveQuick(qe.value); }
           else if (e.key === 'Escape') { e.stopPropagation(); var ed = q('.askp-qeditor'); if (ed) ed.classList.remove('is-open'); }
           else e.stopPropagation();
+        });
+      }
+      /* 【tmwoegmu8】「显示侧栏」用 **hover** 触发（老板口径：不是点击），移开则收起 */
+      var sbtn = q('.askp-icon[data-act="sessions"]');
+      if (sbtn) {
+        sbtn.addEventListener('mouseenter', function () {
+          if (typeof h.onSessionsHover === 'function') { try { h.onSessionsHover(true); } catch (e) { } }
+        });
+        sbtn.addEventListener('mouseleave', function () {
+          if (typeof h.onSessionsHover === 'function') { try { h.onSessionsHover(false); } catch (e) { } }
         });
       }
       var sb = q('.askp-send');
@@ -315,6 +365,12 @@
     };
 
     st.setAttached = function (a) { st.attached = a || null; st.render(); };
+    /** 【tmwoegmu8】外部切换两级（划词 ⇒ bubble；宿主也可能直接开 dialog） */
+    st.setStage = function (s2) {
+      st.stage = (s2 === 'bubble') ? 'bubble' : 'dialog';
+      st.render();
+      if (typeof h.onStage === 'function') { try { h.onStage(st.stage); } catch (e) { } }
+    };
 
     /** 发一条（kind='ask'|'explain'）：把"怎么送出去"交给宿主，其余逻辑都在这里 */
     st.run = function (kind, typed) {

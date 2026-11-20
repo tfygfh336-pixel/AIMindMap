@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DSH 对话列表</title>
+<link rel="stylesheet" href="tokens.css">
+<link id="skin-css" rel="stylesheet" href="skins/paper.css">
+<style>
+  /* 【tmwoegmu8】「显示侧栏」的列表：**独立小窗**、贴在对话窗左侧（不是对话窗内部的浮层）。 */
+  html { background: transparent; }
+  body { margin: 0; height: 100vh; display: flex; padding: 2px;
+    background: transparent; color: var(--ink); font: 12px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
+  #list { flex: 1; overflow: auto; background: var(--surface);
+    border: 1px solid var(--border); border-radius: var(--r-card, 10px); padding: 6px; }
+  .hd { font-size: 11px; color: var(--ink-3); padding: 2px 4px 6px; }
+  .it { padding: 5px 6px; border-radius: 6px; cursor: default; }
+  .it:hover { background: var(--hover, rgba(0,0,0,.05)); }
+  .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m { font-size: 10px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .empty { color: var(--ink-3); padding: 6px; }
+</style>
+</head>
+<body>
+  <div id="list"><div class="hd">内置 DSH 的对话</div><div class="empty">读取中…</div></div>
+  <script>
+  (function () {
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+    function fmt(t) { if (!t) return ''; var d = new Date(t); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+    function render(items, err) {
+      var box = document.getElementById('list');
+      if (!items || !items.length) {
+        box.innerHTML = '<div class="hd">内置 DSH 的对话</div><div class="empty">' + (err ? ('读不到：' + esc(err)) : '还没有对话') + '</div>';
+        return;
+      }
+      box.innerHTML = '<div class="hd">内置 DSH 的对话（' + items.length + '）</div>'
+        + items.map(function (x) {
+            return '<div class="it" title="' + esc(x.title) + '"><div class="t">' + esc(x.title) + '</div>'
+              + '<div class="m">' + esc(fmt(x.at)) + (x.cwd ? (' · ' + esc(x.cwd)) : '') + '</div></div>';
+          }).join('');
+    }
+    /* 主题跟随（与对话窗同一份值） */
+    function applyTheme(p) {
+      var d = p || {}, theme = d.theme === 'dark' ? 'dark' : 'light';
+      var skin = (d.skin === 'blueprint' || d.skin === 'modern') ? d.skin : 'paper';
+      document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.setAttribute('data-skin', skin);
+      var link = document.getElementById('skin-css'), want = 'skins/' + skin + '.css';
+      if (link && link.getAttribute('href') !== want) link.setAttribute('href', want);
+    }
+    try { if (window.mini && window.mini.theme) Promise.resolve(window.mini.theme()).then(applyTheme); } catch (e) { }
+    try { if (window.mini && window.mini.onTheme) window.mini.onTheme(applyTheme); } catch (e) { }
+    /* 数据：内置 DSH 自己的会话索引（主进程 app:dsh-sessions 只读） */
+    try {
+      Promise.resolve(window.mini.sessionList()).then(function (r) { render(r && r.items, r && r.error); })
+        .catch(function (e) { render(null, (e && e.message) || e); });
+    } catch (e) { render(null, e.message); }
+  })();
+  </script>
+</body>
+</html>

@@ -20,6 +20,12 @@ contextBridge.exposeInMainWorld('mini', {
   pinGet: () => ipcRenderer.invoke('mini:pin-get'),
   onResized: (cb) => { ipcRenderer.on('mini:resized', (_e, b) => { try { cb(b || {}); } catch (e) { } }); },
   setPin: (on) => ipcRenderer.invoke('mini:pin-set', on !== false),
+  /* 【tmwoegmu8】两级切换（顺便调窗口高度） */
+  setStage: (stage) => ipcRenderer.invoke('mini:stage', stage),
+  /* 【tmwoegmu8】内置 DSH 的对话列表 + 「显示侧栏」的 hover 显隐 */
+  sessionList: () => ipcRenderer.invoke('app:dsh-sessions'),
+  sessionsShow: () => ipcRenderer.invoke('mini:sessions-show'),
+  sessionsHide: () => ipcRenderer.invoke('mini:sessions-hide'),
   onTheme: (cb) => { ipcRenderer.on('mini:theme', (_e, p) => { try { cb(p || {}); } catch (e) { } }); },
   quickPrompts: () => ipcRenderer.invoke('app:quick-prompts'),
   setQuickPrompts: (items) => ipcRenderer.invoke('app:quick-prompts-set', items),

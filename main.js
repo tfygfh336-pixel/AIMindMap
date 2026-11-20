@@ -1041,6 +1041,32 @@ ipcMain.handle('mini:hotkey-check', () => ({ hotkey: miniTool.HOTKEY, registered
   /* 【tmwn8agbk·主题】小窗 ready 时补推一次（新建窗口拿不到之前那次广播） */
   ipcMain.handle('app:mini-theme', () => ({ theme: titleThemeResolved, skin: currentSkin }));
 
+  /* 【tmwoegmu8】内置 DSH 的**对话列表**：读 DSH 自己的会话索引（storages/session_projcache/sessions/*.json），
+   * 不另造一份。每份 JSON 里 record.rows.title.val 就是标题，identity.createdAt 是时间。
+   * 只读、只取前 40 条，读不到就返回空数组 + 原因（不编造）。 */
+  ipcMain.handle('app:dsh-sessions', async () => {
+    try {
+      const fs2 = require("fs");
+      const pth = require("path");
+      let home = pth.join(app.getPath("userData"), "dsh-home");
+      if (!fs2.existsSync(home)) { const alt = pth.join(__dirname, ".appdata", "dsh-home"); if (fs2.existsSync(alt)) home = alt; }
+      const dir = pth.join(home, "storages", "session_projcache", "sessions");
+      const items = [];
+      for (const f of fs2.readdirSync(dir)) {
+        if (!/\.json$/.test(f)) continue;
+        try {
+          const j = JSON.parse(fs2.readFileSync(pth.join(dir, f), "utf8"));
+          const rec = (j && j.record) || {};
+          const title = rec.rows && rec.rows.title ? String(rec.rows.title.val || "") : "";
+          const at = (rec.identity && rec.identity.createdAt) || 0;
+          items.push({ id: f.replace(/\.json$/, ""), title: title.trim() || "(无标题)", at: at, cwd: rec.identity ? rec.identity.cwd : "" });
+        } catch (e) { }
+      }
+      items.sort((x, y) => (y.at || 0) - (x.at || 0));
+      return { ok: true, items: items.slice(0, 40), dir: dir };
+    } catch (err) { return { ok: false, items: [], error: String((err && err.message) || err) }; }
+  });
+
   ipcMain.handle('app:menu-checked', () => {
     try {
       const menu = require('electron').Menu.getApplicationMenu();

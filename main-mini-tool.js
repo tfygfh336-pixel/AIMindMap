@@ -296,6 +296,56 @@ function bounds() {
   } catch (e) { return null; }
 }
 
+/* 【tmwoegmu8】两级高度：一级气泡只装一行两个按钮；二级对话窗用既有展开高度。 */
+const HEIGHT_BUBBLE = 52;
+
+function setStageSize(stage) {
+  if (!miniWin || miniWin.isDestroyed()) return null;
+  const b = miniWin.getBounds();
+  const h = stage === 'bubble' ? HEIGHT_BUBBLE : Math.max(HEIGHT_EXPANDED, Math.min(b.height || HEIGHT_EXPANDED, 640));
+  const next = { x: b.x, y: b.y, width: b.width, height: h };
+  /* 气泡贴光标上方，但高度变了 ⇒ 保持"底边不动"，视觉上不跳 */
+  if (stage === 'bubble') next.y = b.y + (b.height - h);
+  try { miniWin.setBounds(next); } catch (e) { }
+  return next;
+}
+
+/* 【tmwoegmu8】「显示侧栏」= 鼠标悬浮时在**对话窗外部**（左侧）弹出内置 DSH 的对话列表。
+ * 为什么另开一个小窗而不是画进对话窗：老板明确"列表不要显示在对话窗口内"，
+ * 而一个窗口内的浮层一旦超出边界就被裁掉 ⇒ 只能用一个贴边的小窗（不改对话窗自身的尺寸）。 */
+let listWin = null;
+function showSessionList(anchor) {
+  try {
+    const b = (anchor && anchor.getBounds) ? anchor.getBounds() : (miniWin ? miniWin.getBounds() : null);
+    const wa = screen.getDisplayNearestPoint({ x: b ? b.x : 0, y: b ? b.y : 0 }).workArea;
+    const W = 260, H = 320;
+    if (!listWin || listWin.isDestroyed()) {
+      listWin = new BrowserWindow({
+        width: W, height: H, frame: false, transparent: true, resizable: false, movable: false,
+        skipTaskbar: true, show: false, alwaysOnTop: true, focusable: false, hasShadow: true,
+        webPreferences: { preload: path.join(__dirname, 'preload-mini.js'), contextIsolation: true, nodeIntegration: false, sandbox: false }
+      });
+      try { listWin.setMenu(null); } catch (e) { }
+      listWin.loadFile(path.join(__dirname, 'renderer', 'dsh-session-list.html'));
+      listWin.on('closed', () => { listWin = null; });
+      listWin.once('ready-to-show', () => { try { listWin.showInactive(); } catch (e) { } });
+    }
+    /* 贴在对话窗**左外侧**（放不下就右侧），顶边与对话窗对齐 */
+    let x = b ? (b.x - W - 8) : 100;
+    if (x < wa.x + 4) x = b ? Math.min(wa.x + wa.width - W - 4, b.x + b.width + 8) : 100;
+    const y = Math.max(wa.y + 4, Math.min(b ? b.y : 100, wa.y + wa.height - H - 4));
+    if (listWin && !listWin.isDestroyed()) {
+      listWin.setBounds({ x: Math.round(x), y: Math.round(y), width: W, height: H });
+      try { if (!listWin.isVisible()) listWin.showInactive(); } catch (e) { }
+    }
+    return { ok: true, bounds: { x: Math.round(x), y: Math.round(y), width: W, height: H } };
+  } catch (e) { log('对话列表弹出失败：' + ((e && e.message) || e)); return { ok: false, error: String((e && e.message) || e) }; }
+}
+function hideSessionList() {
+  try { if (listWin && !listWin.isDestroyed() && listWin.isVisible()) listWin.hide(); } catch (e) { }
+  return true;
+}
+
 function attach(payload) {
   try {
     /* tmwn6drpf 冷启动路径：选中节点/划词时窗口往往还没建（热键才是第一次入口）。
@@ -546,6 +596,11 @@ function wireIpc() {
   ipcMain.handle('mini:hotkey-set', (e, on) => setHotkeyEnabled(on !== false));
   /* 【tmwobnow8】置顶锁定（只锁"在最上层"，不锁位置） */
   ipcMain.handle('mini:pin-set', (e, on) => setPin(on !== false));
+  /* 【tmwoegmu8】页面请求切换两级（bubble=划词气泡 / dialog=对话窗）时顺便调窗口高度 */
+  ipcMain.handle('mini:stage', (e, stage) => ({ ok: true, bounds: setStageSize(String(stage || '')) }));
+  /* 【tmwoegmu8】「显示侧栏」：hover 出、移开收（列表在对话窗外部的小窗里） */
+  ipcMain.handle('mini:sessions-show', () => showSessionList(miniWin));
+  ipcMain.handle('mini:sessions-hide', () => ({ ok: hideSessionList() }));
   ipcMain.handle('mini:pin-get', () => ({ ok: true, pinned: pinned, alwaysOnTop: !!(miniWin && !miniWin.isDestroyed() && miniWin.isAlwaysOnTop()) }));
   ipcMain.handle('mini:hotkey-get', () => ({ ok: true, hotkeyEnabled: hotkeyEnabled, registered: registered,
     hotkey: HOTKEY, scope: scope, clipWatching: !!clipWatchTimer }));   /* clipWatching 是自检读数 */
@@ -648,7 +703,7 @@ module.exports = { bounds, attach,
   setCollapsed, HOTKEY,
   setScope, getScope, applyScope, readScope, SCOPES, dshModelInfo,
   setHotkeyEnabled, getHotkeyEnabled, syncHotkey, syncClipboardWatch, hotkeyShouldBeActive,
-  setPin, getPin, applyPin,
+  setPin, getPin, applyPin, showSessionList, hideSessionList,
   state() { return { hotkey: HOTKEY, registered: registered, collapsed: collapsed,
     visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()),
     hiddenForBuiltIn: hiddenForBuiltIn, appFocused: appHasFocus() }; },   /* 【tmwn7319v】自检用 */
