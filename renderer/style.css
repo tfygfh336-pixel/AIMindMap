@@ -2001,14 +2001,18 @@ html:not([data-dev-dock="1"]) #btn-dock-toggle { display: none !important; }
  * 宽度那份常量在两侧各写一次（CSS 120px ↔ JS 120）—— 改一处要同时改另一处。 */
 #mm-dsh-drop-hint {
   width: 120px;
-  border-radius: 28px 0 0 28px;
+  /* tmwocteo7：圆角只许三档 token（门禁 ④）。这是"柔光"，圆角只是让左缘不出现硬边，
+   * 选 --r-card（三档里最贴近"面板"的一档）；四值写法左右对称 ⇒ 仍是左缘圆、右缘贴边。 */
+  border-radius: var(--r-card) 0 0 var(--r-card);
+  /* tmwocteo7：**不许裸 hex**（门禁 ②）⇒ 一律走 var(--accent)；未定义时退回 currentColor（继承文字色，
+   * 皮肤切换时自然跟随），不再写死 #7aa2ff。光晕结构保持不变：径向 + 向左线性衰减。 */
   background:
     radial-gradient(60% 45% at 100% 50%,
-      color-mix(in srgb, var(--accent, #7aa2ff) 42%, transparent) 0%,
-      color-mix(in srgb, var(--accent, #7aa2ff) 18%, transparent) 45%,
+      color-mix(in srgb, var(--accent, currentColor) 42%, transparent) 0%,
+      color-mix(in srgb, var(--accent, currentColor) 18%, transparent) 45%,
       transparent 78%),
     linear-gradient(to left,
-      color-mix(in srgb, var(--accent, #7aa2ff) 26%, transparent) 0%,
+      color-mix(in srgb, var(--accent, currentColor) 26%, transparent) 0%,
       transparent 85%);
   filter: blur(6px) saturate(1.15);
   opacity: .55;

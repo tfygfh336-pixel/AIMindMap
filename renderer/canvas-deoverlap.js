@@ -133,14 +133,19 @@
   function sigOf(jm) {
     try {
       var nodes = (jm && jm.mind && jm.mind.nodes) || {};
-      var n = 0, sum = 0;
+      var n = 0, sizeSum = 0, posSum = 0, visN = 0;
       for (var id in nodes) {
         var v = nodes[id] && nodes[id]._data && nodes[id]._data.view;
         if (!v || typeof v.abs_x !== 'number') continue;
         n += 1;
-        sum += (v.width || 0) + (v.height || 0) * 1.31;
+        sizeSum += (v.width || 0) + (v.height || 0) * 1.31;
+        /* 【tmwocymfi】**位置也要进签名**：遮挡是位置问题，跟尺寸无关。
+         * 展开/收起/材料化/排序都只改 abs 坐标；而中键平移只改 pan/zoom、不改 abs
+         * ⇒ 平移前后这份签名**完全相同** ⇒ 仍然一次 layout 都不做（不退回"不跟手"）。 */
+        posSum += Math.round(v.abs_x) + Math.round((v.abs_y || 0) * 1.31);
+        try { if (jm.layout && jm.layout.is_visible(nodes[id])) visN += 1; } catch (e1) { }
       }
-      return n + ':' + Math.round(sum);
+      return n + ':' + visN + ':' + Math.round(sizeSum) + ':' + Math.round(posSum);
     } catch (e) { return ''; }
   }
   /* 谁真的改了尺寸就让签名失效（`invalidateNodeSizes` 与本文件的块撑高都会走到） */
@@ -150,10 +155,21 @@
     if (!jm || !jm.view || !jm.layout || !jm.mind) return { ok: false, reason: 'no-jm' };
     /* 【tmwobo2hm】**签名没变 + 没人标记 dirty ⇒ 一次 layout 都不做**。
      * 这条闸就是"平移结束后不许补纠偏"的落地：平移只改 pan/zoom，不改任何节点尺寸。 */
+    /* 【tmwocymfi】**主闸：先量"现在有没有重叠"**（纯读 DOM 矩形，比 3 轮 layout 便宜得多）。
+     *  · 0 对 ⇒ 一次 layout 都不做（中键平移不改相对几何 ⇒ 平移前后恒为 0 对，硬读数不退回）；
+     *  · 有对 ⇒ 进入下面的量尺寸 + 3 轮分离。
+     * 为什么不用"尺寸/位置签名"当主闸：折叠/展开改的是**可见集合**，abs 坐标与尺寸都可能不变
+     * （实测：折叠一个有孩子的节点后签名一模一样）⇒ 签名会把"该分离"的那一趟跳过。 */
+    var __ov0 = null;
+    try { __ov0 = countOverlap(domBoxes(jm)); } catch (e1) { __ov0 = null; }
+    if (__ov0 && __ov0.pairs === 0) {
+      return { ok: true, reason: 'no-overlap', pairs: 0, area: 0 };
+    }
     try {
       var __sig = sigOf(jm);
-      if (!__deoverlapDirty && __sig && __sig === __deoverlapSig) {
-        return { ok: true, reason: 'no-change', sig: __sig };
+      if (!__deoverlapDirty && __sig && __sig === __deoverlapSig && __ov0 && __ov0.pairs > 0) {
+        /* 有重叠且输入没变 ⇒ 上一次应该已经收干净了却在重复调用 ⇒ 记一次空跑，仍然跑（不跳过） */
+        __deoverlapDirty = true;
       }
       __deoverlapSig = __sig;
       __deoverlapDirty = false;
