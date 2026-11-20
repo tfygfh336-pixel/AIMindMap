@@ -107,7 +107,10 @@ contextBridge.exposeInMainWorld('desktop', {
     /* 【tmw503qph #2】跨书接缝候选（只读；界面勾选面板用） */
   learnPathProposeSeams: (books) => ipcRenderer.invoke('learn-path:propose-seams', books),
   readViewState: (name) => ipcRenderer.invoke('project:read-view-state', name),
-    writeViewState: (payload) => ipcRenderer.send('project:write-view-state', payload)
+    writeViewState: (payload) => ipcRenderer.send('project:write-view-state', payload),
+    /* 【tmwodou2j】主进程关窗前会要求渲染层 flush 一次视图态，然后再关 */
+    onFlushViewState: (cb) => { const w = () => { try { cb(); } finally { ipcRenderer.send('project:flush-view-state-done'); } }; ipcRenderer.on('project:flush-view-state', w); return () => ipcRenderer.removeListener('project:flush-view-state', w); },
+    flushViewStateDone: () => ipcRenderer.send('project:flush-view-state-done')
   },
   asset: {
     import: (projectName, nodeId, srcPath, caption, source, tags) =>

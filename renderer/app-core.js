@@ -1620,6 +1620,10 @@
       const __saved = MM.__savedViewState;
       const __t0 = MM.__viewStateLoadedAt || 0;
       const __inGrace = __t0 && (Date.now() - __t0) < 6000;
+      /* 【tmwodou2j】**用户主动改过的就不拦**：这道闸本来防的是"恢复没完成就被固化"，
+       * 用户自己折叠/拖完要关窗，拦掉就等于白改。 */
+      if (MM.__viewUserEdited) { MM.__viewSaveSkipped = null; }
+      else
       if (__inGrace && __saved && __saved.expanded) {
         let savedTrue = 0, nowTrue = 0;
         Object.keys(__saved.expanded).forEach((id) => { if (__saved.expanded[id] === true) savedTrue += 1; });
@@ -4178,5 +4182,29 @@
   }
   MM.ensureViewportHasContentUntilVisible = ensureViewportHasContentUntilVisible;
   MM.ensureViewportHasContent = ensureViewportHasContent;
+  /* 【tmwodou2j】"用户主动动过视图态"的唯一标记处：折叠/展开、拖节点位置都会置位。
+   * 判据只在 `flushViewState` 的防写坏闸里用（用户改过 ⇒ 不拦）。 */
+  MM.markViewUserEdited = function (why) {
+    MM.__viewUserEdited = { at: Date.now(), why: String(why || '') };
+  };
+  try {
+    /* 折叠/展开：jsMind 的展开钮是 jmexpander（捕获阶段，先于库自己的处理） */
+    document.addEventListener('click', function (e) {
+      const t = e.target;
+      if (t && t.closest && t.closest('jmexpander')) MM.markViewUserEdited('expander');
+    }, true);
+    /* 拖动节点（位置）结束：松手那一拍置位（拖动过程中不置位，避免中途写盘） */
+    document.addEventListener('pointerup', function () {
+      try { if (MM.__fdDragMoved) { MM.markViewUserEdited('node-drag'); MM.__fdDragMoved = false; } } catch (e) { }
+    }, true);
+    /* 关窗兜底：unload 前再 flush 一次（主进程握手之外的第二道） */
+    window.addEventListener('beforeunload', function () { try { flushViewState(); } catch (e) { } });
+    /* 主进程关窗握手：收到请求就 flush 并回执 */
+    try {
+      if (window.desktop && window.desktop.project && window.desktop.project.onFlushViewState) {
+        window.desktop.project.onFlushViewState(function () { try { flushViewState(); } catch (e) { } });
+      }
+    } catch (e) { }
+  } catch (e) { /* 挂不上不影响视图态本身 */ }
   MM.bindDshSidebar = bindDshSidebar;
 })();

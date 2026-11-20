@@ -50,7 +50,10 @@
     const sel = window.getSelection ? window.getSelection() : null;
     if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
     const text = String(sel.toString() || '').trim();
-    if (text.length < 2 || text.length > MAX_CHARS) return null;
+    /* tmwodom0j：**长选区也要出气泡**（老板：内部划词必须能出）。
+     * 原来 >MAX_CHARS 直接 return null ⇒ 划一大段就整条消失，且没有任何提示。
+     * 现在只把**送出去的上下文**截断（pick.text 仍是原文，调用方按 MAX_CHARS 取用）。 */
+    if (text.length < 2) return null;
     const range = sel.getRangeAt(0);
     const node = range.startContainer;
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
@@ -66,7 +69,8 @@
       const sel2 = (MM.getSelection && MM.getSelection()) || {};
       id = (sel2.ids && sel2.ids[0]) || (st.selId || '') || '';
     }
-    return { text: text, rect: rect, nodeId: id };
+    return { text: text, clip: text.slice(0, MAX_CHARS), tooLong: text.length > MAX_CHARS,
+      rect: rect, nodeId: id };
   }
 
   /* 【tmwnaiy9s】上一帧落在哪一侧：用于**防抖**（同一锚点反复定位不许一会儿上一会儿下） */
@@ -125,7 +129,7 @@
      * 下面那排快捷指令点了就用这句发出去（引用随提问一起走）。 */
     const box = MM.showAskBox(id || null, act === 'explain'
       ? { kind: 'explain' }
-      : { kind: 'ask', focus: true, quote: pick.text });
+      : { kind: 'ask', focus: true, quote: (pick.clip || pick.text) });
     hide();
   }
 

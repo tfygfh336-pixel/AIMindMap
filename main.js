@@ -1451,6 +1451,23 @@ function createWindow(opts) {
     }
   });
   __mmBootMark('before-loadFile');
+  /* 【tmwodou2j】关窗握手：先让渲染层 flush 视图态，再真关（600ms 超时兜底，绝不卡住关窗）。 */
+  win.on('close', function (e) {
+    if (win.__mmAllowClose) return;
+    if (!win.webContents || win.webContents.isDestroyed()) return;
+    e.preventDefault();
+    let __done = false;
+    const __finish = function () {
+      if (__done) return;
+      __done = true;
+      win.__mmAllowClose = true;
+      win.__mmFlushWaiter = null;
+      try { win.close(); } catch (err) { /* 关不掉就走退出流程 */ }
+    };
+    win.__mmFlushWaiter = __finish;
+    try { win.webContents.send('project:flush-view-state'); } catch (err) { __finish(); return; }
+    setTimeout(__finish, 600);
+  });
   win.loadFile(path.join(ROOT, 'renderer', 'index.html'));
   /* 【tmw8uqjii】原生菜单条藏起来：菜单模型仍由 setApplicationMenu 持有（快捷键照旧），
    * 顶部改由页面自绘一行（renderer/app-menubar.js），➖/❌ 放那一行最右。 */
@@ -6745,6 +6762,15 @@ function registerIpc() {
     } catch (e) { return false; }   // 非致命：写不了 ⇒ 退回"项目 JSON 里那份"（与没这个功能同档）
   }
   ipcMain.handle('project:read-view-state', (e, name) => readViewStateFile(String(name || '')));
+  /* 【tmwodou2j】TMWODOU2J_CLOSE —— 关窗前让渲染层把视图态 flush 一次。
+   * 为什么要握手：`scheduleViewStateSave` 是 800ms 去抖，用户在窗口里改完**立刻关窗**，
+   * 那一次去抖可能还没到 ⇒ 改动丢失。这里先拦一次 close，收到渲染层确认（或 600ms 超时）再真关。 */
+  ipcMain.on('project:flush-view-state-done', (e) => {
+    try {
+      const w = BrowserWindow.fromWebContents(e.sender);
+      if (w && w.__mmFlushWaiter) { const f = w.__mmFlushWaiter; w.__mmFlushWaiter = null; f(); }
+    } catch (err) { /* 收不到确认就走超时 */ }
+  });
   ipcMain.on('project:write-view-state', (e, payload) => {
     const p = payload || {};
     writeViewStateFile(String(p.project || ''), p.state || {});
