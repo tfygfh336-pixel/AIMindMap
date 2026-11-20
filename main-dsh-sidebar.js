@@ -4372,6 +4372,7 @@ module.exports = {
   /* 【tmwd7ak8e】主题注入：渲染层推状态 + 立刻重注入（菜单/皮肤面板都走这一条） */
   setThemeState, applyThemeNow, getThemeState: () => ({ state: state.themeState, last: state.lastThemeInject }),
   destroy, startService, stopService, restartService, stopOnQuit, sweepOrphanServices,
+  allocFeedSeq: feedSeqNext,   /* tmwnfbux5：一次投喂只认一个 seq（重试共用），台账才幂等 */
   // adoptOrStart 是对外生命周期入口（先接管后孵化）—— 导出供 headless 驻留测试
   // scripts/dsh-resident-host.js 使用：没有窗口时也要能驱动同一套服务生命周期。
   adoptOrStart,

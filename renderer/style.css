@@ -1138,6 +1138,14 @@ jmnode.mm-tag-dim { opacity: 0.30; }
   padding: 4px 8px; border-radius: var(--r-control); color: var(--ink); white-space: nowrap;
 }
 .mm-tb-btn:hover { background: var(--hover); color: var(--accent-ink); }
+/* 【tmwnfbpiu】拖动改变尺寸后 UI 要跟着重排：
+ *   ① 节点工具条：宽度被压窄时**换行**（原来 nowrap ⇒ 按钮被挤出去/被裁掉）；
+ *   ② 问答浮窗：整框纵向 flex，内容区吃掉剩余高度 ⇒ 拖高/拖矮时输入行始终贴底可见。 */
+.mm-tb { flex-wrap: wrap; max-width: 100%; }
+.float-detail.fd-ask-box { display: flex; flex-direction: column; }
+.float-detail.fd-ask-box .fd-scroll { flex: 1 1 auto; min-height: 0; }
+.float-detail.fd-ask-box .ask-inputrow { flex: 0 0 auto; }
+
 /* 问答浮窗里的问答流水 */
 .ask-hint { font-size: var(--fs-meta); color: var(--ink-3); margin-bottom: 8px; }
 /* 【tmwn8agbk·阶段2】「一条问答记录」的样式已挪到 renderer/ask-entry.css（两个宿主共用一份）

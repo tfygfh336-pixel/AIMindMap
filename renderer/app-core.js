@@ -2023,6 +2023,9 @@
     } else {
       setTimeout(() => { if (state.jm === jm) { neutralizeScroll(); centerOnRoot(); } }, 80);
     }
+    /* 【tmwn72rnv 三次】兜底**不在任何一个分支里**：上面两条路（还原视野 / 居中）谁出岔子，
+     * 都必须有人在"打开之后"确认"视口里真的有东西"。放在分支外 ⇒ 一条也不会漏。 */
+    try { ensureViewportHasContentUntilVisible(); } catch (e) { /* 兜底失败不影响打开 */ }
     /* 【tmwgi8p27】打开项目后，等布局落定再让一次：**画布内容不许压在左侧悬浮工具栏下面**。
      * 两条分支（还原视野 / 居中）都走这里，避免各写一遍。幂等：不相交时位移为 0。 */
     setTimeout(() => {
@@ -4068,23 +4071,39 @@
    *  ⇒ 打开即白屏。这里只数"已挂载且可见且与视口相交"的节点，0 个才兜底。
    *  @returns {{seen:number, moved:boolean}} */
   function ensureViewportHasContent() {
-    const out = { seen: 0, moved: false };
+    const out = { seen: 0, moved: false, how: 'geom' };
     try {
       const jm = state.jm;
       const host = document.getElementById('mindmap-container');
-      if (!jm || !jm.mind || !jm.view || !jm.view.layout || !host) return out;
+      if (!jm || !jm.mind || !jm.view || !host) return out;
       const hr = host.getBoundingClientRect();
       if (!hr || !hr.width || !hr.height) return out;
+      /* 【tmwn72rnv 二次】**不要用 DOM 矩形判"视口里有没有内容"**：
+       *   · 视口裁剪会把视口外的 jmnode 直接摘掉（元素没了 ⇒ 老实现一律算 0）；
+       *   · 布局没算完时元素也量不出尺寸（同一结果）。
+       * 而"视口空 ⇒ 全被裁剪 ⇒ 元素全没"正好会自我强化成**白屏**（永远看不到内容）。
+       * 改成**纯几何**：用节点的 abs 坐标 + 当前 pan/zoom 换算到容器坐标，与容器求交。
+       * 与 DOM/裁剪/布局时序全部解耦。 */
+      const pan = (MM.getPanState && MM.getPanState()) || { x: 0, y: 0, s: 1 };
+      const sc = (typeof pan.s === 'number' && pan.s > 0) ? pan.s : 1;
+      const px = (typeof pan.x === 'number') ? pan.x : 0;
+      const py = (typeof pan.y === 'number') ? pan.y : 0;
+      const left = hr.left, top = hr.top, right = hr.right, bottom = hr.bottom;
       Object.keys(jm.mind.nodes).forEach((id) => {
         const n = jm.mind.nodes[id];
         const v = n && n._data && n._data.view;
-        if (!v || !v.element) return;
-        try { if (!jm.view.layout.is_visible(n)) return; } catch (e) { return; }
-        const r = v.element.getBoundingClientRect();
-        if (r.width > 0 && r.right > hr.left && r.left < hr.right && r.bottom > hr.top && r.top < hr.bottom) out.seen += 1;
+        if (!v || typeof v.abs_x !== 'number' || typeof v.abs_y !== 'number') return;
+        const w = v.width || 0, h = v.height || 0;
+        if (!(w > 0) || !(h > 0)) return;
+        const sx = v.abs_x * sc + px + left;
+        const sy = v.abs_y * sc + py + top;
+        const ex = sx + w * sc, ey = sy + h * sc;
+        if (ex > left && sx < right && ey > top && sy < bottom) out.seen += 1;
       });
       if (out.seen === 0 && MM.centerOnNode) {
         try { MM.centerOnNode('root', { always: true }); out.moved = true; } catch (e) { /* 居中失败就保持原样 */ }
+        /* 居中之后必须**让裁剪重挂一次**：否则"视口空 ⇒ 全被摘掉"会一直白着 */
+        try { if (MM.cullSweep) MM.cullSweep('ensure-content'); } catch (e) { /* 裁剪不可用不影响居中 */ }
       }
     } catch (e) { /* 数不出来就当有内容，不动视野 */ }
     return out;
@@ -4104,7 +4123,9 @@
       if (last && last.seen > 0) { done = true; return; }
     };
     attempt();
-    const later = [0, 120, 320];
+    /* 【tmwn72rnv 三次】尾巴加长：comnet 是分片 + 15 个块（含外链 mermaid），布局要几秒才落定。
+     * 每次成功（seen>0）就停，所以"正常项目"最多多几次很轻的几何计数（O(节点数)、不碰 DOM）。 */
+    const later = [0, 120, 320, 800, 1600, 2600];
     later.forEach((ms, i) => {
       setTimeout(() => { try { attempt(); } catch (e) { } }, (i === 0 && typeof requestAnimationFrame === 'function') ? 0 : ms);
     });

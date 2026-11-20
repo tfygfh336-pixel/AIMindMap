@@ -2916,16 +2916,9 @@ function buildMenu(win) {
         }) }
       ]}
     ]},
-    /* 【tmwc2298u】新增一级「窗口」：三条原生窗口动作从「视图」移过来（accelerator 未变）。 */
-    /* 【tmwkq9qam】原来这一栏是三条 Electron 角色项（reload / 开发者工具 / 全屏）——
-     * "重新加载"和"开发者工具"是**开发期**的东西，混在给用户的「窗口」里不合理 ⇒
-     * 用户动作只留最小化/缩放；开发期两项挪到「帮助 ▸ 故障排查」。 */
-    { label: '窗口', submenu: [
-      { role: 'minimize', label: '最小化' },
-      { role: 'zoom', label: '缩放' },
-      { type: 'separator' },
-      { role: 'togglefullscreen', label: '全屏' }
-    ]},
+    /* 【tmwnfc9cf】老板 2026-11-19 19:0x：**删掉顶层「窗口」**（最小化/缩放/全屏），
+     * 里面的项也不用搬到别处 —— 这几件事系统本来就有：Alt+Space 系统菜单、F11 / Alt+Enter 全屏、
+     * 以及自绘标题栏右上角那三个窗口按钮（见 renderer/index.html 的 .win-btn）。 */
     { label: '帮助', submenu: [
       /* 【tmwc31odl】P1-1：这一项**不再禁用** —— 点它让渲染层打开「快捷键速查」页。
        * 页面数据由 `app:accelerators` 从**同一份菜单模板**导出（不手抄表，见下面那个 handler）。 */
@@ -3183,10 +3176,21 @@ async function prefillAfterEnsureOpen(text, opts) {
   /* tmwn84kon wait-composer：侧栏可能停在「选择一个工作区」那一屏（没有输入框）。
    * 这时不立刻判失败：给 ≤6s 让用户把工作区点开，输入框一出现就把内容补进去。
    * 判定复用 prefillComposer 的 bucket（说 not-found 才算"还没到"），不另立标准。 */
-  let out = await dshSidebar.prefillComposer(text, opts);
-  for (let i = 0; i < 12 && out && out.ok === false && out.bucket === 'not-found'; i++) {
+  /* tmwnfbux5-seq：**一次投喂只认一个 seq**。原来重试每次换新 seq ⇒ 台账幂等失效 ⇒
+   * 等输入框的那几次重试把同一段内容反复插进去（实测输入框里同一段出现 11 份）。
+   * 现在生成一次、全程共用：重试只会"补进空框"，不会叠加。 */
+  const __opts = Object.assign({}, opts);
+  if (!(__opts.seq > 0) && typeof __opts.token !== 'string') {
+    try { __opts.seq = (typeof dshSidebar.allocFeedSeq === 'function') ? dshSidebar.allocFeedSeq() : undefined; } catch (e) { /* 没有就退回旧行为 */ }
+  }
+  let out = await dshSidebar.prefillComposer(text, __opts);
+  /* tmwnfbux5-retry-guard：**已经落进去东西了就绝不再重试**。
+   * 实测的病：重试 12 次 ⇒ 输入框里同一段内容出现 12 份（老板看到的"两个一样的 chip"是它的两倍版）。
+   * 判据用回执自己的 copies/lines（真的落了几份），不是状态栏、也不是探针。 */
+  const __landed = (o) => !!(o && (Number(o.copies) > 0 || Number(o.lines) > 0));
+  for (let i = 0; i < 12 && out && out.ok === false && out.bucket === 'not-found' && !__landed(out); i++) {
     await new Promise((r) => setTimeout(r, 500));
-    out = await dshSidebar.prefillComposer(text, opts);
+    out = await dshSidebar.prefillComposer(text, __opts);
   }
   return out;
 }
@@ -6099,7 +6103,7 @@ function registerIpc() {
       const vv = { x: Number(vb.x), y: Number(vb.y), width: Number(vb.width), height: Number(vb.height) };
       const src = rect || vv;                      // 换算基准 = 报这一拍的那张页
       pt = { x: wb.x + src.x + Number(payload.x), y: wb.y + src.y + Number(payload.y) };
-      hit = !!dropTarget.isPointInSidebar(pt, wb, vv);
+      hit = hitDropBandLocal(pt, wb, vv);
       if (!hit) reason = 'point-not-over-sidebar';
     }
     if (pt) st.pt = pt;
@@ -6235,6 +6239,8 @@ function registerIpc() {
     }, 40);
     if (st.timer.unref) st.timer.unref();
     selDrag = st;
+    /* tmwnfbux5：拖动状态广播 ⇒ 渲染层的投放提示区据此显隐（contextBridge 方法不可改写，只能事件驱动） */
+    try { if (win && win.webContents && !win.webContents.isDestroyed()) win.webContents.send('dsh-sidebar:drag-state', true); } catch (e) { /* 忽略 */ }
   });
 
   /** 客户区矩形 = 本段**唯一**的判定基准取值处（原因见本段顶部「①-B 坐标基准」）。
@@ -6283,6 +6289,22 @@ function registerIpc() {
    *  tmwmxjhv8：画布上拖动**不显示**虚影（老板截图里跟着鼠标走的白框就是它）；
    *  虚影是给"那边不好渲染真实节点"的投放目标用的，所以必须先答"现在在不在目标上"。
    *  @returns {{x:number,y:number,width:number,height:number}|null} */
+  /* tmwnfbux5：蓝光提示区（画布右缘 96px）也算投放区 —— 老板：拖到蓝光处即视作投进侧栏输入栏。
+   * 判定仍只有这一处；渲染层那块只是视觉，不参与判定。 */
+  const DROP_ZONE_W = 96;
+  function hitDropBandLocal(pt, wb, vb) {
+    try {
+      if (!pt || !wb || !vb) return false;
+      if (dropTarget.isPointInSidebar(pt, wb, vb)) return true;
+      const r = { x: vb.x + wb.x, y: vb.y + wb.y, width: vb.width, height: vb.height };
+      const onRight = (vb.x + vb.width / 2) > (wb.width / 2);
+      const band = onRight
+        ? { x: r.x - DROP_ZONE_W, y: r.y, width: DROP_ZONE_W, height: r.height }
+        : { x: r.x + r.width, y: r.y, width: DROP_ZONE_W, height: r.height };
+      return pt.x >= band.x && pt.x < band.x + band.width && pt.y >= band.y && pt.y < band.y + band.height;
+    } catch (e) { return false; }
+  }
+
   function selGhostTargetRect(st) {
     const cb = selDragWinBox(st);
     if (!cb) return null;
@@ -6308,44 +6330,32 @@ function registerIpc() {
 
   function selDragGhostTick(st) {
     if (!st || st.ended) return;
-    /* 【tmwn8n1cj】拖进侧栏不再跟虚影：渲染层带 subject.noGhost ⇒ 一个像素都不画。 */
-    if (st.subject && st.subject.noGhost) { hideGhost('no-ghost-flag'); st.ghost = { shown: false, why: 'no-ghost-flag' }; return; }
+    /* tmwnfbux5：删掉 subject.noGhost 那道门 —— 老板已改回「保留虚影」，节点与详情框两处都要有。 */
     const cb = selDragWinBox(st);
     if (!cb || !(cb.width > 0 && cb.height > 0)) { hideGhost('no-window'); st.ghost = { shown: false, why: 'no-window' }; return; }
     if (!st.pt) return;                                  // 还没取到光标 ⇒ 这一拍不摆（下一拍再说）
     if (!st.win || (st.win.isDestroyed && st.win.isDestroyed())) { hideGhost('no-window'); return; }
-    /* ★ tmwmxjhv8 第一道：**不在投放目标上 ⇒ 不显示虚影**（画布拖动零虚影）。
-     *  这就是老板要的"画布上不用显示这个虚影"——不是把虚影隐藏成透明，而是根本不摆。 */
-    /* tmwmxjltg 第三个投放目标：全局悬浮 AI 工具栏（另一个窗口）。 */
-    try {
-      const mb = miniTool && miniTool.bounds ? miniTool.bounds() : null;
-      st.overMini = !!(mb && st.pt
-        && st.pt.x >= mb.x && st.pt.x <= mb.x + mb.width
-        && st.pt.y >= mb.y && st.pt.y <= mb.y + mb.height);
-    } catch (e) { st.overMini = false; }
-    const target = selGhostTargetRect(st);
-    const ptC0 = { x: st.pt.x - cb.x, y: st.pt.y - cb.y };
-    const inTarget = !!(target
-      && ptC0.x >= target.x && ptC0.x <= target.x + target.width
-      && ptC0.y >= target.y && ptC0.y <= target.y + target.height);
-    if (!inTarget) {
-      if (!st.__lastGhostWhy || st.__lastGhostWhy !== 'off-target') { st.__lastGhostWhy = 'off-target'; console.log('[ghost] 不在投放目标上 => 不显示（ptC=' + Math.round(ptC0.x) + ',' + Math.round(ptC0.y) + ' target=' + JSON.stringify(target) + '）'); }
-      hideGhost('off-target');
-      st.ghostRect = null;
-      st.ghost = { shown: false, why: 'off-target' };
-      return;
-    }
+    const ptC0 = { x: st.pt.x - cb.x, y: st.pt.y - cb.y };   // 屏幕 → 客户区（跟随指针摆位要用）
+    /* tmwnfbux5-ghost：老板改口径 —— 虚影**保留**，且与右缘提示区并存（一个是跟随指针的预览，
+     * 一个是投放指示）。所以这里**不再**用"不在投放目标上就藏"那道门（那是上一版的取舍）。 */
     const look = (st.subject && st.subject.look) || null;
     let size = look ? { width: look.w, height: look.h } : GHOST_FALLBACK_SIZE;
     if (cb && cb.width > 0 && cb.height > 0) {
-      const k = Math.min(1, cb.width / size.width, cb.height / size.height);
+      /* tmwnfbux5-cap：virtual 预览要放得下。详情框可能有 840×840，比客户区还高 ⇒
+       * 旧逻辑只按 1 收 ⇒ ghostRectFor 四个候选全越界 ⇒ 虚影整个不出现（实测 creates=0）。
+       * 这里把预览**等比缩到客户区的 60%** 以内（预览不是真身，缩放是正常的）。 */
+      const capW = Math.max(80, Math.round(cb.width * 0.6));
+      const capH = Math.max(60, Math.round(cb.height * 0.6));
+      const k = Math.min(1, capW / size.width, capH / size.height);
       if (k < 1) size = { width: Math.max(8, Math.round(size.width * k)), height: Math.max(8, Math.round(size.height * k)) };
     }
     /* ★ tmwmxjhv8 第二道：**位置与原节点/详情框对齐**（老板原话）。
      *  look.sx/sy 是源框在屏幕上的左上角；换成客户区坐标就是虚影该在的位置。
      *  只有老调用方没带 sx/sy（或它落在目标外）时才退回"跟着指针摆"。 */
     let rect = null;
-    if (look && typeof look.sx === 'number' && typeof look.sy === 'number') {
+    /* tmwnfbux5：老板要的是「跟随指针的预览」⇒ 不再按源框位置钉住（那是上一版对齐的口径），
+     * 只在老调用方没有可用指针时兜底。 */
+    if (false && look && typeof look.sx === 'number' && typeof look.sy === 'number') {
       const x = Math.round(look.sx - cb.x);
       const y = Math.round(look.sy - cb.y);
       const w = Math.round(size.width), h = Math.round(size.height);
@@ -6369,15 +6379,6 @@ function registerIpc() {
     /* tmwn4igk0 clamp：有投放目标时，把虚影**夹进目标矩形**。
      * 为什么要夹：按源框位置摆时它可能停在画布那侧（用户看到的是"侧栏上没有虚影"）；
      * 按光标摆时又可能一半压在侧栏外。夹进目标后"放进去了"这件事在目标上直接可见。 */
-    if (target) {
-      const maxX = target.x + target.width - Math.round(size.width);
-      const maxY = target.y + target.height - Math.round(size.height);
-      rect = {
-        x: Math.max(target.x, Math.min(Math.round(rect.x), Math.max(target.x, maxX))),
-        y: Math.max(target.y, Math.min(Math.round(rect.y), Math.max(target.y, maxY))),
-        width: Math.round(size.width), height: Math.round(size.height)
-      };
-    }
     st.ghostRect = rect;
     if (!st.__lastGhostWhy || st.__lastGhostWhy !== 'shown') { st.__lastGhostWhy = 'shown'; console.log('[ghost] 显示 rect=' + JSON.stringify(rect) + ' look=' + JSON.stringify(look && { w: look.w, h: look.h, sx: look.sx, sy: look.sy })); }
     st.ghost = updateGhost(st.win, {
@@ -6390,6 +6391,7 @@ function registerIpc() {
    *  ★ **虚影收起接在这里**，而不是各终点各收一次 —— 终点有四条（renderer / sidebar-page /
    *  30s timeout / 侧栏关·项目重建），四条都收敛到本函数 ⇒ "会不会漏收"由构造保证（防孤儿第 1 道闸）。 */
   function selDragFinish(st, by) {
+    try { if (st.win && st.win.webContents && !st.win.webContents.isDestroyed()) st.win.webContents.send('dsh-sidebar:drag-state', false); } catch (e) { /* 忽略 */ }
     if (!st || st.ended) return false;
     st.ended = true;
     if (st.timer) { clearInterval(st.timer); st.timer = null; }
@@ -6506,7 +6508,7 @@ function registerIpc() {
     try {
       const wb = (st.win && !st.win.isDestroyed() && st.win.getContentBounds) ? st.win.getContentBounds() : null;
       const vb = effectiveSidebarBounds(wb, dshSidebar.viewBounds());
-      hit = !!(wb && vb && st.pt && dropTarget.isPointInSidebar(st.pt, wb, vb));
+      hit = !!(wb && vb && st.pt && hitDropBandLocal(st.pt, wb, vb));
     } catch (e) { hit = false; }
     console.log('[dsh-sidebar] 侧栏 webview 松手（guest 桥）⇒ hit=' + hit + ' ids=' + st.ids.length);
     if (hit) selDragFeed(st, 'guest-release');
@@ -6546,7 +6548,7 @@ function registerIpc() {
       const vb = effectiveSidebarBounds(wb, dshSidebar.viewBounds());
       viewRect = vb ? { x: vb.x, y: vb.y, width: vb.width, height: vb.height } : null;
       if (wb) ptWin = { x: pt.x - wb.x, y: pt.y - wb.y };   // 与 viewRect 同框 ⇒ 断言可独立复算 ✓
-      hit = !!(wb && dropTarget.isPointInSidebar(pt, wb, vb));
+      hit = !!(wb && hitDropBandLocal(pt, wb, vb));
       if (!vb) reason = "sidebar-closed";
       else if (!wb) reason = "no-window";
       else if (!hit) reason = "point-not-over-sidebar";

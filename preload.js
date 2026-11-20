@@ -335,6 +335,8 @@ contextBridge.exposeInMainWorld('desktop', {
     selDragProbe: (o) => ipcRenderer.invoke('dsh-sidebar:sel-drag-probe', o || {}),
     /* tmwn73vhq 松手桥：侧栏 webview 里松手时宿主页收不到 mouseup ⇒ 由 guest 报上来（只报事件，判定在主进程） */
     guestRelease: () => ipcRenderer.send('dsh-sidebar:guest-release'),
+    /* tmwnfbux5 拖动状态：投放提示区（画布右缘）的显隐只由它驱动 */
+    onDragState: (cb) => { ipcRenderer.on('dsh-sidebar:drag-state', (_e, on) => { try { cb(!!on); } catch (err) { /* 页面自己的错不炸主进程 */ } }); },
     probeGuest: () => ipcRenderer.invoke('dsh-sidebar:probe-guest'),
     /* 跨视图兜底：主进程判出"光标停在侧栏上很久 ⇒ 就是在这儿松手"，把 ids 发回来 ⇒ 渲染层负责投喂 ✓ */
     onSelDrop: (cb) => {

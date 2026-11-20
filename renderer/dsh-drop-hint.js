@@ -70,10 +70,12 @@
     return canvasRight;
   }
 
+  /* tmwnfbux5-hot：armed=常亮（拖动中）/ hot=指针已越过右缘（更亮）——颜色全走 token */
   function showZone(on) {
     const z = ensureZone();
     z.style.display = on ? 'flex' : 'none';
-    z.dataset.state = on ? 'armed' : 'idle';
+    z.dataset.state = on ? (z.dataset.state === 'hot' ? 'hot' : 'armed') : 'idle';
+    z.style.opacity = z.dataset.state === 'hot' ? '1' : '.55';
   }
 
   function begin() {
@@ -81,6 +83,11 @@
     active = true;
     crossed = false;
     measureCanvas();
+    /* tmwnfbux5-arm：一开始拖就亮。原来只在"越过画布右缘"时亮，而指针一进侧栏的 <webview>，
+     * 宿主页就收不到 mousemove ⇒ 永远不亮（老板说的"蓝光提示区没看到"就是这个）。
+     * 越过右缘只是更亮一档（data-state: armed -> hot）。 */
+    showZone(true);
+    try { ensureZone().dataset.state = 'armed'; } catch (e) { /* 忽略 */ }
     /* 拖动期间让侧栏的 <webview> 不吃指针事件：否则指针一进侧栏，宿主页就收不到 mousemove
      * （与小地图拖动同一个坑，见 tmwn84npa） */
     try { document.body.classList.add(DRAGGING_CLASS); } catch (e) { /* 忽略 */ }
@@ -94,7 +101,11 @@
     if (!canvasRight) measureCanvas();
     /* 口径：指针 x 越过画布右缘 ⇒ 就在投放区（不用"落在色块里"） */
     const next = e.clientX >= canvasRight;
-    if (next !== crossed) { crossed = next; showZone(next); }
+    if (next !== crossed) {
+      crossed = next;
+      showZone(true);
+      try { ensureZone().dataset.state = next ? 'hot' : 'armed'; } catch (e) { /* 忽略 */ }
+    }
   }
 
   function onUp(e) {
@@ -122,26 +133,21 @@
     window.removeEventListener('blur', onCancel, true);
   }
 
-  /* 包一层起点：只在"真的开始拖"时进入提示模式（参数原样透传，不改语义） */
+  /* tmwnfbux5：**原来那招做不到** —— `desktop.dsh` 是 contextBridge 暴露的对象（冻结），
+   * `d.selDragStart = ...` 静默失败 ⇒ `begin()` 永远不执行 ⇒ 老板"蓝光提示区没看到"就是这个。
+   * 改成订阅主进程的拖动状态（`dsh-sidebar:drag-state`），显隐由事件驱动。 */
   function hook() {
     try {
       const d = window.desktop && desktop.dsh;
-      if (!d || typeof d.selDragStart !== 'function' || d.__mmHintHooked) return false;
-      const orig = d.selDragStart.bind(d);
-      d.selDragStart = function (ids, subject) {
-        try { begin(); } catch (e) { /* 提示区失败不影响拖拽本体 */ }
-        return orig(ids, subject);
-      };
-      d.__mmHintHooked = true;
+      if (!d || typeof d.onDragState !== "function") return false;
+      d.onDragState(function (on) { try { if (on) begin(); else end("drag-state"); } catch (e) { /* 忽略 */ } });
       return true;
     } catch (e) { return false; }
   }
   if (!hook()) {
-    /* preload 还没就绪时退到下一拍（只重试几次，不轮询） */
     let n = 0;
     const iv = setInterval(() => { n += 1; if (hook() || n > 40) clearInterval(iv); }, 100);
   }
-
   MM.dshDropHint = {
     begin: begin,
     end: end,

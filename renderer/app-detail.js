@@ -74,7 +74,22 @@
        * 合成 id `fdbox:node:<id>` / `fdbox:assoc:<id>`，主进程只负责判终点、不认识它。 */
       fdDrag = {
         box, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY,
-        l: parseFloat(el.style.left || 0), t: parseFloat(el.style.top || 0)
+        l: (function(){
+        /* tmwnfbzff-safe：起拖坐标必须是**有限数**；否则第一帧会甩出去再纠回来（= 横跳） */
+        const v = parseFloat(el.style.left);
+        if (Number.isFinite(v)) return v;
+        const r = el.getBoundingClientRect();
+        const __panel = document.getElementById('mindmap-container');
+        const host = __panel ? __panel.getBoundingClientRect() : { left: 0, top: 0 };   /* 与 style.left 同一原点 */
+        return Math.round(r.left - host.left);
+      })(), t: (function(){
+        const v = parseFloat(el.style.top);
+        if (Number.isFinite(v)) return v;
+        const r = el.getBoundingClientRect();
+        const __panel = document.getElementById('mindmap-container');
+        const host = __panel ? __panel.getBoundingClientRect() : { left: 0, top: 0 };   /* 与 style.left 同一原点 */
+        return Math.round(r.top - host.top);
+      })()
       };
       el.classList.add('dragging');
       if (MM.fdDragArm) MM.fdDragArm(box, { l: fdDrag.l, t: fdDrag.t });
@@ -392,6 +407,9 @@
   }
 
   function positionFdBoxInner(box) {
+    /* tmwnfbzff-inner：拖动/改大小期间**任何重摆都让位**（位置唯一写入者 = 拖动处理）。
+     * 这样即使将来有人新加一条调用路径，也不会把框摆回锚点（用户看到的就是"横跳"）。 */
+    if (fdDrag || fdResize) return;
     const el = box.el;
     if (!el || el.style.display === 'none') return;
     // 大锁：位置完全不动（大小由 syncFdBoxes 一并冻结）
@@ -450,6 +468,11 @@
   /** 同步所有框的缩放比例与位置（导图缩放/平移/节点移动/窗口缩放后调用）。
    *  大锁（screen）的框**位置与大小都冻结**，完全不动。 */
   function syncFdBoxes() {
+    /* tmwnfbzff：**拖动/改大小期间一律不让位**。
+     * 位置在拖动里由 app-detail-drag 直接写 style.left/top（单调跟随指针）；
+     * 这里若再按锚点摆一次，用户看到的就是"跳回原位"（真机上 resize 会高频发生）。
+     * 卫星（圆钮/工具条）不在这里摆，拖动处自己调 MM.syncFdSatellites ✓ */
+    if (fdDrag || fdResize) return;
     const S = fdZoom();
     fdBoxes.forEach((box) => {
       const el = box.el;

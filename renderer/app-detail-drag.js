@@ -27,7 +27,22 @@
     fdResize = {
       box, dir, S: fdZoom() || 1,
       x: e.clientX, y: e.clientY,
-      l: parseFloat(el.style.left || 0), t: parseFloat(el.style.top || 0),
+      l: (function(){
+        /* tmwnfbzff-safe：起拖坐标必须是**有限数**；否则第一帧会甩出去再纠回来（= 横跳） */
+        const v = parseFloat(el.style.left);
+        if (Number.isFinite(v)) return v;
+        const r = el.getBoundingClientRect();
+        const __panel = document.getElementById('mindmap-container');
+        const host = __panel ? __panel.getBoundingClientRect() : { left: 0, top: 0 };   /* 与 style.left 同一原点 */
+        return Math.round(r.left - host.left);
+      })(), t: (function(){
+        const v = parseFloat(el.style.top);
+        if (Number.isFinite(v)) return v;
+        const r = el.getBoundingClientRect();
+        const __panel = document.getElementById('mindmap-container');
+        const host = __panel ? __panel.getBoundingClientRect() : { left: 0, top: 0 };   /* 与 style.left 同一原点 */
+        return Math.round(r.top - host.top);
+      })(),
       w: el.offsetWidth, h: el.offsetHeight
     };
     el.style.maxWidth = 'none';   // 解除初始尺寸上限，允许自由改大小
@@ -158,7 +173,6 @@
         kind: 'single', count: 1,
         label: (box.kind === 'assoc' ? '关联笔记' : ((box.node && box.node.topic) || '节点详情')),
         toDsh: true, look: fdDragLook(box),
-        noGhost: true   /* 【tmwn8n1cj】不跟虚影（画布右缘提示区代替） */   /* 【tmwc913b9】虚影尺寸 = 详情框尺寸（原来是 null ⇒ 兜底 240×40 的小块） */
       });
     } catch (e) { /* 没有通道 ⇒ 退化：框照旧能拖（不静默报成功） */ }
     return synthetic;

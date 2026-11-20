@@ -521,7 +521,18 @@
    * `feeds` = 真的调了 sendNodesToSidebar 的次数（三条入口共用这一个出口 ⇒ 数得准）；
    * `verdicts` = 向主进程要过几次落点回执（证明"乐观提前结束"那条路走到过 ✓）。 */
   const fdSelDropCounts = { feeds: 0, verdicts: 0 };
+  /* tmwnfbux5：**一次拖拽只投一次**。原来两条终点（面板右缘 24px 兜底 / 主进程回执）
+   * 各自调一次 `sendNodesToSidebar` ⇒ 同一次拖拽出现两个一样的 chip（老板报的正是这条，
+   * 且只有节点有这条兜底、详情没有 —— 所以"拖详情不会"）。闸在**投喂出口**，
+   * 不在各终点各判一次（那样又是两处表达同一件事）。 */
+  let selDropFedOnce = false;
+  function resetSelDropFed() { selDropFedOnce = false; }
   function feedSelDrop(ids) {
+    if (selDropFedOnce) {
+      fdSelDropCounts.skipped = (fdSelDropCounts.skipped || 0) + 1;
+      return null;                      // 已经投过 ⇒ 第二次直接丢（不产生第二个 chip）
+    }
+    selDropFedOnce = true;
     fdSelDropCounts.feeds++;
     if (MM.sendNodesToSidebar) return MM.sendNodesToSidebar(ids);
     return null;
@@ -1799,7 +1810,6 @@
       if (window.desktop && desktop.dsh && desktop.dsh.selDragStart) {
         desktop.dsh.selDragStart(s.ids.slice(), {
           kind: s.kind, count: s.count, label: s.label, toDsh: canDropToDsh(s), look: s.look,
-          noGhost: true   /* 【tmwn8n1cj】不跟虚影：改由画布右缘提示区表达可投放 */
         });
       }
     } catch (err) {
@@ -2006,7 +2016,8 @@
       if (!subject) return;
       /* 只记起点，**不 preventDefault、不上报起点**：是不是一次真的拖动，要等过了 4px 才知道
        * （否则"点一下 = 移动 0px + 一次保存"✗，而且主进程会为一个点击起一条拖拽）。 */
-      fdSelDrag = {
+      resetSelDropFed();   // tmwnfbux5：新一次拖拽 ⇒ 投喂闸复位
+    fdSelDrag = {
         x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
         armed: false, subject: subject, snap: null, pendingClear: false
       };
@@ -2181,6 +2192,7 @@
       e.stopPropagation();
       const panel = fdPanel();
       fdPanning = { x: e.clientX, y: e.clientY, px: fdView.x, py: fdView.y };
+      panGestureMark(600);   /* 【tmwnfc3z7】中键平移开始 ⇒ 挂起布局漂移检查 */
       if (panel) panel.style.cursor = 'grabbing';
       document.body.classList.add('panning');
     }, true);
@@ -2231,8 +2243,9 @@
       }
       if (!fdPanning) return;
       e.preventDefault();
-      fdView.x = fdPanning.px + (e.clientX - fdPanning.x);
-      fdView.y = fdPanning.py + (e.clientY - fdPanning.y);
+      panGestureMark(400);   /* 【tmwnfc3z7】平移进行中：一直挂着 */
+        fdView.x = fdPanning.px + (e.clientX - fdPanning.x);
+        fdView.y = fdPanning.py + (e.clientY - fdPanning.y);
       fdApplyView();
       syncFdBoxes();
     });
@@ -2355,6 +2368,7 @@
       }
       if (!fdPanning) return;
       fdPanning = null;
+      panGestureMark(300);   /* 【tmwnfc3z7】松手后 300ms 内也不补纠偏 */
       const panel = fdPanel();
       if (panel) panel.style.cursor = '';
       document.body.classList.remove('panning');
@@ -2556,12 +2570,24 @@
   }
 
   /** 合并调度一次"查 + 需要就重排" */
+  /* 【tmwnfc3z7】中键平移手势标记：**平移只是整体位移，一次布局重算都不许有**。
+   *  为什么要挡：平移时裁剪会挂/摘节点，被挂上的元素触发 ResizeObserver ⇒ `driftSchedule()`
+   *  400ms 后跑一次"元素尺寸与缓存是否一致"的检查 ⇒ 一有误差就 relayout ⇒ 老板看到的
+   *  "中键拖视口时节点在重新计算"。平移本身不改相对位置，跳过检查不会漏掉真实漂移
+   *  （真实尺寸漂移在非手势期间照样会被查到）。 */
+  let panGestureUntil = 0;
+  function panGestureMark(ms) { panGestureUntil = Date.now() + (ms || 300); }
+  function panGestureOn() { return Date.now() < panGestureUntil; }
+  MM.panGestureMark = panGestureMark;
+  MM.panGestureOn = panGestureOn;
   function driftSchedule() {
     if (!driftStat.on || driftStat.stopped) return;
+    if (panGestureOn()) return;            /* 【tmwnfc3z7】平移期间不查、不重排 */
     if (driftTimer) return;
     driftTimer = setTimeout(function () {
       driftTimer = 0;
       if (!driftStat.on || driftStat.stopped) return;
+      if (panGestureOn()) return;                    /* 【tmwnfc3z7】那一刻正在平移 ⇒ 跳过 */
       if (driftInLayout) return;                     /* ① 重排中不响应 */
       const jm = state.jm;
       if (!jm) return;

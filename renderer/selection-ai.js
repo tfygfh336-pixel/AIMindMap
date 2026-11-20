@@ -91,7 +91,9 @@
         w: pick.rect.width || 0, h: pick.rect.height || 0 },
       size: { w: bw, h: bh },
       viewport: { top: 0, left: 0, right: VW, bottom: VH },
-      gap: 8,
+      /* 【tmwnfbpiu】老板口径：默认位置再整体**上移 1.5 × 自身高度**（原来贴得太近、挡住上方内容）。
+       * 上移后撞到顶边仍由 placeFloat 的翻面逻辑接管（翻到下方）⇒ 既有避让不丢。 */
+      gap: 8 + Math.round(bh * 1.5),
       prevSide: lastSide
     }) : null;
     const left = fp ? fp.left : Math.max(8, Math.min(VW - bw - 8, Math.round(pick.rect.left)));

@@ -74,12 +74,13 @@ function makeEnv(opts) {
 
 const inNode = { closest: (sel) => (sel === 'jmnode[nodeid]' ? { getAttribute: () => 'n-7' } : null), nodeType: 1 };
 
-describe('① 位置：选区上方 8px', () => {
-  it('top = rect.top - 工具条高 - 8；显示为 flex', () => {
+describe('① 位置：选区上方 8px + 1.5×自身高度（tmwnfbpiu）', () => {
+  it('top = rect.top - 工具条高 - (8 + 1.5×高)；显示为 flex', () => {
     const env = makeEnv({ text: '三次握手', top: 300, left: 400, startContainer: inNode, nodeId: 'n-7' });
     const r = env.MM.selAi.refresh();
     expect(r).not.toBeNull();
-    expect(r.top).toBe(300 - 28 - 8);          // 264
+    /* 【tmwnfbpiu】老板口径：默认位置再整体上移 1.5 × 自身高度 ⇒ 间距 = 8 + round(28×1.5) = 50 */
+    expect(r.top).toBe(300 - 28 - (8 + Math.round(28 * 1.5)));   // 222
     expect(r.left).toBe(400 + 30 - 60);        // 选区中心 430 减半宽 60（取整前 370）
     const bar = env.getBar();
     expect(bar.style.display).toBe('flex');

@@ -226,6 +226,12 @@
           pending = setTimeout(function () { schedule(jm, (why || '') + '+zoom-settled'); }, 320);
           return;
         }
+        /* 【tmwnfc3z7】中键平移同理： 会 layout + 逐对分离节点 ⇒ 平移中途改几何，
+         * 看起来就是"拖视口时节点位置被重算"。手势期间一律推迟到结束。 */
+        if (MM.panGestureOn && MM.panGestureOn()) {
+          pending = setTimeout(function () { schedule(jm, (why || '') + '+pan-settled'); }, 320);
+          return;
+        }
       } catch (e0) { /* 读数坏了就照旧跑 */ }
       var r = run(jm);
       try { window.__mmDeoverlapLast = { why: why, at: Date.now(), r: r }; } catch (e) { /* 诊断留痕 */ }

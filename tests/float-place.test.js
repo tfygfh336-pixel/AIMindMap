@@ -59,3 +59,24 @@ describe('尺寸变大（展开）也要重新避让', () => {
     expect(big.top).toBeGreaterThan(0);
   });
 });
+
+/* ── 【tmwnfbpiu】"整体上移 1.5 × 自身高度"这条口径（用 placeFloat 的 gap 表达） ──
+ * 老板原话：「悬浮出现的位置整体上移一点五个它现在高度的距离」。
+ * 上移后撞到顶边仍必须翻到下方 ⇒ 与既有避让不冲突。
+ */
+describe('上移 1.5×高度：位置更高，但撞顶仍翻面（tmwnfbpiu）', () => {
+  const anchor = { x: 500, y: 400, w: 120, h: 40 };
+  const size = { w: 160, h: 32 };
+  const plain = placeFloat({ anchor, size, viewport: VP, gap: 8 });
+  const lifted = placeFloat({ anchor, size, viewport: VP, gap: 8 + Math.round(size.h * 1.5) });
+  it('同一锚点：上移版比原版高 1.5×高度（贴得更靠上）', () => {
+    expect(plain.top - lifted.top).toBe(Math.round(size.h * 1.5));
+    expect(lifted.side).toBe('above');
+  });
+  it('上移后上方放不下 ⇒ 仍然翻到下方（既有避让不丢）', () => {
+    const r = placeFloat({ anchor: { x: 500, y: 60, w: 120, h: 40 }, size: size,
+      viewport: VP, gap: 8 + Math.round(size.h * 1.5) });
+    expect(r.side).toBe('below');
+    expect(r.top).toBeGreaterThan(0);
+  });
+});

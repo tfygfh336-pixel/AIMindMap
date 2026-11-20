@@ -892,6 +892,34 @@
   /* ================= AI 问答浮窗（复用详情框组件） ================= */
   let askBoxes = [];
 
+  /** 【tmwnfbpiu】拖动改高度后**内部要跟着重排**：
+   *  老板原话「上下拖动悬浮AI栏的时候，UI 没有对应变化」。
+   *  做法：给问答浮窗挂 ResizeObserver ——
+   *   ① 高度一变就把"可用高度"写进 CSS 变量（内部 flex 列按它分配， 拿走剩余空间）；
+   *   ② 同时重放一次定位（宽度/高度变了，避让要重算）；
+   *   ③ 只做这两件，**不重渲染内容**（重渲染会丢输入框里正在打的字）。
+   *  两个宿主共用同一份：应用内浮窗与全局小窗都是  造出来的 。 */
+  function attachAskResizeObserver(box) {
+    if (!box || !box.el || box.__roAttached) return;
+    box.__roAttached = true;
+    try {
+      if (typeof ResizeObserver !== 'function') return;
+      const ro = new ResizeObserver(() => {
+        try {
+          const h = Math.round(box.el.offsetHeight || 0);
+          box.el.style.setProperty('--ask-avail-h', h + 'px');
+          box.el.style.height = Math.max(120, h) + 'px';   /* 保持用户拖出来的高度（不许被内容顶回） */
+          /* 内部重排：让内容区吃掉剩余高度，输入行保持可见 */
+          const sc = box.el.querySelector('.fd-scroll');
+          if (sc) { sc.style.overflowY = 'auto'; sc.style.minHeight = '0'; }
+          if (MM.positionFdBox) MM.positionFdBox(box);
+        } catch (e) { /* 重排失败不影响框本身 */ }
+      });
+      ro.observe(box.el);
+      box.__ro = ro;
+    } catch (e) { /* 没有 ResizeObserver 就退化为不跟随（不静默：下面 console 一行） */
+      try { console.log('[ask] 没有 ResizeObserver ⇒ 拖动改高度时内部不跟随'); } catch (e2) { } }
+  }
   function showAskBox(nodeId, opts) {
     const o = opts || {};
     const project = state().project && state().project.name;
@@ -921,6 +949,7 @@
     //   为什么打开后不再读：摘要是"会话开场"的信息，读到什么就展示什么（域 50 有"改读内存必红"的判别力）。
     if (!box.__fbLoaded) { box.__fbLoaded = true; loadFeedbackSummary(box); }
     renderAskPage(box);
+    attachAskResizeObserver(box);
     MM.positionFdBox(box);
     // ⑧「绑定在第一次显示的位置」：首次显示时定好位置，然后上**大锁**（相对屏幕锁死 ⇒ 之后不跟导图跑 ✓）。
     // 界面上**不显示**锁按钮（用户明确说不需要）—— 行为有、按钮无 ✓
@@ -931,7 +960,8 @@
       const pw = (MM.pageWidth ? MM.pageWidth() : window.innerWidth), ph = window.innerHeight;   /* 【tmwd4q4ar】浮层按可用宽 */
       const bw = box.el.offsetWidth || 380, bh = box.el.offsetHeight || 320;
       box.el.style.left = Math.max(12, Math.round(pw * 0.52) - Math.round(bw / 2)) + 'px';
-      box.el.style.top = Math.max(12, Math.round(ph * 0.18)) + 'px';
+      /* 【tmwnfbpiu】首次出现的默认位置再**上移 1.5 × 自身高度**（撞顶仍夹在 12px 内，不越界） */
+      box.el.style.top = Math.max(12, Math.round(ph * 0.18) - Math.round(bh * 1.5)) + 'px';
       if (box.lock !== MM.FD_LOCK.SCREEN) MM.setFdBoxLock(box, MM.FD_LOCK.SCREEN);
     }
     setTimeout(() => { if (box.el.parentElement) MM.positionFdBox(box); }, 40);
