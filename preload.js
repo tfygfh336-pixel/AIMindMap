@@ -68,6 +68,9 @@ contextBridge.exposeInMainWorld('desktop', {
     setScope: (v) => ipcRenderer.invoke('mini:scope-set', v),
     /* 【tmwnbcq44】热键开关（可关；关掉后按了没有任何反应） */
     setHotkey: (on) => ipcRenderer.invoke('mini:hotkey-set', on !== false),
+    /* 【tmwobnow8】置顶锁定（只锁"在最上层"，不锁位置） */
+    pinGet: () => ipcRenderer.invoke('mini:pin-get'),
+    setPin: (on) => ipcRenderer.invoke('mini:pin-set', on !== false),
     hotkeyGet: () => ipcRenderer.invoke('mini:hotkey-get'),
     focusSelf: () => ipcRenderer.invoke('mini:focus-self'),
     /* 【tmwnaj6kc】应用在前台按热键 ⇒ 主进程让内置那条接手（不是开第二个窗口） */

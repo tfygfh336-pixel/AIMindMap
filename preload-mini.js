@@ -16,6 +16,10 @@ contextBridge.exposeInMainWorld('mini', {
   /* 【tmwnczk25】快捷指令与内置面板同一份 */
   /* 【tmwn8agbk·主题】小窗跟着主窗的明暗/皮肤（值只有一份，主进程给） */
   theme: () => ipcRenderer.invoke('app:mini-theme'),
+  /* 【tmwobnow8】置顶锁定（只锁"在最上层"，不锁位置） */
+  pinGet: () => ipcRenderer.invoke('mini:pin-get'),
+  onResized: (cb) => { ipcRenderer.on('mini:resized', (_e, b) => { try { cb(b || {}); } catch (e) { } }); },
+  setPin: (on) => ipcRenderer.invoke('mini:pin-set', on !== false),
   onTheme: (cb) => { ipcRenderer.on('mini:theme', (_e, p) => { try { cb(p || {}); } catch (e) { } }); },
   quickPrompts: () => ipcRenderer.invoke('app:quick-prompts'),
   setQuickPrompts: (items) => ipcRenderer.invoke('app:quick-prompts-set', items),

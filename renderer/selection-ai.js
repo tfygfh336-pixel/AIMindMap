@@ -41,7 +41,7 @@
       run(btn.getAttribute('data-act'));
     });
     document.body.appendChild(bar);
-    try { hookShowDetail(); } catch (e) { /* 挂不上不影响工具条本身 */ }
+
     return bar;
   }
 
@@ -152,33 +152,17 @@
       try { place(bar.__pick); } catch (e) { /* 量不到就保持原样 */ }
     }
   });
-  /* 【tmwnaiy9s】"点节点就弹"：**挂在  上**（用户点节点、键盘导航、AI 打开详情
-   *  都会经过它 ⇒ 一处接线覆盖全部入口，不另找 click 处理器）。
-   *  只在这两条成立时弹：①当前**没有**文字选区（有的话由划词条负责，避免两条叠在一起）；
-   *  ②同一个节点不会被重复弹（ 相同且已可见就跳过）。
-   *  收起沿用既有规则：点别处（mousedown 捕获）、Esc、选区没了。 */
-  function hookShowDetail() {
-    if (typeof MM.showDetail !== 'function' || MM.showDetail.__mmSelAiHooked) return false;
-    const orig = MM.showDetail;
-    MM.showDetail = function (node) {
-      const r = orig.apply(this, arguments);
-      try {
-        const id = node && (node.id || (node._data && node._data.id));
-        const sel = window.getSelection ? window.getSelection() : null;
-        const hasText = !!(sel && !sel.isCollapsed && String(sel.toString() || '').trim().length >= 2);
-        const already = bar && bar.__pick && bar.__pick.nodeId === id && bar.style.display !== 'none';
-        if (id && !hasText && !already) setTimeout(function () { try { showForNode(id); } catch (e) { } }, 0);
-      } catch (e) { /* 弹不出来不影响详情框 */ }
-      return r;
-    };
-    MM.showDetail.__mmSelAiHooked = true;
-    return true;
-  }
-  /* MM.showDetail 由 app-detail.js 定义，可能比本文件晚 ⇒ **不轮询**：这里先试一次，
-   * 真正兜底在 （工具条第一次被创建时再挂一次）。
-   * 为什么不用 setInterval：本文件在**桩环境**里也被加载（tests/selection-ai），
-   * 那里没有定时器全局 ⇒ 会直接抛 ReferenceError（实测就是本批 6 条红的来源）。 */
-  hookShowDetail();
+  /* 【tmwobntfa】UNIFY_TMWOBNTFA —— **点节点不再弹这个气泡**。
+   * 之前（tmwnaiy9s）我把"点节点就弹"挂在 `MM.showDetail` 上，结果点一个节点同时出现
+   *   ① 节点上方的气泡「解释 / 问一下」（本文件）
+   *   ② 画布底部的工具条「💡解释 / 💬问问AI / ✕关闭 / ⇥送侧栏」（`#mm-node-toolbar`，app-ask.js）
+   * 老板："怎么出现了两个入口？应该全局统一"。
+   * **统一规则（唯一口径）**：
+   *   · **点 / 框选 / 键盘选中节点** ⇒ 只出**底部条**（它比气泡多「关闭」「送侧栏」两个动作，
+   *     位置固定、不遮节点内容）；
+   *   · **划词**（在主画布里选中一段文字）⇒ 只出**气泡**（贴着那段文字，动作「解释 / 问一下」）。
+   * 两条路互不重叠：气泡由 `currentPick()` 驱动（必须有非空选区），点节点时没有选区 ⇒ 不会弹。
+   * `MM.selAiShowForNode(id)` 仍保留为**显式 API**（AI/脚本想单独调可以，但不再自动触发）。 */
   function refresh() {
     const pick = currentPick();
     if (!pick) { hide(); return null; }

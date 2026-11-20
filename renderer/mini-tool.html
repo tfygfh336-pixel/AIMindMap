@@ -77,10 +77,16 @@
         kind: opts.kind, question: q, session: opts.session, effort: opts.effort
       });
     }
+    /* 【tmwobnow8】置顶锁：初值从主进程读，点一下写回（只切置顶，不动位置/大小） */
+    Promise.resolve(window.mini.pinGet ? window.mini.pinGet() : { pinned: true })
+      .then(function (r) { if (r && typeof r.pinned === 'boolean') { panel.pinned = r.pinned; panel.render(); } })
+      .catch(function () { });
+
     panel = window.MMAskPanel.mount(document.getElementById('panel'), {
       kind: 'window',
       ask: askAdapter,
       status: function () { },
+      onPin: function (on) { try { window.mini.setPin(on); } catch (e) { } },
       onCollapse: async function () {
         var next = !document.body.classList.contains('collapsed');
         document.body.classList.toggle('collapsed', next);

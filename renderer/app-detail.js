@@ -329,7 +329,10 @@
    *  ⚠️ 判据走 `MM.fdSatellitePlan`（不是直接引用本文件的局部名）——**这是刻意的接缝**：
    *  否则"判据只有一处"只在源码里成立，**外部无法替换它做判别力注入**（实测踩过：按局部名调用时，
    *  注入 `MM.fdSatellitePlan` 完全无效 ⇒ 三条注入"绿着通过"= 门禁在空转 ✗ 见 37-域文件头）。 */
-  function syncFdSatellites() {
+  /* 【tmwobwxow】卫星同步的输入签名：同样的输入 ⇒ 后 3 次都是白跑（真帧实测 4 次 / 35.6ms）。 */
+  let __satSig = '';
+  let __satLast = null;
+  function syncFdSatellitesNow() {
     const layer = fdSatLayer();
     if (!layer) return null;
     const frames = fdBoxes.slice().map((box) => {
@@ -338,15 +341,48 @@
     });
     const lr = layer.getBoundingClientRect();
     const view = { w: lr.width, h: lr.height };
+    /* 签名：框（kind/节点/矩形取整）+ 浮层尺寸 + 选区 + 工具条抑制态 */
+    let sig = String(Math.round(view.w)) + 'x' + Math.round(view.h) + '|';
+    try {
+      sig += frames.map((f) => {
+        const fr = f.frame;
+        return (f.box && f.box.kind) + ':' + ((f.box && f.box.node && f.box.node.id) || '') + ':'
+          + (fr ? (Math.round(fr.x) + ',' + Math.round(fr.y) + ',' + Math.round(fr.w) + ',' + Math.round(fr.h)) : '-');
+      }).join(';');
+      const sel = (MM.getSelection && MM.getSelection()) || [];
+      sig += '|' + sel.slice().sort().join(',');
+      sig += '|' + String(!!MM.__nodeBarSuppressed);
+    } catch (e0) { sig = ''; }
+    if (sig && sig === __satSig && __satLast) return __satLast;   /* 输入没变 ⇒ 一次都不摆 */
+    __satSig = sig;
     if (MM.layoutRelShowBtn) MM.layoutRelShowBtn(layer, frames, view);       // 圆钮（app-assoc.js 拥有）
     if (MM.layoutNodeToolbar) MM.layoutNodeToolbar(layer, frames, view);     // 工具条（app-ask.js 拥有）
-    return { frames: frames, view: view, count: frames.length };
+    __satLast = { frames: frames, view: view, count: frames.length };
+    return __satLast;
   }
 
   MM.fdSatLayer = fdSatLayer;
   MM.fdSatellitePlan = fdSatellitePlan;
   MM.fdBoxFrame = fdBoxFrame;
   MM.fdPrimaryNodeBox = fdPrimaryNodeBox;
+  /* 【tmwobwxow】合并壳：同一微任务内的多次调用只跑最后一次（§见文件头注释）。
+   * 仍然在**本次绘制之前**完成 ⇒ 视觉上无延迟；不做"下一帧/滚动时补"。 */
+  let __satPending = false;
+  let __satResult = null;
+  function syncFdSatellites() {
+    if (__satPending) return __satResult;
+    __satPending = true;
+    const run = () => {
+      __satPending = false;
+      try { __satResult = syncFdSatellitesNow(); } catch (e) { __satResult = null; }
+    };
+    try {
+      if (typeof queueMicrotask === 'function') queueMicrotask(run);
+      else run();                      /* 没有微任务就退化成同步（语义与从前一致） */
+    } catch (e) { run(); }
+    return __satResult;
+  }
+  MM.syncFdSatellitesNow = function () { __satPending = false; __satResult = syncFdSatellitesNow(); return __satResult; };
   MM.syncFdSatellites = syncFdSatellites;
 
   /** 事件是不是落在**卫星浮层**上（圆钮/悬浮工具条）。

@@ -2536,7 +2536,11 @@
     try { nodeSizeCache.set(el, rec); } catch (e) { /* 非对象键忽略 */ }
     return rec;
   }
-  MM.invalidateNodeSizes = function () { nodeSizeEpoch += 1; };
+  MM.invalidateNodeSizes = function () {
+    nodeSizeEpoch += 1;
+    /* 【tmwobo2hm】尺寸真的可能变了 ⇒ 让去重叠的"无变化就跳过"闸放行一次 */
+    try { if (MM.deoverlapMarkDirty) MM.deoverlapMarkDirty(); } catch (e) { }
+  };
   /* ================= 【tmwlhih7p】布局漂移看门狗 =================
    * 背景：树线画在 canvas 上，坐标来自 `_data.view`（布局时刻的 x/y/w/h）。
    *      **没有任何东西**保证"DOM 实际尺寸 == _data.view"：字体晚落定、图片/块撑高、

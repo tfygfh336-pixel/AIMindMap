@@ -129,6 +129,7 @@
       attached: h.initialAttached || null,   // 【tmwnczk25】引用内容（划词/投放），宿主开框时可带进来
       quoteOpen: false,        // 【tmwnczk25】引用条是否展开
       quicks: (API.COPY.quickDefault || []).slice(),   // 快捷指令（之后从主进程那一份覆盖）
+      pinned: h.pinned !== false,                      // 【tmwobnow8】是否锁定在最上层（只影响置顶）
       /* 【tmwn8agbk】externalLog：消息流由宿主托管（内置宿主已有 st.log 与星评/写入按钮），
        * 面板只负责渲染 ⇒ 两个宿主的"输入/控件/会话"是同一份，消息流渲染也走同一段代码。 */
       entries: Array.isArray(h.initialEntries) ? h.initialEntries.slice() : [],
@@ -150,6 +151,10 @@
           + '<button type="button" class="askp-icon" data-act="explain" title="' + API.COPY.explainTitle + '" aria-label="解释">💡</button>'
           + '<button type="button" class="askp-icon" data-act="ask" title="' + API.COPY.askTitle + '" aria-label="问一下">💬</button>'
           + '<button type="button" class="askp-icon" data-act="new" title="' + API.COPY.newSessionTitle + '" aria-label="新建会话">＋</button>'
+          /* 【tmwobnow8】锁定 = **置顶**（不锁位置：位置仍可拖）。图标随状态变 */
+          + '<button type="button" class="askp-icon" data-act="pin" data-pinned="' + (st.pinned ? '1' : '0') + '"'
+          + ' title="' + (st.pinned ? '已锁定在最上层（点一下取消）' : '锁定在最上层') + '" aria-label="锁定在最上层">'
+          + (st.pinned ? '🔒' : '🔓') + '</button>'
           + '<button type="button" class="askp-icon" data-act="collapse" title="' + API.COPY.collapseTitle + '" aria-label="收起或展开">▾</button>'
           + '</div>');
       }
@@ -267,6 +272,11 @@
           else if (a === 'new') st.newSession();
           else if (a === 'unattach') { st.attached = null; st.quoteOpen = false; st.render(); }
           else if (a === 'quote-toggle') { st.quoteOpen = !st.quoteOpen; st.render(); }
+          else if (a === 'pin') {
+            st.pinned = !st.pinned;
+            st.render();
+            if (typeof h.onPin === 'function') { try { h.onPin(st.pinned); } catch (err) { } }
+          }
           else if (a === 'quick') {
             var qi = Number(b.getAttribute('data-i'));
             var text = (st.quicks || [])[qi];

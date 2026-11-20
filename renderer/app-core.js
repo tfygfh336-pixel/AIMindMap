@@ -668,6 +668,7 @@
         }
         /* 【tmwn72rnv】分片到齐时布局可能仍未算完 ⇒ 再排一次带重试的兜底 */
         try { ensureViewportHasContentUntilVisible(); } catch (e) { }
+        try { refreshVisibleExpansion(); } catch (e) { /* 视口内展开失败不阻断打开 */ }
       } catch (e) { /* 收尾失败不阻断载入 */ }
       if (untouched && typeof MM.markAlignedBaseline === "function") MM.markAlignedBaseline();
     };
@@ -4070,6 +4071,50 @@
    *  为什么需要：分片首屏只材料化 3 个节点，而存档视野可能落在"还没有节点"的位置
    *  ⇒ 打开即白屏。这里只数"已挂载且可见且与视口相交"的节点，0 个才兜底。
    *  @returns {{seen:number, moved:boolean}} */
+  /** 【tmwobny9b】把"视口内、且存档里是展开"的分支真的长出来（≤2 轮）。
+   *  只做视口内的那批：comnet 全量材料化要几十秒，不能为了"看起来记住"牺牲打开速度。
+   *  @returns {{grown:number, rounds:number}} */
+  function refreshVisibleExpansion() {
+    const out = { grown: 0, rounds: 0 };
+    try {
+      const jm = state.jm;
+      const host = document.getElementById('mindmap-container');
+      const vs = MM.__savedViewState;
+      if (!jm || !host || !vs || !vs.expanded) return out;
+      if (typeof MM.lazyMaterializeOne !== 'function' || !state.pendingSubtrees) return out;
+      const hr = host.getBoundingClientRect();
+      if (!hr || !hr.width) return out;
+      const pan = (MM.getPanState && MM.getPanState()) || { x: 0, y: 0, s: 1 };
+      const sc = (typeof pan.s === 'number' && pan.s > 0) ? pan.s : 1;
+      for (let round = 0; round < 2; round++) {
+        out.rounds = round + 1;
+        let grew = 0;
+        Object.keys(state.pendingSubtrees).forEach((pid) => {
+          if (vs.expanded[pid] === false) return;          /* 存档是收起 ⇒ 不长，保持收起 */
+          const n = jm.get_node ? jm.get_node(pid) : null;
+          const v = n && n._data && n._data.view;
+          if (!v || typeof v.abs_x !== 'number') return;
+          const sx = v.abs_x * sc + (pan.x || 0) + hr.left;
+          const sy = v.abs_y * sc + (pan.y || 0) + hr.top;
+          const ex = sx + (v.width || 0) * sc, ey = sy + (v.height || 0) * sc;
+          const inView = ex > hr.left && sx < hr.right && ey > hr.top && sy < hr.bottom;
+          if (!inView) return;
+          try { MM.lazyMaterializeOne(pid); grew += 1; out.grown += 1; } catch (e) { /* 单个失败不影响其它 */ }
+        });
+        if (!grew) break;
+      }
+      /* 长出来之后再按存档把"收起"的压回去（新长出的子树默认是展开的） */
+      try {
+        Object.keys(vs.expanded).forEach((id) => {
+          const n = jm.get_node ? jm.get_node(id) : null;
+          if (!n || n.isroot) return;
+          if (vs.expanded[id] === false && n.expanded !== false) { try { jm.collapse_node(id); } catch (e) { } }
+        });
+      } catch (e) { /* 压不动就保持现状 */ }
+    } catch (e) { /* 长不出来不影响打开 */ }
+    return out;
+  }
+  MM.refreshVisibleExpansion = refreshVisibleExpansion;
   function ensureViewportHasContent() {
     const out = { seen: 0, moved: false, how: 'geom' };
     try {

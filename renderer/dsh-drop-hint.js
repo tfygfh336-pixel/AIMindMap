@@ -39,26 +39,13 @@
     zone = document.createElement('div');
     zone.id = ZONE_ID;
     zone.setAttribute('data-mm-dsh-drop-hint', '1');
-    zone.textContent = '松手送进侧栏';
+    /* tmwobo7z3：**没有文字**（老板：提示语删掉），只有一片光。
+     * 视觉全靠 CSS（renderer/style.css 的 #mm-dsh-drop-hint）：径向光晕 + 线性衰减 + 无边框。 */
     const st = zone.style;
     st.position = 'fixed';
-    st.top = '0';
-    st.right = '0';
-    st.height = '100%';
-    st.width = '96px';
     st.display = 'none';
     st.zIndex = '99998';                       /* 与拖动期间的小地图同档思路：压在原生视图之上 */
     st.pointerEvents = 'none';                 /* 纯视觉：不吃指针，判定只看坐标 */
-    st.alignItems = 'center';
-    st.justifyContent = 'center';
-    st.flexDirection = 'column';
-    st.textAlign = 'center';
-    st.font = '13px "Microsoft YaHei", system-ui, sans-serif';
-    st.letterSpacing = '1px';
-    /* 颜色全走 token（浅/深色、皮肤自动跟随；不写死蓝） */
-    st.color = 'var(--accent, currentColor)';
-    st.background = 'linear-gradient(to left, var(--accent-bg, rgba(127,127,127,.10)), transparent)';
-    st.borderLeft = '2px dashed var(--accent, currentColor)';
     document.body.appendChild(zone);
     return zone;
   }
@@ -67,13 +54,25 @@
     const pane = document.getElementById('mindmap-container');
     const r = pane ? pane.getBoundingClientRect() : null;
     canvasRight = r ? Math.round(r.right) : Math.round(window.innerWidth);
+    /* tmwobo7z3：光的几何 = **画布自己**的右缘那一条（宽由 CSS 定，这里只给锚点） */
+    if (zone) {
+      const w = 120;                                  /* 与 CSS 里同宽，双写一处说明见 CSS 注释 */
+      const top = r ? Math.round(r.top) : 0;
+      const h = r ? Math.round(r.height) : window.innerHeight;
+      zone.style.top = top + 'px';
+      zone.style.height = h + 'px';
+      zone.style.left = Math.max(0, Math.round(canvasRight - w)) + 'px';
+      zone.style.right = 'auto';
+      zone.style.width = w + 'px';
+    }
     return canvasRight;
   }
 
   /* tmwnfbux5-hot：armed=常亮（拖动中）/ hot=指针已越过右缘（更亮）——颜色全走 token */
   function showZone(on) {
     const z = ensureZone();
-    z.style.display = on ? 'flex' : 'none';
+    if (on) { try { measureCanvas(); } catch (e) { /* 量不到就沿用上次几何 */ } }
+    z.style.display = on ? 'block' : 'none';
     z.dataset.state = on ? (z.dataset.state === 'hot' ? 'hot' : 'armed') : 'idle';
     z.style.opacity = z.dataset.state === 'hot' ? '1' : '.55';
   }

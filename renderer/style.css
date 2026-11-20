@@ -1994,5 +1994,27 @@ html:not([data-dev-dock="1"]) #btn-dock-toggle { display: none !important; }
 /* 【boss 2026-11-19】纯图标按钮：文字只走 title（hover 显示），不占横向空间 */
 .mm-icon-only { width: 22px; min-width: 22px; padding: 0 !important; text-align: center; }
 
-
+/* 【tmwobo7z3】画布右缘的"一片光"（拖节点/详情进侧栏时的投放指示）。
+ * 老板口径：**不要文字提示**、要"光"、位置在**画布内**的右缘、颜色跟主题。
+ * 做法：径向光晕 + 向右衰减 + 轻微模糊；**没有边框**（不要硬边色块）。
+ * 几何（top/height/left/width）由 renderer/dsh-drop-hint.js 按画布矩形写入，
+ * 宽度那份常量在两侧各写一次（CSS 120px ↔ JS 120）—— 改一处要同时改另一处。 */
+#mm-dsh-drop-hint {
+  width: 120px;
+  border-radius: 28px 0 0 28px;
+  background:
+    radial-gradient(60% 45% at 100% 50%,
+      color-mix(in srgb, var(--accent, #7aa2ff) 42%, transparent) 0%,
+      color-mix(in srgb, var(--accent, #7aa2ff) 18%, transparent) 45%,
+      transparent 78%),
+    linear-gradient(to left,
+      color-mix(in srgb, var(--accent, #7aa2ff) 26%, transparent) 0%,
+      transparent 85%);
+  filter: blur(6px) saturate(1.15);
+  opacity: .55;
+  transition: opacity .14s ease;
+}
+#mm-dsh-drop-hint[data-state="hot"] {
+  opacity: 1;
+  filter: blur(4px) saturate(1.3);
 }

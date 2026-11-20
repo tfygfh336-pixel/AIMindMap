@@ -6336,6 +6336,16 @@ function registerIpc() {
     if (!st.pt) return;                                  // 还没取到光标 ⇒ 这一拍不摆（下一拍再说）
     if (!st.win || (st.win.isDestroyed && st.win.isDestroyed())) { hideGhost('no-window'); return; }
     const ptC0 = { x: st.pt.x - cb.x, y: st.pt.y - cb.y };   // 屏幕 → 客户区（跟随指针摆位要用）
+    /* tmwobo7z3：虚影只在侧栏上出现（老板 2026-11-20：画布处不显示）。
+     * 用 `selGhostTargetRect(st)` 判"在不在侧栏上"——它已经兼顾停靠 / inFlow 两种宿主；
+     * 直接用 viewBounds() 的话，inFlow 下恒为 null ⇒ 虚影永远不出现（实测踩过）。
+     * 蓝光（渲染层）才是"可以松手了"的指示；虚影是"真的到了侧栏上"的预览。 */
+    {
+      const __t = selGhostTargetRect(st);
+      const __in = !!__t && ptC0.x >= __t.x && ptC0.x < __t.x + __t.width
+        && ptC0.y >= __t.y && ptC0.y < __t.y + __t.height;
+      if (!__in) { hideGhost('not-on-sidebar'); st.ghost = { shown: false, why: 'not-on-sidebar' }; return; }
+    }
     /* tmwnfbux5-ghost：老板改口径 —— 虚影**保留**，且与右缘提示区并存（一个是跟随指针的预览，
      * 一个是投放指示）。所以这里**不再**用"不在投放目标上就藏"那道门（那是上一版的取舍）。 */
     const look = (st.subject && st.subject.look) || null;

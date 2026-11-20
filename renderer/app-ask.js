@@ -176,11 +176,21 @@
       if (host && !host.plan.toolbar) { hideBar(); return null; }   // ★ 大小锁：关工具栏（保留圆钮）
     }
     const explain = bar.querySelector('.mm-tb-explain'), ask = bar.querySelector('.mm-tb-ask');
-    if (explain) explain.textContent = n > 1 ? ('💡 解释 ' + n + ' 个') : '💡 解释';
-    if (ask) ask.textContent = n > 1 ? ('💬 问这 ' + n + ' 个') : '💬 问问AI';
+    /* 【tmwobwxow】文本变了才需要重量尺寸：`offsetWidth/offsetHeight` 是**强制回流**，
+     * 一次详情打开里这个函数被调 4 次，真帧实测 55.5ms 有相当部分花在这里。 */
+    const txt1 = n > 1 ? ('💡 解释 ' + n + ' 个') : '💡 解释';
+    const txt2 = n > 1 ? ('💬 问这 ' + n + ' 个') : '💬 问问AI';
+    if (explain && explain.textContent !== txt1) { explain.textContent = txt1; bar.__bwDirty = true; }
+    if (ask && ask.textContent !== txt2) { ask.textContent = txt2; bar.__bwDirty = true; }
+    const wasHidden = bar.style.display !== 'flex';
     bar.style.display = 'flex';
     // ⚠️ 必须先显示再量 offsetWidth（display:none 时量到 0，兜底值会让位置偏 ✗）
-    const bw = bar.offsetWidth || 150, bh = bar.offsetHeight || 30;
+    if (wasHidden || bar.__bwDirty || !bar.__bw) {
+      bar.__bw = bar.offsetWidth || 150;
+      bar.__bh = bar.offsetHeight || 30;
+      bar.__bwDirty = false;
+    }
+    const bw = bar.__bw, bh = bar.__bh;
     let pos;
     if (host && host.frame) {
       const fr = host.frame;

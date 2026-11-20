@@ -127,8 +127,37 @@
   }
 
   /** 对外：跑一次"消除遮挡"（幂等）。返回读数，便于断言"重叠面积 = 0"。 */
+  /* 【tmwobo2hm】"这次到底有没有尺寸变化"的廉价签名：只读内存里的缓存尺寸，不量 DOM。 */
+  var __deoverlapSig = '';
+  var __deoverlapDirty = true;      /* 首次必须跑一次 */
+  function sigOf(jm) {
+    try {
+      var nodes = (jm && jm.mind && jm.mind.nodes) || {};
+      var n = 0, sum = 0;
+      for (var id in nodes) {
+        var v = nodes[id] && nodes[id]._data && nodes[id]._data.view;
+        if (!v || typeof v.abs_x !== 'number') continue;
+        n += 1;
+        sum += (v.width || 0) + (v.height || 0) * 1.31;
+      }
+      return n + ':' + Math.round(sum);
+    } catch (e) { return ''; }
+  }
+  /* 谁真的改了尺寸就让签名失效（`invalidateNodeSizes` 与本文件的块撑高都会走到） */
+  MM.deoverlapMarkDirty = function () { __deoverlapDirty = true; };
+
   function run(jm) {
     if (!jm || !jm.view || !jm.layout || !jm.mind) return { ok: false, reason: 'no-jm' };
+    /* 【tmwobo2hm】**签名没变 + 没人标记 dirty ⇒ 一次 layout 都不做**。
+     * 这条闸就是"平移结束后不许补纠偏"的落地：平移只改 pan/zoom，不改任何节点尺寸。 */
+    try {
+      var __sig = sigOf(jm);
+      if (!__deoverlapDirty && __sig && __sig === __deoverlapSig) {
+        return { ok: true, reason: 'no-change', sig: __sig };
+      }
+      __deoverlapSig = __sig;
+      __deoverlapDirty = false;
+    } catch (e0) { /* 签名算不出来就照旧跑（宁可多跑，不可漏纠） */ }
     try {
       // 1) 重新量每个可见节点的真实尺寸（内嵌块/图片/长文本都是异步撑高的）
       var nodes = jm.mind.nodes || {};

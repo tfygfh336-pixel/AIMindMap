@@ -42,6 +42,7 @@ let registered = false;
 const SCOPE_FILE = () => path.join(require('electron').app.getPath('userData'), 'mini-tool-scope.json');
 const SCOPES = ['global', 'app', 'off'];
 let scope = 'global';
+let pinned = true;            /* 【tmwobnow8】"锁定在最上层"开关（只影响置顶，不影响位置/拖动） */
 let hotkeyEnabled = true;     /* 【tmwnbcq44】热键总开关（与作用域一起存盘；关掉后 globalShortcut 直接注销） */
 let hiddenByBlur = false;      /* app 档：因失焦而临时隐藏（回焦要恢复原可见性） */
 /* tmwn84hdr：这次显示是不是"选中/划词/投放"这类**显式上下文**唤起的。
@@ -56,13 +57,14 @@ function readScope() {
     if (SCOPES.indexOf(v) >= 0) scope = v;
     /* 【tmwnbcq44】热键开关与作用域存同一份 json（一个偏好文件，不新增） */
     if (raw && typeof raw.hotkeyEnabled === 'boolean') hotkeyEnabled = raw.hotkeyEnabled;
+    if (raw && typeof raw.pinned === 'boolean') pinned = raw.pinned;
   } catch (e) { /* 没有/坏了 ⇒ 用默认 global / 热键开 */ }
   return scope;
 }
 function writeScope(v) {
   try {
     fs.mkdirSync(path.dirname(SCOPE_FILE()), { recursive: true });
-    fs.writeFileSync(SCOPE_FILE(), JSON.stringify({ scope: v, hotkeyEnabled: hotkeyEnabled }, null, 2));
+    fs.writeFileSync(SCOPE_FILE(), JSON.stringify({ scope: v, hotkeyEnabled: hotkeyEnabled, pinned: pinned }, null, 2));
   } catch (e) { log('作用域写盘失败：' + ((e && e.message) || e)); }
 }
 /** 把"当前作用域"落到窗口上（幂等，可随时调） */
@@ -99,6 +101,25 @@ function setScope(next) {
   return { ok: true, scope: v, applied: true };
 }
 function getScope() { return scope; }
+
+/** 【tmwobnow8】锁定按钮 = **置顶开关**（老板明确：不锁位置，位置仍可拖）。
+ *  global 档：pinned 决定 setAlwaysOnTop；app/off 档窗口本来就不显示，这里只记状态。 */
+function applyPin() {
+  if (!miniWin || miniWin.isDestroyed()) return pinned;
+  try {
+    if (pinned) { try { miniWin.setAlwaysOnTop(true, 'screen-saver'); } catch (e) { miniWin.setAlwaysOnTop(true); } }
+    else miniWin.setAlwaysOnTop(false);
+  } catch (e) { log('设置置顶失败：' + ((e && e.message) || e)); }
+  return pinned;
+}
+function setPin(on) {
+  pinned = on !== false;
+  writeScope(scope);
+  applyPin();
+  log('置顶锁定 ⇒ ' + (pinned ? '开' : '关'));
+  return { ok: true, pinned: pinned };
+}
+function getPin() { return pinned; }
 /** 【tmwnbcq44】热键总开关（菜单/自检都走它；关掉后 globalShortcut 直接注销，按了不会有任何反应） */
 function setHotkeyEnabled(on) {
   hotkeyEnabled = on !== false;
@@ -175,15 +196,23 @@ function dshModelInfo(force) {
 function log(msg) { try { console.log('[mini-tool] ' + msg); } catch (e) { /* 忽略 */ } }
 
 /** 把窗口摆到"鼠标所在屏"的右上角（不遮挡操作区，又一眼能看到） */
+/* 【tmwobnow8】老板 2026-11-20：划词之后栏要出现在**被划词那段文字的上方**，
+ * 不再是"固定在右上角"。做法：以光标为锚，把窗口**底边**放在光标上方 10px（= 压着选区上方），
+ * 水平居中于光标；上面放不下 ⇒ 翻到光标下方（既有避让口径保留）；左右撞边则夹进工作区。 */
 function placeNearCursor(win) {
   try {
     const pt = screen.getCursorScreenPoint();
     const display = screen.getDisplayNearestPoint(pt);
     const wa = display.workArea;
-    const w = WIDTH;
-    const h = collapsed ? HEIGHT_COLLAPSED : HEIGHT_EXPANDED;
-    const x = Math.round(wa.x + wa.width - w - 24);
-    const y = Math.round(wa.y + 24);
+    const b = (win && win.getBounds) ? win.getBounds() : { width: WIDTH, height: collapsed ? HEIGHT_COLLAPSED : HEIGHT_EXPANDED };
+    const w = Math.max(240, Math.min(b.width || WIDTH, wa.width - 16));
+    const h = Math.max(36, Math.min(b.height || HEIGHT_EXPANDED, Math.floor(wa.height * 0.9)));
+    const GAP = 10;
+    let x = Math.round(pt.x - w / 2);
+    let y = Math.round(pt.y - h - GAP);           /* 首选：光标上方 */
+    if (y < wa.y + 4) y = Math.round(pt.y + GAP);  /* 上面不够 ⇒ 翻到下方 */
+    x = Math.max(wa.x + 4, Math.min(x, wa.x + wa.width - w - 4));
+    y = Math.max(wa.y + 4, Math.min(y, wa.y + wa.height - h - 4));
     win.setBounds({ x: x, y: y, width: w, height: h });
     return { x: x, y: y, width: w, height: h };
   } catch (e) {
@@ -206,7 +235,9 @@ function createMiniTool() {
      * 代价与补偿：Windows 上透明窗口不做系统阴影，所以下面显式给 Windows 的阴影留位置
      * （hasShadow 仍置 true：能画就画，不能画也不影响圆角） */
     transparent: true,
-    resizable: false,
+    resizable: true,              /* 【tmwobnow8】手动拖大小；内部布局随宽度/高度自适应 */
+    minWidth: 280,
+    minHeight: 40,
     movable: true,
     minimizable: false,
     maximizable: false,
@@ -231,10 +262,24 @@ function createMiniTool() {
   try { miniWin.setMenu(null); } catch (e) { /* 某些平台没有菜单栏 */ }
   try { miniWin.setMenuBarVisibility(false); } catch (e) { /* 同上 */ }
   applyScope();   /* 【tmwmxrpnz】按已保存的作用域初始化（默认 global = 老行为） */
+  applyPin();     /* 【tmwobnow8】按保存的置顶锁初始化 */
   try { if (scope === 'global') miniWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (e) { /* 平台不支持就算了 */ }
   miniWin.loadFile(path.join(__dirname, 'renderer', 'mini-tool.html'));
+  /* 【tmwobnow8】"默认不常驻"：global 档**失焦就收起**（划词弹出来 → 点别处自动消失）。
+   * 置顶锁只管 z 序，不管"留不留"；app 档本来就不显示，off 档更不显示。 */
+  miniWin.on('blur', () => {
+    try {
+      if (scope !== 'global') return;
+      if (!miniWin || miniWin.isDestroyed()) return;
+      if (miniWin.isVisible()) { miniWin.hide(); log('失焦 ⇒ 收起（划词时再出现）'); }
+    } catch (e) { }
+  });
   miniWin.on('closed', () => { miniWin = null; });
   miniWin.once('ready-to-show', () => { placeNearCursor(miniWin); });
+  /* 【tmwobnow8】手动拖大小：把新尺寸告诉页面，让内部布局跟着重排（今天修过"改高后 UI 不重排"） */
+  miniWin.on('resized', () => {
+    try { const b = miniWin.getBounds(); miniWin.webContents.send('mini:resized', b); } catch (e) { }
+  });
   return miniWin;
 }
 
@@ -464,7 +509,8 @@ function wireIpc() {
     ok: true,
     visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()),
     winCreated: !!(miniWin && !miniWin.isDestroyed()),   /* 【tmwnbk4pu】自检：独立小窗到底有没有被造出来 */
-    windowBg: (miniWin && !miniWin.isDestroyed() && miniWin.getBackgroundColor) ? miniWin.getBackgroundColor() : null,   /* 【tmwnebw71】自检：窗口底色是不是全透明 */
+    windowBg: (miniWin && !miniWin.isDestroyed() && miniWin.getBackgroundColor) ? miniWin.getBackgroundColor() : null,
+    cursor: (function(){ try { return screen.getCursorScreenPoint(); } catch (e) { return null; } })(),   /* 【tmwobnow8】自检：唤位是相对光标算的 */   /* 【tmwnebw71】自检：窗口底色是不是全透明 */
     alwaysOnTop: miniWin && !miniWin.isDestroyed() ? miniWin.isAlwaysOnTop() : false,
     bounds: miniWin && !miniWin.isDestroyed() ? miniWin.getBounds() : null,
     collapsed: collapsed,
@@ -498,6 +544,9 @@ function wireIpc() {
   ipcMain.handle('mini:scope-set', (e, v) => setScope(String(v || '')));
   /* 【tmwnbcq44】热键开关：设置入口（菜单/程序）都走这条 */
   ipcMain.handle('mini:hotkey-set', (e, on) => setHotkeyEnabled(on !== false));
+  /* 【tmwobnow8】置顶锁定（只锁"在最上层"，不锁位置） */
+  ipcMain.handle('mini:pin-set', (e, on) => setPin(on !== false));
+  ipcMain.handle('mini:pin-get', () => ({ ok: true, pinned: pinned, alwaysOnTop: !!(miniWin && !miniWin.isDestroyed() && miniWin.isAlwaysOnTop()) }));
   ipcMain.handle('mini:hotkey-get', () => ({ ok: true, hotkeyEnabled: hotkeyEnabled, registered: registered,
     hotkey: HOTKEY, scope: scope, clipWatching: !!clipWatchTimer }));   /* clipWatching 是自检读数 */
   /* 【tmwbxri7l】并入主画布：小窗是**持久项目**（不是草稿），所以走自己的通道，不蹭 draft:merge。
@@ -599,6 +648,7 @@ module.exports = { bounds, attach,
   setCollapsed, HOTKEY,
   setScope, getScope, applyScope, readScope, SCOPES, dshModelInfo,
   setHotkeyEnabled, getHotkeyEnabled, syncHotkey, syncClipboardWatch, hotkeyShouldBeActive,
+  setPin, getPin, applyPin,
   state() { return { hotkey: HOTKEY, registered: registered, collapsed: collapsed,
     visible: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()),
     hiddenForBuiltIn: hiddenForBuiltIn, appFocused: appHasFocus() }; },   /* 【tmwn7319v】自检用 */
