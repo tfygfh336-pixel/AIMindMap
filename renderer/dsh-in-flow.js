@@ -583,6 +583,33 @@
     }).catch((e) => ({ ok: false, reason: String((e && e.message) || e) }));
   }
 
+  /* tmwodom0j：侧栏内划词 → 气泡（把"内部划词"补齐到我们自己的面板里）。
+   * 为什么是轮询：<webview> 是独立进程，宿主的 selectionchange 看不到它；
+   * 而"选中文字"没有事件可从 guest 推回来（除 title hack，太重），500ms 一次读字符串足够。
+   * 边界：只读**文本**、只在应用有焦点时轮询、选择清空即熄，不碰外部应用。 */
+  let selPollTimer = 0, selLast = "";
+  function startSidebarSelectionWatch() {
+    if (selPollTimer) return;
+    selPollTimer = setInterval(function () {
+      try {
+        /* 门用 visibilityState 而不是 hasFocus：夹具/后台窗口没有焦点也要能读到选区 */
+        if (document.hidden) return;
+        if (!el || typeof el.executeJavaScript !== 'function') return;
+        el.executeJavaScript('(function(){ try { return String(window.getSelection ? window.getSelection().toString() : "") || ""; } catch(e){ return ""; } })()')
+          .then(function (txt) {
+            const t = String(txt || '').replace(/\s+/g, ' ').trim();
+            if (t === selLast) return;
+            selLast = t;
+            if (!t || t.length < 2) { try { if (MM.selAi && MM.selAi.hideSidebarPick) MM.selAi.hideSidebarPick(); } catch (e) {} return; }
+            try { if (MM.selAi && MM.selAi.showSidebarPick) MM.selAi.showSidebarPick(t); } catch (e) { /* 没装就只是少一个入口 */ }
+          })
+          .catch(function () { /* guest 还没加载好 */ });
+      } catch (e) { /* 忽略 */ }
+    }, 500);
+  }
+
+  try { startSidebarSelectionWatch(); } catch (e) { /* 启动失败只是少一个入口 */ }
+
   MM.dshInFlow = {
     mount: mount,
     el: () => el,

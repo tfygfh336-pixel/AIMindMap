@@ -1204,6 +1204,8 @@ function showStatusPage(html) {
 
 /* ---------------- WebContentsView ---------------- */
 
+try { startChipLedgerSync(); } catch (e) { /* 少一条校准不影响投放 */ }
+
 function ensureView() {
   if (state.view) return state.view;
   const { WebContentsView } = require('electron');
@@ -3581,6 +3583,18 @@ function feedLedgerTotal() {
   const l = Array.isArray(state.feedLedger) ? state.feedLedger : [];
   return l.reduce((s, e) => s + (Number(e.n) || 0), 0);
 }
+/** tmwoe3iha：把台账**降到**页面的真实块数（只在页面比台账少时调用；多了不动）。
+ *  seq 用 -1：`feedLedgerGet` 是按 `===` 认的，-1 永远不会命中真实 seq ⇒ 不会误吞一次投喂。 */
+function syncFeedLedgerToPage(pageCount) {
+  const n = Number(pageCount);
+  if (!Number.isFinite(n) || n < 0) return null;
+  const total = feedLedgerTotal();
+  if (n >= total) return null;                     // 页面没变少 ⇒ 不动（防止把"刚投进去的"又抹掉）
+  state.feedLedger = n > 0 ? [{ seq: -1, n: n, mode: "floor", route: "sync", at: Date.now() }] : [];
+  console.log("[dsh-sidebar] 台账按页面校准：" + total + " → " + n + "（新会话/用户删块/草稿被清）");
+  return { from: total, to: n };
+}
+
 function feedLedgerView() {
   const l = Array.isArray(state.feedLedger) ? state.feedLedger : [];
   return { seqs: l.map((e) => e.seq), total: feedLedgerTotal(), max: FEED_LEDGER_MAX };
@@ -3621,6 +3635,7 @@ function tryChipInsert(body, seq) {
   if (!Number.isFinite(s) || s <= 0) return Promise.resolve(miss('no-seq'));
   const payload = chipPayloadFor(body, s);
   if (!payload) return Promise.resolve(miss('not-chip-shaped'));
+  chipFeedBusy(true);
   const chipWc = composerTargetWc();
   if (!chipWc) return Promise.resolve(miss('no-view', { items: payload.items.length }));
 
@@ -3662,6 +3677,7 @@ function tryChipInsert(body, seq) {
       seq: payload.seq,
       caret: (r && typeof r.caret === 'string') ? r.caret : null
     };
+    chipFeedBusy(false);
     if (out.ok) return out;
     /* ── 超时 / 抛错 / 回执不可解析 ⇒ **先问一句"到底落没落"**，再决定要不要写文本 ──────────
      * 这是"同一批投喂绝不变两遍"的关键一步：`executeJavaScript` 超时**不代表**页面没执行
@@ -3686,6 +3702,32 @@ function tryChipInsert(body, seq) {
  *  @param {number} seq
  *  @returns {Promise<{applied:boolean, occurrences:number}>} 探不到一律 `applied:false`（保守：宁可信没落）
  *     —— 但**不**静默：探针自身的失败原因会随 `recovered:'probe-…'` 一起进回执。 */
+/* tmwoe3iha：静止期校准（只在没有投放进行中时跑） */
+let __chipSyncTimer = null;
+/* 用截止时间而不是计数：chip 路径里有多条早退，计数器会漏减 ⇒ 校准永远停摆。 */
+let __chipFeedBusyUntil = 0;
+function chipFeedBusy(on) { __chipFeedBusyUntil = on ? (Date.now() + 6000) : 0; }
+function startChipLedgerSync() {
+  if (__chipSyncTimer) return;
+  __chipSyncTimer = setInterval(function () {
+    if (Date.now() < __chipFeedBusyUntil) return;    // 投放进行中 ⇒ 不校准（那正是要抓的窗口；6s 后自动恢复）
+    if (!state.view || !state.view.webContents) return;
+    const probe = { v: 2, seq: 1, probe: true, items: [] };
+    const code = "(" + CHIP_INSERT_JS + ")(" + JSON.stringify(JSON.stringify(probe)) + ")";
+    Promise.resolve()
+      .then(function () { return state.view.webContents.executeJavaScript(code, true); })
+      .then(function (raw) {
+        let r = null; try { r = JSON.parse(String(raw)); } catch (e) { return; }
+        const occ = Array.isArray(r && r.occurrences) ? r.occurrences : null;
+        if (!occ) return;
+        const mine = occ.filter(function (x) { return x && String(x.source) === chipFeed.SOURCE; }).length;
+        syncFeedLedgerToPage(mine);
+      })
+      .catch(function () { /* 页面没就绪就算了 */ });
+  }, 2500);
+  if (__chipSyncTimer.unref) __chipSyncTimer.unref();
+}
+
 function probeChipApplied(seq) {
   const s = Number(seq);
   if (!Number.isFinite(s) || s <= 0) return Promise.resolve({ applied: false, occurrences: 0, reason: 'no-seq' });

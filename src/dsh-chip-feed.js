@@ -155,6 +155,22 @@
    *   若页面写前本来就有块，前缀判据已经够用，再比总量会因为"用户手动删过几个块"而假红。
    * @returns {{ok:boolean, already:boolean, added:number, reason:(string|null), occurrences:Array}}
    */
+  /**
+   * 【tmwoe3iha】台账（累计）该不该降到页面的真实块数。
+   * 只在"页面比台账少"时降 —— 那是新会话 / 用户删块 / 草稿被发的形状；
+   * 页面比台账多时不升（多出来的只能是本进程刚投进去的，升了会把它的幂等记录抹掉）。
+   * @param {number} total 台账当前累计块数
+   * @param {number} page  页面此刻的真实块数
+   * @returns {number|null} 新的累计值；不需要改 ⇒ null
+   */
+  function floorLedgerTo(total, page) {
+    const t = Number(total), p = Number(page);
+    if (!Number.isFinite(t) || !Number.isFinite(p)) return null;
+    if (p < 0 || t < 0) return null;
+    if (p >= t) return null;
+    return p;
+  }
+
   function judgeInsertResult(result, items, opts) {
     const want = Array.isArray(items) ? items : [];
     const o = opts || {};
@@ -182,6 +198,19 @@
       return { ok: false, already: false, added: occ.length - before.length,
         reason: '块数不对：写前 ' + before.length + ' 个 + 本批 ' + want.length + ' 个，实际 ' + occ.length
           + ' 个 —— 与期望不符（有过 0 次"清空"或部分插入？）', occurrences: occ };
+    }
+    if (before.length === 0 && minBefore > 0 && occ.length < minBefore + want.length) {
+      /* 【tmwoe3iha】用户可见的事实优先：**本批的块在页面上 ⇒ 这次投放成功**。
+       * 台账是累计（跨会话/跨草稿），页面 occurrences 是本次 ⇒ 两者不一致是**内部一致性**问题，
+       * 不能拿来判用户成败（老板：明明拖过去了、chip 也出现了，为什么说失败）。
+       * 只有本批的块**不在**页面上时，才是真丢内容 ⇒ 沿用下面那条失败。 */
+      const tail = occ.slice(Math.max(0, occ.length - want.length));
+      const batchPresent = want.length > 0 && tail.length === want.length
+        && want.every((w, k) => sameUnit(tail[k], w));
+      if (batchPresent) {
+        return { ok: true, already: false, added: want.length, reason: null, occurrences: occ,
+          warning: 'ledger-desync: 台账 ' + minBefore + ' 个 vs 页面 ' + occ.length + ' 个（本批已在页面上，判成功）' };
+      }
     }
     if (before.length === 0 && minBefore > 0 && occ.length < minBefore + want.length) {
       /* 只在"页面说它写前一个块都没有、而台账说投过 minBefore 个"时才用这条闸：
@@ -794,7 +823,7 @@
 
   return {
     PLUGIN_NAME, PLUGIN_VERSION, ROW_ID, SOURCE, APPEARANCE, HANDLE, READY, REF_MAX, MAX_ITEMS, MAX_APPLIED,
-    chipUnitsFromText, isChipSafeUnit, judgeInsertResult, sameUnit,
+    chipUnitsFromText, isChipSafeUnit, judgeInsertResult, sameUnit, floorLedgerTo,
     files, HOST_INDEX_JS, CLIENT_JS, PACKAGE_JSON, CORDIS_PATCH_YML,
     install, uninstall, verify, pluginDirOf
   };

@@ -46,23 +46,27 @@
   }
 
   /** 当前选区（只在**主画布**里认：节点文字或详情正文；别处不弹） */
+  /* tmwodom0j：判定"为什么没出"（只记一行，供读数区分「没触发 / 触发了没显示」） */
+  let lastReason = "init";
+  function noteReason(r) { lastReason = r; }
+
   function currentPick() {
     const sel = window.getSelection ? window.getSelection() : null;
-    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    if (!sel || sel.isCollapsed || !sel.rangeCount) { noteReason('no-selection'); return null; }
     const text = String(sel.toString() || '').trim();
     /* tmwodom0j：**长选区也要出气泡**（老板：内部划词必须能出）。
      * 原来 >MAX_CHARS 直接 return null ⇒ 划一大段就整条消失，且没有任何提示。
      * 现在只把**送出去的上下文**截断（pick.text 仍是原文，调用方按 MAX_CHARS 取用）。 */
-    if (text.length < 2) return null;
+    if (text.length < 2) { noteReason('too-short(' + text.length + ')'); return null; }
     const range = sel.getRangeAt(0);
     const node = range.startContainer;
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
     if (!el || !el.closest) return null;
     const jmEl = el.closest('jmnode[nodeid]');
     const inDetail = !!el.closest('.fd-detail-content, .assoc-note');
-    if (!jmEl && !inDetail) return null;              // 别处（侧栏/输入框）一律不弹
+    if (!jmEl && !inDetail) { noteReason('outside-canvas'); return null; }   // 画布/详情之外（侧栏由 dsh-in-flow 那条桥负责）
     const rect = range.getBoundingClientRect();
-    if (!rect || (!rect.width && !rect.height)) return null;
+    if (!rect || (!rect.width && !rect.height)) { noteReason('no-rect'); return null; }
     let id = jmEl ? jmEl.getAttribute('nodeid') : '';
     if (!id && inDetail) {                            // 详情正文：用当前查看的节点
       const st = (MM.getState && MM.getState()) || {};
@@ -170,6 +174,7 @@
   function refresh() {
     const pick = currentPick();
     if (!pick) { hide(); return null; }
+    noteReason('shown');   // tmwodom0j：成功也记一句，读数能区分「没触发」与「触发了」
     return place(pick);
   }
 
@@ -222,7 +227,23 @@
   window.addEventListener('keyup', (e) => { if (e.key === 'Alt') setAltSelect(false); }, true);
   window.addEventListener('blur', () => setAltSelect(false));
 
+  /* tmwodom0j：侧栏（内置 DSH 面板）里划词的气泡入口。
+   * 位置取侧栏左缘往里 16px、纵向取视口中部（侧栏里的选区坐标拿不到，硬编一个纵向中点比不显示强）。
+   * 动作与内部划词完全一样（解释 / 问一下），只是来源不同 ⇒ 不新造一套 UI。 */
   MM.selAi = {
+    lastReason: () => lastReason,   /* tmwodom0j：只读，判断"没触发"用 */
+    showSidebarPick: (text) => {
+      try {
+        const t = String(text || '').trim();
+        if (t.length < 2) return null;
+        const host = (typeof MM.dshInFlow === 'object' && MM.dshInFlow && MM.dshInFlow.rect) ? MM.dshInFlow.rect() : null;
+        const left = host ? Math.max(8, Math.round(host.left) - 8) : Math.max(8, window.innerWidth - 420);
+        const midY = host ? Math.round(host.top + host.height / 2) : Math.round(window.innerHeight / 2);
+        const rect = { left: left, top: midY, width: 1, height: 1, right: left + 1, bottom: midY + 1 };
+        return place({ text: t, clip: t.slice(0, MAX_CHARS), nodeId: '', rect: rect, fromSidebar: true });
+      } catch (e) { return null; }
+    },
+    hideSidebarPick: () => { try { hide(); } catch (e) { /* 忽略 */ } },
     refresh: refresh,
     hide: hide,
     where: () => (bar ? { display: bar.style.display, left: bar.style.left, top: bar.style.top } : null),

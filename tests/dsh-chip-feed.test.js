@@ -427,21 +427,30 @@ describe('⑮ 追加语义：两批（不同 seq）必须**累计**，第二批�
     });
   });
 
-  it('★ 另一条逃逸口：清空发生在**读基线之前**（页面自己看不出被清过）⇒ 由主进程台账 `minBefore` 兜住', () => {
+  /* 【tmwoe3iha】口径变更（老板 2026-11-20 10:5x：「明明拖过去了、chip 也出现了，为什么说失败？」）：
+   * 判成功的依据是**用户看得见的事实** —— 本批的块在页面上。
+   * 「清空发生在读基线之前」这一档从此**不再报红**：台账是累计口径，页面是本次口径，
+   * 两者不一致时，只要本批在，就判成功并把不一致记成 warning（跨来源比对不当成败判据）。
+   * 真正的丢失（本批不在页面上）仍然报红，见下一条。 */
+  it('★ 读基线之前的清空：本批在页面上 ⇒ 判成功 + warning（不再假红）', () => {
     const items = chip.chipUnitsFromText(B).items;
-    /* 页面说："写前 0 个、写后 2 个"（它确实读到的就是 0 —— 因为它先把草稿清了） */
-    const lying = {
+    const page = {
       ok: true, added: 2, before: [], occurrences: items.map((it, i) => ({
         source: chip.SOURCE, appearance: chip.APPEARANCE, ref: it.ref, label: it.label,
         clipboardText: it.clipboardText, offset: i * 8, length: 7
       })), route: 'addFiles'
     };
-    /* 没有台账 ⇒ 页面这套说辞自洽，只能信它 */
-    expect(chip.judgeInsertResult(lying, items).ok).toBe(true);
-    /* 有台账（已投喂过 2 个）⇒ 页面上只该 ≥ 4 个 ⇒ 必须红 */
-    const judged = chip.judgeInsertResult(lying, items, { minBefore: 2 });
+    expect(chip.judgeInsertResult(page, items).ok).toBe(true);
+    const judged = chip.judgeInsertResult(page, items, { minBefore: 2 });
+    expect(judged.ok).toBe(true);
+    expect(String(judged.warning || '')).toMatch(/ledger-desync/);
+  });
+  it('★ 真丢：本批不在页面上 ⇒ 必须红（这一半不许软）', () => {
+    const items = chip.chipUnitsFromText(B).items;
+    const gone = { ok: true, added: 0, before: [], occurrences: [], route: 'addFiles' };
+    const judged = chip.judgeInsertResult(gone, items, { minBefore: 2 });
     expect(judged.ok).toBe(false);
-    expect(String(judged.reason || '')).toMatch(/台账|清掉/);
+    expect(String(judged.reason || '')).toMatch(/清掉|块数不对|与期望不符/);
   });
 });
 
