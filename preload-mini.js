@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('mini', {
   theme: () => ipcRenderer.invoke('app:mini-theme'),
   /* 【tmwobnow8】置顶锁定（只锁"在最上层"，不锁位置） */
   pinGet: () => ipcRenderer.invoke('mini:pin-get'),
+  models: () => ipcRenderer.invoke('mini:models'),
   onResized: (cb) => { ipcRenderer.on('mini:resized', (_e, b) => { try { cb(b || {}); } catch (e) { } }); },
   setPin: (on) => ipcRenderer.invoke('mini:pin-set', on !== false),
   /* 【tmwoegmu8】两级切换（顺便调窗口高度） */
@@ -31,6 +32,8 @@ contextBridge.exposeInMainWorld('mini', {
   setQuickPrompts: (items) => ipcRenderer.invoke('app:quick-prompts-set', items),
   collapse: (next) => ipcRenderer.invoke('mini:toggle-collapse', next),
   hide: () => ipcRenderer.invoke('mini:hide'),
+  __testBlur: () => ipcRenderer.invoke('mini:__test-blur'),
+  __testOutside: () => ipcRenderer.invoke('mini:__test-outside'),
   /* 当前项目名（用于让检索落在正确的项目上）：复用既有只读 IPC */
   projects: () => ipcRenderer.invoke('project:list'),
   /* tmwmxjltg 拖放投放：主进程把「拖进来的节点/详情框」推给本窗，本窗只负责显示与并入提问。 */

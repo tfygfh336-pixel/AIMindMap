@@ -88,3 +88,26 @@
 }
 .ask-stars .ask-star:hover { color: var(--warn-ink); }
 .ask-stars .ask-star.on { color: var(--warn-ink); }
+
+/* 【tmwx6p3fn】划词气泡的按钮 = **内外共用的唯一样式**（原来只写在 ask-panel.js 的内联 CSS 里，
+ * 画布工具条自己另有一套 .mm-tb-btn ⇒ 内外两种长相）。这里搬出来，两边都引这一份。
+ * 取值**全部走 token**（字号/圆角/配色/间距），不写字面量 —— 与 ui-tokens 那几条判据同口径。 */
+.askp-bubble { display: flex; align-items: center; gap: 8px; padding: 4px; }
+.askp-bbtn {
+  height: 32px; padding: 0 16px;
+  border: 1px solid var(--control);
+  border-radius: var(--r-card);
+  background: var(--surface); color: var(--ink);
+  font-size: var(--fs-control); font-weight: 500;
+  cursor: pointer; white-space: nowrap;
+  transition: background .12s ease, color .12s ease, border-color .12s ease, transform .08s ease;
+}
+.askp-bbtn:hover { border-color: var(--accent); color: var(--accent); }
+.askp-bbtn:active { transform: translateY(1px); }
+/* 主按钮：实心强调（文字色用 --surface —— 在浅色里是白、深色里是深底，与强调底色对比都够） */
+.askp-bbtn.is-primary {
+  background: var(--accent); border-color: var(--accent); color: var(--surface);
+}
+.askp-bbtn.is-primary:hover { background: var(--accent-ink); border-color: var(--accent-ink); color: var(--surface); }
+/* 图标按钮（只有内部工具条用：⇥ 送侧栏、✕ 关闭）——同一套盒模型，只把左右内边距收窄 */
+.askp-bbtn.is-icon { padding: 0; width: 32px; min-width: 32px; font-size: var(--fs-body); }

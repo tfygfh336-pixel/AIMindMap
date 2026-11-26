@@ -1044,6 +1044,46 @@ ipcMain.handle('mini:hotkey-check', () => ({ hotkey: miniTool.HOTKEY, registered
   /* 【tmwoegmu8】内置 DSH 的**对话列表**：读 DSH 自己的会话索引（storages/session_projcache/sessions/*.json），
    * 不另造一份。每份 JSON 里 record.rows.title.val 就是标题，identity.createdAt 是时间。
    * 只读、只取前 40 条，读不到就返回空数组 + 原因（不编造）。 */
+/* 【tmwx6i6au·③】把一堆"你是 AI MindMap 工程…"的样板开头，提炼成人能读的会话名 */
+function shortSessionTitle(rec, id) {
+  function pick(v) { return String(v == null ? "" : v); }
+  const isBoiler = (x) => /^你是\s*AI MindMap|^You are/i.test(x) || /^【?(系统|system)/i.test(x);
+  let raw = "";
+  try { raw = pick(rec && rec.rows && rec.rows.title && rec.rows.title.val); } catch (e) { }
+  if (!raw.trim()) {
+    try {
+      const first = rec && rec.rows && rec.rows.titleInput && rec.rows.titleInput.val && rec.rows.titleInput.val.first;
+      raw = pick(first && first.text);
+    } catch (e) { }
+  }
+  const lines = String(raw).replace(/\r/g, "").split("\n")
+    .map((x) => x.replace(/^#+\s*/, "").replace(/[`*_>]/g, "").replace(/\s+/g, " ").trim())
+    .filter((x) => x.length >= 4);
+  let t = lines.find((x) => !isBoiler(x) && x.length <= 90) || "";
+  if (!t) {
+    /* 样板标题是被截断过的 ⇒ 用 titleInput 里的**全文**挖任务句 */
+    let whole = lines.join(" ");
+    try {
+      const first = rec && rec.rows && rec.rows.titleInput && rec.rows.titleInput.val && rec.rows.titleInput.val.first;
+      const full = first && first.text ? String(first.text) : "";
+      if (full.length > whole.length) whole = full.replace(/\s+/g, " ");   /* titleInput 全文兜底 */
+    } catch (e) { }
+    const mm = whole.match(/你的任务[*_ ]*[:：]\s*([^\n]{4,80})/);
+    if (mm && mm[1]) t = mm[1].replace(/[*_"“”]/g, "").replace(/\s+/g, " ").trim();
+  }
+  if (!t) {
+    /* 全是样板时就退成"日期 时间"，至少能分辨是哪一条 */
+    const at = (rec && rec.identity && rec.identity.createdAt) || 0;
+    /* 卡片派生的 agent 会话：前缀“任务 ·”，与人类会话区分开 */
+    const isAgent = !!(rec && rec.rows && rec.rows.agentPreset && rec.rows.agentPreset.val);
+    const d = at ? new Date(at) : null;
+    const pad = (n) => String(n).padStart(2, "0");
+    t = d ? ((isAgent ? "任务 · " : "对话 ") + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()))
+          : ("对话 " + String(id || "").slice(0, 6));
+  }
+  if (t.length > 28) t = t.slice(0, 28) + "…";
+  return t;
+}
   ipcMain.handle('app:dsh-sessions', async () => {
     try {
       const fs2 = require("fs");
@@ -1057,7 +1097,7 @@ ipcMain.handle('mini:hotkey-check', () => ({ hotkey: miniTool.HOTKEY, registered
         try {
           const j = JSON.parse(fs2.readFileSync(pth.join(dir, f), "utf8"));
           const rec = (j && j.record) || {};
-          const title = rec.rows && rec.rows.title ? String(rec.rows.title.val || "") : "";
+          const title = shortSessionTitle(rec, f.replace(/\.json$/, ""));
           const at = (rec.identity && rec.identity.createdAt) || 0;
           items.push({ id: f.replace(/\.json$/, ""), title: title.trim() || "(无标题)", at: at, cwd: rec.identity ? rec.identity.cwd : "" });
         } catch (e) { }
@@ -1153,11 +1193,28 @@ const headlessMode = !!(isSmoke || exportImageArgs || exportWindowArgs);
 const gotSingleLock = headlessMode ? true : app.requestSingleInstanceLock();
 /** 【tmwetnsgc】锁没拿到时，用心跳区分"真有实例"与"僵尸占锁" */
 const __beat = gotSingleLock ? null : readInstanceBeat();
-const zombieLocked = (!gotSingleLock) && !headlessMode
-  && (!__beat || (Date.now() - Number(__beat.at || 0)) > BEAT_STALE_MS);
+/* 【assistant 补 2026-11-24】只看心跳不够：心跳新鲜 ≠ 有可用的界面。
+ * 实测流程：主窗被最小化/消失 ⇒ 进程还活着、心跳照写 ⇒ 用户再双击时被判"已有实例"、
+ * 只把那个**没有主窗的壳**调前台然后退出 ⇒ 主窗永远回不来（"主窗消失"的死循环根源）。
+ * 所以补一条：心跳里的 pid **还活着但没有可见的顶层窗口** ⇒ 同样按僵尸处理。 */
+function __beatLooksUsable(b) {
+  if (!b || !Number.isFinite(Number(b.pid))) return false;
+  if (b.hasWindow === false) return false;   /* 【assistant 补】写心跳时就报了"没有可见主窗" ⇒ 直接判不可用 */
+  try { process.kill(Number(b.pid), 0); } catch (e) { return false; }   /* 进程没了 ⇒ 不算 */
+  try {
+    const { execFileSync } = require('child_process');
+    const out = execFileSync('powershell', ['-NoProfile', '-Command',
+      "$p=Get-Process -Id " + Number(b.pid) + " -ErrorAction SilentlyContinue; if($p){ if($p.MainWindowHandle -ne 0){'VISIBLE'}else{'NOHWND'} } else {'GONE'}"
+    ], { encoding: 'utf8', timeout: 4000, windowsHide: true });
+    return String(out).trim() === 'VISIBLE';   /* 有主窗句柄才算"能用的实例" */
+  } catch (e) { return true; }                 /* 探不到就保守：当它可用，别重复起 */
+}
+const __beatFresh = !!__beat && (Date.now() - Number(__beat.at || 0)) <= BEAT_STALE_MS;
+const __beatUsable = __beatFresh ? __beatLooksUsable(__beat) : false;
+const zombieLocked = (!gotSingleLock) && !headlessMode && (!__beatUsable);
 if (zombieLocked) {
-  console.log('[main] 单实例锁建不起来，但心跳显示**没有活着的实例**（'
-    + (__beat ? ('上次心跳 ' + Math.round((Date.now() - Number(__beat.at)) / 1000) + 's 前，pid=' + __beat.pid) : '从来没有心跳文件')
+  console.log('[main] 单实例锁建不起来，但**没有可用的实例**（'
+    + (__beat ? ('心跳 ' + Math.round((Date.now() - Number(__beat.at)) / 1000) + 's 前 pid=' + __beat.pid + (__beatFresh ? '（进程活着但无主窗）' : '（心跳过期）')) : '从来没有心跳文件')
     + '）⇒ 判定为僵尸占锁，本次照常启动');
 }
 if (!gotSingleLock && !zombieLocked) {
@@ -1477,6 +1534,23 @@ function createWindow(opts) {
     }
   });
   __mmBootMark('before-loadFile');
+  /* 【assistant 补 2026-11-24】渲染层出错是**静默**的：主进程日志一条 error 都没有，
+   * 但页面白屏。查白屏时必须先把渲染进程的报错捞到主进程日志里来，否则永远在猜。
+   * 只在设了 MM_LOG_RENDERER=1 时开，避免平时刷屏。 */
+  try {
+    if (process.env.MM_LOG_RENDERER === '1') {
+      win.webContents.on('console-message', function (_e, level, message, line, sourceId) {
+        if (level >= 2) console.log('[renderer] ' + String(message).slice(0, 300) + ' @' + String(sourceId || '').split('/').pop() + ':' + line);
+      });
+      win.webContents.on('did-fail-load', function (_e, code, desc, url) {
+        console.log('[renderer] did-fail-load ' + code + ' ' + desc + ' url=' + url);
+      });
+      win.webContents.on('preload-error', function (_e, p, err) {
+        console.log('[renderer] preload-error ' + p + ' :: ' + ((err && err.message) || err));
+      });
+      console.log('[main] 渲染日志已开启（MM_LOG_RENDERER=1）');
+    }
+  } catch (e) { console.log('[main] 渲染日志挂不上: ' + ((e && e.message) || e)); }
   /* 【tmwodou2j】关窗握手：先让渲染层 flush 视图态，再真关（600ms 超时兜底，绝不卡住关窗）。 */
   win.on('close', function (e) {
     if (win.__mmAllowClose) return;
@@ -4770,14 +4844,25 @@ function registerIpc() {
    * 注意：读的是 Menu.getApplicationMenu()，不是我们手里那份 built ⇒ 能验"到底有没有落地"。 */
   /* 【tmwn8agbk·主题】把小窗也接进同一套主题：**值只有一份**（currentSkin + titleThemeResolved），
    * 小窗那边只是"拿到值 → 设 html[data-theme][data-skin]"，不再自带写死的颜色。 */
+  /* 【tmwsxagc6】圆钮与对话窗共用同一个主题真源：main-mini-tool 需要它来回答 float:theme */
+  try {
+    require('./main-mini-tool.js').setThemeProvider(() => ({ theme: titleThemeResolved, skin: currentSkin }));
+  } catch (e) { }
+
   function pushThemeToMini() {
+    let any = false;
     try {
       const mt = require('./main-mini-tool.js');
+      /* 【tmwsxagc6】圆钮**独立存在**（对话窗没开也要跟主题）⇒ 先推它，再推对话窗。
+       * 原来这一句放在 win 判断之后 ⇒ 小窗没开时圆钮永远收不到（实测：切深色圆钮不动）。 */
+      try { if (mt.pushThemeToFloat && mt.pushThemeToFloat()) any = true; } catch (e2) { }
       const w = mt.win && mt.win();
-      if (!w || w.isDestroyed()) return false;
-      w.webContents.send('mini:theme', { theme: titleThemeResolved, skin: currentSkin });
-      return true;
-    } catch (e) { return false; }
+      if (w && !w.isDestroyed()) {
+        w.webContents.send('mini:theme', { theme: titleThemeResolved, skin: currentSkin });
+        any = true;
+      }
+      return any;
+    } catch (e) { return any; }
   }
 
   ipcMain.handle('app:theme-sync', (e, mode) => {
@@ -4906,6 +4991,18 @@ function registerIpc() {
     if (!w) return { ok: false, reason: 'no-window' };
     return { ok: true, isMinimized: w.isMinimized(), isMaximized: w.isMaximized(), isFullScreen: w.isFullScreen(),
       frame: (process.platform === 'win32' && !process.env.MM_NO_FRAMELESS) ? 'custom' : 'system' };
+  });
+  /* 测试缝：只在小烟囱/静默控制渠道可见 */
+  ipcMain.handle('app:__test-main-state', (e) => {
+    const w = winOf(e); if (!w) return { ok: false, reason: 'no-win' };
+    try { return { ok: true, visible: w.isVisible(), minimized: w.isMinimized(), bounds: w.getBounds() }; }
+    catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+  });
+  ipcMain.handle('app:__test-hide-main', (e) => {
+    if (!isSmoke && !headlessControl) return { ok: false, reason: 'smoke-only' };
+    const w = winOf(e); if (!w) return { ok: false, reason: 'no-win' };
+    try { w.hide(); return { ok: true, hid: true }; }
+    catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
   });
   ipcMain.handle('app:win-minimize', (e) => { const w = winOf(e); if (!w) return { ok: false }; w.minimize(); return { ok: true, isMinimized: w.isMinimized() }; });
   ipcMain.handle('app:win-toggle-max', (e) => {
@@ -8295,8 +8392,55 @@ app.whenReady().then(() => {
       ? { show: false, width: SMOKE_VIEW.width, height: SMOKE_VIEW.height }
       : (headlessControl ? { show: false, width: 1680, height: 1050 } : undefined));
     console.log('[main] window created');
+  /* [win-trace] 主窗显隐的每一次调用都留痕（②要求：指出到底哪一处执行了） */
+  try {
+    ['show', 'hide', 'minimize', 'restore', 'showInactive', 'maximize', 'unmaximize'].forEach(function (m) {
+      const orig = win[m] && win[m].bind(win);
+      if (!orig) return;
+      win[m] = function () {
+        try { console.log('[win-trace] ' + m + '(); 栈=' + String(new Error().stack || '').split('\n').slice(1, 4).map(function (x) { return x.trim().replace(/^at /, ''); }).join(' <- ')); } catch (e) { }
+        return orig.apply(null, arguments);
+      };
+    });
+  } catch (e) { console.log('[win-trace] 装不上: ' + ((e && e.message) || e)); }
+  /* 主窗最小化也要能追溯：谁把它收起来的（带调用栈） */
+  try { win.on('minimize', () => { console.log('[main] 主窗被最小化；visible=' + win.isVisible() + ' minimized=' + win.isMinimized() + '；栈=' + String(new Error().stack || '').split('\n').slice(1, 6).join(' <- ')); }); } catch (e) { }
+  /* 主窗显隐护栏：非显式路径把主窗 hide 掉 ⇒ 记一笔 + 立刻恢复 */
+  try {
+    let allowHide = false;
+    global.__mmAllowMainHide = (v) => { allowHide = !!v; };
+    win.on('hide', () => {
+      if (allowHide) { allowHide = false; return; }
+      if (global.__mmQuitting) return;
+      try {
+        const f = require('electron').BrowserWindow.getFocusedWindow();
+        console.log('[main] 主窗被隐藏（非显式路径），焦点窗=' + (f ? ('#' + f.id) : 'null') + ' => 立刻恢复');
+      } catch (e) { }
+      setTimeout(() => {
+        try {
+          if (win.isDestroyed()) return;
+          if (win.isMinimized()) win.restore();          /* 先还原：否则 show() 之后系统仍把它当最小化 */
+          if (!win.isVisible()) win.showInactive();       /* showInactive：恢复显示但不抢前台 */
+          console.log('[main] 主窗已恢复显示（visible=' + win.isVisible() + ' minimized=' + win.isMinimized() + '）');
+        } catch (e) { }
+      }, 30);
+    });
+  } catch (e) { console.log('[main] 显隐护栏挂不上: ' + ((e && e.message) || e)); }
     try { startFileWatch(); } catch (e) { console.log("[file-watch] 启动失败: " + ((e && e.message) || e)); } __mmBootMark('window-created');
-  try { win.once('ready-to-show', function () { __mmBootMark('ready-to-show'); }); } catch (e) { }
+  try {
+    win.once('ready-to-show', function () {
+      __mmBootMark('ready-to-show');
+      /* 【assistant 补 2026-11-24】监听 ready-to-show ⇒ Electron 不再自动显示窗口，必须自己 show()。
+       * 之前这里只打埋点不 show ⇒ 主窗创建了、加载完了、却永远不出现（"主窗自己消失"的真因）。
+       * 用 show()（不是 showInactive）：这是用户主动启动的应用，应当拿到前台。 */
+      try {
+        if (win.isDestroyed()) return;
+        if (win.isMinimized()) win.restore();
+        if (!win.isVisible()) win.show();
+        console.log('[main] ready-to-show ⇒ 主窗已显示（visible=' + win.isVisible() + ' minimized=' + win.isMinimized() + '）');
+      } catch (e) { console.log('[main] ready-to-show 显示主窗失败：' + ((e && e.message) || e)); }
+    });
+  } catch (e) { }
     /* 【tmwksvp2q】启动预热：窗口出来之后的空闲档，把**上次打开的项目**读进解析缓存。
      * 目的：用户真正点开时命中缓存（10MB 项目实测省掉 ~360ms：读 198 + 指纹 109 + 解析 52）。
      * 只读、只在 idle 跑一次；失败静默（预热不是功能）。 */
@@ -8336,8 +8480,16 @@ app.whenReady().then(() => {
       /* 【tmwetnsgc】活实例心跳：每 3s 一次；退出时删掉（万一被杀，过期 10s 也算无主） */
       if (!isSmoke) {
         try {
-          writeInstanceBeat({ hasWindow: true, why: zombieLocked ? 'zombie-bypass' : 'normal' });
-          const beatTimer = setInterval(() => writeInstanceBeat({ hasWindow: true, why: zombieLocked ? 'zombie-bypass' : 'normal' }), 3000);
+          /* 【assistant 补 2026-11-24】心跳里的 hasWindow 必须写**真实状态**，不能写常量 true。
+           * 写死 true 的后果：主窗最小化/消失后，下次启动仍判"有可用实例"⇒ 只把空壳调前台、
+           * 自己退出 ⇒ 主窗永远回不来（"主窗消失"的死循环根源，实测两次复现）。 */
+          const __beatPayload = () => {
+            let hasRealMain = false;
+            try { hasRealMain = !!(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()); } catch (e) { hasRealMain = false; }
+            return { hasWindow: hasRealMain, why: zombieLocked ? 'zombie-bypass' : 'normal' };
+          };
+          writeInstanceBeat(__beatPayload());
+          const beatTimer = setInterval(() => writeInstanceBeat(__beatPayload()), 3000);
           if (beatTimer.unref) beatTimer.unref();
           app.on('will-quit', () => { try { clearInterval(beatTimer); fs.unlinkSync(BEAT_FILE); } catch (e) { /* 忽略 */ } });
         } catch (e) { /* 心跳失败不影响启动 */ }

@@ -56,6 +56,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('desktop', {
+  /* 测试缝（主进程侧只在小烟囱/静默渠道放行） */
+  __testHideMain: () => ipcRenderer.invoke('app:__test-hide-main'),
+  __testMainState: () => ipcRenderer.invoke('app:__test-main-state'),
   projects: () => ipcRenderer.invoke('project:list'),
   /* 【tmwbhtoqr】全局悬浮小窗：只读状态 + 唤出（自测/冒烟用；用户路径走全局快捷键 Ctrl+Shift+Space） */
   mini: {
@@ -65,6 +68,7 @@ contextBridge.exposeInMainWorld('desktop', {
     hotkey: () => ipcRenderer.invoke('mini:hotkey-check'),
     /* 【tmwmxrpnz】悬浮 AI 工具栏的作用域：三档 global / app / off（立刻生效，无需重启） */
     scope: () => ipcRenderer.invoke('mini:scope-get'),
+    models: () => ipcRenderer.invoke('mini:models'),
     setScope: (v) => ipcRenderer.invoke('mini:scope-set', v),
     /* 【tmwnbcq44】热键开关（可关；关掉后按了没有任何反应） */
     setHotkey: (on) => ipcRenderer.invoke('mini:hotkey-set', on !== false),
@@ -310,6 +314,9 @@ contextBridge.exposeInMainWorld('desktop', {
   /* 【tmwdeo32p · 第二轮】自绘标题栏的三键（frameless 下没有系统按钮，不给就关不了窗） */
   winState: () => ipcRenderer.invoke('app:win-state'),
   winMinimize: () => ipcRenderer.invoke('app:win-minimize'),
+  /* 测试缝（主进程侧只在小烟囱/静默渠道放行） */
+  __testHideMain: () => ipcRenderer.invoke('app:__test-hide-main'),
+  __testMainState: () => ipcRenderer.invoke('app:__test-main-state'),
   winToggleMax: () => ipcRenderer.invoke('app:win-toggle-max'),
   winClose: () => ipcRenderer.invoke('app:win-close'),
   dsh: {

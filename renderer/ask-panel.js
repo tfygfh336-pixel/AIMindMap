@@ -64,11 +64,7 @@
     + '.askp-err{color:#b42318}'
     + '.askp-attach{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-3);margin:2px 0 4px;'
     + 'white-space:nowrap;overflow:hidden}'
-    + '.askp-bubble{display:flex;align-items:center;gap:6px;padding:2px}'
-    + '.askp-bubble .askp-bbtn{height:26px;padding:0 12px;border:1px solid var(--control,#d5d9e0);'
-    + 'border-radius:999px;background:var(--surface,#fff);color:var(--ink,#1f2430);font-size:12px;cursor:pointer;white-space:nowrap}'
-    + '.askp-bubble .askp-bbtn:hover{border-color:var(--accent,#2f6fdb);color:var(--accent,#2f6fdb)}'
-    + '.askp-bubble .askp-bbtn.is-primary{border-color:var(--accent,#2f6fdb);color:var(--accent,#2f6fdb)}'
+    /* 【tmwx6p3fn】气泡按钮的样式已搬到 renderer/ask-entry.css（内外共用一份，这里不再写副本） */
     + '.askp-quote{border:1px solid var(--control,#d5d9e0);border-left:3px solid var(--accent,#2f6fdb);'
     + 'border-radius:var(--r-control,6px);background:rgba(47,111,219,.05);padding:4px 6px;margin:0 0 4px}'
     + '.askp-quote-head{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-3);white-space:nowrap;min-width:0}'
@@ -91,6 +87,17 @@
     + '.askp-qeditor button{height:24px;font-size:11px;padding:0 8px;border-radius:var(--r-control,6px);'
     + 'border:1px solid var(--control,#d5d9e0);background:var(--surface,#fff);cursor:pointer}'
     + '.askp-inputrow{display:flex;align-items:center;gap:6px;margin-top:4px}'
+    /* 【tmwt6928f】TMWT6928F_FLEX：拉高窗口后**底部 UI 必须贴底**。
+     * 做法：面板本身纵向 flex；消息流吃剩余高度（min-height:0 才能正常收缩）；
+     * 输入行 flex 固定、margin-top:auto 兜住"没有消息流时也贴底"。 */
+    + '.askp{display:flex;flex-direction:column;height:100%;min-height:0}'
+    + '.askp-log{flex:1 1 auto;min-height:0;overflow:auto}'
+    + '.askp-inputrow{flex:0 0 auto;margin-top:auto}'
+    /* 【tmwt6928f】TMWT6928F_STICKY：窗口再矮，输入行也要贴在底边（内容在它上面滚）。 */
+    + '.askp-inputrow{position:sticky;bottom:0;z-index:2;background:var(--surface,#fff);'
+    + 'padding:4px 0 2px}'
+    + '.askp-quote,.askp-quick,.askp-qeditor{flex:0 0 auto}'
+    + '.askp-head,.askp-session,.askp-controls{flex:0 0 auto}'
     + '.askp-input{flex:1 1 auto;min-width:0;height:30px;border:1px solid var(--control,#d5d9e0);'
     + 'border-radius:var(--r-control,6px);padding:0 8px;font-size:13px;outline:none}'
     + '.askp-input:focus{border-color:var(--accent,#2f6fdb)}'
@@ -140,6 +147,13 @@
       pinned: h.pinned !== false,                      // 【tmwobnow8】是否锁定在最上层（只影响置顶）
       /* 【tmwoegmu8】两级：bubble=划词气泡（只有解释/问一问）；dialog=真正的对话窗 */
       stage: h.initialStage === 'bubble' ? 'bubble' : 'dialog',
+      sessionsOpen: false,
+      toggleSessions: function () {
+        st.sessionsOpen = !st.sessionsOpen;
+        if (typeof h.onSessionsToggle === 'function') { try { h.onSessionsToggle(st.sessionsOpen); } catch (e) { } }
+        else if (typeof h.onSessionsHover === 'function') { try { h.onSessionsHover(st.sessionsOpen); } catch (e) { } }
+        st.render();
+      },
       /* 【tmwn8agbk】externalLog：消息流由宿主托管（内置宿主已有 st.log 与星评/写入按钮），
        * 面板只负责渲染 ⇒ 两个宿主的"输入/控件/会话"是同一份，消息流渲染也走同一段代码。 */
       entries: Array.isArray(h.initialEntries) ? h.initialEntries.slice() : [],
@@ -170,16 +184,16 @@
       if (st.kind === 'window') {
         parts.push('<div class="askp-head">'
           + '<span class="askp-title" title="AI MindMap 悬浮 AI 栏">AI MindMap</span>'
-          + '<button type="button" class="askp-icon" data-act="explain" title="' + API.COPY.explainTitle + '" aria-label="解释">💡</button>'
-          + '<button type="button" class="askp-icon" data-act="ask" title="' + API.COPY.askTitle + '" aria-label="问一下">💬</button>'
           + '<button type="button" class="askp-icon" data-act="new" title="' + API.COPY.newSessionTitle + '" aria-label="新建会话">＋</button>'
           /* 【tmwoegmu8】「显示侧栏」：**悬浮**就显示内置 DSH 的对话列表（列表在对话窗外部，另开一扇贴边小窗） */
-          + '<button type="button" class="askp-icon" data-act="sessions" title="显示侧栏（悬浮显示内置 DSH 的对话列表）" aria-label="显示侧栏">☰</button>'
+          /* 【tmww2um9i·①】点一下开、再点一下关（不再靠 hover） */
+          + '<button type="button" class="askp-icon" data-act="sessions" data-open="' + (st.sessionsOpen ? '1' : '0') + '" title="显示/关闭对话列表" aria-label="显示或关闭对话列表">☰</button>'
           /* 【tmwobnow8】锁定 = **置顶**（不锁位置：位置仍可拖）。图标随状态变 */
           + '<button type="button" class="askp-icon" data-act="pin" data-pinned="' + (st.pinned ? '1' : '0') + '"'
           + ' title="' + (st.pinned ? '已锁定在最上层（点一下取消）' : '锁定在最上层') + '" aria-label="锁定在最上层">'
           + (st.pinned ? '🔒' : '🔓') + '</button>'
-          + '<button type="button" class="askp-icon" data-act="collapse" title="' + API.COPY.collapseTitle + '" aria-label="收起或展开">▾</button>'
+          /* 【tmwudrdw6】显式关闭入口：点了就收起这扇栏（不是收起内容，是隐藏窗口） */
+          + '<button type="button" class="askp-icon" data-act="close" title="关闭（Esc 也可以）" aria-label="关闭">✕</button>'
           + '</div>');
       }
       /* ② 【tmwndm2a0】说明文案**整坨删掉**（老板：不需要"这个会话会一直保留"那一整坨）。
@@ -205,7 +219,9 @@
           + '</div>');
       }
       /* ⑥ 【tmwnczk25】快捷指令一排：**点了就发**（带引用一起发），右边 ＋ 可新增/删除；存主进程那一份 */
-      if (!st.bare || st.attached) {
+      /* 【tmwuj320i·①】无引用时不渲染（老板 2026-11-24 定：**哪里都别显示** —— 悬浮栏与画布内嵌框
+       * 一律只在有引用时出这一行，不再按宿主区分）。 */
+      if (st.attached) {
         parts.push('<div class="askp-quick">'
           + (st.quicks && st.quicks.length
             ? st.quicks.map(function (q, i) {
@@ -294,6 +310,10 @@
           if (a === 'ask') st.send();
           else if (a === 'explain') st.explain();
           else if (a === 'new') st.newSession();
+          else if (a === 'close') {
+            if (typeof h.onClose === 'function') { try { h.onClose(); } catch (err) { } }
+            else if (typeof h.onCollapse === 'function') { try { h.onCollapse(); } catch (err) { } }
+          }
           else if (a === 'unattach') { st.attached = null; st.quoteOpen = false; st.render(); }
           else if (a === 'quote-toggle') { st.quoteOpen = !st.quoteOpen; st.render(); }
           else if (a === 'pin') {
@@ -306,8 +326,9 @@
             var text = (st.quicks || [])[qi];
             if (text) st.send(text);          /* 点了就发（与"发送"同一条路，带引用一起走） */
           }
-          else if (a === 'sessions') { /* 点击也开一次（键盘/触控没有 hover） */
-            if (typeof h.onSessionsHover === 'function') { try { h.onSessionsHover(true); } catch (e) { } }
+          else if (a === 'sessions') {
+            /* 点一下开、再点一下关 */
+            if (typeof st.toggleSessions === 'function') { try { st.toggleSessions(); } catch (err) { } }
           }
           else if (a === 'bubble-explain') {
             /* 一键直达：切到对话态**立刻发**，不需要再点一次；引用随提问走 */
@@ -338,15 +359,7 @@
         });
       }
       /* 【tmwoegmu8】「显示侧栏」用 **hover** 触发（老板口径：不是点击），移开则收起 */
-      var sbtn = q('.askp-icon[data-act="sessions"]');
-      if (sbtn) {
-        sbtn.addEventListener('mouseenter', function () {
-          if (typeof h.onSessionsHover === 'function') { try { h.onSessionsHover(true); } catch (e) { } }
-        });
-        sbtn.addEventListener('mouseleave', function () {
-          if (typeof h.onSessionsHover === 'function') { try { h.onSessionsHover(false); } catch (e) { } }
-        });
-      }
+      /* 对话列表入口：只走 data-act="sessions" 的点击开关（不再 hover 自动开合） */
       var sb = q('.askp-send');
       if (sb) sb.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); st.send(); });
     }

@@ -33,7 +33,16 @@
     "test:serial": "vitest run --no-file-parallelism",
     "start:personal": "node scripts/start-personal.js",
     "check:block-looks": "node scripts/check-block-looks.js",
-    "check:silent": "node scripts/check-silent.js"
+    "check:silent": "node scripts/check-silent.js",
+    "probe:float": "node scripts/probe-float-button.js",
+    "probe:bar-toggle": "node scripts/probe-bar-toggle.js",
+    "probe:bar-expanded": "node scripts/probe-bar-expanded.js",
+    "probe:bar-ui": "node scripts/probe-bar-ui.js",
+    "probe:bubble": "node scripts/probe-bubble.js",
+    "probe:bar-four": "node scripts/probe-bar-four.js",
+    "probe:unlocked-recall": "node scripts/probe-unlocked-recall.js",
+    "probe:bar-list": "node scripts/probe-bar-list-model.js",
+    "probe:bubble-scope": "node scripts/probe-bubble-scope.js"
   },
   "devDependencies": {
     "electron": "^44.3.0",

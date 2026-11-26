@@ -61,15 +61,13 @@
      * 与既有的 `mm-tb` 并存 —— 旧类名有 CSS 依赖，不动它；新类名只作**判据选择器**，不承载样式。 */
     barEl.className = 'mm-tb mm-node-tools';
     barEl.setAttribute('data-role', 'node-toolbar');
-    barEl.innerHTML = '<button type="button" class="mm-tb-btn mm-tb-explain" data-act="explain"'
-      + ' title="让内置 AI 解释这个节点（在浮窗里给出答案）">💡 解释</button>'
-      + '<button type="button" class="mm-tb-btn mm-tb-ask" data-act="ask"'
-      + ' title="向内置 AI 提问（浮窗里输入问题）">💬 问问AI</button>'
-      // ⑨ **跳转到侧边栏打开**（boss 2026-11-19 改的语义）：把上下文预填进侧栏输入框 + 把侧栏打开；仍不代替你发送 ✗
-      + '<button type="button" class="mm-tb-btn mm-tb-close" data-act="close" title="关闭工具条（ESC 同效）">✕ 关闭</button>'
-      /* 【boss 2026-11-19】语义改成"**跳转到侧边栏打开**"，并且只给一个图标按钮（文字放 hover） */
-      + '<button type="button" class="mm-tb-btn mm-tb-side mm-icon-only" data-act="side"'
-      + ' title="跳转到侧边栏打开" aria-label="跳转到侧边栏打开">⇥</button>';
+    /* 【tmwx6p3fn】内外统一：按钮**视觉**一律用共享的 `.askp-bbtn`（renderer/ask-entry.css 一份实现），
+     * `.mm-tb-btn` 只保留作点击代理的选择器；文案也统一成划词气泡那一套（解释 / 问一问）。
+     * 只有内部才有的两个动作（⇥ 跳侧边栏、✕ 关闭）做成**图标按钮**（.is-icon），不占横向空间。 */
+    /* 【tmwx73t7v·③】底部工具条不再自成一套 UI：只留**一个入口**，点它开悬浮栏（同一个 UI）。
+     * 原来这里有自己的「解释 / 问一问 / ⇥ / ✕」四个按钮，与悬浮栏重复 ⇒ 现在统一到悬浮栏里。 */
+    barEl.innerHTML = '<button type="button" class="mm-tb-btn askp-bbtn is-primary mm-tb-open" data-act="open"'
+      + ' title="打开 AI 栏（解释 / 问一问都在那里）" aria-label="打开 AI 栏">AI</button>';
     // ⚠️ 挂在**与详情框同级**的卫星浮层里（不是 document.body 的 fixed 顶层）：位置才能由框的几何
     //    推导，且拖动框时与框同一次合成 ⇒ 零滞后（"用户报过浮动"那条教训的解法 ✓）。
     //    拿不到浮层（没有打开的项目/没有面板）才退回 body —— **不静默**：data-anchor 会写出来 ✓
@@ -178,8 +176,9 @@
     const explain = bar.querySelector('.mm-tb-explain'), ask = bar.querySelector('.mm-tb-ask');
     /* 【tmwobwxow】文本变了才需要重量尺寸：`offsetWidth/offsetHeight` 是**强制回流**，
      * 一次详情打开里这个函数被调 4 次，真帧实测 55.5ms 有相当部分花在这里。 */
-    const txt1 = n > 1 ? ('💡 解释 ' + n + ' 个') : '💡 解释';
-    const txt2 = n > 1 ? ('💬 问这 ' + n + ' 个') : '💬 问问AI';
+    /* 【tmwx6p3fn】文案与划词气泡统一（解释 / 问一问），多节点时只在后面加数量 */
+    const txt1 = n > 1 ? ('解释这 ' + n + ' 个') : '解释';
+    const txt2 = n > 1 ? ('问这 ' + n + ' 个') : '问一问';
     if (explain && explain.textContent !== txt1) { explain.textContent = txt1; bar.__bwDirty = true; }
     if (ask && ask.textContent !== txt2) { ask.textContent = txt2; bar.__bwDirty = true; }
     const wasHidden = bar.style.display !== 'flex';

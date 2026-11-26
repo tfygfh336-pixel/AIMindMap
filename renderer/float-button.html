@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>AI 悬浮钮</title>
+<!-- 【tmwsxagc6】颜色不再写死：引仓库现有的 token 与皮肤表（与主窗/对话窗同一份），
+     由 <html data-theme data-skin> 决定取值 ⇒ 换主题/换皮肤它跟着变，不重载应用。 -->
+<link rel="stylesheet" href="tokens.css">
+<link id="skin-css" rel="stylesheet" href="skins/paper.css">
+<style>
+  /* 圆钮窗口四边留出阴影空间（窗口 74×74、圆 42）：
+     之前窗口与圆一样大 ⇒ 外阴影被窗口边界裁掉，看着像"圆外一块方形底衬"。 */
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; user-select: none; }
+  html { color-scheme: light dark; }
+  #wrap { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; background: transparent; }
+  #btn {
+    width: 42px; height: 42px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    /* 底色/图标/描边全部走仓库现有变量（paper/浅色 与 深色皮肤 各自一套，自动跟随） */
+    background: var(--surface);
+    color: var(--accent);
+    border: 1px solid var(--border);
+    font: 600 18px/1 system-ui, "Segoe UI", sans-serif;
+    box-shadow: 0 6px 18px var(--ink-a28, rgba(20, 30, 80, .28)), inset 0 1px 0 var(--surface);
+    cursor: pointer; -webkit-app-region: no-drag;
+    transition: background .15s, color .15s, border-color .15s, box-shadow .15s;
+  }
+  /* 深色档：底色更深一档、图标用强调色亮档（都取自同一批变量） */
+  html[data-theme="dark"] #btn {
+    background: var(--panel, var(--surface));
+    color: var(--accent);   /* 深色里 --accent-ink 是"淡底上的深字"，放深底上会看不见 */
+    border-color: var(--control);
+  }
+  #btn:hover { border-color: var(--accent); color: var(--accent); }
+  #btn:active { transform: scale(.96); }
+  #btn.dragging { cursor: grabbing; }
+</style>
+</head>
+<body>
+  <div id="wrap"><button id="btn" title="打开 AI 面板">AI</button></div>
+  <script>
+    const btn = document.getElementById('btn');
+    let dragging = false, moved = false, sx = 0, sy = 0;
+
+    /* 【tmwsxagc6】跟随主题：主进程给 theme/skin，这里只落 <html> 属性（颜色全由 tokens/skins 决定） */
+    function applyTheme(p) {
+      var d = p || {};
+      var theme = d.theme === 'dark' ? 'dark' : 'light';
+      var skin = (d.skin === 'blueprint' || d.skin === 'modern') ? d.skin : 'paper';
+      document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.setAttribute('data-skin', skin);
+      var link = document.getElementById('skin-css'), want = 'skins/' + skin + '.css';
+      if (link && link.getAttribute('href') !== want) link.setAttribute('href', want);
+    }
+    try { if (window.floatBtn && window.floatBtn.theme) Promise.resolve(window.floatBtn.theme()).then(applyTheme); } catch (e) { }
+    try { if (window.floatBtn && window.floatBtn.onTheme) window.floatBtn.onTheme(applyTheme); } catch (e) { }
+
+    btn.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      dragging = true; moved = false;
+      sx = e.screenX; sy = e.screenY;
+      btn.classList.add('dragging');
+      e.preventDefault();
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const dx = e.screenX - sx, dy = e.screenY - sy;
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return;   // 抖动阈值：<3px 仍算点击
+      moved = true;
+      sx = e.screenX; sy = e.screenY;
+      window.floatBtn.dragBy(dx, dy);
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!dragging) return;
+      dragging = false;
+      btn.classList.remove('dragging');
+      if (moved) window.floatBtn.save();
+      else window.floatBtn.click();
+    });
+  </script>
+</body>
+</html>

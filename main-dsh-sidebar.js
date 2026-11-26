@@ -3432,6 +3432,7 @@ function notifyMapPageChanged() {
 /** dsh-only 下主窗口被要求关闭 → 隐藏到后台（不退出应用、服务不动）。 */
 function hideWindowToBackground() {
   if (!state.dshOnly) return false; // 非本模式不做拦截（正常退出）
+  try { if (global.__mmAllowMainHide) global.__mmAllowMainHide(true); } catch (e) { }
   if (state.win && !state.win.isDestroyed()) state.win.hide();
   return true;
 }
@@ -3439,6 +3440,7 @@ function hideWindowToBackground() {
 /** 关主窗口 = **藏到后台**（不动侧栏 view、不动 DSH 服务）：侧栏对话保活是产品语义。
  *  真正的退出走「文件 → 退出 / Ctrl+Q」（main.js 用 `quitting` 标志放行 close）。 */
 function hideToBackground() {
+  try { if (global.__mmAllowMainHide) global.__mmAllowMainHide(true); } catch (e) { }
   if (state.win && !state.win.isDestroyed()) state.win.hide();
   return true;
 }

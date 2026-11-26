@@ -65,10 +65,10 @@
     var row = doc.createElement('div');
     row.className = clss;
     row.innerHTML =
-      '<span class="askctl-model" title="">DSH 模型读取中…</span>'
+      '<select class="askctl-model askctl-model-sel" title="选择模型（来自内置 DSH 的真实模型列表）"><option value="">模型读取中…</option></select>'
       + '<span class="askctl-sess"></span>'
       + '<select class="askctl-effort" title="推理等级（取自内置 DSH 声明）"></select>'
-      + '<button type="button" class="askctl-new" title="新建会话" aria-label="新建会话">＋</button>';
+      ;   /* askctl-new-removed：只保留顶部那一个「新建会话」入口 */
     el.appendChild(row);
 
     var st = {
@@ -84,6 +84,21 @@
         if (typeof o.onNewSession === 'function') { try { o.onNewSession(); } catch (e) { } }
       },
       refresh: function () {
+        /* ② 真模型列表 */
+        try {
+          if (window.mini && window.mini.models) {
+            Promise.resolve(window.mini.models()).then(function (r) {
+              var sel = row.querySelector('.askctl-model-sel');
+              if (!sel || !r || !r.models) return;
+              var cur = r.current || '';
+              sel.innerHTML = (r.models.length ? r.models.map(function (id) {
+                return '<option value="' + String(id).replace(/"/g, '&quot;') + '">' + String(id).replace(/</g, '&lt;') + '</option>';
+              }).join('') : '<option value="">（读不到模型列表）</option>');
+              if (cur && r.models.indexOf(cur) >= 0) sel.value = cur;
+              sel.title = '模型（内置 DSH 真实列表，共 ' + r.models.length + ' 项）';
+            }).catch(function () { });
+          }
+        } catch (e) { }
         var fn = modelApi();
         if (!fn) return Promise.resolve(st);
         return Promise.resolve(fn()).then(function (r) {
@@ -92,7 +107,14 @@
           st.effort = info.effort || st.effort || 'high';
           st.efforts = (info.efforts && info.efforts.length) ? info.efforts : ['low', 'medium', 'high', 'xhigh'];
           var nm = row.querySelector('.askctl-model');
-          if (nm) {
+          if (nm && nm.tagName === 'SELECT') {
+            /* 选项由真列表负责；这里只保证当前模型在选项里 */
+            var has = false;
+            for (var oi = 0; oi < nm.options.length; oi++) { if (nm.options[oi].value === st.model) { has = true; break; } }
+            if (st.model && !has) { var op = row.ownerDocument.createElement('option'); op.value = st.model; op.textContent = st.model; nm.appendChild(op); }
+            if (st.model) nm.value = st.model;
+            nm.title = '模型（内置 DSH 真实列表' + (st.model ? '，当前 ' + st.model : '') + '）';
+          } else if (nm) {
             nm.textContent = st.model || 'DSH 还没初始化';
             nm.title = st.model ? ('模型：' + st.model + (st.provider ? '（' + st.provider + '）' : '') + ' —— 取自内置 DSH')
               : '读不到 DSH 的 agent-default-model：开一次侧栏后再看';
@@ -114,8 +136,6 @@
       st.effort = sel2.value;
       if (typeof o.onEffort === 'function') { try { o.onEffort(st.effort); } catch (e) { } }
     });
-    var nb = row.querySelector('.askctl-new');
-    if (nb) nb.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); st.newSession(); });
 
     return st;
   };

@@ -20,9 +20,16 @@
   /* 【tmwnebw71】**圆角与底色画在 #panel 上**，body/html 保持全透明：
    * 这样圆角之外的像素没有任何绘制，窗口透明就能看见背后（桌面/应用）。 */
   body { height: 100vh; display: flex; flex-direction: column; background: transparent; border: 0; padding: 2px; }
-  #panel { flex: 1; padding: 6px 8px; overflow: auto; user-select: text;
+  /* 【tmwt6928f】TMWT6928F_HOST：宿主只负责"占满"，滚动交给面板内部的消息流
+   * （两层都 overflow:auto 会出现两条滚动条，且底部输入行会被外层滚走）。 */
+  /* TMWT6928F_CSSFIX：`#panel` 的底色/边框/圆角必须留在**它自己**身上（圆角外要透明），
+   * 只额外声明"它是纵向 flex、且子面板可收缩/可滚"。 */
+  #panel { flex: 1; min-height: 0; padding: 6px 8px; overflow: hidden; user-select: text;
+    display: flex; flex-direction: column;
     background: var(--surface); border: 1px solid var(--border);
     border-radius: var(--r-card, 10px); }   /* 【tmwnebw71】与内置那条同一个圆角 token（--r-card） */
+  /* 【tmwt6928f】面板本体在窗口变矮时收缩；自己滚 ⇒ 输入行 sticky 钉底才有效 */
+  #panel > .askp { flex: 1 1 auto; min-height: 0; overflow: auto; }
   /* 收起：只留标题行（与内置那条的折叠语义一致） */
   body.collapsed #panel .askp > *:not(.askp-head) { display: none; }
   body.collapsed #panel { padding-bottom: 2px; }
@@ -90,6 +97,9 @@
       /* 两级切换时让主进程调窗口高度（气泡矮、对话窗高） */
       onStage: function (stage) { try { window.mini.setStage(stage); } catch (e) { } },
       onSessionsHover: function (on) { try { on ? window.mini.sessionsShow() : window.mini.sessionsHide(); } catch (e) { } },
+      /* 【tmww2um9i】对话列表改成点击开关（hover 不再触发） */
+      onSessionsToggle: function (on) { try { on ? window.mini.sessionsShow() : window.mini.sessionsHide(); } catch (e) { } },
+      onClose: function () { try { window.mini.hide(); } catch (e) { } },
       onCollapse: async function () {
         var next = !document.body.classList.contains('collapsed');
         document.body.classList.toggle('collapsed', next);

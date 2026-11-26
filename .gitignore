@@ -111,3 +111,12 @@ projects/.writers/
 *.bak-*
 .git-*.lock
 .mm-runtime/
+
+# ── 2026-11-26：tools/ 里只收源码与说明，二进制/备份/废弃线一律不进库
+# 依据：全仓库没有任何代码引用 tools/ 下的文件（独立工具，进不进库不影响运行）；
+#      .exe 是 .cs 的编译产物，.bak 是备份，archive/ 与 SelHookExe/UiaProbe 属已废弃的旧 PowerShell 线。
+tools/*.exe
+tools/*.bak
+tools/archive/
+tools/SelHookExe.cs
+tools/UiaProbe.cs
